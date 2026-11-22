@@ -71,3 +71,13 @@ the current enum names and numeric values, with separate terminal and interrupte
 classifications so requests for user input or authentication are not mistaken
 for completed execution. Seven focused codec tests pass. Full task/status
 serialization, streaming envelopes and dispatcher integration remain open.
+
+Task/status codecs and all four current stream envelope variants are now
+implemented: task, message, status update and artifact update. Stream parsing
+requires exactly one event; status and artifact updates require task/context
+identifiers. A dedicated protobuf timestamp type preserves nanoseconds,
+normalizes offsets to UTC, and emits 0/3/6/9 fractional digits without changing
+legacy database timestamp behavior. Nine focused tests pass, including date
+boundaries and malformed envelopes. These models are not yet connected to a
+live A2A 1.0 dispatcher; request models, version enforcement and runtime
+integration remain required before old handlers can be removed.

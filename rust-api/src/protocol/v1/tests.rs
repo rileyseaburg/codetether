@@ -131,3 +131,70 @@ fn task_states_distinguish_interruption_from_terminal_results() {
         assert!(TaskState::from_value(&value(input)).is_err());
     }
 }
+#[test]
+fn task_and_stream_roundtrip_current_wire_shapes() {
+    for input in [
+        r#"{"task":{"id":"t","contextId":"c","status":{"state":"TASK_STATE_WORKING"},"history":[{"messageId":"m","role":"ROLE_USER","parts":[{"text":"run"}]}]}}"#,
+        r#"{"message":{"messageId":"m","contextId":"c","role":"ROLE_AGENT","parts":[{"text":"hello"}]}}"#,
+        r#"{"statusUpdate":{"taskId":"t","contextId":"c","status":{"state":"TASK_STATE_INPUT_REQUIRED"},"metadata":{"reason":"approval"}}}"#,
+        r#"{"artifactUpdate":{"taskId":"t","contextId":"c","artifact":{"artifactId":"a","parts":[{"text":"chunk"}]},"append":true,"lastChunk":true}}"#,
+    ] {
+        let input = value(input);
+        assert_eq!(
+            StreamResponse::from_value(&input).unwrap().to_value(),
+            input
+        );
+    }
+    for input in [
+        r#"{}"#,
+        r#"{"task":null}"#,
+        r#"{"task":{},"message":{}}"#,
+        r#"{"statusUpdate":{"taskId":"t","status":{"state":"TASK_STATE_COMPLETED"}}}"#,
+        r#"{"task":{"id":"t","status":{"state":"completed"}}}"#,
+        r#"{"task":{"id":"t"}}"#,
+    ] {
+        assert!(
+            StreamResponse::from_value(&value(input)).is_err(),
+            "{input}"
+        );
+    }
+}
+#[test]
+fn protobuf_timestamps_preserve_nanoseconds_and_normalize_utc() {
+    use crate::timestamp::ProtoTimestamp;
+    for (input, expected) in [
+        (
+            "2026-11-22T01:02:03.123456789+01:00",
+            "2026-11-22T00:02:03.123456789Z",
+        ),
+        ("2024-03-01T00:30:00+01:00", "2024-02-29T23:30:00Z"),
+        ("2026-11-22T00:00:00.1Z", "2026-11-22T00:00:00.100Z"),
+        ("2026-11-22T00:00:00.000001Z", "2026-11-22T00:00:00.000001Z"),
+        ("0001-01-01T00:00:00Z", "0001-01-01T00:00:00Z"),
+    ] {
+        assert_eq!(ProtoTimestamp::parse(input).unwrap().as_str(), expected);
+    }
+    for input in [
+        "2026-11-22",
+        "2026-11-22T00:00:00",
+        "2026-11-22T00:00:00.1234567890Z",
+        "2026-02-29T00:00:00Z",
+        "2026-11-22T00:00:00+0000",
+        "0001-01-01T00:00:00+01:00",
+        "9999-12-31T23:59:59-01:00",
+        "2026-11-22T00:00:60Z",
+        "☃",
+    ] {
+        assert!(ProtoTimestamp::parse(input).is_err(), "{input}");
+    }
+    let input = value(
+        r#"{"state":"TASK_STATE_COMPLETED","timestamp":"2026-11-22T01:00:00.123456789+01:00"}"#,
+    );
+    let Value::Object(output) = TaskStatus::from_value(&input).unwrap().to_value() else {
+        panic!()
+    };
+    assert_eq!(
+        output["timestamp"],
+        Value::String("2026-11-22T00:00:00.123456789Z".into())
+    );
+}

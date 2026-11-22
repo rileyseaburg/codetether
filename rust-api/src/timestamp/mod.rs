@@ -120,3 +120,5 @@ impl Timestamp {
         text
     }
 }
+mod proto;
+pub use proto::ProtoTimestamp;

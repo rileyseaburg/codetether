@@ -68,3 +68,32 @@ mod state;
 mod tests;
 pub use artifact::Artifact;
 pub use state::TaskState;
+fn identifier(row: &Object, key: &'static str) -> Result<String, ModelError> {
+    optional_string(row, key)?
+        .filter(|id| !id.is_empty())
+        .ok_or_else(|| error(key, "nonempty identifier required"))
+}
+fn models<T: WireModel>(row: &Object, key: &'static str) -> Result<Vec<T>, ModelError> {
+    match row.get(key) {
+        None | Some(Value::Null) => Ok(vec![]),
+        Some(Value::Array(values)) => values.iter().map(T::from_value).collect(),
+        _ => Err(error(key, "expected array")),
+    }
+}
+fn put_models<T: WireModel>(row: &mut Object, key: &str, values: &[T]) {
+    if !values.is_empty() {
+        row.insert(
+            key.into(),
+            Value::Array(values.iter().map(WireModel::to_value).collect()),
+        );
+    }
+}
+fn put_metadata(row: &mut Object, metadata: &Option<Object>) {
+    if let Some(value) = metadata {
+        row.insert("metadata".into(), Value::Object(value.clone()));
+    }
+}
+mod task;
+pub use task::{Task, TaskStatus};
+mod stream;
+pub use stream::{ArtifactUpdate, StatusUpdate, StreamResponse};
