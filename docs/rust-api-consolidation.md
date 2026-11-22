@@ -273,3 +273,13 @@ across Redis databases; this is not a tenant boundary or proof of publisher
 identity. Missing envelope fields are rejected rather than defaulted. Worker
 stream integration, agent registry, message publication, and proactive-rule
 callbacks are still outstanding; the Python broker remains active.
+
+The agent registry storage layer now supports registration, unregistration,
+heartbeat, raw record lookup, and index candidates in Rust. It preserves legacy
+card/hash data and publishes registration events, with type preflight before
+writes. Role changes and unregistration remove outdated role memberships;
+reserved names cannot overwrite index keys. Isolated Redis tests cover restart
+persistence, events, role movement, retained extension fields, and failure before
+partial index mutation. Full AgentCard validation, discovery age filtering,
+race-safe stale cleanup, and authenticated route integration remain outstanding.
+The Python registry remains in service until those contracts are implemented.

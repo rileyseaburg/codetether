@@ -291,3 +291,22 @@ instances and cover legacy envelopes, global/specific delivery, credentials,
 idle waits, malformed messages, database behavior, and server restart. Agent
 registry, proactive-rule callbacks, message publication, and wiring to worker
 streams remain to be ported. No production route uses this broker yet.
+
+`registry::Registry` ports the Redis storage operations for agent registration,
+unregistration, heartbeats, record lookup, and index candidates. It preserves
+card JSON and unknown hash fields in the legacy `agents:{name}` layout. Routing
+roles and instance IDs are inferred from colon-separated names when no role is
+provided; omitted optional fields retain their stored values. Mutations and
+registration events execute in a single Redis script. Index types are checked
+before writes, and indeterminate failures are not retried. Redis scripts do not
+provide rollback on arbitrary runtime errors. This implementation targets a
+standalone Redis service, not Redis Cluster.
+
+Role changes remove old membership and unregister removes role membership,
+fixing stale indexes in the Python implementation. Reserved names that collide
+with index keys are rejected. Heartbeats update existing records without
+reactivating them. Tests cover persistence across restart, event delivery,
+role changes, retained fields, invalid indexes, and key collisions. This is a
+storage layer: callers must validate the full AgentCard schema and authorize
+the operation. Candidate names still need the discovery liveness filter and
+stale-record cleanup; no public discovery endpoint uses this layer yet.

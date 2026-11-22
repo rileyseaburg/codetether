@@ -1,0 +1,117 @@
+#![cfg(unix)]
+#[path = "support/redis.rs"]
+mod support;
+use codetether_api::{
+    broker::Broker,
+    json::{self, Value},
+    redis::Error as RedisError,
+    registry::{Error, Registry},
+    timestamp::Timestamp,
+};
+use std::time::Duration;
+fn now() -> Timestamp {
+    Timestamp::from_value(&Value::String("2026-11-22T12:00:00".into())).unwrap()
+}
+fn card() -> Value {
+    json::parse(r#"{"name":"reviewer:machine:1","description":"Review code","url":"https://example.test","capabilities":{"streaming":true},"extension":{"retain":true}}"#).unwrap()
+}
+#[test]
+fn registration_retains_cards_and_publishes_after_index_updates() {
+    let mut redis = support::Redis::start(None);
+    let registry = Registry::new(redis.client());
+    let broker = Broker::new(redis.client());
+    let mut events = broker.subscribe_all().unwrap();
+    registry
+        .register(&card(), None, None, &["provider:model".into()], &now())
+        .unwrap();
+    let event = events.receive(Duration::from_secs(1)).unwrap().unwrap();
+    assert_eq!(event.kind, "agent.registered");
+    assert_eq!(registry.candidates(None).unwrap(), ["reviewer:machine:1"]);
+    assert_eq!(
+        registry.candidates(Some("reviewer")).unwrap(),
+        ["reviewer:machine:1"]
+    );
+    redis.restart();
+    let record = registry.get("reviewer:machine:1").unwrap().unwrap();
+    assert_eq!(json::parse(&record.fields["card"]).unwrap(), card());
+    assert_eq!(record.fields["instance_id"], "machine:1");
+    assert_eq!(record.fields["status"], "active");
+    assert_eq!(record.fields["models_supported"], r#"["provider:model"]"#);
+}
+#[test]
+fn role_changes_unregister_and_heartbeat_keep_indexes_consistent() {
+    let redis = support::Redis::start(None);
+    let registry = Registry::new(redis.client());
+    registry.register(&card(), None, None, &[], &now()).unwrap();
+    redis
+        .client()
+        .command(&[
+            b"HSET",
+            b"agents:reviewer:machine:1",
+            b"future_field",
+            b"preserved",
+        ])
+        .unwrap();
+    registry
+        .register(&card(), Some("editor"), Some("new-instance"), &[], &now())
+        .unwrap();
+    assert!(registry.candidates(Some("reviewer")).unwrap().is_empty());
+    assert_eq!(
+        registry.candidates(Some("editor")).unwrap(),
+        ["reviewer:machine:1"]
+    );
+    assert_eq!(
+        registry.get("reviewer:machine:1").unwrap().unwrap().fields["future_field"],
+        "preserved"
+    );
+    registry.unregister("reviewer:machine:1", &now()).unwrap();
+    assert!(registry.candidates(None).unwrap().is_empty());
+    assert!(registry.candidates(Some("editor")).unwrap().is_empty());
+    assert!(registry.heartbeat("reviewer:machine:1", &now()).unwrap());
+    assert_eq!(
+        registry.get("reviewer:machine:1").unwrap().unwrap().fields["status"],
+        "inactive"
+    );
+    assert!(!registry.heartbeat("unknown", &now()).unwrap());
+    assert!(registry.get("unknown").unwrap().is_none());
+}
+#[test]
+fn wrong_type_preflight_prevents_partial_registration_and_events() {
+    let redis = support::Redis::start(None);
+    let registry = Registry::new(redis.client());
+    registry.register(&card(), None, None, &[], &now()).unwrap();
+    redis
+        .client()
+        .command(&[b"SET", b"agents:role:broken", b"wrong type"])
+        .unwrap();
+    let mut events = Broker::new(redis.client()).subscribe_all().unwrap();
+    assert!(matches!(
+        registry.register(&card(), Some("broken"), None, &[], &now()),
+        Err(Error::Redis(RedisError::WrongType))
+    ));
+    assert_eq!(
+        registry.get("reviewer:machine:1").unwrap().unwrap().fields["role"],
+        "reviewer"
+    );
+    assert_eq!(
+        registry.candidates(Some("reviewer")).unwrap(),
+        ["reviewer:machine:1"]
+    );
+    assert!(events.receive(Duration::from_millis(10)).unwrap().is_none());
+}
+#[test]
+fn reserved_names_and_bad_cards_are_rejected_without_writes() {
+    let redis = support::Redis::start(None);
+    let registry = Registry::new(redis.client());
+    for bad in [
+        Value::Null,
+        json::parse(r#"{"name":"registry"}"#).unwrap(),
+        json::parse(r#"{"name":"role:editor"}"#).unwrap(),
+    ] {
+        assert_eq!(
+            registry.register(&bad, None, None, &[], &now()),
+            Err(Error::InvalidRecord)
+        );
+    }
+    assert!(registry.candidates(None).unwrap().is_empty());
+}
