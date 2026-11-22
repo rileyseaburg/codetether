@@ -546,3 +546,8 @@ and replay reuse after disconnect. The registration caller must still verify
 worker identity and authority to use the supplied tenant/worker ID; no production
 identity adapter is wired yet. Tenantless system-worker policy remains explicit
 future work rather than an implicit all-tenant fallback.
+
+`migrations` provides numbered SQL discovery and startup sequencing behind a
+`Session` adapter contract. It is not yet wired to PostgreSQL or application
+startup. Fake-session tests verify ordering, failure handling, and connection
+cleanup; actual transactional behavior still requires database integration tests.

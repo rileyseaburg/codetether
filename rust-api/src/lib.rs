@@ -10,6 +10,7 @@ pub mod execution;
 pub mod http;
 pub mod identity;
 pub mod json;
+pub mod migrations;
 pub mod policy;
 pub mod protocol;
 pub mod redis;

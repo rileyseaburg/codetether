@@ -430,3 +430,15 @@ coincide. Registry clones continue to accept the same handle. Nine connected
 worker tests pass, including socket-level checks for cross-registry progress
 injection and a reconnect during an in-flight ownership lookup. This verifies
 local lifecycle isolation; durable claims and authenticated routes remain pending.
+
+Migration discovery and startup orchestration now have a standard-library Rust
+implementation. Discovery reads bounded UTF-8 numbered SQL files in lexical
+order, excludes administrative RLS scripts, and preserves the current runner's
+standalone BEGIN/COMMIT wrapper-removal convention. A missing directory is an
+error. The runner consumes a dedicated session, acquires the legacy advisory
+lock before initialization, skips applied names, and stops on failed or uncertain
+commits without retrying. Its adapter contract requires SQL and the tracking row
+to commit together and the connection to close on drop. Four tests cover the
+repository scripts and orchestration failure paths using a fake session. A real
+PostgreSQL adapter, base-schema port, transaction integration tests, and startup
+wiring remain required; no live database was touched and Python remains active.
