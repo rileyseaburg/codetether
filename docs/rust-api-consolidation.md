@@ -861,3 +861,12 @@ old cache. Empty lists replace the cache without deleting durable sessions.
 OPA/Redis integration checks cover invalid trailing sessions, partial writes,
 successful publication, worker attribution, TTL clearing, and empty batches.
 In-memory session-list caching, production storage, and HTTP wiring remain.
+
+Durable session listing now has a parameterized Rust SQL contract and strict
+result decoder. It checks workspace ownership, includes legacy null-tenant
+sessions only through that workspace, orders by update time with a stable ID
+tie-breaker, and applies the requested limit. The decoder distinguishes denied
+access from an authorized empty list and rejects any row outside the bound
+workspace/tenant. OPA tests cover permissions and result scope; PostgreSQL checks
+cover legacy rows, limits, and foreign-tenant denial. Production execution and
+the HTTP listing route remain unfinished.

@@ -785,6 +785,12 @@ worker timestamp aliases and selects SQL that rechecks the worker assignment
 and worker tenant. Session-list batch commit, cache publication, and the live
 endpoint remain pending.
 
+`session_read` provides a scoped PostgreSQL session-list query and decoder.
+Read permission is required, missing/foreign workspace access is distinct from
+an empty list, and each decoded row is checked against the workspace and tenant.
+Legacy null-tenant sessions remain readable through their verified workspace.
+The production query executor and listing route are still required.
+
 `session_sync::run` now commits a validated session-list batch and publishes the
 legacy Redis workspace-session snapshot only after all writes succeed. Partial
 or unknown commit failures report the confirmed prefix and leave the cache

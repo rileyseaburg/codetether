@@ -857,6 +857,36 @@ fn exercise_bound_history(session: &codetether_api::conversations::access::Sessi
     assert_eq!(write.parameters()[9], Value::String("workspace".into()));
     assert_eq!(write.parameters()[10], Value::String("t1".into()));
     {
+        use codetether_api::conversations::session_read;
+        assert_eq!(
+            session_read::parameters(session.workspace(), 12).unwrap(),
+            vec![
+                Value::String("workspace".into()),
+                Value::String("t1".into()),
+                Value::from(12_u64)
+            ]
+        );
+        assert_eq!(
+            session_read::decode(
+                session.workspace(),
+                json::parse(r#"{"authorized":false,"sessions":[]}"#).unwrap()
+            ),
+            Err(session_read::Error::Denied)
+        );
+        let payload=json::parse(r#"{"authorized":true,"sessions":[{"id":"s","workspace_id":"workspace","tenant_id":"t1","project_id":null,"directory":null,"title":"Title","version":null,"summary":{},"created_at":null,"updated_at":null}]}"#).unwrap();
+        assert_eq!(
+            session_read::decode(session.workspace(), payload)
+                .unwrap()
+                .len(),
+            1
+        );
+        let foreign=json::parse(r#"{"authorized":true,"sessions":[{"id":"s","workspace_id":"foreign","project_id":null,"directory":null,"title":null,"version":null,"summary":{},"created_at":null,"updated_at":null}]}"#).unwrap();
+        assert_eq!(
+            session_read::decode(session.workspace(), foreign),
+            Err(session_read::Error::WrongScope)
+        );
+    }
+    {
         use codetether_api::conversations::session_write;
         let mut row = Object::from([
             ("id".into(), Value::String("new-session".into())),
@@ -1533,6 +1563,10 @@ fn exercise_write_only_binding(
     };
     assert!(session.may_write());
     assert!(!session.may_read());
+    assert!(matches!(
+        codetether_api::conversations::session_read::parameters(session.workspace(), 10),
+        Err(codetether_api::conversations::session_read::Error::Forbidden)
+    ));
     let client = Client::new(Endpoint::Tcp("127.0.0.1:1".parse().unwrap())).unwrap();
     assert_eq!(
         history::cached(&client, session, 10),

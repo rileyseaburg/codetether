@@ -163,6 +163,34 @@ fn message_upsert_checks_ownership_and_never_overwrites_another_session() {
     assert!(funded.allowed);
     assert_eq!(funded.balance_micro_cents, 9007199254740993);
     {
+        use codetether_api::{
+            conversations::session_read::SQL,
+            json::{self, Value},
+        };
+        let list = |workspace: &str, tenant: &str, limit: usize| {
+            let raw=db.sql(&format!("PREPARE list_sessions(text,text,bigint) AS {SQL}; EXECUTE list_sessions('{workspace}','{tenant}',{limit});"));
+            let Value::Object(result) = json::parse(&raw).unwrap() else {
+                panic!()
+            };
+            result
+        };
+        let existing = list("w1", "t1", 10);
+        assert_eq!(existing["authorized"], Value::Bool(true));
+        let Value::Array(rows) = &existing["sessions"] else {
+            panic!()
+        };
+        assert_eq!(rows.len(), 2);
+        let limited = list("w1", "t1", 1);
+        let Value::Array(rows) = &limited["sessions"] else {
+            panic!()
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(list("w1", "t1", 0)["sessions"], Value::Array(vec![]));
+        let denied = list("w1", "t2", 10);
+        assert_eq!(denied["authorized"], Value::Bool(false));
+        assert_eq!(denied["sessions"], Value::Array(vec![]));
+    }
+    {
         use codetether_api::conversations::session_write::SQL;
         db.sql("INSERT INTO sessions(id,workspace_id,tenant_id) VALUES ('legacy-meta','w1',NULL);");
         let save = |id: &str, workspace: &str, tenant: &str, title: &str| {
