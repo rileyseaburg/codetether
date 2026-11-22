@@ -162,6 +162,26 @@ fn message_upsert_checks_ownership_and_never_overwrites_another_session() {
     let funded = budget("t1");
     assert!(funded.allowed);
     assert_eq!(funded.balance_micro_cents, 9007199254740993);
+    {
+        use codetether_api::conversations::session_write::SQL;
+        db.sql("INSERT INTO sessions(id,workspace_id,tenant_id) VALUES ('legacy-meta','w1',NULL);");
+        let save = |id: &str, workspace: &str, tenant: &str, title: &str| {
+            db.sql(&format!("PREPARE save_session(text,text,text,text,text,text,text,timestamptz,timestamptz,text) AS {SQL}; EXECUTE save_session('{id}','{workspace}',NULL,'/test','{title}','1','{{}}','2026-11-22T12:00:00Z','2026-11-22T12:00:00Z','{tenant}');"))
+        };
+        assert_eq!(save("created", "w1", "t1", "first"), "created");
+        assert_eq!(save("created", "w1", "t1", "updated"), "created");
+        assert_eq!(save("created", "w2", "t2", "hijack"), "");
+        assert_eq!(save("bad", "w1", "t2", "foreign"), "");
+        assert_eq!(save("legacy-meta", "w1", "t1", "adopted"), "legacy-meta");
+        assert_eq!(
+            db.sql("SELECT title FROM sessions WHERE id='created';"),
+            "updated"
+        );
+        assert_eq!(
+            db.sql("SELECT tenant_id FROM sessions WHERE id='legacy-meta';"),
+            "t1"
+        );
+    }
     let write = |id: &str, session: &str, workspace: &str, tenant: &str, content: &str| {
         // Only fixed synthetic values are interpolated by this test harness.
         db.sql(&format!("PREPARE write_message(text,text,text,text,text,double precision,text,text,timestamptz,text,text) AS {UPSERT_SQL};

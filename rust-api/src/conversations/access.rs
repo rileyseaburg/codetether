@@ -79,6 +79,9 @@ impl SessionBinding<'_> {
 }
 
 impl WorkspaceBinding {
+    pub fn may_write(&self) -> bool {
+        self.may_write
+    }
     pub fn bind_session(
         &self,
         id: &str,

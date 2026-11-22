@@ -856,6 +856,22 @@ fn exercise_bound_history(session: &codetether_api::conversations::access::Sessi
     assert_eq!(write.parameters()[7], Value::String("[]".into()));
     assert_eq!(write.parameters()[9], Value::String("workspace".into()));
     assert_eq!(write.parameters()[10], Value::String("t1".into()));
+    {
+        use codetether_api::conversations::session_write;
+        let mut row = Object::from([
+            ("id".into(), Value::String("new-session".into())),
+            ("title".into(), Value::String("title".into())),
+        ]);
+        let plan = session_write::prepare(session.workspace(), &row, &now).unwrap();
+        assert_eq!(plan.parameters()[1], Value::String("workspace".into()));
+        assert_eq!(plan.parameters()[9], Value::String("t1".into()));
+        assert_eq!(plan.parameters()[6], Value::String("{}".into()));
+        row.insert("tenant_id".into(), Value::String("foreign".into()));
+        assert!(matches!(
+            session_write::prepare(session.workspace(), &row, &now),
+            Err(session_write::Error::WrongScope)
+        ));
+    }
     exercise_worker_sync(session, &client);
     let synced = codetether_api::conversations::worker_message::prepare(
         session, &json::parse(r#"{"id":"synced","sessionID":"session","info":{"role":"assistant","model":{"providerID":"p","modelID":"m"}},"parts":[{"text":"hello"}],"time":{"created":1730000000123}}"#).unwrap(), &now

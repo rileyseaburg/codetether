@@ -771,3 +771,10 @@ existing permit. It accepts current `workspaces` and legacy `codebases` routes,
 decodes each identifier once, and checks URL scope, method, JSON media type, and
 body worker before storage access. It still requires the caller to authenticate
 and resolve the permit; `app::handle` does not yet enable this route.
+
+`session_write` prepares canonical session metadata under a writable workspace
+binding. Its SQL verifies current workspace ownership and refuses cross-workspace
+ID collisions. Updates preserve the original directory/project/creation time,
+replace title/version/summary, and adopt legacy missing tenant IDs only inside
+the verified workspace. Worker assignment checks and session-list sync wiring
+remain required before this plan can handle worker uploads.

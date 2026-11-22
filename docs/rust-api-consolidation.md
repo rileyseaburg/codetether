@@ -833,3 +833,13 @@ negative zero, arbitrary-precision integers, exponent boundaries, subnormals,
 overflow/underflow, and deterministic finite-float samples. Existing content and
 record fixtures also pass, and strict library Clippy is clean. These are
 serialization checks; production endpoint parity remains unestablished.
+
+Canonical session metadata now has a Rust write-plan builder and scoped SQL
+upsert. The plan derives workspace and tenant from a writable binding, rejects
+conflicting payload scope, and serializes summary/timestamps. SQL locks and
+checks workspace ownership and refuses an ID collision from another workspace
+or tenant. Existing update-field semantics are retained, while a legacy null
+tenant can be adopted within its verified workspace. OPA-backed preparation and
+isolated PostgreSQL checks cover creation, updates, conflicting ownership, and
+legacy adoption. Worker-list normalization, worker assignment authorization,
+commit orchestration, and the session-list sync endpoint remain unfinished.
