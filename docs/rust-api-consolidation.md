@@ -686,3 +686,12 @@ OPA-backed preparation tests, and strict library Clippy pass. Worker identity an
 ownership validation, sync endpoint wiring, and billing remain unfinished. Invalid
 timestamp strings deliberately fail write preparation rather than acquiring a
 misleading current timestamp; numeric JSON fallback formatting remains a parity gap.
+
+Worker sync now has a separate authorization permit requiring verified worker
+identity, matching request worker ID and tenant, and a current authoritative
+workspace assignment. The permit prepares a worker-specific upsert that locks
+and rechecks the worker, workspace, and session records before writing. This
+prevents a stale permit from writing after workspace reassignment or worker tenant
+changes. The verifier and assignment resolver remain adapter contracts; they are
+not yet wired to production credentials or PostgreSQL. Existing generic message
+writes remain available for user-initiated resume operations.

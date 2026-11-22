@@ -690,3 +690,10 @@ Python-captured record cases and OPA-backed preparation checks pass. Production
 worker identity/ownership checks, billing, and sync route wiring remain required.
 Malformed timestamp strings are rejected by write preparation rather than silently
 replaced with the current time as in Python.
+
+`conversations::worker_sync` adds a request-scoped sync permit: a verified worker
+identity must match the claimed worker, session tenant, and authoritative workspace
+assignment. Its prepared write uses SQL that rechecks and locks session, workspace,
+and worker ownership, including the current worker assignment and worker tenant.
+Production credential verification and assignment lookup adapters are still
+required; the connected-worker cache is not an ownership authority.

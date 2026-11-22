@@ -5,6 +5,7 @@ use crate::{
     json::{self, Object, Value},
     timestamp::Timestamp,
 };
+pub const WORKER_UPSERT_SQL: &str = include_str!("../../sql/upsert_worker_session_message.sql");
 pub const UPSERT_SQL: &str = include_str!("../../sql/upsert_session_message.sql");
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -39,6 +40,7 @@ mod tests {
         Write {
             parameters: vec![Value::String("message".into())],
             expected_id: "message".into(),
+            sql: UPSERT_SQL,
         }
     }
     #[test]
@@ -88,6 +90,7 @@ mod tests {
 pub struct Write {
     parameters: Vec<Value>,
     expected_id: String,
+    sql: &'static str,
 }
 /// The adapter must return rows only after COMMIT is confirmed. If the
 /// connection is lost while committing, report OutcomeUnknown, never retry.
@@ -111,6 +114,12 @@ pub struct Committed<E> {
     pub publication: Result<(), E>,
 }
 impl Write {
+    pub(super) fn for_worker(mut self, worker: &str) -> Self {
+        self.sql = WORKER_UPSERT_SQL;
+        self.parameters.push(Value::String(worker.into()));
+        self
+    }
+
     pub fn parameters(&self) -> &[Value] {
         &self.parameters
     }
@@ -123,7 +132,7 @@ impl Write {
         database: &mut impl Database,
         publish: impl FnOnce() -> Result<(), E>,
     ) -> Result<Committed<E>, CommitError> {
-        let rows = database.commit_message(UPSERT_SQL, &self.parameters)?;
+        let rows = database.commit_message(self.sql, &self.parameters)?;
         match rows.as_slice() {
             [] => Err(CommitError::Denied),
             [id] if id == &self.expected_id => Ok(Committed {
@@ -163,6 +172,7 @@ pub fn prepare(
         .unwrap_or(Value::Array(vec![]));
     Ok(Write {
         expected_id: id.clone(),
+        sql: UPSERT_SQL,
         parameters: vec![
             Value::String(id.clone()),
             Value::String(session.id().into()),

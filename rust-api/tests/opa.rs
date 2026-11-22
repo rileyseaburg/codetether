@@ -856,6 +856,7 @@ fn exercise_bound_history(session: &codetether_api::conversations::access::Sessi
     assert_eq!(write.parameters()[7], Value::String("[]".into()));
     assert_eq!(write.parameters()[9], Value::String("workspace".into()));
     assert_eq!(write.parameters()[10], Value::String("t1".into()));
+    exercise_worker_sync(session);
     let synced = codetether_api::conversations::worker_message::prepare(
         session, &json::parse(r#"{"id":"synced","sessionID":"session","info":{"role":"assistant","model":{"providerID":"p","modelID":"m"}},"parts":[{"text":"hello"}],"time":{"created":1730000000123}}"#).unwrap(), &now
     ).unwrap();
@@ -869,6 +870,65 @@ fn exercise_bound_history(session: &codetether_api::conversations::access::Sessi
             &now
         ),
         Err(codetether_api::conversations::worker_message::Error::InvalidMessage)
+    ));
+}
+
+fn exercise_worker_sync(session: &codetether_api::conversations::access::SessionBinding<'_>) {
+    use codetether_api::conversations::worker_sync::{
+        self, Assignment, AssignmentResolver, Error, IdentityVerifier, WorkerIdentity,
+    };
+    struct Identity(&'static str, &'static str);
+    impl IdentityVerifier for Identity {
+        fn verify_worker(&self) -> Result<WorkerIdentity, Error> {
+            Ok(WorkerIdentity {
+                id: self.0.into(),
+                tenant: self.1.into(),
+            })
+        }
+    }
+    struct Resolver {
+        worker: &'static str,
+        calls: std::cell::Cell<usize>,
+    }
+    impl AssignmentResolver for Resolver {
+        fn resolve(&self, tenant: &str, workspace: &str) -> Result<Option<Assignment>, Error> {
+            self.calls.set(self.calls.get() + 1);
+            Ok(Some(Assignment {
+                workspace: workspace.into(),
+                tenant: tenant.into(),
+                worker: self.worker.into(),
+            }))
+        }
+    }
+    let resolver = Resolver {
+        worker: "worker",
+        calls: std::cell::Cell::new(0),
+    };
+    for (id, tenant, claimed, expected) in [
+        ("", "t1", "worker", Error::Unauthenticated),
+        ("worker", "other", "worker", Error::Forbidden),
+        ("worker", "t1", "forged", Error::Forbidden),
+    ] {
+        assert!(
+            matches!(worker_sync::authorize(session, claimed, &Identity(id, tenant), &resolver), Err(e) if e == expected)
+        );
+    }
+    assert_eq!(resolver.calls.get(), 0);
+    let permit =
+        worker_sync::authorize(session, "worker", &Identity("worker", "t1"), &resolver).unwrap();
+    assert_eq!(permit.worker_id(), "worker");
+    let message = json::parse(r#"{"id":"sync","sessionID":"session","content":"hello"}"#).unwrap();
+    let now = codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
+    let write = permit.prepare(&message, &now).unwrap();
+    assert_eq!(write.parameters().len(), 12);
+    assert_eq!(write.parameters()[11], Value::String("worker".into()));
+    let reassigned = Resolver {
+        worker: "different",
+        calls: std::cell::Cell::new(0),
+    };
+    assert!(matches!(
+        worker_sync::authorize(session, "worker", &Identity("worker", "t1"), &reassigned),
+        Err(Error::Forbidden)
     ));
 }
 

@@ -10,6 +10,7 @@ pub mod message_write;
 pub mod records;
 pub mod transcript;
 pub mod worker_message;
+pub mod worker_sync;
 use crate::{
     dispatch::Prepared,
     json::{Object, Value},

@@ -187,6 +187,18 @@ fn message_upsert_checks_ownership_and_never_overwrites_another_session() {
     ]));
     assert_eq!(read("s2", "w2", "t2", 10), empty);
     assert_eq!(read("s1", "w1", "t1", 0), empty);
+    db.sql("INSERT INTO workers(worker_id,name,tenant_id) VALUES ('worker1','one','t1'),('worker2','two','t2'); UPDATE workspaces SET worker_id='worker1' WHERE id='w1';");
+    let worker_write = |worker: &str| {
+        use codetether_api::conversations::message_write::WORKER_UPSERT_SQL;
+        db.sql(&format!("PREPARE worker_write(text,text,text,text,text,double precision,text,text,timestamptz,text,text,text) AS {WORKER_UPSERT_SQL}; EXECUTE worker_write('worker-message','s1','user','worker-content',NULL,NULL,'{{}}','[]','2026-11-22T12:00:00Z','w1','t1','{worker}');"))
+    };
+    assert_eq!(worker_write("worker1"), "worker-message");
+    assert_eq!(worker_write("worker2"), "");
+    db.sql("UPDATE workspaces SET worker_id='worker2' WHERE id='w1';");
+    assert_eq!(worker_write("worker1"), "");
+    assert_eq!(worker_write("worker2"), ""); // worker belongs to another tenant
+    db.sql("UPDATE workspaces SET worker_id=NULL WHERE id='w1';");
+    assert_eq!(worker_write("worker1"), "");
     db.sql("UPDATE workspaces SET tenant_id='t2' WHERE id='w1';");
     assert_eq!(write("m1", "s1", "w1", "t1", "stale-binding"), "");
     assert_eq!(read("s1", "w1", "t1", 10), denied);
