@@ -1583,6 +1583,7 @@ fn exercise_history_fallback(
             Err(detail::Error::Database(session_read::Error::WrongScope))
         ));
     }
+    exercise_local_resume(session);
     let key = b"a2a:agent:sessions:session:messages";
     let memory = codetether_api::conversations::memory::MemoryHistory::new(2, 4096).unwrap();
     memory
@@ -2378,4 +2379,168 @@ fn exercise_session_listing(
         inputs.list(workspace, query(), |_, _| Err(Unavailable)),
         Err(session_listing::Error::Unavailable)
     ));
+}
+
+fn exercise_local_resume(session: &codetether_api::conversations::access::SessionBinding<'_>) {
+    use codetether_api::{
+        conversations::{
+            MessageIds, Resume,
+            local_agent::LocalAgent,
+            memory::MemoryHistory,
+            message_write::{self, CommitError},
+            resume_local as resume,
+        },
+        routing::Config,
+        timestamp::Timestamp,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    struct Store {
+        committed: Arc<AtomicBool>,
+        fail: bool,
+        calls: usize,
+    }
+    impl message_write::Database for Store {
+        fn commit_message(
+            &mut self,
+            sql: &str,
+            parameters: &[Value],
+        ) -> Result<Vec<String>, CommitError> {
+            assert_eq!(sql, message_write::UPSERT_SQL);
+            assert_eq!(parameters[1], Value::String("session".into()));
+            self.calls += 1;
+            if self.fail {
+                return Err(CommitError::OutcomeUnknown);
+            }
+            self.committed.store(true, Ordering::SeqCst);
+            let Value::String(id) = &parameters[0] else {
+                panic!()
+            };
+            Ok(vec![id.clone()])
+        }
+    }
+    let committed = Arc::new(AtomicBool::new(false));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let agent = LocalAgent::new(listener.local_addr().unwrap(), Duration::from_secs(2)).unwrap();
+    let marker = committed.clone();
+    let server = std::thread::spawn(move || {
+        for expected in [
+            "/session/session/init?directory=",
+            "/session/session/message?directory=",
+        ] {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let request = codetether_api::http::read_request(&mut BufReader::new(
+                socket.try_clone().unwrap(),
+            ))
+            .unwrap();
+            assert!(
+                marker.load(Ordering::SeqCst),
+                "agent request before confirmed history write"
+            );
+            assert_eq!(request.method, "POST");
+            assert!(request.target.starts_with(expected));
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}")
+                .unwrap();
+        }
+    });
+    let memory = MemoryHistory::new(2, 4096).unwrap();
+    let request = || Resume {
+        workspace_id: session.workspace().id(),
+        session_id: session.id(),
+        prompt: Some("continue here"),
+        agent: "build",
+        model: None,
+        model_ref: None,
+        worker_personality: None,
+    };
+    let ids = || {
+        Some(MessageIds {
+            message: "resume-msg",
+            part: "resume-part",
+        })
+    };
+    let now = Timestamp::now_naive_utc().unwrap();
+    let mut store = Store {
+        committed,
+        fail: true,
+        calls: 0,
+    };
+    let failed = resume::run(
+        session,
+        request(),
+        ids(),
+        &Config::default(),
+        &now,
+        resume::Services {
+            agent: &agent,
+            database: &mut store,
+            memory: Some(&memory),
+            redis: None,
+        },
+    );
+    assert!(matches!(
+        failed,
+        Err(resume::Failure {
+            error: resume::Error::Persistence(CommitError::OutcomeUnknown),
+            prompt_committed: false,
+            cache_errors: 0
+        })
+    ));
+    assert!(memory.snapshot(session).unwrap().is_none());
+    assert_eq!(store.calls, 1);
+    store.fail = false;
+    let completed = resume::run(
+        session,
+        request(),
+        ids(),
+        &Config::default(),
+        &now,
+        resume::Services {
+            agent: &agent,
+            database: &mut store,
+            memory: Some(&memory),
+            redis: None,
+        },
+    )
+    .unwrap();
+    assert!(completed.prompt_committed);
+    assert_eq!(completed.cache_errors, 0);
+    assert_eq!(store.calls, 2);
+    assert_eq!(memory.snapshot(session).unwrap().unwrap().len(), 1);
+    assert_eq!(completed.response, json::parse(r#"{"success":true,"message":"Session resumed","session_id":"session","active_session_id":"session","response":{}}"#).unwrap());
+    server.join().unwrap();
+    // The listener is now closed. A new operation commits its own prompt, then
+    // reports the agent failure without retrying storage or hiding cache errors.
+    let tiny = MemoryHistory::new(1, 1).unwrap();
+    let failure = resume::run(
+        session,
+        request(),
+        Some(MessageIds {
+            message: "second-resume",
+            part: "second-part",
+        }),
+        &Config::default(),
+        &now,
+        resume::Services {
+            agent: &agent,
+            database: &mut store,
+            memory: Some(&tiny),
+            redis: None,
+        },
+    );
+    assert!(matches!(
+        failure,
+        Err(resume::Failure {
+            error: resume::Error::Agent(_),
+            prompt_committed: true,
+            cache_errors: 1
+        })
+    ));
+    assert_eq!(store.calls, 3);
 }

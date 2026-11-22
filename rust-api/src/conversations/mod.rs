@@ -9,6 +9,7 @@ pub mod memory;
 pub mod message_read;
 pub mod message_write;
 pub mod records;
+pub mod resume_local;
 pub mod session_cache;
 pub mod session_details;
 pub mod session_details_http;

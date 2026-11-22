@@ -905,3 +905,14 @@ session object on success, 404 for missing data, 403 for denied ownership, and a
 redacted 503 for unavailable or malformed storage responses. Detail responses
 are marked `no-store`. This completes the HTTP adapter; registration with the
 production identity resolver and database connection remains pending.
+
+`resume_local::run` connects resume preparation to durable prompt storage,
+cache publication, and the local agent's init/message exchange. It requires a
+write-authorized session and matching request IDs. A supplied prompt must commit
+before cache updates or agent requests; uncertain commits stop the sequence.
+Cache errors remain visible but do not undo persistence or prevent the agent
+exchange. Agent failures carry whether the prompt commit was confirmed.
+The caller still supplies generated message/part IDs, selects the authorized
+agent endpoint, and updates active-session state after success. Remote task
+submission, on-demand startup, monitoring events, and the production resume HTTP
+route remain to be connected.

@@ -1015,3 +1015,14 @@ unavailable or malformed storage, and rejection before database access.
 The adapter deliberately distinguishes missing data from service failure;
 Python's live route remains until production authentication and persistence
 connections can be wired and tested end to end.
+
+The local resume operation now connects routing/preparation, scoped message
+persistence, independent memory/Redis publication, and the local agent exchange.
+It preserves the successful legacy init/resume response shapes while stopping
+before agent invocation on an uncertain database commit. The OPA integration
+fixture uses a real loopback agent server to assert commit-before-request
+ordering, checks that failed persistence leaves the cache untouched, and covers
+an agent failure after a confirmed prompt commit with a failed cache update.
+Unlike Python's best-effort prompt write, durable failure cannot be reported as
+successful resume. This operation still requires active-session state updates,
+monitoring, generated IDs, remote/on-demand paths, and HTTP/runtime wiring.
