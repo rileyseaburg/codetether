@@ -117,6 +117,9 @@ impl Repository for RedisTaskStore {
             }
             let mut task = codec::decode(&old)?;
             if !change.apply(&mut task, now) {
+                if matches!(change, Change::Cancel) {
+                    return Err(Error::NotCancelable);
+                }
                 return Ok(None);
             }
             let result = self.commit(id, Some(&old), Some(&task))?;

@@ -17,6 +17,7 @@ pub enum Error {
     Redis(crate::redis::Error),
     InvalidRecord,
     Conflict,
+    NotCancelable,
     SubscriberLimit,
 }
 impl From<crate::redis::Error> for Error {

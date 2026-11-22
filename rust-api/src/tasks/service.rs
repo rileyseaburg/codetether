@@ -148,15 +148,6 @@ impl<R: Repository> TaskService<R> {
         Ok(task)
     }
     pub fn cancel(&self, id: &str, now: &Timestamp) -> Result<Option<Task>, Error> {
-        self.change(
-            id,
-            &Change::Status {
-                status: OperationalStatus::State(TaskState::Cancelled),
-                message: None,
-                progress: None,
-            },
-            true,
-            now,
-        )
+        self.change(id, &Change::Cancel, true, now)
     }
 }

@@ -7,6 +7,7 @@ use crate::{
 /// Domain changes evaluated in Rust and committed by a repository transaction.
 #[derive(Clone)]
 pub enum Change {
+    Cancel,
     Status {
         status: OperationalStatus,
         message: Option<Message>,
@@ -24,11 +25,22 @@ impl Change {
     /// False means an ownership/state precondition was not satisfied.
     pub fn apply(&self, task: &mut Task, now: &Timestamp) -> bool {
         match self {
+            Self::Cancel => {
+                if task.status.canonical().is_terminal() {
+                    return false;
+                }
+                task.status = OperationalStatus::State(TaskState::Cancelled);
+            }
             Self::Status {
                 status,
                 message,
                 progress,
             } => {
+                let current = task.status.canonical();
+                let next = status.canonical();
+                if current != next && !current.can_transition_to(next) {
+                    return false;
+                }
                 task.status = *status;
                 if let Some(progress) = progress {
                     task.progress = Some(*progress);

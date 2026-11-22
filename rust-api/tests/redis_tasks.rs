@@ -282,7 +282,10 @@ fn lifecycle_notifications_follow_commits_and_subscription_lifetime() {
     drop(received);
     assert_eq!(*other_events.lock().unwrap(), 0);
     drop(subscription);
-    service.cancel("events", &now()).unwrap().unwrap();
+    assert!(matches!(
+        service.cancel("events", &now()),
+        Err(Error::NotCancelable)
+    ));
     assert_eq!(events.lock().unwrap().len(), 2);
 }
 
@@ -402,4 +405,90 @@ fn rpc_task_dispatch_requires_access_and_preserves_response_shape() {
         dispatch(&invalid, &Gate(true), &service, &now()).status,
         500
     );
+}
+
+#[test]
+fn terminal_results_survive_cancellation_and_late_status_updates() {
+    use codetether_api::tasks::TaskService;
+    let server = support::Redis::start(None);
+    let store = RedisTaskStore::new(server.client());
+    for (index, state) in [
+        TaskState::Completed,
+        TaskState::Failed,
+        TaskState::Cancelled,
+        TaskState::Rejected,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut row = task(&format!("terminal-{index}"));
+        row.status = OperationalStatus::State(state);
+        store.insert(&row).unwrap();
+    }
+    let service = TaskService::new(store);
+    for index in 0..4 {
+        let id = format!("terminal-{index}");
+        let before = service.get(&id).unwrap().unwrap();
+        assert!(matches!(
+            service.cancel(&id, &now()),
+            Err(Error::NotCancelable)
+        ));
+        assert!(
+            service
+                .change(
+                    &id,
+                    &Change::Status {
+                        status: OperationalStatus::State(TaskState::Working),
+                        message: None,
+                        progress: None
+                    },
+                    false,
+                    &now()
+                )
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(service.get(&id).unwrap().unwrap(), before);
+    }
+    assert!(service.cancel("absent", &now()).unwrap().is_none());
+}
+
+#[test]
+fn completion_and_cancellation_cannot_overwrite_each_others_terminal_commit() {
+    let server = support::Redis::start(None);
+    let store = Arc::new(RedisTaskStore::new(server.client()));
+    for index in 0..8 {
+        let id = format!("finish-race-{index}");
+        store.insert(&task(&id)).unwrap();
+        let gate = Arc::new(Barrier::new(2));
+        let cancel_store = store.clone();
+        let cancel_gate = gate.clone();
+        let cancel_id = id.clone();
+        let cancel = std::thread::spawn(move || {
+            cancel_gate.wait();
+            cancel_store.change(&cancel_id, &Change::Cancel, &now())
+        });
+        gate.wait();
+        let complete = store.change(
+            &id,
+            &Change::Status {
+                status: OperationalStatus::State(TaskState::Completed),
+                message: None,
+                progress: None,
+            },
+            &now(),
+        );
+        let cancel = cancel.join().unwrap();
+        match (complete, cancel) {
+            (Ok(Some(_)), Err(Error::NotCancelable)) => assert_eq!(
+                store.get(&id).unwrap().unwrap().status.canonical(),
+                TaskState::Completed
+            ),
+            (Ok(None), Ok(Some(_))) => assert_eq!(
+                store.get(&id).unwrap().unwrap().status.canonical(),
+                TaskState::Cancelled
+            ),
+            other => panic!("unexpected race outcome: {other:?}"),
+        }
+    }
 }

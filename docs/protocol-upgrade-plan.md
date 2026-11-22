@@ -102,3 +102,14 @@ mismatches or unfinished results returned for blocking sends. Unit tests use
 recording services to verify ordering and failure behavior; they are not proof
 of live identity or persistence. Real service adapters and HTTP registration,
 streaming dispatch, listing and capability discovery still remain required.
+
+Before wiring the unary dispatcher to the existing Redis task service, terminal
+state handling was corrected. Cancellation now has a dedicated transaction
+change and returns a distinct not-cancelable error for terminal tasks. Generic
+status changes enforce the lifecycle transition table. Both decisions are made
+against the snapshot used by the atomic compare-and-save operation, so a losing
+completion/cancellation request cannot overwrite the winning terminal commit.
+Real Redis tests cover every terminal state, concurrent cancellation/completion,
+missing tasks, and event publication; task-event and RPC regressions also pass.
+The current A2A service adapter still needs to map these repository results and
+stored task records to the new wire model.
