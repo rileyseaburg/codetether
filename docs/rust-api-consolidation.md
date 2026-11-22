@@ -185,3 +185,13 @@ deployment during blue/green operation. Rust deployment tests detect source-copy
 drift and validate rendered content and sidecars with OPA enabled and disabled.
 The bundled policies pass all 60 Rego tests. No deployment has been performed;
 the chart still starts the Python server pending Rust runtime parity.
+
+Task dispatch now has a `PolicyAccess` adapter sequencing identity verification,
+authoritative resource lookup, and the combined OPA decision. It rejects missing
+or mismatched resource context; global scope is explicit. `RoleConfig::load`
+loads the actual bounded policy data, retaining custom inherited role names and
+validating defaults. Tests cover rejection before resource lookup, invalid
+resource scope, custom roles, and combined access with an isolated OPA instance.
+The tests' identity and resource adapters are synthetic. Production credential
+verification, scope-consistent storage adapters, startup configuration, and HTTP
+wiring remain incomplete; no auth or runtime cutover is claimed.

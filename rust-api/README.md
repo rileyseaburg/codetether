@@ -140,6 +140,21 @@ enabled server deployment includes the OPA sidecar and policy checksum. When
 editing a canonical policy, update its copy in `chart/a2a-server/policies/` too.
 These deployment checks do not deploy the chart or switch its Python entrypoint.
 
+`PolicyAccess` now connects task dispatch to the combined OPA decision. It first
+calls an `IdentityVerifier`, then resolves authoritative resource scope and
+ownership, and rejects failed lookups, mismatched task IDs, or empty tenant IDs.
+Global resources require an explicit `ResourceScope::Global` result. Neither
+request metadata nor a missing lookup supplies that scope. Production identity
+and resource-resolver implementations are still required; integration tests use
+synthetic adapters and the real OPA policies. This does not make the listener
+authenticated or ready for cutover. The production storage adapter must also
+keep authorization scope consistent with the subsequent task operation.
+
+`RoleConfig::load` reads a bounded policy data file and preserves its custom role
+names. It validates configured default roles and fails on missing or malformed
+data instead of silently substituting built-ins. Application startup still needs
+to supply the policy path and configured defaults when wiring these components.
+
 The HTTP client supports bounded Content-Length, chunked, and connection-close
 responses with a total request deadline. It does not use proxies, follow redirects,
 retry requests, or connect beyond loopback. TLS and remote service support remain

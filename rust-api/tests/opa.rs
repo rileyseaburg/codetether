@@ -64,6 +64,7 @@ fn actual_repository_policies_enforce_roles_tenants_scopes_and_ownership() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(ready, "isolated OPA failed to become ready");
+    exercise_request_access(&opa);
     assert_eq!(opa.evaluate(Rule::Authorization, &viewer), Ok(true));
     assert_eq!(opa.evaluate(Rule::Access, &viewer), Ok(true));
     assert_eq!(
@@ -165,5 +166,90 @@ fn malformed_and_undefined_decisions_never_grant_access() {
         });
         assert!(opa.evaluate(Rule::Authorization, &Object::new()).is_err());
         server.join().unwrap();
+    }
+}
+
+fn exercise_request_access(opa: &Opa) {
+    use codetether_api::{
+        policy::{
+            access::{
+                IdentityVerifier, PolicyAccess, ResourceResolver, ResourceScope, TaskResource,
+            },
+            input::RoleConfig,
+        },
+        protocol::rpc::tasks::{AccessError, TaskAccess},
+    };
+    // Synthetic verifier/resolver for integration testing; no production identity
+    // verification is implied by these fixed test inputs.
+    struct Identity(Object);
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> {
+            Ok(self.0.clone())
+        }
+    }
+    struct Resource(&'static str);
+    impl ResourceResolver for Resource {
+        fn resolve(&self, id: &str) -> Result<TaskResource, AccessError> {
+            Ok(TaskResource {
+                id: id.into(),
+                scope: ResourceScope::Tenant(self.0.into()),
+                owner_id: Some("synthetic-user".into()),
+            })
+        }
+    }
+    let roles = RoleConfig::load(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../policies/data.json"),
+        "editor".into(),
+        "editor".into(),
+    )
+    .unwrap();
+    for (role, tenant, source, scopes, permission, expected) in [
+        ("viewer", "t1", "keycloak", vec![], "tasks:read", Ok(())),
+        (
+            "viewer",
+            "t1",
+            "keycloak",
+            vec![],
+            "tasks:write",
+            Err(AccessError::Forbidden),
+        ),
+        (
+            "viewer",
+            "t2",
+            "keycloak",
+            vec![],
+            "tasks:read",
+            Err(AccessError::Forbidden),
+        ),
+        (
+            "editor",
+            "t1",
+            "api_key",
+            vec!["tasks:read"],
+            "tasks:write",
+            Err(AccessError::Forbidden),
+        ),
+        (
+            "executive-vp",
+            "t1",
+            "keycloak",
+            vec![],
+            "tasks:write",
+            Ok(()),
+        ),
+    ] {
+        let context = input(role, permission, tenant, source, &scopes);
+        let Value::Object(user) = &context["user"] else {
+            panic!()
+        };
+        let identity = Identity(user.clone());
+        let resolver = Resource(tenant);
+        let access = PolicyAccess {
+            opa,
+            identity: &identity,
+            resources: &resolver,
+            roles: &roles,
+        };
+        assert_eq!(access.check(permission, "synthetic-task"), expected);
     }
 }

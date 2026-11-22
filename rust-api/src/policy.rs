@@ -1,4 +1,6 @@
 //! OPA sidecar decisions. Identity claims must be verified before reaching here.
+pub mod access;
+mod config;
 pub mod input;
 use crate::{
     http::client::LocalClient,
