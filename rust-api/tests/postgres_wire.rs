@@ -274,10 +274,15 @@ fn native_execution_repository_reads_cancels_and_tracks_commit_failures() {
     use std::cell::{Cell, RefCell};
     let db = Database::start();
     let mut setup = db.connect();
-    setup.query("CREATE TABLE tasks (id text PRIMARY KEY, tenant_id text, title text NOT NULL, prompt text NOT NULL, status text NOT NULL, priority integer DEFAULT 0, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now(), completed_at timestamptz)", &[]).unwrap();
+    setup.batch(codetether_api::migrations::BASE_SCHEMA).unwrap();
+    for migration in codetether_api::migrations::bundled() {
+        setup.batch(&migration.sql).unwrap();
+    }
+    setup.batch("INSERT INTO tenants(id,realm_name) VALUES ('t1','r1'),('t2','r2');").unwrap();
     for (id, tenant, status) in [
         ("own", "t1", "pending"),
         ("assigned", "t1", "assigned"),
+        ("inconsistent", "t1", "pending"),
         ("foreign", "t2", "pending"),
         ("deferred", "t1", "pending"),
     ] {
@@ -285,6 +290,7 @@ fn native_execution_repository_reads_cancels_and_tracks_commit_failures() {
     }
     setup.query("CREATE FUNCTION reject_deferred() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = 'deferred' THEN RAISE EXCEPTION 'synthetic deferred failure'; END IF; RETURN NEW; END $$", &[]).unwrap();
     setup.query("CREATE CONSTRAINT TRIGGER reject_deferred AFTER UPDATE ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_deferred()", &[]).unwrap();
+    setup.batch("INSERT INTO task_runs(id,task_id,tenant_id,status) VALUES ('own-queued','own','t1','queued'),('own-legacy','own',NULL,'queued'),('own-history','own','t1','completed'),('assigned-foreign','assigned','t2','queued'),('inconsistent-running','inconsistent','t1','running'),('deferred-queued','deferred','t1','queued');").unwrap();
     let observer = RefCell::new(db.connect());
     let published = Cell::new(0);
     let transport = execution::Database::connect(
@@ -307,7 +313,7 @@ fn native_execution_repository_reads_cancels_and_tracks_commit_failures() {
         Err("synthetic broker outage")
     })
     .unwrap();
-    assert_eq!(store.list().unwrap().len(), 3);
+    assert_eq!(store.list().unwrap().len(), 4);
     assert!(store.get("foreign").unwrap().is_none());
     let resource = store.resolve("own").unwrap();
     assert!(matches!(resource.scope, ResourceScope::Tenant(ref id) if id == "t1"));
@@ -323,6 +329,11 @@ fn native_execution_repository_reads_cancels_and_tracks_commit_failures() {
             failed: 1
         }
     );
+    assert_eq!(observer.borrow_mut().query("SELECT id,status,tenant_id FROM task_runs WHERE task_id='own' ORDER BY id", &[]).unwrap().rows,
+        vec![vec![Some("own-history".into()),Some("completed".into()),Some("t1".into())],vec![Some("own-legacy".into()),Some("cancelled".into()),Some("t1".into())],vec![Some("own-queued".into()),Some("cancelled".into()),Some("t1".into())]]);
+    for id in ["assigned", "inconsistent"] {
+        assert!(matches!(store.cancel_pending(id, &now), Err(StoreError::NotCancelable)));
+    }
     assert!(matches!(
         store.cancel_pending("own", &now),
         Err(StoreError::NotCancelable)
@@ -334,6 +345,7 @@ fn native_execution_repository_reads_cancels_and_tracks_commit_failures() {
         Err(StoreError::OutcomeUnknown)
     ));
     assert_eq!(published.get(), 1);
+    assert_eq!(observer.borrow_mut().query("SELECT status FROM task_runs WHERE id='deferred-queued'", &[]).unwrap().rows, vec![vec![Some("queued".into())]]);
     assert_eq!(
         observer
             .borrow_mut()

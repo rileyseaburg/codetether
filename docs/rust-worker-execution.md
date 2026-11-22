@@ -63,6 +63,13 @@ only after commit confirmation. Publication failure preserves HTTP 200 and adds
 
 ## Failure handling
 
+User-authorized cancellation through the REST/MCP execution repository remains
+limited to pending or assigned tasks. It atomically cancels their queued run
+records as well as the task, preserving terminal run history. Legacy queued
+runs without a tenant inherit their verified parent task's tenant. A running
+active run or conflicting run tenant rejects cancellation; marking a task
+cancelled is not a substitute for stopping an already-running worker process.
+
 All responses use `Cache-Control: no-store`.
 
 - 401: missing or invalid identity.

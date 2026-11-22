@@ -12,7 +12,17 @@ WITH target AS MATERIALIZED (
     FROM target
     WHERE task.id = target.id AND task.tenant_id = $2
       AND target.status IN ('pending', 'assigned')
-    RETURNING to_jsonb(task) AS task
+      AND NOT EXISTS (
+          SELECT 1 FROM task_runs run WHERE run.task_id=target.id
+            AND run.status IN ('queued', 'running')
+            AND (run.status='running' OR (run.tenant_id IS NOT NULL AND run.tenant_id<>$2))
+      )
+    RETURNING task.id, to_jsonb(task) AS task
+), cancelled_runs AS (
+    UPDATE task_runs run SET status='cancelled', tenant_id=$2,
+        completed_at=$3, updated_at=$3, lease_expires_at=NULL
+    FROM changed WHERE run.task_id=changed.id AND run.status='queued'
+        AND (run.tenant_id=$2 OR run.tenant_id IS NULL)
 )
 SELECT jsonb_build_object(
     'outcome', CASE

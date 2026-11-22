@@ -10,6 +10,11 @@ No third-party dependencies are used. `cargo tree` should show only this package
 See the [native worker execution contract](../docs/rust-worker-execution.md) for
 implemented claim, renewal, checkpoint and completion behavior and cutover gaps.
 
+The shared REST/MCP execution repository atomically cancels queued run records
+when cancelling a pending or assigned task. It preserves terminal history and
+rejects conflicting run tenants or running active runs. Running-process
+cancellation still requires worker protocol integration.
+
 Native task claiming (`postgres::execution_claim`) now locks the registered
 worker, task, workspace, and active run before assigning a lease. It checks
 tenant ownership, worker targeting, capabilities, and workspace eligibility;

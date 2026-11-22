@@ -428,7 +428,7 @@ fn message_upsert_checks_ownership_and_never_overwrites_another_session() {
 fn execution_cancellation_is_tenant_scoped_atomic_and_preserves_worker_claims() {
     use codetether_api::{execution::repository::CANCEL_SQL, json::{self, Value}};
     let db = Database::start();
-    db.sql(BASE_SCHEMA);
+    execution_schema(&db);
     db.sql("INSERT INTO tenants(id,realm_name) VALUES ('t1','r1'),('t2','r2');
         INSERT INTO workers(worker_id,name,tenant_id) VALUES ('worker','Worker','t1');
         INSERT INTO tasks(id,title,prompt,status,tenant_id,worker_id,metadata) SELECT s,s,'retained prompt',s,'t1','worker','{\"retained\":true}'::jsonb FROM unnest(ARRAY['pending','assigned','queued','running','completed','failed','cancelled']) s;
@@ -500,7 +500,7 @@ fn execution_cancel_adapter_publishes_only_after_visible_commit() {
         }
     }
     let db = Database::start();
-    db.sql(BASE_SCHEMA);
+    execution_schema(&db);
     db.sql("INSERT INTO tenants(id,realm_name) VALUES ('tenant','realm'); INSERT INTO tasks(id,title,prompt,status,tenant_id) VALUES ('task','Task','Prompt','pending','tenant');");
     let now = Timestamp::from_value(&Value::String("2026-11-22T12:00:00".into())).unwrap();
     let result = Write::prepare("task", "tenant", &now).unwrap().commit(&mut Adapter(&db), |task| {
@@ -529,7 +529,7 @@ fn execution_reads_filter_tenants_and_preserve_priority_order() {
             }).collect()
         }
     }
-    let db = Database::start(); db.sql(BASE_SCHEMA);
+    let db = Database::start(); execution_schema(&db);
     db.sql("INSERT INTO tenants(id,realm_name) VALUES ('t1','r1'),('t2','r2');
         INSERT INTO tasks(id,title,prompt,priority,created_at,tenant_id) VALUES
         ('low','Low','Prompt',1,'2026-11-22T10:00:00Z','t1'),
@@ -574,4 +574,10 @@ fn execution_reads_filter_tenants_and_preserve_priority_order() {
     assert_eq!(store.publication_status(), PublicationStatus { attempted: 1, failed: 1 });
     assert!(matches!(store.cancel_pending("low", &now), Err(Error::NotCancelable)));
     assert_eq!(store.publication_status(), PublicationStatus { attempted: 1, failed: 1 });
+}
+
+fn execution_schema(db: &Database) {
+    db.sql(BASE_SCHEMA);
+    let sql = codetether_api::migrations::bundled().into_iter().map(|migration| migration.sql).collect::<Vec<_>>().join("\n");
+    db.sql(&sql);
 }
