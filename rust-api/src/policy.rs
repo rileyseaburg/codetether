@@ -1,4 +1,5 @@
 //! OPA sidecar decisions. Identity claims must be verified before reaching here.
+pub mod input;
 use crate::{
     http::client::LocalClient,
     json::{self, Object, Value},
@@ -11,6 +12,7 @@ pub enum Error {
 }
 #[derive(Clone, Copy)]
 pub enum Rule {
+    Access,
     Authorization,
     Tenant,
     ApiKey,
@@ -19,6 +21,7 @@ pub enum Rule {
 impl Rule {
     fn path(self) -> &'static str {
         match self {
+            Self::Access => "/v1/data/access/allow",
             Self::Authorization => "/v1/data/authz/allow",
             Self::Tenant => "/v1/data/tenants/allow",
             Self::ApiKey => "/v1/data/api_keys/allow",

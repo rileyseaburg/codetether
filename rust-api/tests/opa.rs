@@ -65,6 +65,28 @@ fn actual_repository_policies_enforce_roles_tenants_scopes_and_ownership() {
     }
     assert!(ready, "isolated OPA failed to become ready");
     assert_eq!(opa.evaluate(Rule::Authorization, &viewer), Ok(true));
+    assert_eq!(opa.evaluate(Rule::Access, &viewer), Ok(true));
+    assert_eq!(
+        opa.evaluate(
+            Rule::Access,
+            &input("viewer", "tasks:read", "t2", "keycloak", &[])
+        ),
+        Ok(false)
+    );
+    assert_eq!(
+        opa.evaluate(
+            Rule::Access,
+            &input("viewer", "tasks:read", "t1", "api_key", &[])
+        ),
+        Ok(false)
+    );
+    assert_eq!(
+        opa.evaluate(
+            Rule::Access,
+            &input("viewer", "tasks:read", "t1", "api_key", &["tasks:*"])
+        ),
+        Ok(true)
+    );
     assert_eq!(
         opa.evaluate(
             Rule::Authorization,

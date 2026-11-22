@@ -122,6 +122,17 @@ as errors. It has no fail-open mode, cache, or local policy fallback. Callers mu
 supply verified identity and authoritative resource context; this client does not
 validate identity claims or automatically combine the separate policy rules.
 
+`Rule::Access` uses the new `policies/access.rego` entrypoint to combine base
+authorization, tenant isolation, and API-key scopes in one OPA evaluation. The
+individual rule methods remain available for explicit checks. The input builder
+preserves the Python role/default mapping for well-typed authenticated contexts,
+with 60 reference cases. It rejects missing user identity and malformed role,
+scope, tenant, or provenance types. It does not verify credentials. `RoleConfig`
+accepts the known role set and default roles explicitly; production configuration
+loading and authenticated request integration remain outstanding. The new Rego
+file must be included in the policy bundle before using `Rule::Access`; an old
+bundle without it returns an undefined decision and does not grant access.
+
 The HTTP client supports bounded Content-Length, chunked, and connection-close
 responses with a total request deadline. It does not use proxies, follow redirects,
 retry requests, or connect beyond loopback. TLS and remote service support remain

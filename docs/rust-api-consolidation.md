@@ -165,3 +165,14 @@ false; that failure behavior is intentionally not reproduced. Verified identity
 input construction, authoritative resource resolution, combined rule enforcement,
 and production dispatcher wiring are still required. Existing Python enforcement
 and the candidate listener remain unchanged.
+
+Policy input normalization now matches 60 Python cases covering role defaults,
+Keycloak plumbing-role filtering, scope selection, and authentication-source
+selection. It deliberately rejects malformed security-context field types and
+missing user identity. The new `access.rego` entrypoint combines base permission,
+tenant, and API-key checks in one policy snapshot. The repository Rego suite and
+isolated OPA integration tests cover its allow/deny outcomes. Credential
+verification, production role-configuration loading, resource resolution, and
+request wiring still remain. Deployment policy-bundle packaging must also include
+the new entrypoint before cutover; the current Helm bundle is a separate copy and
+has pre-existing policy drift to resolve during deployment migration.

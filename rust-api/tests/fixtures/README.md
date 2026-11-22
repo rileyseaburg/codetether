@@ -66,3 +66,9 @@ No Python interpreter is needed to run any Rust fixture tests.
 `tasks/get` and `tasks/cancel` response models. Missing creation/update timestamps
 were explicitly set to `2026-11-22T12:00:00.123456`. These outputs retain nulls
 and use field names rather than aliases, unlike the existing wire fixtures.
+
+`policy_input.json` captures 60 `_build_input` results for synthetic authenticated
+user contexts. Both default roles were fixed to `editor` and the known roles to
+`admin`, `a2a-admin`, `operator`, `editor`, and `viewer` during capture. It covers
+authentication-source precedence, empty and explicit roles, Keycloak plumbing
+roles, and contexts with and without tenants. No live credentials are included.
