@@ -533,3 +533,14 @@ Integration tests run real isolated OPA and Redis together and pass for cache
 misses, read-only behavior, limits, malformed/foreign data, and database response
 projection. The actual database transport, memory/local-agent/local-file sources,
 and full fallback orchestration remain unfinished; no live service was touched.
+
+Native conversation cache append now uses a one-key Redis compare-and-set script
+to prevent lost concurrent appends. It preserves existing worker association and
+the legacy SET-without-expiry behavior, validates both existing and new message
+session IDs, and refuses malformed/oversized history instead of overwriting it.
+Only explicit conflicts retry (bounded to eight attempts); uncertain network
+outcomes propagate. Real OPA/Redis integration tests pass, including eight
+simultaneous appenders with every acknowledged message present exactly once,
+unchanged data after rejected writes, and legacy worker/expiry behavior. This
+updates only Redis; authoritative database writes, local cache coordination,
+and wiring into the resume endpoint remain outstanding.

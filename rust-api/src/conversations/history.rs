@@ -9,6 +9,89 @@ pub enum Error {
     Redis(redis::Error),
     InvalidPayload,
     WrongSession,
+    Conflict,
+    Limit,
+}
+/// Append only after the authoritative message write succeeds. This is a cache
+/// update, not a database commit or a worker acknowledgement. Known compare-and-
+/// set conflicts are retried; uncertain network outcomes are returned unchanged.
+pub fn append(
+    client: &Client,
+    session: &SessionBinding<'_>,
+    message: &Value,
+    worker_id: Option<&str>,
+    now: &crate::timestamp::Timestamp,
+) -> Result<(), Error> {
+    check_message(message, session.id())?;
+    let key = format!("a2a:agent:sessions:{}:messages", session.id());
+    for _ in 0..8 {
+        let raw = match client
+            .command(&[b"GET", key.as_bytes()])
+            .map_err(Error::Redis)?
+        {
+            Reply::Bulk(raw) => raw,
+            _ => return Err(Error::InvalidPayload),
+        };
+        let mut payload = match raw.as_deref() {
+            None => Object::new(),
+            Some(bytes) => {
+                match json::parse(std::str::from_utf8(bytes).map_err(|_| Error::InvalidPayload)?)
+                    .map_err(|_| Error::InvalidPayload)?
+                {
+                    Value::Object(payload) => payload,
+                    _ => return Err(Error::InvalidPayload),
+                }
+            }
+        };
+        let mut messages = match payload.remove("messages") {
+            None | Some(Value::Null) => vec![],
+            Some(Value::Array(messages)) => messages,
+            _ => return Err(Error::InvalidPayload),
+        };
+        for old in &messages {
+            check_message(old, session.id())?;
+        }
+        messages.push(message.clone());
+        let worker = match payload.remove("worker_id") {
+            Some(Value::String(worker)) if !worker.is_empty() => Value::String(worker),
+            None | Some(Value::Null) | Some(Value::String(_)) => worker_id
+                .map(|s| Value::String(s.into()))
+                .unwrap_or(Value::Null),
+            _ => return Err(Error::InvalidPayload),
+        };
+        let updated = json::encode(&object([
+            ("worker_id", worker),
+            ("updated_at", Value::String(now.isoformat())),
+            ("messages", Value::Array(messages)),
+        ]));
+        // Do not write cache data that the bounded reader cannot read back.
+        if updated.len() > 1024 * 1024 {
+            return Err(Error::Limit);
+        }
+        json::parse(&updated).map_err(|_| Error::Limit)?;
+        let present = if raw.is_some() {
+            b"1".as_slice()
+        } else {
+            b"0".as_slice()
+        };
+        match client
+            .command(&[
+                b"EVAL",
+                include_bytes!("append.lua"),
+                b"1",
+                key.as_bytes(),
+                present,
+                raw.as_deref().unwrap_or_default(),
+                updated.as_bytes(),
+            ])
+            .map_err(Error::Redis)?
+        {
+            Reply::Integer(1) => return Ok(()),
+            Reply::Integer(0) => continue,
+            _ => return Err(Error::InvalidPayload),
+        }
+    }
+    Err(Error::Conflict)
 }
 /// Read the existing worker cache format without altering history or its TTL.
 /// None means cache miss/empty history; failures remain distinguishable so a

@@ -514,6 +514,74 @@ fn exercise_bound_history(session: &codetether_api::conversations::access::Sessi
     assert!(
         client.command(&[b"GET", key]).unwrap() == Reply::Bulk(Some(payload.as_bytes().to_vec()))
     );
+    let now = codetether_api::timestamp::Timestamp::from_value(&Value::String(
+        "2026-11-22T12:00:00".into(),
+    ))
+    .unwrap();
+    let message =
+        json::parse(r#"{"id":"appended","sessionID":"session","role":"user","content":"resume"}"#)
+            .unwrap();
+    history::append(&client, session, &message, Some("replacement-worker"), &now).unwrap();
+    let Reply::Bulk(Some(raw)) = client.command(&[b"GET", key]).unwrap() else {
+        panic!()
+    };
+    let Value::Object(stored) = json::parse(std::str::from_utf8(&raw).unwrap()).unwrap() else {
+        panic!()
+    };
+    assert_eq!(stored["worker_id"], Value::String("w".into()));
+    assert!(client.command(&[b"TTL", key]).unwrap() == Reply::Integer(-1));
+    let Value::Array(messages) = &stored["messages"] else {
+        panic!()
+    };
+    assert_eq!(messages.len(), 3);
+    assert_eq!(messages[2], message);
+    let foreign = json::parse(r#"{"id":"bad","sessionID":"other"}"#).unwrap();
+    assert_eq!(
+        history::append(&client, session, &foreign, None, &now),
+        Err(history::Error::WrongSession)
+    );
+    assert!(client.command(&[b"GET", key]).unwrap() == Reply::Bulk(Some(raw)));
+
+    // Simultaneous appends must preserve every acknowledged write exactly once.
+    let barrier = std::sync::Barrier::new(8);
+    let results = std::thread::scope(|scope| {
+        let mut handles = vec![];
+        for i in 0..8 {
+            let client = client.clone();
+            let barrier = &barrier;
+            let now = &now;
+            handles.push(scope.spawn(move || {
+                let message = Value::Object(Object::from([
+                    ("id".into(), Value::String(format!("race-{i}"))),
+                    ("sessionID".into(), Value::String("session".into())),
+                ]));
+                barrier.wait();
+                (i, history::append(&client, session, &message, None, now))
+            }));
+        }
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    let Value::Object(response) = history::cached(&client, session, 100).unwrap().unwrap() else {
+        panic!()
+    };
+    let Value::Array(messages) = &response["messages"] else {
+        panic!()
+    };
+    let successes = results.iter().filter(|(_, result)| result.is_ok()).count();
+    assert!(successes > 0);
+    assert_eq!(messages.len(), 3 + successes);
+    for (i, result) in results {
+        let count = messages.iter().filter(|message| matches!(message, Value::Object(fields) if fields.get("id") == Some(&Value::String(format!("race-{i}"))))).count();
+        match result {
+            Ok(()) => assert_eq!(count, 1),
+            Err(history::Error::Conflict) => assert_eq!(count, 0),
+            Err(other) => panic!("unexpected append failure: {other:?}"),
+        }
+    }
+
     for payload in [
         r#"{"messages":[{"sessionID":"other"}]}"#,
         r#"{"messages":[{"info":{"sessionID":"other"}}]}"#,
@@ -530,6 +598,14 @@ fn exercise_bound_history(session: &codetether_api::conversations::access::Sessi
         assert_eq!(
             history::cached(&client, session, 10),
             Err(history::Error::InvalidPayload)
+        );
+        assert_eq!(
+            history::append(&client, session, &message, None, &now),
+            Err(history::Error::InvalidPayload)
+        );
+        assert!(
+            client.command(&[b"GET", key]).unwrap()
+                == Reply::Bulk(Some(payload.as_bytes().to_vec()))
         );
     }
     let Value::Object(mut row)=json::parse(r#"{"id":"m","session_id":"session","role":"user","content":"hello","model":null,"created_at":"2026-11-22T12:00:00","cost":0,"tokens":{}}"#).unwrap() else{panic!()};

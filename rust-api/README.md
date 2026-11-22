@@ -602,3 +602,10 @@ verified session binding. Embedded foreign session IDs are rejected, cache
 misses remain distinct from failures, and Redis reads leave values and TTLs
 unchanged. Database transport and the complete multi-source fallback sequence
 are not yet connected.
+
+`conversations::history::append` atomically appends to the shared worker-message
+cache after the authoritative message write. It retains the existing worker ID,
+uses the legacy persistent-key behavior, and retries only explicit compare-and-
+set conflicts. Malformed history, foreign session IDs, oversized results, and
+uncertain Redis outcomes are returned as errors. It does not commit PostgreSQL
+messages or update a process-local cache.
