@@ -72,3 +72,23 @@ impl ProtoTimestamp {
         &self.0
     }
 }
+impl Ord for ProtoTimestamp {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        fn key(value: &str) -> (&str, u32) {
+            let nanos = value[19..]
+                .strip_prefix('.')
+                .map(|s| {
+                    let fraction = s.trim_end_matches('Z');
+                    fraction.parse::<u32>().unwrap_or(0) * 10_u32.pow((9 - fraction.len()) as u32)
+                })
+                .unwrap_or(0);
+            (&value[..19], nanos)
+        }
+        key(&self.0).cmp(&key(&other.0))
+    }
+}
+impl PartialOrd for ProtoTimestamp {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}

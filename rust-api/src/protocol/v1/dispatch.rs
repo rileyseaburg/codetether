@@ -38,6 +38,10 @@ pub enum Sent {
     Message(Message),
 }
 pub trait Services {
+    fn list(
+        &mut self,
+        request: &super::ListTasksRequest,
+    ) -> Result<super::ListTasksResponse, Error>;
     /// Verify credentials and authorize method/tenant before any task operation.
     /// Request tenant is untrusted; bind it to the authenticated identity.
     fn authorize(
@@ -98,6 +102,13 @@ pub fn handle(request: &Request, services: &mut impl Services) -> Response {
     let result = match method.as_str() {
         "SendMessage" => send(request, &params, services),
         "GetTask" => get(request, &params, services),
+        "ListTasks" => match super::ListTasksRequest::from_value(&params) {
+            Ok(input) => services
+                .authorize(request, "ListTasks", input.tenant.as_deref())
+                .and_then(|()| services.list(&input))
+                .map(|page| page.to_value()),
+            Err(_) => Err(Error::InvalidParams),
+        },
         "CancelTask" => cancel(request, &params, services),
         _ => return failure(id, 200, -32601, "Method not found"),
     };

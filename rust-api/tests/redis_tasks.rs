@@ -596,3 +596,91 @@ fn current_a2a_dispatch_reads_and_cancels_real_redis_tasks_after_access_checks()
     };
     assert_eq!(error["code"], Value::from(-32002_i64));
 }
+
+#[test]
+fn a2a_list_excludes_denied_tasks_from_count_and_pagination() {
+    use codetether_api::{
+        http::{Header, Request},
+        protocol::{
+            rpc::tasks::{AccessError, TaskAccess},
+            v1::{self, dispatch, stored_services::StoredServices},
+        },
+        tasks::TaskService,
+    };
+    struct Access;
+    impl TaskAccess for Access {
+        fn check(&self, permission: &str, id: &str) -> Result<(), AccessError> {
+            assert_eq!(permission, "tasks:read");
+            if id == "foreign" {
+                Err(AccessError::Forbidden)
+            } else {
+                Ok(())
+            }
+        }
+    }
+    let redis = support::Redis::start(None);
+    let store = RedisTaskStore::new(redis.client());
+    for id in ["a", "b", "foreign"] {
+        store.insert(&task(id)).unwrap();
+    }
+    let tasks = TaskService::new(store);
+    let now = now();
+    let mut authorize = |_: &Request, method: &str, _: Option<&str>| {
+        assert_eq!(method, "ListTasks");
+        Ok(())
+    };
+    let mut submit =
+        |_: &v1::SendMessageRequest| -> Result<dispatch::Sent, dispatch::Error> { panic!() };
+    let mut services = StoredServices {
+        tasks: &tasks,
+        access: &Access,
+        now: &now,
+        authorize_request: &mut authorize,
+        submit: &mut submit,
+    };
+    let mut request = Request {
+        method: "POST".into(),
+        target: "/a2a/jsonrpc".into(),
+        headers: vec![
+            Header {
+                name: "content-type".into(),
+                value: b"application/json".to_vec(),
+            },
+            Header {
+                name: "a2a-version".into(),
+                value: b"1.0".to_vec(),
+            },
+        ],
+        trailers: vec![],
+        body: br#"{"jsonrpc":"2.0","id":1,"method":"ListTasks","params":{"pageSize":1}}"#.to_vec(),
+    };
+    let response = dispatch::handle(&request, &mut services);
+    let Value::Object(body) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    let Value::Object(result) = &body["result"] else {
+        panic!()
+    };
+    assert_eq!(result["totalSize"], Value::from(2_i64));
+    let Value::Array(rows) = &result["tasks"] else {
+        panic!()
+    };
+    let first = v1::Task::from_value(&rows[0]).unwrap();
+    assert_eq!(first.id, "a");
+    assert!(first.artifacts.is_empty());
+    request.body = format!(r#"{{"jsonrpc":"2.0","id":2,"method":"ListTasks","params":{{"pageSize":1,"pageToken":{}}}}}"#, json::encode(&result["nextPageToken"])).into_bytes();
+    let response = dispatch::handle(&request, &mut services);
+    let Value::Object(body) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    let Value::Object(result) = &body["result"] else {
+        panic!()
+    };
+    assert_eq!(result["nextPageToken"], Value::String(String::new()));
+    let Value::Array(rows) = &result["tasks"] else {
+        panic!()
+    };
+    assert_eq!(v1::Task::from_value(&rows[0]).unwrap().id, "b");
+}

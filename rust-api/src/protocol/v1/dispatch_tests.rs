@@ -41,6 +41,9 @@ fn message(id: &str) -> Message {
     Message::from_value(&json::parse(&format!(r#"{{"messageId":"{id}","role":"ROLE_USER","contextId":"c","parts":[{{"text":"run"}}]}}"#)).unwrap()).unwrap()
 }
 impl Services for Service {
+    fn list(&mut self, _: &ListTasksRequest) -> Result<ListTasksResponse, Error> {
+        panic!("unexpected list")
+    }
     fn authorize(&mut self, _: &Request, method: &str, tenant: Option<&str>) -> Result<(), Error> {
         self.calls
             .push(format!("authorize:{method}:{}", tenant.unwrap_or("")));

@@ -22,6 +22,21 @@ pub struct StoredServices<'a, R: Repository, A: TaskAccess> {
     pub submit: &'a mut Submission<'a>,
 }
 impl<R: Repository, A: TaskAccess> Services for StoredServices<'_, R, A> {
+    fn list(
+        &mut self,
+        request: &super::ListTasksRequest,
+    ) -> Result<super::ListTasksResponse, Error> {
+        let records = self.tasks.list(None).map_err(storage_error)?;
+        let mut tasks = Vec::new();
+        for record in records {
+            match self.access.check("tasks:read", &record.id) {
+                Ok(()) => tasks.push(Task::try_from(&record).map_err(|_| Error::InvalidResponse)?),
+                Err(AccessError::Forbidden) => continue,
+                Err(error) => return Err(access_error(error)),
+            }
+        }
+        super::list_page::page(tasks, request)
+    }
     fn authorize(
         &mut self,
         request: &Request,

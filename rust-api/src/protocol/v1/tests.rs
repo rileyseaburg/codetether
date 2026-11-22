@@ -287,3 +287,36 @@ fn stored_projection_preserves_content_without_old_wire_fields() {
     bad.artifacts[0].parts[0].file.as_mut().unwrap().uri = Some("https://example.test/file".into());
     assert!(Task::try_from(&bad).is_err());
 }
+#[test]
+fn listing_uses_timestamp_cursor_with_stable_ties_and_bound_filters() {
+    let task = |id: &str, time: &str| {
+        Task::from_value(&value(&format!(r#"{{"id":"{id}","contextId":"c","status":{{"state":"TASK_STATE_COMPLETED","timestamp":"{time}"}}}}"#))).unwrap()
+    };
+    let tasks = vec![
+        task("older", "2026-11-22T00:00:00Z"),
+        task("b", "2026-11-22T00:00:00.001Z"),
+        task("a", "2026-11-22T00:00:00.001Z"),
+    ];
+    let mut request =
+        ListTasksRequest::from_value(&value(r#"{"pageSize":1,"contextId":"c"}"#)).unwrap();
+    let first = list_page::page(tasks.clone(), &request).unwrap();
+    assert_eq!(first.tasks[0].id, "a");
+    assert_eq!(first.total_size, 3);
+    request.page_token = Some(first.next_page_token);
+    let second = list_page::page(tasks.clone(), &request).unwrap();
+    assert_eq!(second.tasks[0].id, "b");
+    request.page_token = Some(second.next_page_token);
+    let third = list_page::page(tasks.clone(), &request).unwrap();
+    assert_eq!(third.tasks[0].id, "older");
+    assert!(third.next_page_token.is_empty());
+    request.context_id = Some("different".into());
+    assert!(list_page::page(tasks, &request).is_err());
+    for input in [
+        r#"{"pageSize":0}"#,
+        r#"{"pageSize":101}"#,
+        r#"{"historyLength":-1}"#,
+        r#"{"includeArtifacts":1}"#,
+    ] {
+        assert!(ListTasksRequest::from_value(&value(input)).is_err());
+    }
+}

@@ -146,3 +146,18 @@ no mutation, and an authorized editor cancellation commits. Viewer and scoped
 API-key checks cover denied execution, foreign resources and attempted permission
 upgrades. Identity and resource lookup fixtures remain synthetic; live Keycloak
 or SPIFFE verification is still unproven. The suite and library Clippy pass.
+
+`ListTasks` is now connected to the unary dispatcher and stored-task adapter.
+Current request fields, limits, context/state/timestamp filters, artifact opt-in,
+and history limits are supported. Resource checks precede filtering, counts and
+pagination. Results sort by update timestamp descending with task-ID ties; the
+cursor records that position and binds filter parameters. Every page rechecks
+access, and cursors grant no authority. UTC timestamp comparisons retain
+nanoseconds. The Redis repository currently scans its task set before paging;
+an indexed retrieval path is still needed for scalable listing performance.
+
+Validation: 19 focused protocol tests and library Clippy pass. A real Redis
+integration test drives two listing pages through JSON-RPC and verifies that a
+denied task is absent from both results and total size. Cursor tests cover equal
+timestamps, fractional-second ordering, filter changes and invalid limits.
+Production route registration and the broader migration remain unfinished.
