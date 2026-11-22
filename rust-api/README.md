@@ -681,3 +681,12 @@ worker registry data. Python-captured fixtures cover 17 cases. Structured fallba
 text uses ASCII escapes and Python-style separators, but numeric tokens retain
 their original spelling. Full worker-sync normalization, billing, and endpoint
 wiring remain pending.
+
+Worker message records now normalize role, model, timestamps, cost, tokens, and
+tool calls. `worker_message::prepare` checks a writable session binding and
+embedded session IDs before creating the database write plan. The worker-specific
+epoch conversion preserves its positive-only millisecond threshold. Twenty-nine
+Python-captured record cases and OPA-backed preparation checks pass. Production
+worker identity/ownership checks, billing, and sync route wiring remain required.
+Malformed timestamp strings are rejected by write preparation rather than silently
+replaced with the current time as in Python.

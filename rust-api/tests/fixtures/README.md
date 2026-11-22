@@ -9,6 +9,14 @@ shapes, and both object and sampled-array worker-registry suppression. No server
 database, or external service was used. Arbitrary floating-point fallback-text
 formatting is not covered; Rust currently retains original numeric token spelling.
 
+`worker_message_records.json` contains 29 cases captured by extracting the same
+handler's nested field extractors plus `_normalize_model_value` and
+`_normalize_iso_timestamp`. Inputs include role/model fallback, explicit null
+tokens/tools, unusual model identifiers, and timestamp strings, booleans,
+seconds, milliseconds, negative fractions, and out-of-range numbers. The expected
+records precede database timestamp parsing; invalid strings are intentionally
+still present at this projection stage.
+
 `errors.json` was captured on 2026-11-22 from the current working copy of
 `a2a_server/a2a_errors.py`, using its real error constructors, `to_jsonrpc_error`,
 `to_problem_details`, and `to_http_response` methods. No network or database was

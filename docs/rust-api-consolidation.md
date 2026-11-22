@@ -676,3 +676,13 @@ pass. This is not yet a replacement sync endpoint: remaining work includes the
 other normalized fields, persistence/cache coordination, and token billing.
 Numeric fallback JSON currently preserves input token spelling rather than
 Python's float formatting, so byte-for-byte parity is not yet established there.
+
+Worker record projection now includes role/model fallback, worker-specific epoch
+conversion, and cost/token/tool-call fields. Preparation connects these records to
+the authorized message write plan and rejects foreign embedded session IDs.
+Twenty-nine additional captured Python cases cover field precedence, explicit nulls,
+model objects, boolean/numeric timestamps, and epoch boundaries. These tests,
+OPA-backed preparation tests, and strict library Clippy pass. Worker identity and
+ownership validation, sync endpoint wiring, and billing remain unfinished. Invalid
+timestamp strings deliberately fail write preparation rather than acquiring a
+misleading current timestamp; numeric JSON fallback formatting remains a parity gap.

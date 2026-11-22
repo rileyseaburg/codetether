@@ -856,6 +856,20 @@ fn exercise_bound_history(session: &codetether_api::conversations::access::Sessi
     assert_eq!(write.parameters()[7], Value::String("[]".into()));
     assert_eq!(write.parameters()[9], Value::String("workspace".into()));
     assert_eq!(write.parameters()[10], Value::String("t1".into()));
+    let synced = codetether_api::conversations::worker_message::prepare(
+        session, &json::parse(r#"{"id":"synced","sessionID":"session","info":{"role":"assistant","model":{"providerID":"p","modelID":"m"}},"parts":[{"text":"hello"}],"time":{"created":1730000000123}}"#).unwrap(), &now
+    ).unwrap();
+    assert_eq!(synced.parameters()[2], Value::String("assistant".into()));
+    assert_eq!(synced.parameters()[3], Value::String("hello".into()));
+    assert_eq!(synced.parameters()[4], Value::String("p/m".into()));
+    assert!(matches!(
+        codetether_api::conversations::worker_message::prepare(
+            session,
+            &json::parse(r#"{"id":"foreign","sessionID":"another"}"#).unwrap(),
+            &now
+        ),
+        Err(codetether_api::conversations::worker_message::Error::InvalidMessage)
+    ));
 }
 
 #[cfg(unix)]

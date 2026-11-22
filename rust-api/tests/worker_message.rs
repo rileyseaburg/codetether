@@ -4,6 +4,26 @@ use codetether_api::{
 };
 
 #[test]
+fn worker_records_match_python_field_projection() {
+    let Value::Array(cases) =
+        json::parse(include_str!("fixtures/worker_message_records.json")).unwrap()
+    else {
+        panic!()
+    };
+    for (index, case) in cases.iter().enumerate() {
+        let Value::Object(case) = case else { panic!() };
+        let Value::Object(input) = &case["input"] else {
+            panic!()
+        };
+        assert_eq!(
+            Value::Object(worker_message::record(input, "session")),
+            case["expected"],
+            "fixture {index}"
+        );
+    }
+}
+
+#[test]
 fn worker_content_matches_python_sync_handler() {
     let Value::Array(cases) =
         json::parse(include_str!("fixtures/worker_message_content.json")).unwrap()

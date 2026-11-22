@@ -1,0 +1,599 @@
+[
+  {
+    "input": {
+      "id": "m0"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": null,
+      "id": "m0",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "role": "user",
+      "model": "provider/model",
+      "id": "m1"
+    },
+    "expected": {
+      "role": "user",
+      "model": "provider/model",
+      "created_at": null,
+      "id": "m1",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "role": "",
+      "info": {
+        "role": "assistant",
+        "model": {
+          "providerID": "p",
+          "modelID": "m"
+        },
+        "content": "hello"
+      },
+      "id": "m2"
+    },
+    "expected": {
+      "role": "assistant",
+      "model": "p/m",
+      "created_at": null,
+      "id": "m2",
+      "session_id": "session",
+      "content": "hello",
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "role": false,
+      "model": "  ",
+      "info": {
+        "model": "fallback"
+      },
+      "id": "m3"
+    },
+    "expected": {
+      "role": null,
+      "model": "fallback",
+      "created_at": null,
+      "id": "m3",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "model": {
+        "providerID": 5,
+        "modelID": true
+      },
+      "id": "m4"
+    },
+    "expected": {
+      "role": null,
+      "model": "5/True",
+      "created_at": null,
+      "id": "m4",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "tokens": null,
+      "tool_calls": null,
+      "cost": 1.5,
+      "id": "m5"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": null,
+      "id": "m5",
+      "session_id": "session",
+      "content": null,
+      "cost": 1.5,
+      "tokens": null,
+      "tool_calls": null
+    }
+  },
+  {
+    "input": {
+      "created_at": null,
+      "time": {
+        "created": 123
+      },
+      "id": "m6"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": "1970-01-01T00:02:03+00:00",
+      "id": "m6",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "created_at": "",
+      "time": {
+        "created": 123
+      },
+      "id": "m7"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": "1970-01-01T00:02:03+00:00",
+      "id": "m7",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "created_at": " 2026-11-22T10:00:00Z ",
+      "time": {
+        "created": 123
+      },
+      "id": "m8"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": "2026-11-22T10:00:00Z",
+      "id": "m8",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "created_at": "invalid",
+      "time": {
+        "created": 123
+      },
+      "id": "m9"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": "invalid",
+      "id": "m9",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "created_at": true,
+      "time": {
+        "created": 123
+      },
+      "id": "m10"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": "1970-01-01T00:00:01+00:00",
+      "id": "m10",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "created_at": false,
+      "time": {
+        "created": 123
+      },
+      "id": "m11"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": "1970-01-01T00:00:00+00:00",
+      "id": "m11",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "created_at": 0,
+      "time": {
+        "created": 123
+      },
+      "id": "m12"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": "1970-01-01T00:00:00+00:00",
+      "id": "m12",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "created_at": -0.25,
+      "time": {
+        "created": 123
+      },
+      "id": "m13"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": "1969-12-31T23:59:59.750000+00:00",
+      "id": "m13",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "created_at": 5e-07,
+      "time": {
+        "created": 123
+      },
+      "id": "m14"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": "1970-01-01T00:00:00+00:00",
+      "id": "m14",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "created_at": 1.0000015,
+      "time": {
+        "created": 123
+      },
+      "id": "m15"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": "1970-01-01T00:00:01.000001+00:00",
+      "id": "m15",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "created_at": 1730000000,
+      "time": {
+        "created": 123
+      },
+      "id": "m16"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": "2024-10-27T03:33:20+00:00",
+      "id": "m16",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "created_at": 1730000000123,
+      "time": {
+        "created": 123
+      },
+      "id": "m17"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": "2024-10-27T03:33:20.123000+00:00",
+      "id": "m17",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "created_at": 100000000000,
+      "time": {
+        "created": 123
+      },
+      "id": "m18"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": "5138-11-16T09:46:40+00:00",
+      "id": "m18",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "created_at": 100000000001,
+      "time": {
+        "created": 123
+      },
+      "id": "m19"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": "1973-03-03T09:46:40.001000+00:00",
+      "id": "m19",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "created_at": -100000000001,
+      "time": {
+        "created": 123
+      },
+      "id": "m20"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": "1970-01-01T00:02:03+00:00",
+      "id": "m20",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "created_at": 253402300800000,
+      "time": {
+        "created": 123
+      },
+      "id": "m21"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": "1970-01-01T00:02:03+00:00",
+      "id": "m21",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "created_at": 1e+100,
+      "time": {
+        "created": 123
+      },
+      "id": "m22"
+    },
+    "expected": {
+      "role": null,
+      "model": null,
+      "created_at": "1970-01-01T00:02:03+00:00",
+      "id": "m22",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "model": {
+        "providerID": "",
+        "modelID": "m"
+      },
+      "info": {
+        "model": "fallback"
+      },
+      "id": "m23"
+    },
+    "expected": {
+      "role": null,
+      "model": "fallback",
+      "created_at": null,
+      "id": "m23",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "model": {
+        "providerID": 0,
+        "modelID": "m"
+      },
+      "info": {
+        "model": "fallback"
+      },
+      "id": "m24"
+    },
+    "expected": {
+      "role": null,
+      "model": "fallback",
+      "created_at": null,
+      "id": "m24",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "model": {
+        "providerID": false,
+        "modelID": "m"
+      },
+      "info": {
+        "model": "fallback"
+      },
+      "id": "m25"
+    },
+    "expected": {
+      "role": null,
+      "model": "fallback",
+      "created_at": null,
+      "id": "m25",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "model": {
+        "providerID": [],
+        "modelID": "m"
+      },
+      "info": {
+        "model": "fallback"
+      },
+      "id": "m26"
+    },
+    "expected": {
+      "role": null,
+      "model": "fallback",
+      "created_at": null,
+      "id": "m26",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "model": {
+        "providerID": {},
+        "modelID": "m"
+      },
+      "info": {
+        "model": "fallback"
+      },
+      "id": "m27"
+    },
+    "expected": {
+      "role": null,
+      "model": "fallback",
+      "created_at": null,
+      "id": "m27",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  },
+  {
+    "input": {
+      "model": {
+        "providerID": "p",
+        "modelID": "m"
+      },
+      "info": {
+        "model": "fallback"
+      },
+      "id": "m28"
+    },
+    "expected": {
+      "role": null,
+      "model": "p/m",
+      "created_at": null,
+      "id": "m28",
+      "session_id": "session",
+      "content": null,
+      "cost": null,
+      "tokens": {},
+      "tool_calls": []
+    }
+  }
+]

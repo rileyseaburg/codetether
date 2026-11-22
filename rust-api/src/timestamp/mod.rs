@@ -23,6 +23,19 @@ pub struct Timestamp {
 pub struct TimestampError;
 
 impl Timestamp {
+    /// Explicit seconds, without the model decoder's millisecond heuristic.
+    /// Uses microsecond ties-to-even rounding like datetime.fromtimestamp.
+    pub fn from_epoch_seconds(seconds: f64) -> Result<Self, TimestampError> {
+        if !seconds.is_finite() || !(-62_135_596_800.0..253_402_300_800.0).contains(&seconds) {
+            return Err(TimestampError);
+        }
+        let whole = seconds.floor();
+        let micros = (whole as i128) * 1_000_000
+            + ((seconds - whole) * 1_000_000.0).round_ties_even() as i128;
+        let mut result = calendar::from_epoch_micros(micros)?;
+        result.offset_minutes = Some(0);
+        Ok(result)
+    }
     /// Signed UTC elapsed time. Naive database timestamps are interpreted as UTC.
     /// Unlike compare_naive, this intentionally normalizes explicit offsets.
     pub fn elapsed_utc_micros(&self, earlier: &Self) -> i128 {
