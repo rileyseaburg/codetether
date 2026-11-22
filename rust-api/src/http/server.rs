@@ -1,10 +1,10 @@
-use super::{Outgoing, Request, Response, read_request, write_response};
+use super::{Outgoing, Request, Response, events::EventStream, read_request, write_response};
 use std::{
     io::{self, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     thread,
@@ -14,6 +14,7 @@ use std::{
 /// Resource limits for the native HTTP listener.
 #[derive(Clone, Copy)]
 pub struct ServerConfig {
+    /// Workers in each of the independent request and event-stream pools.
     pub workers: usize,
     pub pending: usize,
     pub timeout: Duration,
@@ -51,11 +52,12 @@ where
     let (sender, receiver) = mpsc::sync_channel::<TcpStream>(config.pending);
     let receiver = Arc::new(Mutex::new(receiver));
     let handler = Arc::new(handler);
+    let (streams, stream_workers) = StreamDispatch::start(config, shutdown.clone());
     let mut workers = Vec::new();
     for _ in 0..config.workers {
         let receiver = receiver.clone();
         let handler = handler.clone();
-        let shutdown = shutdown.clone();
+        let streams = streams.clone();
         workers.push(thread::spawn(move || {
             loop {
                 let stream = match receiver.lock() {
@@ -65,7 +67,7 @@ where
                 let Ok(stream) = stream else {
                     return;
                 };
-                connection(stream, config.timeout, handler.as_ref(), &shutdown);
+                connection(stream, config.timeout, handler.as_ref(), &streams);
             }
         }));
     }
@@ -91,14 +93,19 @@ where
             Err(error) => break Err(error),
         }
     };
+    shutdown.store(true, Ordering::Release);
     drop(sender);
     for worker in workers {
+        let _ = worker.join();
+    }
+    drop(streams);
+    for worker in stream_workers {
         let _ = worker.join();
     }
     result
 }
 
-fn connection<F, R>(stream: TcpStream, timeout: Duration, handler: &F, shutdown: &AtomicBool)
+fn connection<F, R>(stream: TcpStream, timeout: Duration, handler: &F, streams: &StreamDispatch)
 where
     F: Fn(Request) -> R,
     R: Into<Outgoing>,
@@ -123,14 +130,106 @@ where
             let _ = write_response(reader.get_mut(), &response, head);
         }
         Outgoing::Events(events) => {
-            let writer = reader.get_mut();
-            if writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\nConnection: close\r\n\r\n").is_err() || head { return; }
-            let _ = events.drive(shutdown, |bytes| {
-                writer.until = Instant::now() + timeout;
-                writer.write_all(bytes)?;
-                writer.flush()
-            });
+            if head {
+                let _ = reader.get_mut().write_all(EVENT_HEADERS);
+                return;
+            }
+            if let Err((mut writer, _events)) = streams.submit(reader.into_inner(), events) {
+                let _ = write_response(&mut writer, &Response::failure(503), false);
+            }
         }
+    }
+}
+
+const EVENT_HEADERS: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\nConnection: close\r\n\r\n";
+
+struct StreamPermit(Arc<AtomicUsize>);
+impl Drop for StreamPermit {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+struct StreamJob {
+    writer: Deadline,
+    events: EventStream,
+    _permit: StreamPermit,
+}
+#[derive(Clone)]
+struct StreamDispatch {
+    sender: mpsc::SyncSender<StreamJob>,
+    active: Arc<AtomicUsize>,
+    limit: usize,
+}
+impl StreamDispatch {
+    fn start(
+        config: ServerConfig,
+        shutdown: Arc<AtomicBool>,
+    ) -> (Self, Vec<thread::JoinHandle<()>>) {
+        let (sender, receiver) = mpsc::sync_channel::<StreamJob>(config.workers);
+        let receiver = Arc::new(Mutex::new(receiver));
+        let active = Arc::new(AtomicUsize::new(0));
+        let workers = (0..config.workers)
+            .map(|_| {
+                let receiver = receiver.clone();
+                let shutdown = shutdown.clone();
+                thread::spawn(move || {
+                    loop {
+                        let job = match receiver.lock() {
+                            Ok(receiver) => receiver.recv(),
+                            Err(_) => return,
+                        };
+                        let Ok(mut job) = job else {
+                            return;
+                        };
+                        job.writer.until = Instant::now() + config.timeout;
+                        if job.writer.write_all(EVENT_HEADERS).is_err() {
+                            continue;
+                        }
+                        let _ = job.events.drive(&shutdown, |bytes| {
+                            job.writer.until = Instant::now() + config.timeout;
+                            job.writer.write_all(bytes)?;
+                            job.writer.flush()
+                        });
+                    }
+                })
+            })
+            .collect();
+        (
+            Self {
+                sender,
+                active,
+                limit: config.workers,
+            },
+            workers,
+        )
+    }
+    fn submit(&self, writer: Deadline, events: EventStream) -> Result<(), (Deadline, EventStream)> {
+        if self
+            .active
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < self.limit).then_some(count + 1)
+            })
+            .is_err()
+        {
+            return Err((writer, events));
+        }
+        let job = StreamJob {
+            writer,
+            events,
+            _permit: StreamPermit(self.active.clone()),
+        };
+        if let Err(error) = self.sender.try_send(job) {
+            let job = match error {
+                mpsc::TrySendError::Full(job) | mpsc::TrySendError::Disconnected(job) => job,
+            };
+            let StreamJob {
+                writer,
+                events,
+                _permit,
+            } = job;
+            return Err((writer, events));
+        }
+        Ok(())
     }
 }
 

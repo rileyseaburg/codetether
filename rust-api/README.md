@@ -33,8 +33,8 @@ WebSocket upgrades, general response streaming, persistent connections, and comp
 transfer codings remain unimplemented. `Expect` requests return 417.
 
 Resource limits are 8 KiB per line, 32 KiB per header section, 100 fields, and
-1 MiB per body. Four worker threads and sixteen pending connections are the
-defaults; requests have a five-second total read deadline and responses have a
+1 MiB per body. Four request worker threads, four stream worker threads, and
+sixteen pending request connections are the defaults; requests have a five-second total read deadline and responses have a
 separate write deadline. Saturated queues return 503. Framing choices are based
 on [RFC 9112](https://www.rfc-editor.org/rfc/rfc9112.html); the tests are targeted
 checks, not an HTTP conformance certification.
@@ -228,8 +228,11 @@ An attached subscription guard is dropped on completion or disconnect.
 
 Real-socket tests cover immediate delivery, final-event closure, overflow, HEAD,
 and shutdown. A Redis-backed task cancellation is also delivered through the
-native SSE transport in an integration test. Streams currently occupy workers in
-the same bounded HTTP pool; worker isolation, replay/reconnection semantics, and
+native SSE transport in an integration test. Streams use a separate bounded pool;
+`ServerConfig.workers` sets each pool's worker count and the active stream limit.
+Admission permits count queued and running streams together. Excess streams
+receive 503 and release their subscription, while ordinary request workers remain
+available. Replay/reconnection semantics and
 authenticated streaming routes remain required before production cutover. The
 candidate binary still exposes no task or streaming endpoint.
 

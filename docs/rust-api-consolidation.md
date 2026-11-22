@@ -236,7 +236,10 @@ The native HTTP transport now emits SSE with bounded subscriber queues, per-fram
 write deadlines, heartbeats, final-event closure, and subscription cleanup.
 Overflow terminates a subscriber instead of silently losing events while keeping
 the connection open. Tests exercise real sockets and a Redis-backed task
-cancellation delivered through the stream. Streams still share the bounded HTTP
-worker pool; production worker isolation, replay/reconnection, and authenticated
+cancellation delivered through the stream. Streams now use a separate bounded
+worker pool, with permits limiting queued/running streams together. Excess stream
+requests receive 503 without occupying normal request workers. A one-worker
+socket test verifies normal health requests still work while the stream pool is
+full. Replay/reconnection and authenticated
 route integration remain incomplete. Existing Python streaming routes are not
 removed or replaced yet.

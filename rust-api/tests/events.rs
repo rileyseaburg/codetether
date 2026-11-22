@@ -154,3 +154,71 @@ fn shutdown_interrupts_an_idle_subscriber() {
     thread.join().unwrap();
     assert!(start.elapsed() < Duration::from_secs(1));
 }
+
+#[test]
+fn saturated_stream_pool_keeps_normal_requests_available() {
+    use codetether_api::http::Request;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let shutdown = stop.clone();
+    let senders = Arc::new(Mutex::new(Vec::new()));
+    let publishers = senders.clone();
+    let thread = std::thread::spawn(move || {
+        http::serve(
+            listener,
+            ServerConfig {
+                workers: 1,
+                pending: 4,
+                timeout: Duration::from_secs(1),
+            },
+            shutdown,
+            move |request: Request| {
+                if request.path() == "/health" {
+                    return Outgoing::Buffered(Response::json(
+                        200,
+                        &Value::String("available".into()),
+                    ));
+                }
+                let (sender, stream) = EventStream::channel(1).unwrap();
+                publishers.lock().unwrap().push(sender);
+                Outgoing::Events(stream)
+            },
+        )
+        .unwrap()
+    });
+    let mut stream = connect(address, "GET");
+    let exchange = |path: &str| {
+        let mut socket = TcpStream::connect(address).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        write!(socket, "GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        let mut response = String::new();
+        socket.read_to_string(&mut response).unwrap();
+        response
+    };
+    let health = exchange("/health");
+    assert!(health.starts_with("HTTP/1.1 200"));
+    assert!(health.contains("available"));
+    let rejected = exchange("/another-stream");
+    assert!(rejected.starts_with("HTTP/1.1 503"));
+    // The rejected stream's receiver is dropped instead of occupying a queue.
+    assert!(
+        senders.lock().unwrap()[1]
+            .send(Event::json(None, None, &Value::Null).unwrap())
+            .is_err()
+    );
+    senders.lock().unwrap()[0]
+        .send(
+            Event::json(None, None, &Value::String("done".into()))
+                .unwrap()
+                .close_stream(),
+        )
+        .unwrap();
+    let mut tail = String::new();
+    stream.read_to_string(&mut tail).unwrap();
+    assert!(tail.contains("done"));
+    stop.store(true, Ordering::Release);
+    thread.join().unwrap();
+}
