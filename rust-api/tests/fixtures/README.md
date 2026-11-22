@@ -318,3 +318,11 @@ Unicode, HTML metacharacters, nested credential fields, absent messages, legacy
 repository labels, and template-looking text. The Rust static HTML template is
 extracted from that renderer's final format string. Signed-link validation is
 not exercised or implemented by these presentation tests.
+
+### Retired root JSON-RPC fixtures
+
+`root_rpc.json` and `task_rpc_dump.json` remain as historical captures, but are
+no longer active acceptance tests. The clean A2A 1.0 cutover removes the old
+root request/response codecs and snake-case task RPC projection. Current wire
+behavior is covered by `protocol::v1` codec/dispatcher tests and Redis/HTTP
+integration tests. Broker message storage encoding remains independently tested.

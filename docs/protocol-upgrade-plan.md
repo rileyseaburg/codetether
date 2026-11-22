@@ -192,3 +192,16 @@ both current-version snapshots through connection close. Negative dispatcher
 tests prove invalid versions/parameters and denied access do not open streams.
 Its authentication fixture remains synthetic; the test demonstrates transport,
 dispatch, storage and event integration rather than production token validation.
+
+The superseded Rust root JSON-RPC request/response codecs, legacy task dispatcher
+and snake-case task RPC projection have been deleted. Shared task-access traits
+and broker storage encoding remain. The removed tests asserted the retired wire
+contract; current tests cover request bounds, duplicate fields, numeric ID
+preservation, authorization and real Redis operations. Original JSON captures
+remain in the fixture directory as historical evidence, not active protocol
+requirements. Live Python handlers still await the production Rust cutover.
+
+Retirement validation: 21 current protocol tests, 20 Redis/broker/access tests,
+and library Clippy pass. No remaining code references the removed root request,
+response or task-RPC projection. This removes redundant migration code; it does
+not claim that production Python has been replaced yet.

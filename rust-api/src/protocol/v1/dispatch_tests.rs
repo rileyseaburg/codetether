@@ -213,3 +213,31 @@ fn subscription_rejects_invalid_requests_before_opening_streams() {
     };
     assert!(body(&response).contains_key("error"));
 }
+#[test]
+fn current_rpc_preserves_numeric_ids_and_rejects_invalid_envelopes() {
+    let mut service = Service::new();
+    for id in ["9007199254740993", "1e2", "-0"] {
+        let mut req = request("GetTask", r#"{"id":"t"}"#);
+        req.body =
+            format!(r#"{{"jsonrpc":"2.0","id":{id},"method":"GetTask","params":{{"id":"t"}}}}"#)
+                .into_bytes();
+        assert_eq!(
+            body(&handle(&req, &mut service))["id"],
+            json::parse(id).unwrap()
+        );
+    }
+    for payload in [
+        r#"{"jsonrpc":"2.0","id":true,"method":"GetTask","params":{"id":"t"}}"#,
+        r#"{"jsonrpc":"2.0","id":1,"method":"GetTask","method":"CancelTask","params":{"id":"t"}}"#,
+        r#"{"id":1,"method":"GetTask","params":{"id":"t"}}"#,
+    ] {
+        let before = service.calls.len();
+        let mut req = request("GetTask", "{}");
+        req.body = payload.as_bytes().to_vec();
+        assert!(body(&handle(&req, &mut service)).contains_key("error"));
+        assert_eq!(service.calls.len(), before);
+    }
+    let mut req = request("GetTask", "{}");
+    req.body = vec![b' '; 1024 * 1024 + 1];
+    assert!(body(&handle(&req, &mut service)).contains_key("error"));
+}
