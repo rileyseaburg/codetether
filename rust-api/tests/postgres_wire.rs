@@ -2312,6 +2312,79 @@ fn exercise_conversation_runtime(
         405
     );
     assert_eq!(calls.load(Ordering::SeqCst), 15);
+    db.connect().batch("INSERT INTO workers(worker_id,name,tenant_id,status,last_seen) VALUES ('listing-fresh','Fresh','t1','active','2026-01-03T00:00:00Z'),('listing-stale','Stale','t1','active','2025-01-01T00:00:00Z');
+        INSERT INTO workspaces(id,name,path,tenant_id,worker_id,updated_at) VALUES
+        ('listing-fresh','Fresh workspace','/listing/shared','t1','listing-fresh','2025-01-01'),
+        ('listing-stale','Stale workspace','/listing/shared','t1','listing-stale','2026-01-01'),
+        ('listing-local','Local workspace','/listing/shared','t1',NULL,'2027-01-01'),
+        ('listing-foreign','Private foreign workspace','/listing/shared','t2',NULL,'2028-01-01');").unwrap();
+    let listed = client
+        .get_json("/v1/agent/workspaces/list?tenant_id=t2")
+        .unwrap();
+    assert_eq!(listed.status, 200);
+    let codetether_api::json::Value::Array(rows) =
+        codetether_api::json::parse(std::str::from_utf8(&listed.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    let listing: Vec<_> = rows
+        .iter()
+        .filter_map(|row| {
+            let codetether_api::json::Value::Object(row) = row else {
+                panic!()
+            };
+            (row.get("path")
+                == Some(&codetether_api::json::Value::String(
+                    "/listing/shared".into(),
+                )))
+            .then_some(row)
+        })
+        .collect();
+    assert_eq!(listing.len(), 1);
+    assert_eq!(
+        listing[0]["id"],
+        codetether_api::json::Value::String("listing-fresh".into())
+    );
+    assert_eq!(
+        listing[0]["duplicate_count"],
+        codetether_api::json::Value::from(3_u64)
+    );
+    assert!(
+        !std::str::from_utf8(&listed.body)
+            .unwrap()
+            .contains("listing-foreign")
+    );
+    let raw = client
+        .get_json("/v1/agent/workspaces/list?include_duplicates=true")
+        .unwrap();
+    assert_eq!(raw.status, 200);
+    let text = std::str::from_utf8(&raw.body).unwrap();
+    for id in ["listing-fresh", "listing-stale", "listing-local"] {
+        assert!(text.contains(id));
+    }
+    assert!(!text.contains("listing-foreign"));
+    assert!(!text.contains("duplicate_count"));
+    assert_eq!(
+        client
+            .get_json("/v1/agent/workspaces/list?include_duplicates=invalid")
+            .unwrap()
+            .status,
+        422
+    );
+    assert_eq!(
+        client
+            .get_json("/v1/agent/workspaces/list?include_duplicates=true&include_duplicates=false")
+            .unwrap()
+            .status,
+        422
+    );
+    assert_eq!(
+        anonymous
+            .get_json("/v1/agent/workspaces/list")
+            .unwrap()
+            .status,
+        401
+    );
 }
 
 fn exercise_native_execution_http(

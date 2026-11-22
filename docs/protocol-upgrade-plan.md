@@ -1121,3 +1121,20 @@ realm fallback, ignored caller scope, SQL-like identifier input, missing
 association, malformed identity, unavailable database and an invalid stored
 plan. The integration test and all-target Clippy passed. The credential provider
 remains a required deployment dependency; the test uses synthetic identities.
+
+### Native dashboard workspace listing
+
+The shared runtime now serves `GET /v1/agent/workspaces/list` from PostgreSQL.
+It verifies identity and OPA `codebases:read`, then binds the caller's tenant in
+SQL before grouping paths. The query projects the existing durable workspace
+response fields; it does not merge process-local or Redis snapshots. Duplicate
+selection prefers a tenant-matched active worker seen within 300 seconds, then
+worker ownership, update/create time and stable ID. Paths are compared as stored,
+without expanding them against the API host's home or current directory.
+`include_duplicates=true` returns the raw tenant-scoped rows. Listings exceeding
+4096 rows fail explicitly instead of silently returning an incomplete list.
+
+Real HTTP/PostgreSQL/OPA validation passed for tenant isolation despite shared
+paths, active-worker preference, duplicate metadata, raw listings, invalid query
+values and anonymous rejection. All-target Clippy passed. This endpoint is part
+of the native dispatcher, not yet enabled by the production CLI.

@@ -80,13 +80,24 @@ impl<A: Authenticate> Runtime<A> {
             || session_details_http::route(path).is_some()
             || session_listing_http::route(path).is_some();
         let tenant = path == "/v1/tenants/me";
-        if !sync && !resume && !read && !tenant {
+        let workspaces = path == "/v1/agent/workspaces/list";
+        if !sync && !resume && !read && !tenant && !workspaces {
             return None;
         }
         let identity = match self.authentication.authenticate(request) {
             Ok(identity) => identity,
             Err(error) => return Some(failure(error)),
         };
+        if workspaces {
+            return super::workspace_http::handle(
+                request,
+                &identity,
+                &self.database,
+                &self.opa,
+                &self.roles,
+                now,
+            );
+        }
         if tenant {
             return super::tenant_http::handle(request, &identity, &self.database, &self.roles);
         }
