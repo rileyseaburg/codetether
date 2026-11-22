@@ -256,7 +256,16 @@ preserved. Row locks with skip-locked selection allow concurrent workers
 without applying a second reset. Worker status exposes `loops_reset` and
 `loop_maintenance_failed`; maintenance errors do not stop execution expiry.
 
-This maintenance does not yet dispatch new loop iterations. The Rust scheduler's
-billing checks, persona prompt construction, atomic task/iteration creation,
-and application startup wiring still need to be completed before retiring the
-Python loop manager.
+This maintenance does not itself dispatch new loop iterations. The native
+`loop_dispatch::dispatch` operation now checks due time, daily iteration and
+cost limits, and user billing limits; resolves the persona prompt; carries loop
+state into a routed task; and applies the configured budget downgrade threshold.
+Task creation, the linked iteration, and counter advancement commit together
+under a loop row lock. Workspace ownership is checked again against PostgreSQL.
+Publication occurs only after a confirmed commit, and publication failure does
+not roll back the task. Stable task/iteration IDs support reconciliation after
+an unknown commit.
+
+Polling and application startup still need to invoke this dispatch operation
+before the Python loop manager can be retired. Billing lookup errors fail closed;
+a missing user is denied. Full audit-event publication remains unconnected.

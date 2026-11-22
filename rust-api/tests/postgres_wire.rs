@@ -1133,6 +1133,7 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
     let create_binding = access::authorize_workspace("create-workspace", &identity, &create_reads, &opa, &RoleConfig::default()).unwrap();
     let read_binding = access::authorize_history_workspace("create-workspace", &identity, &create_reads, &opa, &RoleConfig::default()).unwrap();
     exercise_task_creation(&db, &create_binding, &read_binding, &now);
+    exercise_loop_dispatch(&db, &create_binding, &read_binding, &now);
     {
         use codetether_api::{
             http::Request,
@@ -4149,4 +4150,38 @@ fn exercise_loop_daily_reset(db: &Database) {
     assert_eq!(probe.query("SELECT status,iterations_today::text,cost_today_cents::text FROM perpetual_loops WHERE id='daily-b'",&[]).unwrap().rows,vec![vec![Some("budget_exhausted".into()),Some("0".into()),Some("500".into())]]);
     assert_eq!(probe.query("SELECT iterations_today::text FROM perpetual_loops WHERE id IN ('daily-paused','daily-foreign') ORDER BY id",&[]).unwrap().rows,vec![vec![Some("8".into())],vec![Some("8".into())]]);
     assert!(matches!(reset_daily(&config,"daily-reset",&boundary,0),Err(Error::Invalid)));
+}
+
+fn exercise_loop_dispatch(db: &Database, workspace: &codetether_api::conversations::access::WorkspaceBinding, read_only: &codetether_api::conversations::access::WorkspaceBinding, now: &codetether_api::timestamp::Timestamp) {
+    use codetether_api::{execution::AgentTask, postgres::{usage::Config, loop_dispatch::{dispatch, Iteration}, execution_claim::Error}, routing};
+    let config=Config { socket:db.dir.join(".s.PGSQL.5432"),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5) };
+    let mut probe=db.connect();
+    probe.batch(r#"INSERT INTO perpetual_loops(id,tenant_id,workspace_id,persona_slug,state,cost_today_cents) VALUES ('dispatch-loop','t1','create-workspace','test','{"previous":7}',400); CREATE FUNCTION reject_loop_dispatch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='dispatch-loop' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_loop_dispatch AFTER UPDATE ON perpetual_loops DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_loop_dispatch();"#).unwrap();
+    let calls=std::cell::Cell::new(0);
+    let publish=|task:&AgentTask| { assert_eq!(task.id(),"loop-task"); calls.set(calls.get()+1); Err::<(),()>(()) };
+    let attempt=|binding| dispatch(&config,&routing::Config::default(),Iteration { workspace:binding,loop_id:"dispatch-loop",iteration_id:"dispatch-iteration",task_id:"loop-task",now,downgrade_threshold:0.8 },&publish);
+    assert!(matches!(attempt(read_only),Err(Error::Forbidden)));
+    assert!(matches!(attempt(workspace),Err(Error::OutcomeUnknown)));
+    assert_eq!(calls.get(),0);
+    assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE id='loop-task'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(probe.query("SELECT count(*)::text FROM perpetual_loop_iterations WHERE id='dispatch-iteration'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    probe.batch("DROP TRIGGER reject_loop_dispatch ON perpetual_loops; DROP FUNCTION reject_loop_dispatch();").unwrap();
+    let created=attempt(workspace).unwrap().unwrap();
+    assert!(created.publication.is_err());
+    assert_eq!(calls.get(),1);
+    assert!(attempt(workspace).unwrap().is_none());
+    assert_eq!(calls.get(),1);
+    assert_eq!(probe.query("SELECT iteration_count::text,iterations_today::text FROM perpetual_loops WHERE id='dispatch-loop'",&[]).unwrap().rows,vec![vec![Some("1".into()),Some("1".into())]]);
+    assert_eq!(probe.query("SELECT metadata->>'perpetual_loop_id',metadata->>'budget_tier',metadata->'loop_state'->>'previous' FROM tasks WHERE id='loop-task'",&[]).unwrap().rows,vec![vec![Some("dispatch-loop".into()),Some("fast".into()),Some("7".into())]]);
+    assert_eq!(probe.query("SELECT task_id FROM perpetual_loop_iterations WHERE id='dispatch-iteration'",&[]).unwrap().rows,vec![vec![Some("loop-task".into())]]);
+    probe.batch("UPDATE perpetual_loops SET last_iteration_at=NULL,max_iterations_per_day=1 WHERE id='dispatch-loop';").unwrap();
+    assert!(attempt(workspace).unwrap().is_none());
+    probe.batch("UPDATE perpetual_loops SET max_iterations_per_day=100 WHERE id='dispatch-loop'; UPDATE workspaces SET tenant_id='t2' WHERE id='create-workspace';").unwrap();
+    assert!(matches!(attempt(workspace),Err(Error::Forbidden)));
+    probe.batch("UPDATE workspaces SET tenant_id='t1' WHERE id='create-workspace';").unwrap();
+    probe.batch("UPDATE perpetual_loops SET last_iteration_at=NULL,user_id='missing-user' WHERE id='dispatch-loop';").unwrap();
+    assert!(attempt(workspace).unwrap().is_none());
+    probe.batch("UPDATE perpetual_loops SET user_id=NULL,cost_today_cents=500 WHERE id='dispatch-loop';").unwrap();
+    assert!(attempt(workspace).unwrap().is_none());
+    assert_eq!(probe.query("SELECT status FROM perpetual_loops WHERE id='dispatch-loop'",&[]).unwrap().rows,vec![vec![Some("budget_exhausted".into())]]);
 }

@@ -28,6 +28,34 @@ pub fn create<P: Publisher>(
     if !workspace.may_write() {
         return Err(Error::Forbidden);
     }
+    let mut connection = Session::connect(
+        &config.socket,
+        &config.user,
+        &config.database,
+        config.timeout,
+    )
+    .map_err(|_| Error::Unavailable)?;
+    command(&mut connection, "BEGIN", Transaction::InTransaction)?;
+    let task = create_in_transaction(&mut connection, workspace, prepared, id, now)?;
+    command(&mut connection, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+    drop(connection);
+    Ok(Created {
+        publication: publisher.publish(&task),
+        task,
+    })
+}
+
+/// Internal composition point: the caller owns commit, rollback and publication.
+pub(super) fn create_in_transaction(
+    connection: &mut Session,
+    workspace: &WorkspaceBinding,
+    prepared: &Prepared,
+    id: &str,
+    now: &Timestamp,
+) -> Result<AgentTask, Error> {
+    if !workspace.may_write() {
+        return Err(Error::Forbidden);
+    }
     if id.is_empty()
         || id.len() > 1024
         || id.contains('\0')
@@ -75,16 +103,8 @@ pub fn create<P: Publisher>(
     if metadata.len() > 256 * 1024 {
         return Err(Error::Invalid);
     }
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
-    .map_err(|_| Error::Unavailable)?;
-    command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     one(
-        &mut connection,
+        connection,
         "SELECT to_jsonb(w) FROM workspaces w WHERE id=$1 AND tenant_id=$2 AND path=$3 FOR SHARE",
         &[
             Some(workspace.id()),
@@ -95,7 +115,7 @@ pub fn create<P: Publisher>(
     .ok_or(Error::Forbidden)?;
     let timestamp = now.isoformat();
     let created = one(
-        &mut connection,
+        connection,
         include_str!("../../sql/create_execution.sql"),
         &[
             Some(id),
@@ -111,10 +131,5 @@ pub fn create<P: Publisher>(
     )?
     .ok_or(Error::Conflict)?;
     let task = AgentTask::from_row(&created, now).map_err(|_| Error::Unavailable)?;
-    command(&mut connection, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
-    drop(connection);
-    Ok(Created {
-        publication: publisher.publish(&task),
-        task,
-    })
+    Ok(task)
 }
