@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CodeTether Agent session</title>
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--text:#e6edf3;--muted:#8b949e;--accent:#58a6ff}
+*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,system-ui,sans-serif}
+main{max-width:1000px;margin:auto;padding:32px 20px} h1{font-size:24px;margin:0 0 8px} .meta{color:var(--muted);margin-bottom:24px}
+.message{background:var(--panel);border:1px solid var(--border);border-radius:8px;margin:12px 0;padding:16px}
+.message header{display:flex;justify-content:space-between;color:var(--accent)} .message header span,.message footer{color:var(--muted)}
+.content{white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0} details.tool{border-top:1px solid var(--border);padding:10px 0}
+summary{cursor:pointer;color:#d2a8ff} pre{overflow:auto;background:#010409;border-radius:6px;padding:12px;white-space:pre-wrap}
+.empty{color:var(--muted)}
+</style></head><body><main>
+<h1>CodeTether Agent · View session</h1>
+<div class="meta">{{TITLE}} · Status {{STATUS}} · Session {{SESSION}} · Read-only transcript</div>
+{{CARDS}}
+</main></body></html>

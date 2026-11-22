@@ -267,3 +267,11 @@ datetime objects to simulate database rows. No database access occurred. Cases
 cover encoded JSON/nulls, missing columns, legacy workspace names, and timestamps.
 Rust additionally validates identifiers and preserves session tenant ownership
 privately for access resolution, without changing the public response shape.
+
+`transcript_html.json` records ten complete HTML outputs from the original
+session-view renderer and redaction helpers, compiled from AST without server
+imports (source Git blob `72a33646774c625d8e0ee20292c40700fe7d2daf`). Inputs include
+Unicode, HTML metacharacters, nested credential fields, absent messages, legacy
+repository labels, and template-looking text. The Rust static HTML template is
+extracted from that renderer's final format string. Signed-link validation is
+not exercised or implemented by these presentation tests.

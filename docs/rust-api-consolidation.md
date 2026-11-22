@@ -552,3 +552,12 @@ public output retains the Python shape. Sixty-nine captured conversion cases
 pass, and the real OPA/Redis history test now includes the message-row codec
 before UI projection. This supplies conversion logic for the future database
 adapter; it does not query PostgreSQL or replace active Python endpoints.
+
+Standalone transcript presentation now has a Rust implementation preserving the
+existing HTML/CSS layout, tool details, metadata labels, and empty-state text.
+The renderer applies recursive credential redaction itself and HTML-escapes
+content; user text cannot be interpreted as a template placeholder. Ten complete
+Python HTML fixtures and all eleven credential-key cases pass. This ports
+presentation only: signing, signature/expiry verification, task-scoped data
+retrieval, response security headers, and endpoint integration remain required.
+No signed transcript route has been enabled.

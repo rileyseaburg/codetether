@@ -2,6 +2,7 @@
 pub mod access;
 pub mod history;
 pub mod records;
+pub mod transcript;
 use crate::{
     dispatch::Prepared,
     json::{Object, Value},

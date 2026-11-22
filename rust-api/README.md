@@ -609,3 +609,8 @@ uses the legacy persistent-key behavior, and retries only explicit compare-and-
 set conflicts. Malformed history, foreign session IDs, oversized results, and
 uncertain Redis outcomes are returned as errors. It does not commit PostgreSQL
 messages or update a process-local cache.
+
+`conversations::transcript` renders the standalone read-only transcript with
+credential redaction and HTML escaping. It is presentation code only: callers
+must verify link signatures, expiry, and task/session access before loading data,
+and supply the original private-cache and browser security headers on responses.

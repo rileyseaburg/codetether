@@ -1,0 +1,321 @@
+[
+  {
+    "task": {
+      "id": "task<1>",
+      "status": "running",
+      "metadata": {
+        "repo": "owner/repo",
+        "pr_number": 42
+      }
+    },
+    "session": "session<&>",
+    "messages": [
+      {
+        "role": "user",
+        "content": "hello",
+        "model": "model<&>",
+        "created_at": "2026-11-22",
+        "tool_calls": [
+          {
+            "name": "tool<script>",
+            "status": "done",
+            "input": {
+              "password": "secret-value",
+              "nested": [
+                {
+                  "ACCESS_TOKEN": "secret-value"
+                }
+              ]
+            },
+            "output": [
+              true,
+              false,
+              null,
+              3
+            ]
+          }
+        ]
+      }
+    ],
+    "expected": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>CodeTether Agent session</title>\n<style>\n:root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--text:#e6edf3;--muted:#8b949e;--accent:#58a6ff}\n*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,system-ui,sans-serif}\nmain{max-width:1000px;margin:auto;padding:32px 20px} h1{font-size:24px;margin:0 0 8px} .meta{color:var(--muted);margin-bottom:24px}\n.message{background:var(--panel);border:1px solid var(--border);border-radius:8px;margin:12px 0;padding:16px}\n.message header{display:flex;justify-content:space-between;color:var(--accent)} .message header span,.message footer{color:var(--muted)}\n.content{white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0} details.tool{border-top:1px solid var(--border);padding:10px 0}\nsummary{cursor:pointer;color:#d2a8ff} pre{overflow:auto;background:#010409;border-radius:6px;padding:12px;white-space:pre-wrap}\n.empty{color:var(--muted)}\n</style></head><body><main>\n<h1>CodeTether Agent · View session</h1>\n<div class=\"meta\">Task task&lt;1&gt; · owner/repo · #42 · Status running · Session session&lt;&amp;&gt; · Read-only transcript</div>\n<article class=\"message\"><header><strong>user</strong><span>2026-11-22</span></header><div class=\"content\">hello</div><details class=\"tool\"><summary>tool&lt;script&gt; · done</summary><pre>{\n  &quot;name&quot;: &quot;tool&lt;script&gt;&quot;,\n  &quot;status&quot;: &quot;done&quot;,\n  &quot;input&quot;: {\n    &quot;password&quot;: &quot;[REDACTED]&quot;,\n    &quot;nested&quot;: [\n      {\n        &quot;ACCESS_TOKEN&quot;: &quot;[REDACTED]&quot;\n      }\n    ]\n  },\n  &quot;output&quot;: [\n    true,\n    false,\n    null,\n    3\n  ]\n}</pre></details><footer>Model: model&lt;&amp;&gt;</footer></article>\n</main></body></html>"
+  },
+  {
+    "task": {
+      "id": "task<1>",
+      "status": "running",
+      "metadata": {
+        "repo": "owner/repo",
+        "pr_number": 42
+      }
+    },
+    "session": "session<&>",
+    "messages": [
+      {
+        "role": "user",
+        "content": "<script>alert(\"x\")</script>",
+        "model": "model<&>",
+        "created_at": "2026-11-22",
+        "tool_calls": [
+          {
+            "name": "tool<script>",
+            "status": "done",
+            "input": {
+              "password": "secret-value",
+              "nested": [
+                {
+                  "ACCESS_TOKEN": "secret-value"
+                }
+              ]
+            },
+            "output": [
+              true,
+              false,
+              null,
+              3
+            ]
+          }
+        ]
+      }
+    ],
+    "expected": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>CodeTether Agent session</title>\n<style>\n:root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--text:#e6edf3;--muted:#8b949e;--accent:#58a6ff}\n*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,system-ui,sans-serif}\nmain{max-width:1000px;margin:auto;padding:32px 20px} h1{font-size:24px;margin:0 0 8px} .meta{color:var(--muted);margin-bottom:24px}\n.message{background:var(--panel);border:1px solid var(--border);border-radius:8px;margin:12px 0;padding:16px}\n.message header{display:flex;justify-content:space-between;color:var(--accent)} .message header span,.message footer{color:var(--muted)}\n.content{white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0} details.tool{border-top:1px solid var(--border);padding:10px 0}\nsummary{cursor:pointer;color:#d2a8ff} pre{overflow:auto;background:#010409;border-radius:6px;padding:12px;white-space:pre-wrap}\n.empty{color:var(--muted)}\n</style></head><body><main>\n<h1>CodeTether Agent · View session</h1>\n<div class=\"meta\">Task task&lt;1&gt; · owner/repo · #42 · Status running · Session session&lt;&amp;&gt; · Read-only transcript</div>\n<article class=\"message\"><header><strong>user</strong><span>2026-11-22</span></header><div class=\"content\">&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;</div><details class=\"tool\"><summary>tool&lt;script&gt; · done</summary><pre>{\n  &quot;name&quot;: &quot;tool&lt;script&gt;&quot;,\n  &quot;status&quot;: &quot;done&quot;,\n  &quot;input&quot;: {\n    &quot;password&quot;: &quot;[REDACTED]&quot;,\n    &quot;nested&quot;: [\n      {\n        &quot;ACCESS_TOKEN&quot;: &quot;[REDACTED]&quot;\n      }\n    ]\n  },\n  &quot;output&quot;: [\n    true,\n    false,\n    null,\n    3\n  ]\n}</pre></details><footer>Model: model&lt;&amp;&gt;</footer></article>\n</main></body></html>"
+  },
+  {
+    "task": {
+      "id": "task<1>",
+      "status": "running",
+      "metadata": {
+        "repo": "owner/repo",
+        "pr_number": 42
+      }
+    },
+    "session": "session<&>",
+    "messages": [
+      {
+        "role": "user",
+        "content": "' & < > ",
+        "model": "model<&>",
+        "created_at": "2026-11-22",
+        "tool_calls": [
+          {
+            "name": "tool<script>",
+            "status": "done",
+            "input": {
+              "password": "secret-value",
+              "nested": [
+                {
+                  "ACCESS_TOKEN": "secret-value"
+                }
+              ]
+            },
+            "output": [
+              true,
+              false,
+              null,
+              3
+            ]
+          }
+        ]
+      }
+    ],
+    "expected": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>CodeTether Agent session</title>\n<style>\n:root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--text:#e6edf3;--muted:#8b949e;--accent:#58a6ff}\n*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,system-ui,sans-serif}\nmain{max-width:1000px;margin:auto;padding:32px 20px} h1{font-size:24px;margin:0 0 8px} .meta{color:var(--muted);margin-bottom:24px}\n.message{background:var(--panel);border:1px solid var(--border);border-radius:8px;margin:12px 0;padding:16px}\n.message header{display:flex;justify-content:space-between;color:var(--accent)} .message header span,.message footer{color:var(--muted)}\n.content{white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0} details.tool{border-top:1px solid var(--border);padding:10px 0}\nsummary{cursor:pointer;color:#d2a8ff} pre{overflow:auto;background:#010409;border-radius:6px;padding:12px;white-space:pre-wrap}\n.empty{color:var(--muted)}\n</style></head><body><main>\n<h1>CodeTether Agent · View session</h1>\n<div class=\"meta\">Task task&lt;1&gt; · owner/repo · #42 · Status running · Session session&lt;&amp;&gt; · Read-only transcript</div>\n<article class=\"message\"><header><strong>user</strong><span>2026-11-22</span></header><div class=\"content\">&#x27; &amp; &lt; &gt; </div><details class=\"tool\"><summary>tool&lt;script&gt; · done</summary><pre>{\n  &quot;name&quot;: &quot;tool&lt;script&gt;&quot;,\n  &quot;status&quot;: &quot;done&quot;,\n  &quot;input&quot;: {\n    &quot;password&quot;: &quot;[REDACTED]&quot;,\n    &quot;nested&quot;: [\n      {\n        &quot;ACCESS_TOKEN&quot;: &quot;[REDACTED]&quot;\n      }\n    ]\n  },\n  &quot;output&quot;: [\n    true,\n    false,\n    null,\n    3\n  ]\n}</pre></details><footer>Model: model&lt;&amp;&gt;</footer></article>\n</main></body></html>"
+  },
+  {
+    "task": {
+      "id": "task<1>",
+      "status": "running",
+      "metadata": {
+        "repo": "owner/repo",
+        "pr_number": 42
+      }
+    },
+    "session": "session<&>",
+    "messages": [
+      {
+        "role": "user",
+        "content": "🌍\n日本語",
+        "model": "model<&>",
+        "created_at": "2026-11-22",
+        "tool_calls": [
+          {
+            "name": "tool<script>",
+            "status": "done",
+            "input": {
+              "password": "secret-value",
+              "nested": [
+                {
+                  "ACCESS_TOKEN": "secret-value"
+                }
+              ]
+            },
+            "output": [
+              true,
+              false,
+              null,
+              3
+            ]
+          }
+        ]
+      }
+    ],
+    "expected": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>CodeTether Agent session</title>\n<style>\n:root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--text:#e6edf3;--muted:#8b949e;--accent:#58a6ff}\n*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,system-ui,sans-serif}\nmain{max-width:1000px;margin:auto;padding:32px 20px} h1{font-size:24px;margin:0 0 8px} .meta{color:var(--muted);margin-bottom:24px}\n.message{background:var(--panel);border:1px solid var(--border);border-radius:8px;margin:12px 0;padding:16px}\n.message header{display:flex;justify-content:space-between;color:var(--accent)} .message header span,.message footer{color:var(--muted)}\n.content{white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0} details.tool{border-top:1px solid var(--border);padding:10px 0}\nsummary{cursor:pointer;color:#d2a8ff} pre{overflow:auto;background:#010409;border-radius:6px;padding:12px;white-space:pre-wrap}\n.empty{color:var(--muted)}\n</style></head><body><main>\n<h1>CodeTether Agent · View session</h1>\n<div class=\"meta\">Task task&lt;1&gt; · owner/repo · #42 · Status running · Session session&lt;&amp;&gt; · Read-only transcript</div>\n<article class=\"message\"><header><strong>user</strong><span>2026-11-22</span></header><div class=\"content\">🌍\n日本語</div><details class=\"tool\"><summary>tool&lt;script&gt; · done</summary><pre>{\n  &quot;name&quot;: &quot;tool&lt;script&gt;&quot;,\n  &quot;status&quot;: &quot;done&quot;,\n  &quot;input&quot;: {\n    &quot;password&quot;: &quot;[REDACTED]&quot;,\n    &quot;nested&quot;: [\n      {\n        &quot;ACCESS_TOKEN&quot;: &quot;[REDACTED]&quot;\n      }\n    ]\n  },\n  &quot;output&quot;: [\n    true,\n    false,\n    null,\n    3\n  ]\n}</pre></details><footer>Model: model&lt;&amp;&gt;</footer></article>\n</main></body></html>"
+  },
+  {
+    "task": {
+      "id": "task<1>",
+      "status": "running",
+      "metadata": {
+        "repo": "owner/repo",
+        "pr_number": 42
+      }
+    },
+    "session": "session<&>",
+    "messages": [
+      {
+        "role": "user",
+        "content": "{{STATUS}}{{CARDS}}",
+        "model": "model<&>",
+        "created_at": "2026-11-22",
+        "tool_calls": [
+          {
+            "name": "tool<script>",
+            "status": "done",
+            "input": {
+              "password": "secret-value",
+              "nested": [
+                {
+                  "ACCESS_TOKEN": "secret-value"
+                }
+              ]
+            },
+            "output": [
+              true,
+              false,
+              null,
+              3
+            ]
+          }
+        ]
+      }
+    ],
+    "expected": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>CodeTether Agent session</title>\n<style>\n:root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--text:#e6edf3;--muted:#8b949e;--accent:#58a6ff}\n*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,system-ui,sans-serif}\nmain{max-width:1000px;margin:auto;padding:32px 20px} h1{font-size:24px;margin:0 0 8px} .meta{color:var(--muted);margin-bottom:24px}\n.message{background:var(--panel);border:1px solid var(--border);border-radius:8px;margin:12px 0;padding:16px}\n.message header{display:flex;justify-content:space-between;color:var(--accent)} .message header span,.message footer{color:var(--muted)}\n.content{white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0} details.tool{border-top:1px solid var(--border);padding:10px 0}\nsummary{cursor:pointer;color:#d2a8ff} pre{overflow:auto;background:#010409;border-radius:6px;padding:12px;white-space:pre-wrap}\n.empty{color:var(--muted)}\n</style></head><body><main>\n<h1>CodeTether Agent · View session</h1>\n<div class=\"meta\">Task task&lt;1&gt; · owner/repo · #42 · Status running · Session session&lt;&amp;&gt; · Read-only transcript</div>\n<article class=\"message\"><header><strong>user</strong><span>2026-11-22</span></header><div class=\"content\">{{STATUS}}{{CARDS}}</div><details class=\"tool\"><summary>tool&lt;script&gt; · done</summary><pre>{\n  &quot;name&quot;: &quot;tool&lt;script&gt;&quot;,\n  &quot;status&quot;: &quot;done&quot;,\n  &quot;input&quot;: {\n    &quot;password&quot;: &quot;[REDACTED]&quot;,\n    &quot;nested&quot;: [\n      {\n        &quot;ACCESS_TOKEN&quot;: &quot;[REDACTED]&quot;\n      }\n    ]\n  },\n  &quot;output&quot;: [\n    true,\n    false,\n    null,\n    3\n  ]\n}</pre></details><footer>Model: model&lt;&amp;&gt;</footer></article>\n</main></body></html>"
+  },
+  {
+    "task": {
+      "id": "task<1>",
+      "status": "running",
+      "metadata": {
+        "repo": "owner/repo",
+        "pr_number": 42
+      }
+    },
+    "session": "session<&>",
+    "messages": [
+      {
+        "role": "user",
+        "content": null,
+        "model": "model<&>",
+        "created_at": "2026-11-22",
+        "tool_calls": [
+          {
+            "name": "tool<script>",
+            "status": "done",
+            "input": {
+              "password": "secret-value",
+              "nested": [
+                {
+                  "ACCESS_TOKEN": "secret-value"
+                }
+              ]
+            },
+            "output": [
+              true,
+              false,
+              null,
+              3
+            ]
+          }
+        ]
+      }
+    ],
+    "expected": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>CodeTether Agent session</title>\n<style>\n:root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--text:#e6edf3;--muted:#8b949e;--accent:#58a6ff}\n*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,system-ui,sans-serif}\nmain{max-width:1000px;margin:auto;padding:32px 20px} h1{font-size:24px;margin:0 0 8px} .meta{color:var(--muted);margin-bottom:24px}\n.message{background:var(--panel);border:1px solid var(--border);border-radius:8px;margin:12px 0;padding:16px}\n.message header{display:flex;justify-content:space-between;color:var(--accent)} .message header span,.message footer{color:var(--muted)}\n.content{white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0} details.tool{border-top:1px solid var(--border);padding:10px 0}\nsummary{cursor:pointer;color:#d2a8ff} pre{overflow:auto;background:#010409;border-radius:6px;padding:12px;white-space:pre-wrap}\n.empty{color:var(--muted)}\n</style></head><body><main>\n<h1>CodeTether Agent · View session</h1>\n<div class=\"meta\">Task task&lt;1&gt; · owner/repo · #42 · Status running · Session session&lt;&amp;&gt; · Read-only transcript</div>\n<article class=\"message\"><header><strong>user</strong><span>2026-11-22</span></header><div class=\"content\"></div><details class=\"tool\"><summary>tool&lt;script&gt; · done</summary><pre>{\n  &quot;name&quot;: &quot;tool&lt;script&gt;&quot;,\n  &quot;status&quot;: &quot;done&quot;,\n  &quot;input&quot;: {\n    &quot;password&quot;: &quot;[REDACTED]&quot;,\n    &quot;nested&quot;: [\n      {\n        &quot;ACCESS_TOKEN&quot;: &quot;[REDACTED]&quot;\n      }\n    ]\n  },\n  &quot;output&quot;: [\n    true,\n    false,\n    null,\n    3\n  ]\n}</pre></details><footer>Model: model&lt;&amp;&gt;</footer></article>\n</main></body></html>"
+  },
+  {
+    "task": {
+      "id": "task<1>",
+      "status": "running",
+      "metadata": {
+        "repo": "owner/repo",
+        "pr_number": 42
+      }
+    },
+    "session": "session<&>",
+    "messages": [
+      {
+        "role": "user",
+        "content": {
+          "nested": "text",
+          "token": "secret-value"
+        },
+        "model": "model<&>",
+        "created_at": "2026-11-22",
+        "tool_calls": [
+          {
+            "name": "tool<script>",
+            "status": "done",
+            "input": {
+              "password": "secret-value",
+              "nested": [
+                {
+                  "ACCESS_TOKEN": "secret-value"
+                }
+              ]
+            },
+            "output": [
+              true,
+              false,
+              null,
+              3
+            ]
+          }
+        ]
+      }
+    ],
+    "expected": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>CodeTether Agent session</title>\n<style>\n:root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--text:#e6edf3;--muted:#8b949e;--accent:#58a6ff}\n*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,system-ui,sans-serif}\nmain{max-width:1000px;margin:auto;padding:32px 20px} h1{font-size:24px;margin:0 0 8px} .meta{color:var(--muted);margin-bottom:24px}\n.message{background:var(--panel);border:1px solid var(--border);border-radius:8px;margin:12px 0;padding:16px}\n.message header{display:flex;justify-content:space-between;color:var(--accent)} .message header span,.message footer{color:var(--muted)}\n.content{white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0} details.tool{border-top:1px solid var(--border);padding:10px 0}\nsummary{cursor:pointer;color:#d2a8ff} pre{overflow:auto;background:#010409;border-radius:6px;padding:12px;white-space:pre-wrap}\n.empty{color:var(--muted)}\n</style></head><body><main>\n<h1>CodeTether Agent · View session</h1>\n<div class=\"meta\">Task task&lt;1&gt; · owner/repo · #42 · Status running · Session session&lt;&amp;&gt; · Read-only transcript</div>\n<article class=\"message\"><header><strong>user</strong><span>2026-11-22</span></header><div class=\"content\">{&#x27;nested&#x27;: &#x27;text&#x27;, &#x27;token&#x27;: &#x27;[REDACTED]&#x27;}</div><details class=\"tool\"><summary>tool&lt;script&gt; · done</summary><pre>{\n  &quot;name&quot;: &quot;tool&lt;script&gt;&quot;,\n  &quot;status&quot;: &quot;done&quot;,\n  &quot;input&quot;: {\n    &quot;password&quot;: &quot;[REDACTED]&quot;,\n    &quot;nested&quot;: [\n      {\n        &quot;ACCESS_TOKEN&quot;: &quot;[REDACTED]&quot;\n      }\n    ]\n  },\n  &quot;output&quot;: [\n    true,\n    false,\n    null,\n    3\n  ]\n}</pre></details><footer>Model: model&lt;&amp;&gt;</footer></article>\n</main></body></html>"
+  },
+  {
+    "task": {},
+    "session": null,
+    "messages": [],
+    "expected": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>CodeTether Agent session</title>\n<style>\n:root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--text:#e6edf3;--muted:#8b949e;--accent:#58a6ff}\n*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,system-ui,sans-serif}\nmain{max-width:1000px;margin:auto;padding:32px 20px} h1{font-size:24px;margin:0 0 8px} .meta{color:var(--muted);margin-bottom:24px}\n.message{background:var(--panel);border:1px solid var(--border);border-radius:8px;margin:12px 0;padding:16px}\n.message header{display:flex;justify-content:space-between;color:var(--accent)} .message header span,.message footer{color:var(--muted)}\n.content{white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0} details.tool{border-top:1px solid var(--border);padding:10px 0}\nsummary{cursor:pointer;color:#d2a8ff} pre{overflow:auto;background:#010409;border-radius:6px;padding:12px;white-space:pre-wrap}\n.empty{color:var(--muted)}\n</style></head><body><main>\n<h1>CodeTether Agent · View session</h1>\n<div class=\"meta\">Task  · Status unknown · Session pending · Read-only transcript</div>\n<p class=\"empty\">No persisted messages are available yet. Refresh while the agent is running.</p>\n</main></body></html>"
+  },
+  {
+    "task": {
+      "metadata": {
+        "forgejo_repo": "legacy",
+        "issue_number": 1
+      }
+    },
+    "session": "",
+    "messages": [],
+    "expected": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>CodeTether Agent session</title>\n<style>\n:root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--text:#e6edf3;--muted:#8b949e;--accent:#58a6ff}\n*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,system-ui,sans-serif}\nmain{max-width:1000px;margin:auto;padding:32px 20px} h1{font-size:24px;margin:0 0 8px} .meta{color:var(--muted);margin-bottom:24px}\n.message{background:var(--panel);border:1px solid var(--border);border-radius:8px;margin:12px 0;padding:16px}\n.message header{display:flex;justify-content:space-between;color:var(--accent)} .message header span,.message footer{color:var(--muted)}\n.content{white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0} details.tool{border-top:1px solid var(--border);padding:10px 0}\nsummary{cursor:pointer;color:#d2a8ff} pre{overflow:auto;background:#010409;border-radius:6px;padding:12px;white-space:pre-wrap}\n.empty{color:var(--muted)}\n</style></head><body><main>\n<h1>CodeTether Agent · View session</h1>\n<div class=\"meta\">Task  · legacy · #1 · Status unknown · Session pending · Read-only transcript</div>\n<p class=\"empty\">No persisted messages are available yet. Refresh while the agent is running.</p>\n</main></body></html>"
+  },
+  {
+    "task": {
+      "id": "{{STATUS}}",
+      "status": "{{CARDS}}"
+    },
+    "session": "{{TITLE}}",
+    "messages": [
+      {
+        "content": "{{SESSION}}",
+        "tool_calls": [
+          "text",
+          null,
+          [],
+          {}
+        ]
+      }
+    ],
+    "expected": "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<title>CodeTether Agent session</title>\n<style>\n:root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--text:#e6edf3;--muted:#8b949e;--accent:#58a6ff}\n*{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 ui-sans-serif,system-ui,sans-serif}\nmain{max-width:1000px;margin:auto;padding:32px 20px} h1{font-size:24px;margin:0 0 8px} .meta{color:var(--muted);margin-bottom:24px}\n.message{background:var(--panel);border:1px solid var(--border);border-radius:8px;margin:12px 0;padding:16px}\n.message header{display:flex;justify-content:space-between;color:var(--accent)} .message header span,.message footer{color:var(--muted)}\n.content{white-space:pre-wrap;overflow-wrap:anywhere;margin:14px 0} details.tool{border-top:1px solid var(--border);padding:10px 0}\nsummary{cursor:pointer;color:#d2a8ff} pre{overflow:auto;background:#010409;border-radius:6px;padding:12px;white-space:pre-wrap}\n.empty{color:var(--muted)}\n</style></head><body><main>\n<h1>CodeTether Agent · View session</h1>\n<div class=\"meta\">Task {{STATUS}} · Status {{CARDS}} · Session {{TITLE}} · Read-only transcript</div>\n<article class=\"message\"><header><strong>event</strong><span></span></header><div class=\"content\">{{SESSION}}</div><details class=\"tool\"><summary>Tool call</summary><pre>&quot;text&quot;</pre></details><details class=\"tool\"><summary>Tool call</summary><pre>null</pre></details><details class=\"tool\"><summary>Tool call</summary><pre>[]</pre></details><details class=\"tool\"><summary>Tool call</summary><pre>{}</pre></details><footer></footer></article>\n</main></body></html>"
+  }
+]
