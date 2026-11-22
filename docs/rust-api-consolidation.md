@@ -810,3 +810,10 @@ sync, while database failure prevents billing entirely. OPA-backed tests cover
 forged tenant metadata, assistant/user selection, cache-read usage, invalid token
 counts, continued processing after recorder failure, and failed-write suppression.
 The actual recorder factory and HTTP endpoint remain unwired.
+
+Worker sync now has bounded JSON body parsing and HTTP result formatting. Tests
+cover required worker/message fields, object-only message arrays, payload limits,
+the unchanged legacy success body, degradation count headers, and partial or
+uncertain persistence errors. Authentication and body/permit worker matching
+remain router obligations. No live route has been registered yet; the default
+runtime remains unready pending production authentication and storage adapters.

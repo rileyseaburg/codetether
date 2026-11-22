@@ -758,3 +758,9 @@ usage recorder. It takes tenant/session IDs from the permit, skips non-billable
 messages, and returns a separate billing result for each input. Invalid counts
 or recording errors do not undo persisted history; a failed history write never
 invokes billing. The production recorder and endpoint still need wiring.
+
+`worker_sync_http` parses bounded worker/message JSON and formats sync results.
+It preserves the success body (`success`, `messages_count`), exposes cache/usage
+error counts in response headers, and distinguishes partial or uncertain writes
+from success. The router must authenticate and match the body worker ID against
+the authorized permit. These contracts are not yet registered in `app::handle`.
