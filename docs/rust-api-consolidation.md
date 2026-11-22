@@ -451,3 +451,15 @@ error. Five tests pass, including statement order/fidelity against an offline
 capture of the current Python initializer. PostgreSQL execution and upgrade
 parity remain unverified; the local environment has a client but no initdb or
 pg_ctl at the PostgreSQL 16 installation path. No live database was contacted.
+
+Real PostgreSQL 16 integration now verifies the extracted base schema and the
+current worktree's 38 numbered migration files in a disposable, network-isolated
+Docker container. The test reruns base initialization, preserves seeded task
+data through a legacy column rename, applies every migration transactionally,
+and reruns base initialization after the upgrade. It passed. Some scripts write
+their own tracking rows, so the adapter contract now explicitly requires the
+legacy ON CONFLICT DO NOTHING behavior. The test uses psql solely as test
+infrastructure; it does not implement or select the production database adapter.
+Existing uncommitted SQL changes in the worktree were not included in this
+scoped test commit. Deployment parity, broader upgrade fixtures, and the actual
+Rust connection/transaction implementation remain outstanding.

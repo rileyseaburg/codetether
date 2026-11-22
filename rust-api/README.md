@@ -551,3 +551,16 @@ future work rather than an implicit all-tenant fallback.
 `Session` adapter contract. It is not yet wired to PostgreSQL or application
 startup. Fake-session tests verify ordering, failure handling, and connection
 cleanup; actual transactional behavior still requires database integration tests.
+
+Run the real PostgreSQL schema integration test with:
+
+```sh
+cargo test --manifest-path rust-api/Cargo.toml --test postgres_schema -- --ignored
+```
+
+It requires Docker and an already-present `postgres:16-alpine` image. The test
+creates a disposable container with no networking or published ports, uses a
+memory-backed data directory, and removes it on exit. It verifies base-schema
+reruns, preservation of a task through a legacy column rename, all current
+numbered migrations, and initialization after those migrations. It never reads
+`DATABASE_URL`. This tests the SQL via `psql`, not a production Rust adapter.

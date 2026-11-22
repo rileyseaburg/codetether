@@ -91,6 +91,8 @@ pub trait Session {
     fn initialize(&mut self, base_schema: &str) -> Result<(), Error>;
     fn applied_names(&mut self) -> Result<BTreeSet<String>, Error>;
     /// Execute SQL and INSERT its name into schema_migrations in ONE transaction.
+    /// Use ON CONFLICT (migration_name) DO NOTHING: some legacy SQL files
+    /// already insert their own tracking row inside that same transaction.
     /// Roll back on known failure; return CommitUnknown if commit is uncertain.
     /// Legacy checksums are process-random hashes, not integrity evidence.
     fn apply_atomically(&mut self, migration: &Migration) -> Result<(), Error>;

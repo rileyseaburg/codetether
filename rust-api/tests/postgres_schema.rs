@@ -1,0 +1,128 @@
+//! Explicit integration test: uses a disposable Docker PostgreSQL, never DATABASE_URL.
+use codetether_api::migrations::{BASE_SCHEMA, discover};
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+struct Database(String);
+impl Drop for Database {
+    fn drop(&mut self) {
+        let _ = Command::new("docker").args(["rm", "-f", &self.0]).output();
+    }
+}
+impl Database {
+    fn start() -> Self {
+        let output = Command::new("docker")
+            .args([
+                "run",
+                "--detach",
+                "--pull=never",
+                "--network",
+                "none",
+                "--tmpfs",
+                "/var/lib/postgresql/data",
+                "-e",
+                "POSTGRES_HOST_AUTH_METHOD=trust",
+                "postgres:16-alpine",
+            ])
+            .output()
+            .expect("Docker must be available");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let db = Self(String::from_utf8(output.stdout).unwrap().trim().into());
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            // The entrypoint's temporary initialization server is not readiness.
+            let status = Command::new("docker")
+                .args([
+                    "exec",
+                    &db.0,
+                    "sh",
+                    "-c",
+                    "test \"$(cat /proc/1/comm)\" = postgres && pg_isready -U postgres",
+                ])
+                .output()
+                .unwrap();
+            if status.status.success() {
+                return db;
+            }
+            assert!(Instant::now() < deadline, "PostgreSQL startup timed out");
+            thread::sleep(Duration::from_millis(200));
+        }
+    }
+    fn sql(&self, sql: &str) -> String {
+        let mut child = Command::new("docker")
+            .args([
+                "exec",
+                "-i",
+                &self.0,
+                "psql",
+                "-X",
+                "-U",
+                "postgres",
+                "-v",
+                "ON_ERROR_STOP=1",
+                "-Atq",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(sql.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "PostgreSQL failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().into()
+    }
+}
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; creates disposable isolated database"]
+fn base_schema_upgrades_preserve_data_and_numbered_migrations_apply() {
+    let db = Database::start();
+    db.sql(BASE_SCHEMA);
+    db.sql("INSERT INTO tenants(id,realm_name) VALUES ('tenant','realm');
+        INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('workspace','test','/test','tenant');
+        INSERT INTO tasks(id,workspace_id,title,prompt,tenant_id) VALUES ('task','workspace','test','preserved','tenant');
+        ALTER TABLE tasks RENAME COLUMN workspace_id TO codebase_id;");
+    db.sql(BASE_SCHEMA);
+    assert_eq!(
+        db.sql("SELECT workspace_id || ':' || prompt FROM tasks WHERE id='task';"),
+        "workspace:preserved"
+    );
+    db.sql(BASE_SCHEMA);
+    let directory =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../a2a_server/migrations");
+    let migrations = discover(&directory).unwrap();
+    for migration in &migrations {
+        eprintln!("Applying {}", migration.name);
+        let name = migration.name.replace('\'', "''");
+        db.sql(&format!(
+            "BEGIN;\n{}\n;\nINSERT INTO schema_migrations(migration_name) VALUES ('{}') ON CONFLICT (migration_name) DO NOTHING;\nCOMMIT;",
+            migration.sql, name
+        ));
+    }
+    // A later process runs base initialization against an already-upgraded database.
+    db.sql(BASE_SCHEMA);
+    assert_eq!(
+        db.sql("SELECT count(*) FROM schema_migrations;"),
+        migrations.len().to_string()
+    );
+    assert_eq!(
+        db.sql("SELECT workspace_id || ':' || prompt FROM tasks WHERE id='task';"),
+        "workspace:preserved"
+    );
+}
