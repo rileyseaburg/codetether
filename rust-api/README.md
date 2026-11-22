@@ -582,3 +582,10 @@ prompt is supplied, matching database/cache user-message representations and a
 local-agent payload. The caller supplies message IDs and a timestamp. This is
 separate from OAuth sessions and performs no writes or agent requests; callers
 must authorize the workspace/session and commit the prepared data.
+
+`conversations::access` authorizes workspace recovery bindings through the
+identity verifier and real OPA client. It requires `sessions:write` before the
+workspace lookup, an exact recorded tenant match, and a second scoped decision
+before returning a nonempty path. A binding is request-scoped and does not prove
+that an arbitrary session ID belongs to that workspace. Production identity and
+workspace-storage adapters are still required.

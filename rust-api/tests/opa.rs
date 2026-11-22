@@ -65,6 +65,7 @@ fn actual_repository_policies_enforce_roles_tenants_scopes_and_ownership() {
     }
     assert!(ready, "isolated OPA failed to become ready");
     exercise_request_access(&opa);
+    exercise_workspace_access(&opa);
     assert_eq!(opa.evaluate(Rule::Authorization, &viewer), Ok(true));
     assert_eq!(opa.evaluate(Rule::Access, &viewer), Ok(true));
     assert_eq!(
@@ -251,5 +252,148 @@ fn exercise_request_access(opa: &Opa) {
             roles: &roles,
         };
         assert_eq!(access.check(permission, "synthetic-task"), expected);
+    }
+}
+
+fn exercise_workspace_access(opa: &Opa) {
+    use codetether_api::{
+        conversations::access::{self, Error, Workspace, WorkspaceResolver},
+        policy::{access::IdentityVerifier, input::RoleConfig},
+        protocol::rpc::tasks::AccessError,
+    };
+    use std::cell::Cell;
+    struct Identity(Object);
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> {
+            Ok(self.0.clone())
+        }
+    }
+    struct Resolver<'a> {
+        tenant: Option<&'a str>,
+        path: Option<&'a str>,
+        missing: bool,
+        calls: Cell<usize>,
+    }
+    impl WorkspaceResolver for Resolver<'_> {
+        fn resolve(&self, id: &str) -> Result<Option<Workspace>, Error> {
+            self.calls.set(self.calls.get() + 1);
+            Ok((!self.missing).then(|| Workspace {
+                id: id.into(),
+                tenant_id: self.tenant.map(str::to_owned),
+                path: self.path.map(str::to_owned),
+            }))
+        }
+    }
+    for (role, source, scopes, owner, path, missing, expected) in [
+        (
+            "editor",
+            "keycloak",
+            vec![],
+            Some("t1"),
+            Some(" /workspace "),
+            false,
+            None,
+        ),
+        (
+            "viewer",
+            "keycloak",
+            vec![],
+            Some("t1"),
+            Some("/private"),
+            false,
+            Some(Error::Forbidden),
+        ),
+        (
+            "admin",
+            "keycloak",
+            vec![],
+            Some("t2"),
+            Some("/private"),
+            false,
+            Some(Error::Forbidden),
+        ),
+        (
+            "admin",
+            "keycloak",
+            vec![],
+            None,
+            Some("/private"),
+            false,
+            Some(Error::Forbidden),
+        ),
+        (
+            "editor",
+            "api_key",
+            vec!["sessions:read"],
+            Some("t1"),
+            Some("/private"),
+            false,
+            Some(Error::Forbidden),
+        ),
+        (
+            "editor",
+            "api_key",
+            vec!["sessions:write"],
+            Some("t1"),
+            Some("/workspace"),
+            false,
+            None,
+        ),
+        (
+            "editor",
+            "keycloak",
+            vec![],
+            Some("t1"),
+            Some(" \u{1c}"),
+            false,
+            Some(Error::Unavailable),
+        ),
+        (
+            "editor",
+            "keycloak",
+            vec![],
+            Some("t1"),
+            None,
+            false,
+            Some(Error::Unavailable),
+        ),
+        (
+            "editor",
+            "keycloak",
+            vec![],
+            Some("t1"),
+            None,
+            true,
+            Some(Error::NotFound),
+        ),
+    ] {
+        let context = input(role, "sessions:write", "t1", source, &scopes);
+        let Value::Object(user) = &context["user"] else {
+            panic!()
+        };
+        let identity = Identity(user.clone());
+        let resolver = Resolver {
+            tenant: owner,
+            path,
+            missing,
+            calls: Cell::new(0),
+        };
+        let result = access::authorize_workspace(
+            "workspace",
+            &identity,
+            &resolver,
+            opa,
+            &RoleConfig::default(),
+        );
+        if let Some(error) = expected {
+            assert!(matches!(result,Err(actual) if actual==error));
+        } else {
+            let binding = result.unwrap();
+            assert_eq!(binding.id(), "workspace");
+            assert_eq!(Some(binding.path()), path);
+        }
+        if role == "viewer" || (source == "api_key" && scopes == ["sessions:read"]) {
+            assert_eq!(resolver.calls.get(), 0);
+        }
     }
 }

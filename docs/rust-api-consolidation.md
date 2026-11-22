@@ -501,3 +501,14 @@ IDs, and timestamps. Tests also pass the result through the execution-record
 factory and verify the resumed session ID survives. No write, authorization, or
 agent HTTP request is implied; session history retrieval, atomic persistence,
 local initialization, and API route integration remain outstanding.
+
+Workspace session-recovery access now has a Rust boundary matching the Python
+endpoint's permission order: verified identity, initial sessions:write policy,
+authoritative workspace lookup, exact nonempty tenant match, scoped policy, and
+path validation. An administrator cannot bypass this endpoint's tenant match.
+The path is returned only as a successfully authorized binding. Tests against
+an isolated OPA instance with repository policies cover editor/viewer access,
+API-key scopes, cross-tenant admins, missing ownership/workspaces, and invalid
+paths; separate tests ensure identity failures and OPA outages never reach the
+workspace lookup. All pass. Production verifier/storage adapters, session-to-
+workspace ownership checks, and HTTP wiring remain outstanding.
