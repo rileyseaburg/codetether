@@ -69,8 +69,28 @@ stricter than Python's default decoder and must be covered in API contract tests
 The error constructors that build domain-specific messages, exception conversion,
 and root request dispatch remain to be migrated. Problem timestamps are currently
 explicit formatter inputs; the production clock adapter remains to be wired.
-Task storage, lifecycle services, and dispatch remain to be migrated. The Task
-model alone does not provide persistence or execute work.
+Local Redis task persistence is implemented as a separate component, using a
+bounded RESP2 client with explicit credentials and database selection. It supports
+insertion, lookup, listing, deletion, status/message updates, worker claims, and
+owner-checked release. Existing hash fields are readable; additive fields preserve
+artifacts, history, metadata, and model references. Duplicate insertion returns a
+conflict instead of overwriting an existing task.
+
+Compare-and-save scripts keep native task changes and status indexes atomic.
+Unknown fields survive updates. Indeterminate connection failures are returned
+without automatically retrying a potentially committed operation. This component
+supports standalone Redis over loopback TCP or a Unix socket; remote TLS and Redis
+Cluster are not implemented. Legacy Python writers do not share these atomicity
+guarantees, so mixed-writer cutover still requires coordination.
+
+Redis integration tests require `redis-server` on PATH on Unix. They launch
+isolated processes on private Unix sockets with independent temporary data
+directories, and test restart persistence, competing claims, legacy hashes,
+credentials, and database isolation. They do not connect to running app services.
+
+The repository is not connected to HTTP handlers yet. Lifecycle notifications,
+PostgreSQL persistence, and dispatch remain to be migrated; the candidate API
+still reports unavailable readiness.
 
 See [migration scope](../docs/rust-api-consolidation.md) for the remaining work
 and unresolved system-library/service boundary.

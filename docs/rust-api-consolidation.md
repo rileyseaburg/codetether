@@ -126,3 +126,13 @@ and framing behavior. See `rust-api/README.md` for current limits and exclusions
 
 Validation commands are in `rust-api/README.md`. Passing these component tests
 does not establish runtime API, authentication, persistence, or worker parity.
+
+The native local Redis component now implements task storage and atomic worker
+claim/release with no third-party Rust dependencies. Tests use isolated Redis
+processes to verify restart persistence, sixteen competing claimants, ownership,
+legacy hash reads, credential/database selection, and preservation of unknown
+fields. Artifacts and metadata use additive hash fields. Duplicate creation now
+returns conflict rather than silently replacing a task. The adapter is not wired
+into the HTTP application; PostgreSQL, notifications, and mixed-writer cutover
+remain outstanding. Remote Redis TLS also awaits the system-library/service
+boundary decision. Existing Python runtime code remains in place.
