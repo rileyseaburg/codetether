@@ -155,6 +155,23 @@ names. It validates configured default roles and fails on missing or malformed
 data instead of silently substituting built-ins. Application startup still needs
 to supply the policy path and configured defaults when wiring these components.
 
+Keycloak session persistence is now a separate native Redis component. It reads
+the legacy `kc:session:` record and token-index layout, retains the 24-hour Redis
+TTL, checks the stored token expiry, and supports local deletion with the removed
+record returned for a future provider-logout call. Reading updates last activity
+only on the returned session, matching the current Redis-backed Python behavior.
+Public metadata excludes access/refresh tokens; session objects have no Debug
+formatter. Integration tests use only synthetic tokens and isolated Redis.
+
+Session writes/deletes update their token indexes atomically. Rotation removes
+the old index, and lookup verifies the index still refers to the exact token.
+Token collisions across session IDs return conflict; reserved `token:` session
+IDs and malformed records are rejected. There is no in-memory failure fallback.
+These are deliberate tightening changes from the Python storage implementation.
+The store is not an identity verifier and is not wired into login or HTTP yet.
+OAuth refresh/logout calls, refresh-versus-revocation coordination, and migration
+from mixed Python writers remain to be completed before cutover.
+
 The HTTP client supports bounded Content-Length, chunked, and connection-close
 responses with a total request deadline. It does not use proxies, follow redirects,
 retry requests, or connect beyond loopback. TLS and remote service support remain

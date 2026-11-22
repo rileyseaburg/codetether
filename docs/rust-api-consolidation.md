@@ -195,3 +195,12 @@ resource scope, custom roles, and combined access with an isolated OPA instance.
 The tests' identity and resource adapters are synthetic. Production credential
 verification, scope-consistent storage adapters, startup configuration, and HTTP
 wiring remain incomplete; no auth or runtime cutover is claimed.
+
+The native Keycloak session store now reads the legacy Redis record/index layout
+and supports TTL-backed storage, expiry checks, token rotation, and local
+revocation. Native mutations update token indexes atomically and stale indexes
+cannot authenticate an old token. Six Python fixtures cover the public metadata
+shape; Redis tests cover restart, expiry, collisions, and index type errors.
+Tokens remain private to stored records and explicit accessors. OAuth verification,
+provider logout/refresh, refresh-revocation races, and login route integration are
+still outstanding. No live sessions were read or modified during validation.

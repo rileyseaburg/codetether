@@ -23,6 +23,31 @@ pub struct Timestamp {
 pub struct TimestampError;
 
 impl Timestamp {
+    /// Compare the naive UTC timestamps used by legacy login sessions.
+    /// Mixing aware/naive timestamps is rejected, as with Python datetime.
+    pub fn compare_naive(&self, other: &Self) -> Result<std::cmp::Ordering, TimestampError> {
+        if self.offset_minutes.is_some() || other.offset_minutes.is_some() {
+            return Err(TimestampError);
+        }
+        Ok((
+            self.year,
+            self.month,
+            self.day,
+            self.hour,
+            self.minute,
+            self.second,
+            self.micros,
+        )
+            .cmp(&(
+                other.year,
+                other.month,
+                other.day,
+                other.hour,
+                other.minute,
+                other.second,
+                other.micros,
+            )))
+    }
     /// Decode an ISO date/time or the Python model's numeric epoch forms.
     pub fn from_value(value: &Value) -> Result<Self, TimestampError> {
         match value {

@@ -72,3 +72,8 @@ user contexts. Both default roles were fixed to `editor` and the known roles to
 `admin`, `a2a-admin`, `operator`, `editor`, and `viewer` during capture. It covers
 authentication-source precedence, empty and explicit roles, Keycloak plumbing
 roles, and contexts with and without tenants. No live credentials are included.
+
+`sessions.json` captures six synthetic `KeycloakAuthService._deserialize_session`
+and `UserSession.to_dict()` pairs with fixed timestamps, role lists, and tenant
+contexts. Token values are synthetic. The expected public outputs exclude the
+stored access and refresh tokens.
