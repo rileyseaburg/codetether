@@ -366,3 +366,12 @@ additional tests cover guard composition and lookup/busy-state races. This is
 still local delivery: database heartbeat persistence, claim/release coordination,
 persona scoping, cross-replica transport, and authenticated route integration are
 not complete. No Python worker endpoint has been replaced.
+
+Persona scoping is integrated into connected-worker notification through an
+opaque `ScopedTask` value. Valid profile payloads match 64 Python cases, and
+socket testing confirms restrictive lists replace conflicting task-supplied
+scope data. Requested-profile lookup failures now stop preparation instead of
+silently delivering an unscoped task. Lookup receives separate authenticated
+tenant context, but its PostgreSQL implementation and tenant/shared visibility
+rules are still pending. Worker-side enforcement and authenticated endpoint
+integration remain unverified; Python production delivery has not changed.

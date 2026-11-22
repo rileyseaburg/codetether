@@ -1,0 +1,2227 @@
+[
+  {
+    "row": {
+      "allowed_tools": null,
+      "allowed_paths": null,
+      "allowed_namespaces": null
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": null,
+      "allowed_paths": null,
+      "allowed_namespaces": []
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_namespaces": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": null,
+      "allowed_paths": null,
+      "allowed_namespaces": [
+        "read_only"
+      ]
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_namespaces": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": null,
+      "allowed_paths": null,
+      "allowed_namespaces": "[\"restricted\"]"
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_namespaces": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": null,
+      "allowed_paths": [],
+      "allowed_namespaces": null
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_paths": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": null,
+      "allowed_paths": [],
+      "allowed_namespaces": []
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_paths": [],
+          "allowed_namespaces": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": null,
+      "allowed_paths": [],
+      "allowed_namespaces": [
+        "read_only"
+      ]
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_paths": [],
+          "allowed_namespaces": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": null,
+      "allowed_paths": [],
+      "allowed_namespaces": "[\"restricted\"]"
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_paths": [],
+          "allowed_namespaces": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": null,
+      "allowed_paths": [
+        "read_only"
+      ],
+      "allowed_namespaces": null
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_paths": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": null,
+      "allowed_paths": [
+        "read_only"
+      ],
+      "allowed_namespaces": []
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_paths": [
+            "read_only"
+          ],
+          "allowed_namespaces": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": null,
+      "allowed_paths": [
+        "read_only"
+      ],
+      "allowed_namespaces": [
+        "read_only"
+      ]
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_paths": [
+            "read_only"
+          ],
+          "allowed_namespaces": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": null,
+      "allowed_paths": [
+        "read_only"
+      ],
+      "allowed_namespaces": "[\"restricted\"]"
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_paths": [
+            "read_only"
+          ],
+          "allowed_namespaces": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": null,
+      "allowed_paths": "[\"restricted\"]",
+      "allowed_namespaces": null
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_paths": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": null,
+      "allowed_paths": "[\"restricted\"]",
+      "allowed_namespaces": []
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_paths": [
+            "restricted"
+          ],
+          "allowed_namespaces": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": null,
+      "allowed_paths": "[\"restricted\"]",
+      "allowed_namespaces": [
+        "read_only"
+      ]
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_paths": [
+            "restricted"
+          ],
+          "allowed_namespaces": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": null,
+      "allowed_paths": "[\"restricted\"]",
+      "allowed_namespaces": "[\"restricted\"]"
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_paths": [
+            "restricted"
+          ],
+          "allowed_namespaces": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [],
+      "allowed_paths": null,
+      "allowed_namespaces": null
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [],
+      "allowed_paths": null,
+      "allowed_namespaces": []
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [],
+          "allowed_namespaces": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [],
+      "allowed_paths": null,
+      "allowed_namespaces": [
+        "read_only"
+      ]
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [],
+          "allowed_namespaces": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [],
+      "allowed_paths": null,
+      "allowed_namespaces": "[\"restricted\"]"
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [],
+          "allowed_namespaces": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [],
+      "allowed_paths": [],
+      "allowed_namespaces": null
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [],
+          "allowed_paths": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [],
+      "allowed_paths": [],
+      "allowed_namespaces": []
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [],
+          "allowed_paths": [],
+          "allowed_namespaces": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [],
+      "allowed_paths": [],
+      "allowed_namespaces": [
+        "read_only"
+      ]
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [],
+          "allowed_paths": [],
+          "allowed_namespaces": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [],
+      "allowed_paths": [],
+      "allowed_namespaces": "[\"restricted\"]"
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [],
+          "allowed_paths": [],
+          "allowed_namespaces": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [],
+      "allowed_paths": [
+        "read_only"
+      ],
+      "allowed_namespaces": null
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [],
+          "allowed_paths": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [],
+      "allowed_paths": [
+        "read_only"
+      ],
+      "allowed_namespaces": []
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [],
+          "allowed_paths": [
+            "read_only"
+          ],
+          "allowed_namespaces": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [],
+      "allowed_paths": [
+        "read_only"
+      ],
+      "allowed_namespaces": [
+        "read_only"
+      ]
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [],
+          "allowed_paths": [
+            "read_only"
+          ],
+          "allowed_namespaces": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [],
+      "allowed_paths": [
+        "read_only"
+      ],
+      "allowed_namespaces": "[\"restricted\"]"
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [],
+          "allowed_paths": [
+            "read_only"
+          ],
+          "allowed_namespaces": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [],
+      "allowed_paths": "[\"restricted\"]",
+      "allowed_namespaces": null
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [],
+          "allowed_paths": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [],
+      "allowed_paths": "[\"restricted\"]",
+      "allowed_namespaces": []
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [],
+          "allowed_paths": [
+            "restricted"
+          ],
+          "allowed_namespaces": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [],
+      "allowed_paths": "[\"restricted\"]",
+      "allowed_namespaces": [
+        "read_only"
+      ]
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [],
+          "allowed_paths": [
+            "restricted"
+          ],
+          "allowed_namespaces": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [],
+      "allowed_paths": "[\"restricted\"]",
+      "allowed_namespaces": "[\"restricted\"]"
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [],
+          "allowed_paths": [
+            "restricted"
+          ],
+          "allowed_namespaces": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [
+        "read_only"
+      ],
+      "allowed_paths": null,
+      "allowed_namespaces": null
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [
+        "read_only"
+      ],
+      "allowed_paths": null,
+      "allowed_namespaces": []
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "read_only"
+          ],
+          "allowed_namespaces": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [
+        "read_only"
+      ],
+      "allowed_paths": null,
+      "allowed_namespaces": [
+        "read_only"
+      ]
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "read_only"
+          ],
+          "allowed_namespaces": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [
+        "read_only"
+      ],
+      "allowed_paths": null,
+      "allowed_namespaces": "[\"restricted\"]"
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "read_only"
+          ],
+          "allowed_namespaces": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [
+        "read_only"
+      ],
+      "allowed_paths": [],
+      "allowed_namespaces": null
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "read_only"
+          ],
+          "allowed_paths": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [
+        "read_only"
+      ],
+      "allowed_paths": [],
+      "allowed_namespaces": []
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "read_only"
+          ],
+          "allowed_paths": [],
+          "allowed_namespaces": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [
+        "read_only"
+      ],
+      "allowed_paths": [],
+      "allowed_namespaces": [
+        "read_only"
+      ]
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "read_only"
+          ],
+          "allowed_paths": [],
+          "allowed_namespaces": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [
+        "read_only"
+      ],
+      "allowed_paths": [],
+      "allowed_namespaces": "[\"restricted\"]"
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "read_only"
+          ],
+          "allowed_paths": [],
+          "allowed_namespaces": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [
+        "read_only"
+      ],
+      "allowed_paths": [
+        "read_only"
+      ],
+      "allowed_namespaces": null
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "read_only"
+          ],
+          "allowed_paths": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [
+        "read_only"
+      ],
+      "allowed_paths": [
+        "read_only"
+      ],
+      "allowed_namespaces": []
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "read_only"
+          ],
+          "allowed_paths": [
+            "read_only"
+          ],
+          "allowed_namespaces": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [
+        "read_only"
+      ],
+      "allowed_paths": [
+        "read_only"
+      ],
+      "allowed_namespaces": [
+        "read_only"
+      ]
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "read_only"
+          ],
+          "allowed_paths": [
+            "read_only"
+          ],
+          "allowed_namespaces": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [
+        "read_only"
+      ],
+      "allowed_paths": [
+        "read_only"
+      ],
+      "allowed_namespaces": "[\"restricted\"]"
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "read_only"
+          ],
+          "allowed_paths": [
+            "read_only"
+          ],
+          "allowed_namespaces": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [
+        "read_only"
+      ],
+      "allowed_paths": "[\"restricted\"]",
+      "allowed_namespaces": null
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "read_only"
+          ],
+          "allowed_paths": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [
+        "read_only"
+      ],
+      "allowed_paths": "[\"restricted\"]",
+      "allowed_namespaces": []
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "read_only"
+          ],
+          "allowed_paths": [
+            "restricted"
+          ],
+          "allowed_namespaces": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [
+        "read_only"
+      ],
+      "allowed_paths": "[\"restricted\"]",
+      "allowed_namespaces": [
+        "read_only"
+      ]
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "read_only"
+          ],
+          "allowed_paths": [
+            "restricted"
+          ],
+          "allowed_namespaces": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": [
+        "read_only"
+      ],
+      "allowed_paths": "[\"restricted\"]",
+      "allowed_namespaces": "[\"restricted\"]"
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "read_only"
+          ],
+          "allowed_paths": [
+            "restricted"
+          ],
+          "allowed_namespaces": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": "[\"restricted\"]",
+      "allowed_paths": null,
+      "allowed_namespaces": null
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": "[\"restricted\"]",
+      "allowed_paths": null,
+      "allowed_namespaces": []
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "restricted"
+          ],
+          "allowed_namespaces": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": "[\"restricted\"]",
+      "allowed_paths": null,
+      "allowed_namespaces": [
+        "read_only"
+      ]
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "restricted"
+          ],
+          "allowed_namespaces": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": "[\"restricted\"]",
+      "allowed_paths": null,
+      "allowed_namespaces": "[\"restricted\"]"
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "restricted"
+          ],
+          "allowed_namespaces": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": "[\"restricted\"]",
+      "allowed_paths": [],
+      "allowed_namespaces": null
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "restricted"
+          ],
+          "allowed_paths": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": "[\"restricted\"]",
+      "allowed_paths": [],
+      "allowed_namespaces": []
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "restricted"
+          ],
+          "allowed_paths": [],
+          "allowed_namespaces": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": "[\"restricted\"]",
+      "allowed_paths": [],
+      "allowed_namespaces": [
+        "read_only"
+      ]
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "restricted"
+          ],
+          "allowed_paths": [],
+          "allowed_namespaces": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": "[\"restricted\"]",
+      "allowed_paths": [],
+      "allowed_namespaces": "[\"restricted\"]"
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "restricted"
+          ],
+          "allowed_paths": [],
+          "allowed_namespaces": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": "[\"restricted\"]",
+      "allowed_paths": [
+        "read_only"
+      ],
+      "allowed_namespaces": null
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "restricted"
+          ],
+          "allowed_paths": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": "[\"restricted\"]",
+      "allowed_paths": [
+        "read_only"
+      ],
+      "allowed_namespaces": []
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "restricted"
+          ],
+          "allowed_paths": [
+            "read_only"
+          ],
+          "allowed_namespaces": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": "[\"restricted\"]",
+      "allowed_paths": [
+        "read_only"
+      ],
+      "allowed_namespaces": [
+        "read_only"
+      ]
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "restricted"
+          ],
+          "allowed_paths": [
+            "read_only"
+          ],
+          "allowed_namespaces": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": "[\"restricted\"]",
+      "allowed_paths": [
+        "read_only"
+      ],
+      "allowed_namespaces": "[\"restricted\"]"
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "restricted"
+          ],
+          "allowed_paths": [
+            "read_only"
+          ],
+          "allowed_namespaces": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": "[\"restricted\"]",
+      "allowed_paths": "[\"restricted\"]",
+      "allowed_namespaces": null
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "restricted"
+          ],
+          "allowed_paths": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": "[\"restricted\"]",
+      "allowed_paths": "[\"restricted\"]",
+      "allowed_namespaces": []
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "restricted"
+          ],
+          "allowed_paths": [
+            "restricted"
+          ],
+          "allowed_namespaces": []
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": "[\"restricted\"]",
+      "allowed_paths": "[\"restricted\"]",
+      "allowed_namespaces": [
+        "read_only"
+      ]
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "restricted"
+          ],
+          "allowed_paths": [
+            "restricted"
+          ],
+          "allowed_namespaces": [
+            "read_only"
+          ]
+        },
+        "keep": true
+      }
+    }
+  },
+  {
+    "row": {
+      "allowed_tools": "[\"restricted\"]",
+      "allowed_paths": "[\"restricted\"]",
+      "allowed_namespaces": "[\"restricted\"]"
+    },
+    "input": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "caller": "preserved only when unrestricted"
+        },
+        "keep": true
+      }
+    },
+    "expected": {
+      "id": "task-1",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "tenant_id": "untrusted",
+        "persona_scoping": {
+          "allowed_tools": [
+            "restricted"
+          ],
+          "allowed_paths": [
+            "restricted"
+          ],
+          "allowed_namespaces": [
+            "restricted"
+          ]
+        },
+        "keep": true
+      }
+    }
+  }
+]

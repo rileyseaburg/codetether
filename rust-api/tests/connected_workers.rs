@@ -67,7 +67,7 @@ fn eligible_task_and_sequenced_progress_reach_real_socket() {
         registry
             .notify(
                 &task("project"),
-                &Value::String("task-1".into()),
+                &scoped(Value::String("task-1".into())),
                 |_, _| panic!("registered workspace needs no lookup")
             )
             .unwrap(),
@@ -114,7 +114,7 @@ fn ownership_lookup_does_not_hold_lock_and_busy_state_is_rechecked() {
     let (connection, stream) = registry.connect(registration(), &now(), None).unwrap();
     assert!(
         registry
-            .notify(&task("other"), &Value::Null, |id, codebase| {
+            .notify(&task("other"), &scoped(Value::Null), |id, codebase| {
                 assert_eq!(id, "w");
                 assert_eq!(codebase, "other");
                 registry
@@ -127,7 +127,7 @@ fn ownership_lookup_does_not_hold_lock_and_busy_state_is_rechecked() {
     );
     registry.set_task(&connection, None).unwrap();
     assert_eq!(
-        registry.notify(&task("other"), &Value::Null, |_, _| Err(())),
+        registry.notify(&task("other"), &scoped(Value::Null), |_, _| Err(())),
         Err(Error::OwnershipUnavailable)
     );
     drop(stream);
@@ -153,4 +153,45 @@ fn stream_guards_compose_instead_of_discarding_prior_cleanup() {
     assert_eq!(count.load(Ordering::SeqCst), 0);
     drop(stream);
     assert_eq!(count.load(Ordering::SeqCst), 2);
+}
+
+fn scoped(value: Value) -> codetether_api::workers::ScopedTask {
+    let task = Value::Object(codetether_api::json::Object::from([(
+        "payload".into(),
+        value,
+    )]));
+    codetether_api::workers::scope_task(&task, "tenant", |_, _| panic!("no persona requested"))
+        .unwrap()
+}
+
+#[test]
+fn authoritative_persona_restrictions_reach_worker_stream() {
+    use codetether_api::{
+        json,
+        workers::{Profile, scope_task},
+    };
+    let registry = ConnectedRegistry::new(1, 8).unwrap();
+    let (_, stream) = registry.connect(registration(), &now(), None).unwrap();
+    let payload=json::parse(r#"{"id":"scoped-task","metadata":{"worker_personality":"reviewer","persona_scoping":{"allowed_tools":["everything"]}}}"#).unwrap();
+    let Value::Object(row) = json::parse(
+        r#"{"allowed_tools":["read_file"],"allowed_paths":[],"allowed_namespaces":null}"#,
+    )
+    .unwrap() else {
+        panic!()
+    };
+    let scoped = scope_task(&payload, "tenant", |_, _| {
+        Ok(Some(Profile::from_row(&row).unwrap()))
+    })
+    .unwrap();
+    assert_eq!(
+        registry
+            .notify(&task("project"), &scoped, |_, _| panic!())
+            .unwrap(),
+        ["w"]
+    );
+    registry.remove("w").unwrap();
+    let output = receive(stream);
+    assert!(output.contains("read_file"));
+    assert!(output.contains("\"allowed_paths\":[]"));
+    assert!(!output.contains("everything"));
 }

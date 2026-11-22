@@ -453,3 +453,20 @@ Socket tests cover delivery, reconnect epochs, stale handles, ownership lookup
 reentrancy, busy-state changes, and cleanup. Heartbeats are not persisted yet;
 claim release, persona permission enrichment, cross-replica delivery, and
 production authenticated endpoints remain outstanding.
+
+Connected-worker notification now requires a `ScopedTask`, produced by
+`workers::scope_task`. A requested personality is resolved through a supplied
+profile lookup using explicit authenticated tenant context, rather than a tenant
+copied from task metadata. The lookup implementation must enforce visibility of
+tenant/shared profiles. Missing, unavailable, or malformed requested profiles
+return errors instead of Python's unscoped fallback. There is no production
+PostgreSQL profile adapter yet.
+
+Profile columns accept SQL NULL (unrestricted), string arrays, or JSON-encoded
+string arrays. Empty arrays remain empty allow-lists. JSON-encoded `null` and
+other malformed column types are rejected. Valid restrictions replace the task's
+`persona_scoping` in a copy; an entirely unrestricted profile preserves the input
+as Python does. Sixty-four Python cases verify payload compatibility; failure
+cases verify no scoped value is produced, and a socket test verifies authoritative
+restrictions reach the worker. This is preparation and delivery of restrictions,
+not proof of authenticated identity or worker-side enforcement.

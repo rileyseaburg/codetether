@@ -1,6 +1,6 @@
 //! Connected-worker lifecycle and delivery. All callers must already be
 //! authenticated and authorized; durable claims and persona scoping are external.
-use super::{Eligibility, Task, Worker, notification_eligibility};
+use super::{Eligibility, ScopedTask, Task, Worker, notification_eligibility};
 use crate::{
     http::{
         events::EventStream,
@@ -194,7 +194,7 @@ impl ConnectedRegistry {
     pub fn notify(
         &self,
         task: &Task<'_>,
-        payload: &Value,
+        payload: &ScopedTask,
         owns: impl Fn(&str, &str) -> Result<bool, ()>,
     ) -> Result<Vec<String>, Error> {
         let mut notified = vec![];
@@ -220,10 +220,11 @@ impl ConnectedRegistry {
                 continue;
             };
             if eligibility(current, task, ownership) == Eligibility::Eligible
-                && self
-                    .streams
-                    .publish(&current.registration.id, "task_available", payload)?
-                    > 0
+                && self.streams.publish(
+                    &current.registration.id,
+                    "task_available",
+                    payload.value(),
+                )? > 0
             {
                 notified.push(current.registration.id.clone());
             }

@@ -175,3 +175,11 @@ additional cases call `normalize_capabilities` from `worker_claim_routing.py`
 (blob `259d36a363c90016d7b9d0242d013aca7943105e`). Clone helpers come from
 `task_routing.py` (blob `efced68a1faef67bbaf1b02bd47b543b0829196e`). No workers
 were connected, no tasks claimed, and no database queried during capture.
+
+`persona_scoping.json` captures 64 valid combinations of profile restrictions
+from `WorkerRegistry._enrich_task_with_persona_scoping` (`worker_sse.py`, blob
+`683738eb5c9366fd250cb87a6b291adacca87a81`). The method ran via AST extraction
+with a synthetic database module returning explicit rows; no database connected.
+Cases distinguish SQL NULL, empty arrays, populated arrays, and JSON-encoded
+arrays. The source task was checked for nonmutation. Native failure tests
+intentionally differ from Python's permissive missing/failed lookup behavior.
