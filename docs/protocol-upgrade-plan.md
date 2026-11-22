@@ -1088,3 +1088,19 @@ notification, notification failure reporting, and no second notification on a
 repeat cancellation. It also exercises discovery and rejected origins with an
 unavailable database. This is an adapter for the eventual application dispatcher;
 production credential verification and CLI route exposure remain unfinished.
+
+### Shared HTTP dispatch for MCP and conversations
+
+The native conversation runtime now optionally serves `/mcp` through the native
+execution adapter, sharing its credential provider, OPA instance and PostgreSQL
+configuration. MCP enablement requires discovery settings, an explicit origin
+allowlist and a cancellation publisher. Protocol/origin validation runs before
+credential verification; verified requests use one authentication call. The
+runtime still does not supply a production cryptographic identity provider.
+
+The real HTTP/PostgreSQL/OPA integration test now exercises MCP discovery,
+execution lookup and durable cancellation alongside conversation sync. It
+verifies cross-tenant and anonymous denial, no authentication for a rejected
+origin, and one credential verification per accepted request. The test and
+all-target Clippy passed. CLI activation remains pending production identity
+and deployment configuration.

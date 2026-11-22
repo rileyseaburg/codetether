@@ -21,7 +21,16 @@ pub trait Authenticate {
     fn authenticate(&self, request: &Request) -> Result<Self::Identity, AccessError>;
 }
 
+/// MCP discovery and cancellation delivery share the runtime's identity, OPA
+/// policy and database. A publisher is mandatory when MCP is enabled.
+pub struct McpConfig {
+    pub discovery: crate::mcp::Discovery,
+    pub allowed_origins: Vec<String>,
+    pub publisher: Box<dyn crate::execution::store::Publisher<Error = ()> + Send + Sync>,
+}
+
 pub struct Runtime<A> {
+    pub mcp: Option<McpConfig>,
     pub authentication: A,
     pub database: usage::Config,
     pub opa: Opa,
@@ -37,6 +46,33 @@ impl<A: Authenticate> Runtime<A> {
     /// Known routes fail closed on identity or dependency failures.
     pub fn handle(&self, request: &Request, now: &Timestamp) -> Option<Response> {
         let path = request.path();
+        if path == "/mcp" {
+            let config = self.mcp.as_ref()?;
+            // Defer credential verification until protocol and origin checks
+            // pass. Endpoint invokes this adapter once per request.
+            struct Identity<'a, A>(&'a A, &'a Request);
+            impl<A: Authenticate> IdentityVerifier for Identity<'_, A> {
+                fn verify(&self) -> Result<Object, AccessError> {
+                    self.0.authenticate(self.1)?.verify()
+                }
+            }
+            let identity = Identity(&self.authentication, request);
+            let origins: Vec<_> = config.allowed_origins.iter().map(String::as_str).collect();
+            let endpoint = crate::mcp::dispatch::Endpoint {
+                identity: &identity,
+                opa: &self.opa,
+                roles: &self.roles,
+                discovery: &config.discovery,
+                allowed_origins: &origins,
+            };
+            return Some(super::execution_http::handle(
+                &endpoint,
+                request,
+                &self.database,
+                |task: &crate::execution::AgentTask| config.publisher.publish(task),
+                now,
+            ));
+        }
         let sync =
             worker_sync_http::route(path).is_some() || session_sync_http::route(path).is_some();
         let resume = resume_request::route(path).is_some();

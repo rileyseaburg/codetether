@@ -2088,6 +2088,16 @@ fn exercise_conversation_runtime(
     }
     let calls = Arc::new(AtomicUsize::new(0));
     let runtime = Runtime {
+        mcp: Some(codetether_api::postgres::conversation_runtime::McpConfig {
+            discovery: codetether_api::mcp::Discovery {
+                name: "CodeTether".into(),
+                version: "test".into(),
+                capabilities: Object::new(),
+                instructions: None,
+            },
+            allowed_origins: vec![],
+            publisher: Box::new(|_: &codetether_api::execution::AgentTask| Err(())),
+        }),
         authentication: Authentication {
             user,
             calls: calls.clone(),
@@ -2181,6 +2191,109 @@ fn exercise_conversation_runtime(
         403
     );
     assert_eq!(calls.load(Ordering::SeqCst), 7);
+    db.connect().batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('runtime-mcp-task','t1','Runtime task','Runtime execution prompt','pending'),('runtime-mcp-foreign','t2','Foreign runtime task','Private execution prompt','pending');").unwrap();
+    let mcp = |method: &str,
+               name: Option<&str>,
+               arguments: &str,
+               authenticated: bool,
+               bad_origin: bool| {
+        use codetether_api::json::{self, Value};
+        let mut params = Object::from([("_meta".into(), json::parse(r#"{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#).unwrap())]);
+        if let Some(name) = name {
+            params.insert("name".into(), Value::String(name.into()));
+            params.insert("arguments".into(), json::parse(arguments).unwrap());
+        }
+        let body = json::encode(&Value::Object(Object::from([
+            ("jsonrpc".into(), Value::String("2.0".into())),
+            ("id".into(), Value::from(1_u64)),
+            ("method".into(), Value::String(method.into())),
+            ("params".into(), Value::Object(params)),
+        ])));
+        let mut stream = std::net::TcpStream::connect(address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        stream
+            .set_write_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        write!(stream, "POST /mcp HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nMcp-Protocol-Version: 2026-07-28\r\nMcp-Method: {method}\r\n", body.len()).unwrap();
+        if let Some(name) = name {
+            write!(stream, "Mcp-Name: {name}\r\n").unwrap();
+        }
+        if authenticated {
+            write!(
+                stream,
+                "Authorization: Bearer synthetic-test-credential\r\n"
+            )
+            .unwrap();
+        }
+        if bad_origin {
+            write!(stream, "Origin: https://untrusted.example\r\n").unwrap();
+        }
+        write!(stream, "\r\n{body}").unwrap();
+        http::client::read_response(&mut std::io::BufReader::new(stream)).unwrap()
+    };
+    assert_eq!(mcp("server/discover", None, "{}", false, true).status, 403);
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        7,
+        "origin rejection precedes authentication"
+    );
+    assert_eq!(mcp("server/discover", None, "{}", true, false).status, 200);
+    let task = mcp(
+        "tools/call",
+        Some("get_task"),
+        r#"{"task_id":"runtime-mcp-task"}"#,
+        true,
+        false,
+    );
+    assert_eq!(task.status, 200);
+    assert!(
+        String::from_utf8(task.body)
+            .unwrap()
+            .contains("Runtime execution prompt")
+    );
+    assert_eq!(
+        mcp(
+            "tools/call",
+            Some("cancel_task"),
+            r#"{"task_id":"runtime-mcp-task"}"#,
+            true,
+            false
+        )
+        .status,
+        200
+    );
+    assert_eq!(
+        db.connect()
+            .query("SELECT status FROM tasks WHERE id='runtime-mcp-task'", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some("cancelled".into())]]
+    );
+    assert_eq!(
+        mcp(
+            "tools/call",
+            Some("get_task"),
+            r#"{"task_id":"runtime-mcp-foreign"}"#,
+            true,
+            false
+        )
+        .status,
+        403
+    );
+    assert_eq!(
+        mcp(
+            "tools/call",
+            Some("get_task"),
+            r#"{"task_id":"runtime-mcp-task"}"#,
+            false,
+            false
+        )
+        .status,
+        401
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 12);
 }
 
 fn exercise_native_execution_http(
