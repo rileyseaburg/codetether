@@ -771,9 +771,14 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
         .unwrap()
         .is_empty()
     );
+    exercise_native_resume(&created_binding, &mut store, &mut setup, &now);
     setup
         .query("UPDATE workspaces SET tenant_id='t2' WHERE id='w1'", &[])
         .unwrap();
+    assert_eq!(
+        codetether_api::conversations::active_session::activate(&created_binding, &mut store),
+        Err(message_write::CommitError::Denied)
+    );
     assert_eq!(store.history(&session, 100), Err(access::Error::Forbidden));
     assert_eq!(
         store.sessions(&workspace, 100),
@@ -800,4 +805,92 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
             .commit(&mut store),
         Err(message_write::CommitError::Denied)
     );
+}
+
+fn exercise_native_resume(
+    binding: &codetether_api::conversations::access::SessionBinding<'_>,
+    database: &mut codetether_api::postgres::conversations::Database,
+    probe: &mut Session,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{
+        conversations::{
+            self, active_session, message_write::CommitError, resume_remote, resume_task,
+        },
+        routing::Config,
+    };
+    let request = || conversations::Resume {
+        workspace_id: binding.workspace().id(),
+        session_id: binding.id(),
+        prompt: Some("Continue this session"),
+        agent: "build",
+        model: None,
+        model_ref: None,
+        worker_personality: None,
+    };
+    let completed = resume_remote::run(binding, request(), &Config::default(), now,
+        resume_remote::Services { database, memory: None, redis: None }, |task| {
+            let rows = probe.query("SELECT status, tenant_id, metadata->>'resume_session_id' FROM tasks WHERE id=$1", &[Some(task.id())]).unwrap().rows;
+            assert_eq!(rows, vec![vec![Some("pending".into()), Some("t1".into()), Some(binding.id().into())]]);
+            assert_eq!(probe.query("SELECT count(*)::text FROM session_messages WHERE session_id=$1 AND content='Continue this session'", &[Some(binding.id())]).unwrap().rows, vec![vec![Some("1".into())]]);
+            Err("synthetic notification failure")
+        }).unwrap();
+    assert!(completed.prompt_committed);
+    assert_eq!(completed.publication, Err("synthetic notification failure"));
+    active_session::activate(binding, database).unwrap();
+    assert_eq!(
+        probe
+            .query(
+                "SELECT session_id FROM workspaces WHERE id=$1",
+                &[Some(binding.workspace().id())]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some(binding.id().into())]]
+    );
+    let mut no_prompt = request();
+    no_prompt.prompt = None;
+    let plan = conversations::prepare_resume(&Config::default(), no_prompt, None, now).unwrap();
+    resume_task::prepare(binding, &plan.task, "fixed-native-resume", now)
+        .unwrap()
+        .commit(database, |_| Ok::<(), ()>(()))
+        .unwrap();
+    assert!(matches!(
+        resume_task::prepare(binding, &plan.task, "fixed-native-resume", now)
+            .unwrap()
+            .commit(database, |_| -> Result<(), ()> {
+                panic!("duplicate task published")
+            }),
+        Err(CommitError::Denied)
+    ));
+    probe
+        .query(
+            "UPDATE workers SET tenant_id='t2' WHERE worker_id='worker-two'",
+            &[],
+        )
+        .unwrap();
+    assert!(matches!(
+        resume_task::prepare(binding, &plan.task, "foreign-worker-resume", now)
+            .unwrap()
+            .commit(database, |_| -> Result<(), ()> {
+                panic!("foreign worker task published")
+            }),
+        Err(CommitError::Denied)
+    ));
+    assert_eq!(
+        probe
+            .query(
+                "SELECT count(*)::text FROM tasks WHERE id='foreign-worker-resume'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("0".into())]]
+    );
+    probe
+        .query(
+            "UPDATE workers SET tenant_id='t1' WHERE worker_id='worker-two'",
+            &[],
+        )
+        .unwrap();
 }

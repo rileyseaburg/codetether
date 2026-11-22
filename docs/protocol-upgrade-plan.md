@@ -759,3 +759,19 @@ failed connection. Both worker SQL variants accepted an assigned worker and
 returned no rows after reassignment; stale tenant bindings could not write after
 workspace ownership changed. Library Clippy passed. This completes the native
 conversation read/write adapter, not authenticated endpoint or resume wiring.
+
+The native conversation database now also implements resume-task creation and
+active-session persistence. Both use the same explicit transaction boundaries
+and commit confirmation as conversation writes. Task creation retains its
+creation-only ID semantics and current session/workspace/worker tenant checks;
+activation validates the returned workspace ID instead of the input session ID.
+
+Validation: the PostgreSQL/OPA conversation integration test now runs the actual
+remote-resume orchestration with native persistence. Its publication callback
+observed both the saved prompt and pending task through an independent connection,
+including the correct tenant and resume-session metadata. Notification failure
+preserved the committed result. Duplicate task creation and a worker whose tenant
+changed were denied without publication; active-session persistence succeeded
+before ownership changed and was denied afterward. Library Clippy passed. This
+connects resume persistence to real storage, but does not yet expose authenticated
+HTTP resume routes or prove execution by a live remote worker.

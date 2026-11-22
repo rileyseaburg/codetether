@@ -170,6 +170,8 @@ impl Database {
         sql: &str,
         values: &[Value],
         count: usize,
+        returned_parameter: usize,
+        command: &str,
     ) -> Result<Vec<String>, crate::conversations::message_write::CommitError> {
         use crate::conversations::message_write::CommitError as Error;
         if values.len() != count {
@@ -187,7 +189,7 @@ impl Database {
             })
             .collect();
         let parameters = parameters?;
-        let Some(Value::String(expected)) = values.first() else {
+        let Some(Value::String(expected)) = values.get(returned_parameter) else {
             return Err(Error::InvalidResult);
         };
         let slot = self.connection.get_mut();
@@ -204,7 +206,7 @@ impl Database {
                 .map_err(|_| Error::Unavailable)?;
             if written.transaction != Transaction::InTransaction
                 || written.columns.len() != 1
-                || !written.command.starts_with("INSERT ")
+                || !written.command.starts_with(command)
                 || written.rows.len() > 1
             {
                 return Err(Error::InvalidResult);
@@ -245,7 +247,7 @@ impl crate::conversations::message_write::Database for Database {
         } else {
             return Err(CommitError::InvalidResult);
         };
-        self.commit_ids(sql, parameters, count)
+        self.commit_ids(sql, parameters, count, 0, "INSERT ")
     }
 }
 impl crate::conversations::session_write::Database for Database {
@@ -265,6 +267,31 @@ impl crate::conversations::session_write::Database for Database {
         } else {
             return Err(CommitError::InvalidResult);
         };
-        self.commit_ids(sql, parameters, count)
+        self.commit_ids(sql, parameters, count, 0, "INSERT ")
+    }
+}
+
+impl crate::conversations::resume_task::Database for Database {
+    fn commit_resume_task(
+        &mut self,
+        sql: &str,
+        parameters: &[Value],
+    ) -> Result<Vec<String>, crate::conversations::message_write::CommitError> {
+        if sql != crate::conversations::resume_task::SQL {
+            return Err(crate::conversations::message_write::CommitError::InvalidResult);
+        }
+        self.commit_ids(sql, parameters, 10, 0, "INSERT ")
+    }
+}
+impl crate::conversations::active_session::Database for Database {
+    fn commit_active_session(
+        &mut self,
+        sql: &str,
+        parameters: &[Value],
+    ) -> Result<Vec<String>, crate::conversations::message_write::CommitError> {
+        if sql != crate::conversations::active_session::SQL {
+            return Err(crate::conversations::message_write::CommitError::InvalidResult);
+        }
+        self.commit_ids(sql, parameters, 3, 1, "UPDATE ")
     }
 }
