@@ -5,12 +5,13 @@
 mod convert;
 mod encode;
 mod number;
+mod object;
 mod parser;
 mod string;
 
-use std::collections::BTreeMap;
+pub use object::Object;
 
-/// A JSON value. Objects use deterministic key ordering when encoded.
+/// A JSON value. Objects preserve insertion order when encoded.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Null,
@@ -18,7 +19,7 @@ pub enum Value {
     Number(Number),
     String(String),
     Array(Vec<Value>),
-    Object(BTreeMap<String, Value>),
+    Object(Object),
 }
 
 /// A validated JSON number, preserved exactly without floating-point rounding.

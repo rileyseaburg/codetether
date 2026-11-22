@@ -28,3 +28,18 @@ It covers 20 request model cases, 16 success envelopes and 16 error envelopes.
 The fixtures retain nulls within user result dictionaries and error data while
 omitting null top-level response fields, as the current Python models do.
 These are model-level fixtures, not evidence of a running HTTP endpoint.
+
+`wire_models.json` was captured from `FileContent`, `Part`, `Message`, `Artifact`,
+and `TaskStatusInfo` in the same Python source blob. It contains 393 cases:
+225 accepted and 168 rejected. It includes default and explicit-null fields,
+invalid field types, aliases and alias precedence, nested models, legacy parts,
+Unicode content, empty collections, and 100 seeded random finite float bit
+patterns used as legacy text content. Accepted output was produced with
+`model_dump(by_alias=True, exclude_none=True)`.
+
+`src/protocol/models/legacy_printable.rs` records the 712 maximal consecutive
+ranges for which Python's `chr(codepoint).isprintable()` is false across
+`0..0x110000`. The reference interpreter uses Unicode 15.0.0. This table retains
+the original legacy string representation without a runtime Unicode library
+or Python process. These compatibility fixtures do not certify other Python
+model classes or the full operational Task model.

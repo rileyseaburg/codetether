@@ -1,6 +1,21 @@
 use codetether_api::json::{Value, encode, parse};
 
 #[test]
+fn objects_preserve_insertion_order_but_compare_by_fields() {
+    let value = parse(r#"{"z":1,"a":2}"#).unwrap();
+    assert_eq!(encode(&value), r#"{"z":1,"a":2}"#);
+    assert_eq!(value, parse(r#"{"a":2,"z":1}"#).unwrap());
+    let Value::Object(mut object) = value else {
+        unreachable!()
+    };
+    object.insert("z".into(), 3_i64.into());
+    assert_eq!(encode(&Value::Object(object.clone())), r#"{"z":3,"a":2}"#);
+    object.remove("z");
+    object.insert("z".into(), 4_i64.into());
+    assert_eq!(encode(&Value::Object(object)), r#"{"a":2,"z":4}"#);
+}
+
+#[test]
 fn preserves_api_values_and_exact_numbers() {
     let input = r#"{"task_id":"abc","progress":0.25,"count":9007199254740993,"huge":1e400,"output":[null,true,false,"hello"]}"#;
     let value = parse(input).unwrap();

@@ -1,7 +1,6 @@
-use crate::json::Value;
-use std::collections::BTreeMap;
+use crate::json::{Object, Value};
 
-pub(super) fn object<const N: usize>(fields: [(&str, Value); N]) -> BTreeMap<String, Value> {
+pub(super) fn object<const N: usize>(fields: [(&str, Value); N]) -> Object {
     fields
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value))

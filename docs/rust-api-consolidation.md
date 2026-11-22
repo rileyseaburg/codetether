@@ -108,5 +108,12 @@ have a separate 52-case reference fixture. These preserve existing differences
 between detailed A2A errors and the root handler. Domain error constructors,
 exception adapters, HTTP dispatch, and security middleware remain outstanding.
 
+File content, parts, messages, artifacts, and structured task status are now
+implemented with 393 captured-Python acceptance/output cases. The JSON object
+representation retains insertion order because the legacy part converter makes
+that order visible when converting dictionary content to text. The full Task
+model and its operational fields/timestamps are still outstanding; these wire
+models have not replaced Python route handlers yet.
+
 Validation commands are in `rust-api/README.md`. Passing these component tests
 does not establish runtime API, authentication, persistence, or worker parity.

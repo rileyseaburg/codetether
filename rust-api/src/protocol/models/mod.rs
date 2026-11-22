@@ -1,0 +1,26 @@
+//! Typed wire models matching the Python A2A model serializers.
+mod artifact;
+mod fields;
+mod legacy;
+mod legacy_printable;
+mod message;
+mod part;
+mod status;
+use crate::json::Value;
+pub use artifact::Artifact;
+pub use message::{Message, Role};
+pub use part::{FileContent, Part};
+pub use status::TaskStatusInfo;
+
+/// A validation failure that never includes user content.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelError {
+    pub field: &'static str,
+    pub reason: &'static str,
+}
+
+/// Decode accepted API input and emit camelCase output excluding optional nulls.
+pub trait WireModel: Sized {
+    fn from_value(value: &Value) -> Result<Self, ModelError>;
+    fn to_value(&self) -> Value;
+}

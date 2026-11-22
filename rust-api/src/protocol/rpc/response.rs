@@ -1,6 +1,5 @@
 use super::RequestId;
-use crate::json::Value;
-use std::collections::BTreeMap;
+use crate::json::{Object, Value};
 
 /// Root JSON-RPC HTTP result, preserving `server.py` response formatting.
 #[derive(Clone, Debug, PartialEq)]
@@ -9,8 +8,8 @@ pub struct Response {
     pub body: Value,
 }
 
-fn envelope(id: &RequestId) -> BTreeMap<String, Value> {
-    let mut fields = BTreeMap::from([("jsonrpc".into(), Value::String("2.0".into()))]);
+fn envelope(id: &RequestId) -> Object {
+    let mut fields = Object::from([("jsonrpc".into(), Value::String("2.0".into()))]);
     if !matches!(id.value(), Value::Null) {
         fields.insert("id".into(), id.value().clone());
     }
@@ -35,7 +34,7 @@ impl Response {
         let mut fields = envelope(id);
         fields.insert(
             "error".into(),
-            Value::Object(BTreeMap::from([
+            Value::Object(Object::from([
                 ("code".into(), Value::from(code)),
                 ("message".into(), Value::String(message.into())),
                 ("data".into(), Value::Null),

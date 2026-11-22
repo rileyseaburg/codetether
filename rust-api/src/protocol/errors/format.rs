@@ -5,7 +5,7 @@ use super::{
 use crate::json::Value;
 
 impl ProtocolError {
-    fn details(&self) -> std::collections::BTreeMap<String, Value> {
+    fn details(&self) -> crate::json::Object {
         object([
             ("code", self.kind.code().into()),
             ("message", text(&self.message)),

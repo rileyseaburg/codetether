@@ -1,5 +1,4 @@
-use super::{Error, Value};
-use std::collections::BTreeMap;
+use super::{Error, Object, Value};
 
 pub(super) struct Parser<'a> {
     pub input: &'a str,
@@ -89,7 +88,7 @@ impl Parser<'_> {
     fn object(&mut self, depth: usize) -> Result<Value, Error> {
         self.expect(b'{')?;
         self.space();
-        let mut values = BTreeMap::new();
+        let mut values = Object::new();
         if self.take(b'}') {
             return Ok(Value::Object(values));
         }

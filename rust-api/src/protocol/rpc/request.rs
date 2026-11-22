@@ -1,6 +1,5 @@
 use super::RequestId;
-use crate::json::{self, Value};
-use std::collections::BTreeMap;
+use crate::json::{self, Object, Value};
 
 /// Errors contain only a category; raw request data is not included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,7 +13,7 @@ pub enum RequestError {
 pub struct Request {
     pub id: RequestId,
     pub method: String,
-    pub params: Option<BTreeMap<String, Value>>,
+    pub params: Option<Object>,
 }
 
 impl Request {
@@ -47,7 +46,7 @@ impl Request {
 
     /// Emit the model's normalized fields, including null request fields.
     pub fn to_value(&self) -> Value {
-        Value::Object(BTreeMap::from([
+        Value::Object(Object::from([
             ("jsonrpc".into(), Value::String("2.0".into())),
             ("id".into(), self.id.value().clone()),
             ("method".into(), Value::String(self.method.clone())),
