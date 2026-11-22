@@ -966,3 +966,12 @@ on uncertain commits, clearing on empty sync, capacity rejection without losing
 the prior entry, foreign-scope rejection, and continued Redis publication when
 memory is full. This completes the in-process cache branch; it does not resolve
 the pending production identity and database transport boundary.
+
+History fallback now uses the concrete `MemoryHistory` cache, removing the
+caller-provided slice that could omit tenant/workspace selection. Its integration
+tests exercise shared session IDs in distinct workspaces, read-only access to
+writer-populated history, rejection of foreign session messages before insertion,
+and durable fallback after removal. At commit `648a11b6`, the complete default
+Rust suite passed 200 tests, with two PostgreSQL integration tests excluded by
+their explicit ignored-test gate. This is a component validation checkpoint,
+not evidence of production cutover or a completed Python migration.

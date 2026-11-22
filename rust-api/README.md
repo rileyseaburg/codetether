@@ -864,3 +864,10 @@ The sync pipeline publishes to memory and Redis independently only after all
 session commits succeed. Empty snapshots remove memory entries and free
 capacity. A memory publication failure does not undo durable writes or prevent
 Redis publication; the HTTP cache-error header counts both cache outcomes.
+
+The history fallback now also reads directly from `MemoryHistory` with the
+verified session binding, rather than accepting a caller-supplied message slice.
+Tenant, workspace, and session selection therefore happen inside the cache.
+The authorization integration test checks that two workspaces sharing a session
+ID receive only their own messages, and that a read-only binding can read data
+seeded through a separately authorized writer without acquiring write access.

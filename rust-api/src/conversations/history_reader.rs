@@ -22,8 +22,8 @@ pub struct Loaded {
 }
 pub struct Inputs<'a> {
     pub redis: Option<&'a Client>,
-    /// A snapshot from the process-local cache, selected by this session ID.
-    pub memory: Option<&'a [Value]>,
+    /// The cache resolves tenant, workspace, and session from the verified binding.
+    pub memory: Option<&'a super::memory::MemoryHistory>,
     /// Resolved from the authorized workspace's running-agent registry.
     pub agent: Option<&'a LocalAgent>,
     pub read_local_files: bool,
@@ -46,21 +46,21 @@ impl Inputs<'_> {
                 Err(_) => degraded.push(Source::Redis),
             }
         }
-        if let Some(messages) = self.memory.filter(|m| !m.is_empty()) {
-            if messages
-                .iter()
-                .all(|m| history::check_message(m, session.id()).is_ok())
-            {
-                return Ok(Loaded {
-                    response: response(
-                        session.id(),
-                        messages.iter().take(limit).cloned().collect(),
-                        Some("worker_sync"),
-                    ),
-                    degraded,
-                });
+        if let Some(memory) = self.memory {
+            match memory.snapshot(session) {
+                Ok(Some(messages)) if !messages.is_empty() => {
+                    return Ok(Loaded {
+                        response: response(
+                            session.id(),
+                            messages.into_iter().take(limit).collect(),
+                            Some("worker_sync"),
+                        ),
+                        degraded,
+                    });
+                }
+                Ok(_) => {}
+                Err(_) => degraded.push(Source::Memory),
             }
-            degraded.push(Source::Memory);
         }
         if let Some(agent) = self.agent {
             match agent.history(session, limit) {

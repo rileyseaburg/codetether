@@ -452,6 +452,20 @@ fn exercise_workspace_access(opa: &Opa) {
         };
         memory.append(&sessions[0], message("one")).unwrap();
         memory.append(&sessions[1], message("two")).unwrap();
+        let reader = codetether_api::conversations::history_reader::Inputs {
+            redis: None,
+            memory: Some(&memory),
+            agent: None,
+            read_local_files: false,
+        };
+        for (index, expected, excluded) in [(0, "one", "two"), (1, "two", "one")] {
+            let loaded = reader
+                .read(&sessions[index], 10, |_, _| panic!("scoped memory hit"))
+                .unwrap();
+            let encoded = json::encode(&loaded.response);
+            assert!(encoded.contains(expected));
+            assert!(!encoded.contains(excluded));
+        }
         assert_eq!(
             memory.snapshot(&sessions[0]).unwrap(),
             Some(vec![message("one")])
@@ -536,7 +550,22 @@ fn exercise_workspace_access(opa: &Opa) {
         );
 
         let message = json::parse(r#"{"id":"readable","sessionID":"session"}"#).unwrap();
-        let memory = vec![message.clone()];
+        let writer_context = input("admin", "sessions:write", "t1", "keycloak", &[]);
+        let Value::Object(writer_user) = &writer_context["user"] else {
+            panic!()
+        };
+        let writer = access::authorize_workspace(
+            "workspace",
+            &Identity(writer_user.clone()),
+            &resolver,
+            opa,
+            &RoleConfig::default(),
+        )
+        .unwrap();
+        let writer_session = writer.bind_session("session", &Session).unwrap();
+        memory
+            .replace(&writer_session, vec![message.clone()])
+            .unwrap();
         let reader = Inputs {
             redis: None,
             memory: Some(&memory),
@@ -1416,7 +1445,13 @@ fn exercise_history_fallback(
 ) {
     use codetether_api::conversations::history_reader::{DatabaseUnavailable, Inputs, Source};
     let key = b"a2a:agent:sessions:session:messages";
-    let memory = vec![json::parse(r#"{"id":"memory","sessionID":"session"}"#).unwrap()];
+    let memory = codetether_api::conversations::memory::MemoryHistory::new(2, 4096).unwrap();
+    memory
+        .replace(
+            session,
+            vec![json::parse(r#"{"id":"memory","sessionID":"session"}"#).unwrap()],
+        )
+        .unwrap();
     let inputs = Inputs {
         redis: Some(client),
         memory: Some(&memory),
@@ -1447,10 +1482,13 @@ fn exercise_history_fallback(
     assert!(json::encode(&loaded.response).contains("memory"));
     client.command(&[b"DEL", key]).unwrap();
     let foreign = vec![json::parse(r#"{"sessionID":"foreign"}"#).unwrap()];
-    let inputs = Inputs {
-        memory: Some(&foreign),
-        ..inputs
-    };
+    assert_eq!(
+        memory.replace(session, foreign),
+        Err(codetether_api::conversations::memory::Error::InvalidHistory)
+    );
+    // Rejected data cannot enter the cache. Removing the valid entry produces
+    // an ordinary miss, which falls back to durable history.
+    memory.remove(session).unwrap();
     let loaded = inputs
         .read(session, 12, |binding, limit| {
             assert_eq!(binding.id(), "session");
@@ -1464,7 +1502,7 @@ fn exercise_history_fallback(
             Ok(vec![row])
         })
         .unwrap();
-    assert_eq!(loaded.degraded, [Source::Memory]);
+    assert!(loaded.degraded.is_empty());
     assert!(json::encode(&loaded.response).contains("database"));
     assert!(!json::encode(&loaded.response).contains("foreign"));
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1503,7 +1541,7 @@ fn exercise_history_fallback(
     );
     server.join().unwrap();
     let failure = inputs.read(session, 1, |_, _| Err(DatabaseUnavailable));
-    assert!(matches!(failure,Err(sources) if sources==[Source::Memory,Source::Database]));
+    assert!(matches!(failure,Err(sources) if sources==[Source::Database]));
     let loaded = inputs.read(session, 1, |_, _| Ok(vec![])).unwrap();
     assert_eq!(
         loaded.response,
