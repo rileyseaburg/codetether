@@ -391,9 +391,82 @@ fn exercise_workspace_access(opa: &Opa) {
             let binding = result.unwrap();
             assert_eq!(binding.id(), "workspace");
             assert_eq!(Some(binding.path()), path);
+            exercise_session_binding(&binding);
         }
         if role == "viewer" || (source == "api_key" && scopes == ["sessions:read"]) {
             assert_eq!(resolver.calls.get(), 0);
         }
     }
+}
+
+fn exercise_session_binding(binding: &codetether_api::conversations::access::WorkspaceBinding) {
+    use codetether_api::conversations::access::{Error, SessionResolver, SessionResource};
+    struct Lookup {
+        id: &'static str,
+        workspace: &'static str,
+        tenant: Option<&'static str>,
+    }
+    impl SessionResolver for Lookup {
+        fn resolve_session(
+            &self,
+            tenant: &str,
+            workspace: &str,
+            session: &str,
+        ) -> Result<Option<SessionResource>, Error> {
+            assert_eq!((tenant, workspace, session), ("t1", "workspace", "session"));
+            Ok(Some(SessionResource {
+                id: self.id.into(),
+                workspace_id: self.workspace.into(),
+                tenant_id: self.tenant.map(str::to_owned),
+            }))
+        }
+    }
+    for (id, workspace, tenant, expected) in [
+        ("session", "workspace", Some("t1"), None),
+        ("session", "workspace", None, None),
+        ("session", "foreign", Some("t1"), Some(Error::Forbidden)),
+        ("session", "", None, Some(Error::Forbidden)),
+        ("session", "workspace", Some("t2"), Some(Error::Forbidden)),
+        ("session", "workspace", Some(""), Some(Error::Forbidden)),
+        ("wrong", "workspace", Some("t1"), Some(Error::Unavailable)),
+    ] {
+        let result = binding.bind_session(
+            "session",
+            &Lookup {
+                id,
+                workspace,
+                tenant,
+            },
+        );
+        if let Some(expected) = expected {
+            assert!(matches!(result,Err(error) if error==expected));
+        } else {
+            let session = result.unwrap();
+            assert_eq!(session.id(), "session");
+            assert_eq!(session.workspace().path(), binding.path());
+        }
+    }
+    struct Missing(bool);
+    impl SessionResolver for Missing {
+        fn resolve_session(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> Result<Option<SessionResource>, Error> {
+            if self.0 {
+                Ok(None)
+            } else {
+                Err(Error::Unavailable)
+            }
+        }
+    }
+    assert!(matches!(
+        binding.bind_session("session", &Missing(true)),
+        Err(Error::NotFound)
+    ));
+    assert!(matches!(
+        binding.bind_session("session", &Missing(false)),
+        Err(Error::Unavailable)
+    ));
 }

@@ -512,3 +512,13 @@ API-key scopes, cross-tenant admins, missing ownership/workspaces, and invalid
 paths; separate tests ensure identity failures and OPA outages never reach the
 workspace lookup. All pass. Production verifier/storage adapters, session-to-
 workspace ownership checks, and HTTP wiring remain outstanding.
+
+Session recovery now has a second ownership boundary after workspace authorization.
+The workspace binding retains its verified tenant privately and supplies it to
+a scoped session resolver. The result must match the requested session ID and
+workspace, plus any explicit session tenant. Legacy missing tenant values rely
+on the recorded workspace association; missing workspace ownership never grants
+access. OPA-backed tests cover matching and legacy sessions, foreign/missing
+workspaces, conflicting/empty tenants, wrong IDs, missing rows, and storage
+failure. Tests pass. This closes a native integration gap; the production
+session resolver and history/resume endpoint wiring remain unfinished.

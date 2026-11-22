@@ -589,3 +589,9 @@ workspace lookup, an exact recorded tenant match, and a second scoped decision
 before returning a nonempty path. A binding is request-scoped and does not prove
 that an arbitrary session ID belongs to that workspace. Production identity and
 workspace-storage adapters are still required.
+
+An authorized workspace binding can now resolve a request-scoped session binding.
+The resolver receives the authenticated tenant, workspace, and requested session
+ID. Returned IDs and ownership are checked before a binding is released. Legacy
+sessions without a tenant column are accepted only through a matching recorded
+workspace; conflicting explicit tenant ownership is rejected.

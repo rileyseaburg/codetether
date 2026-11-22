@@ -37,8 +37,72 @@ pub trait WorkspaceResolver {
 pub struct WorkspaceBinding {
     id: String,
     path: String,
+    tenant: String,
 }
+/// Ownership fields from an authoritative session record, not a history payload.
+pub struct SessionResource {
+    pub id: String,
+    pub workspace_id: String,
+    pub tenant_id: Option<String>,
+}
+pub trait SessionResolver {
+    /// Scope the lookup by the supplied authenticated tenant and workspace.
+    /// Implementations must distinguish missing records from storage failures.
+    fn resolve_session(
+        &self,
+        tenant: &str,
+        workspace: &str,
+        session: &str,
+    ) -> Result<Option<SessionResource>, Error>;
+}
+/// A request-scoped session/workspace association verified before history access.
+pub struct SessionBinding<'a> {
+    workspace: &'a WorkspaceBinding,
+    id: String,
+}
+impl SessionBinding<'_> {
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    pub fn workspace(&self) -> &WorkspaceBinding {
+        self.workspace
+    }
+}
+
 impl WorkspaceBinding {
+    pub fn bind_session(
+        &self,
+        id: &str,
+        resolver: &impl SessionResolver,
+    ) -> Result<SessionBinding<'_>, Error> {
+        if id.is_empty() {
+            return Err(Error::NotFound);
+        }
+        let session = resolver
+            .resolve_session(&self.tenant, &self.id, id)?
+            .ok_or(Error::NotFound)?;
+        if session.id != id {
+            return Err(Error::Unavailable);
+        }
+        if session.workspace_id != self.id {
+            return Err(Error::Forbidden);
+        }
+        // Legacy rows can omit tenant_id: their recorded workspace ownership
+        // still binds them to the already-authorized tenant. A conflicting or
+        // empty explicit tenant is never accepted.
+        if session
+            .tenant_id
+            .as_ref()
+            .is_some_and(|tenant| tenant != &self.tenant)
+        {
+            return Err(Error::Forbidden);
+        }
+        Ok(SessionBinding {
+            workspace: self,
+            id: session.id,
+        })
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -91,6 +155,7 @@ pub fn authorize_workspace(
     Ok(WorkspaceBinding {
         id: workspace.id,
         path,
+        tenant: user_tenant.clone(),
     })
 }
 fn enforce(opa: &Opa, input: &Object) -> Result<(), Error> {
