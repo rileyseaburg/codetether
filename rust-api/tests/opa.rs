@@ -2528,11 +2528,59 @@ fn exercise_local_resume(session: &codetether_api::conversations::access::Sessio
     assert!(memory.snapshot(session).unwrap().is_none());
     assert_eq!(store.calls, 1);
     assert_eq!(store.activations, 0);
+    use codetether_api::{
+        conversations::resume_local_http as resume_http, http::Request as HttpRequest,
+    };
+    let mut http_request = HttpRequest {
+        method: "POST".into(),
+        target: "/v1/agent/workspaces/workspace/sessions/session/resume".into(),
+        headers: vec![],
+        trailers: vec![],
+        body: br#"{"prompt":"continue here"}"#.to_vec(),
+    };
+    let target = http_request.target.clone();
+    for (method, path, body, status) in [
+        ("GET", target.as_str(), "{}", 405),
+        (
+            "POST",
+            "/v1/agent/workspaces/foreign/sessions/session/resume",
+            "{}",
+            403,
+        ),
+        ("POST", target.as_str(), "null", 422),
+        (
+            "POST",
+            "/v1/agent/workspaces/workspace/sessions/session/other",
+            "{}",
+            404,
+        ),
+    ] {
+        http_request.method = method.into();
+        http_request.target = path.into();
+        http_request.body = body.as_bytes().to_vec();
+        let response = resume_http::handle(
+            &http_request,
+            session,
+            &Config::default(),
+            &now,
+            resume::Services {
+                agent: &agent,
+                database: &mut store,
+                memory: Some(&memory),
+                redis: None,
+            },
+        );
+        assert_eq!(response.status, status);
+        assert_eq!(store.calls, 1);
+        assert_eq!(store.activations, 0);
+    }
+    http_request.method = "POST".into();
+    http_request.target = target;
+    http_request.body = br#"{"prompt":"continue here"}"#.to_vec();
     store.fail = false;
-    let completed = resume::run(
+    let completed = resume_http::handle(
+        &http_request,
         session,
-        request(),
-        ids(),
         &Config::default(),
         &now,
         resume::Services {
@@ -2541,14 +2589,12 @@ fn exercise_local_resume(session: &codetether_api::conversations::access::Sessio
             memory: Some(&memory),
             redis: None,
         },
-    )
-    .unwrap();
-    assert!(completed.prompt_committed);
-    assert_eq!(completed.cache_errors, 0);
+    );
+    assert_eq!(completed.status, 200);
     assert_eq!(store.calls, 2);
     assert_eq!(store.activations, 1);
     assert_eq!(memory.snapshot(session).unwrap().unwrap().len(), 1);
-    assert_eq!(completed.response, json::parse(r#"{"success":true,"message":"Session resumed","session_id":"session","active_session_id":"session","response":{}}"#).unwrap());
+    assert_eq!(json::parse(std::str::from_utf8(&completed.body).unwrap()).unwrap(), json::parse(r#"{"success":true,"message":"Session resumed","session_id":"session","active_session_id":"session","response":{}}"#).unwrap());
     server.join().unwrap();
     // The listener is now closed. A new operation commits its own prompt, then
     // reports the agent failure without retrying storage or hiding cache errors.
@@ -2596,11 +2642,10 @@ fn exercise_local_resume(session: &codetether_api::conversations::access::Sessio
             .unwrap();
     });
     store.fail_activation = true;
-    let mut no_prompt = request();
-    no_prompt.prompt = None;
-    let failed_activation = resume::run_with_generated_ids(
+    http_request.body = b"{}".to_vec();
+    let failed_activation = resume_http::handle(
+        &http_request,
         session,
-        no_prompt,
         &Config::default(),
         &now,
         resume::Services {
@@ -2610,14 +2655,8 @@ fn exercise_local_resume(session: &codetether_api::conversations::access::Sessio
             redis: None,
         },
     );
-    assert!(matches!(
-        failed_activation,
-        Err(resume::Failure {
-            error: resume::Error::Activation(CommitError::OutcomeUnknown),
-            prompt_committed: false,
-            cache_errors: 0
-        })
-    ));
+    assert_eq!(failed_activation.status, 503);
+    assert_eq!(json::parse(std::str::from_utf8(&failed_activation.body).unwrap()).unwrap(), json::parse(r#"{"success":false,"error":"session_activation_failed","prompt_committed":false,"agent_completed":true,"outcome_unknown":true,"cache_errors":0}"#).unwrap());
     assert_eq!(store.calls, 3, "no prompt must not write a message");
     assert_eq!(
         store.activations, 2,

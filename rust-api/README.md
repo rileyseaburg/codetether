@@ -933,3 +933,12 @@ tenants remain supported. Failed prompt writes and failed agent exchanges never
 reach this update. An activation error is a separate failure stage because the
 agent may already have completed its work. The database adapter must return only
 a confirmed commit; production database transport remains unresolved.
+
+`resume_local_http::handle` now wraps the local branch at the workspace/codebase
+`POST /sessions/{session}/resume` path. It validates route scope, write permission,
+JSON content type, bounded body size, and the legacy nullable request fields
+before generating IDs or performing I/O. Success preserves the local resume
+response. Failures report confirmed prompt persistence, confirmed agent
+completion, uncertain outcome, and cache-error count without raw backend errors.
+The production dispatcher must still select local versus remote/on-demand resume
+from the authorized workspace record; this handler does not perform that choice.

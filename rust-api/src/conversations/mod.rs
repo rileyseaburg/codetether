@@ -11,6 +11,7 @@ pub mod message_read;
 pub mod message_write;
 pub mod records;
 pub mod resume_local;
+pub mod resume_local_http;
 pub mod session_cache;
 pub mod session_details;
 pub mod session_details_http;

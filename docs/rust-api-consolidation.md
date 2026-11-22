@@ -1044,3 +1044,12 @@ active session intact. The resume fixture checks that prompt-write failure and
 agent failure do not trigger activation. Activation failure has its own error
 variant, preserving the distinction between an agent failure and a later state
 commit failure. Production connection wiring is still required.
+
+The local resume HTTP branch is now connected to native ID generation, prompt
+persistence, cache publication, agent init/message calls, and active-session
+commit. Unit tests cover exact routes and body validation. The OPA fixture now
+runs the successful socket exchange through this HTTP handler, checks rejected
+requests leave storage untouched, and verifies an uncertain activation commit
+returns `agent_completed: true` and `outcome_unknown: true`. This is still the
+local branch only: production branch selection, remote task submission,
+on-demand agent startup, and runtime identity/database connections remain.
