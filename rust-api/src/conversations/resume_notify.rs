@@ -67,7 +67,7 @@ impl Notifier<'_> {
         let scoped = workers::scope_task(&value, session.workspace().tenant_id(), self.profiles)
             .map_err(Error::Profile)?;
         self.registry
-            .notify(&target, &scoped, self.owns)
+            .notify_owned(&target, &scoped, self.owns)
             .map_err(Error::Delivery)
     }
 }

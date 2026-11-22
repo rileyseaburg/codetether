@@ -855,6 +855,107 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
         .is_empty()
     );
     exercise_native_resume(&created_binding, &mut store, &mut setup, &now);
+    {
+        use codetether_api::{
+            http::Request,
+            postgres::conversation_http::RemoteResume,
+            routing::Config,
+            workers::{ConnectedRegistry, Registration},
+        };
+        let reads = Conversations::connect(
+            &db.dir.join(".s.PGSQL.5432"),
+            "postgres",
+            "postgres",
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        let registry = ConnectedRegistry::new(3, 8).unwrap();
+        let mut streams = Vec::new();
+        for (tenant, worker) in [("t1", "worker-two"), ("t1", "worker-one"), ("t2", "other")] {
+            let (_, stream) = registry
+                .connect(
+                    Registration {
+                        tenant: tenant.into(),
+                        id: worker.into(),
+                        agent_name: "native-owned".into(),
+                        codebases: vec![],
+                        capabilities: vec!["persistent".into()],
+                    },
+                    &now,
+                    None,
+                )
+                .unwrap();
+            streams.push((tenant, worker, stream));
+        }
+        let mut request = Request {
+            method: "POST".into(),
+            target: "/v1/agent/workspaces/w1/sessions/native-session/resume".into(),
+            headers: vec![],
+            trailers: vec![],
+            body: br#"{"worker_personality":"native-owned","prompt":"HTTP resume prompt"}"#
+                .to_vec(),
+        };
+        let roles = RoleConfig::default();
+        let routing = Config::default();
+        let mut endpoint = RemoteResume {
+            identity: &identity,
+            opa: &opa,
+            roles: &roles,
+            reads: &reads,
+            writes: &mut store,
+            workers: &registry,
+            routing: &routing,
+        };
+        request.method = "GET".into();
+        assert_eq!(endpoint.handle(&request, &now).unwrap().status, 405);
+        request.method = "POST".into();
+        let response = endpoint.handle(&request, &now).unwrap();
+        assert_eq!(response.status, 200);
+        assert!(
+            !response
+                .headers
+                .iter()
+                .any(|(name, _)| name == "X-CodeTether-Notification-Errors")
+        );
+        let Value::Object(body) =
+            json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        let Value::String(task_id) = &body["task_id"] else {
+            panic!()
+        };
+        assert_eq!(
+            setup
+                .query("SELECT status FROM tasks WHERE id=$1", &[Some(task_id)])
+                .unwrap()
+                .rows,
+            vec![vec![Some("pending".into())]]
+        );
+        setup
+            .query("UPDATE workspaces SET worker_id=NULL WHERE id='w1'", &[])
+            .unwrap();
+        assert_eq!(endpoint.handle(&request, &now).unwrap().status, 503);
+        setup
+            .query(
+                "UPDATE workspaces SET worker_id='worker-two' WHERE id='w1'",
+                &[],
+            )
+            .unwrap();
+        request.target = "/v1/agent/workspaces/w2/sessions/foreign/resume".into();
+        assert_eq!(endpoint.handle(&request, &now).unwrap().status, 403);
+        for (tenant, worker, stream) in streams {
+            registry.remove(tenant, worker).unwrap();
+            let output = receive_native_resume_stream(stream);
+            if worker == "worker-two" {
+                assert!(output.contains("event: task_available"));
+                assert!(output.contains(task_id));
+                assert!(output.contains("persona_scoping"));
+            } else {
+                assert!(!output.contains("event: task_available"));
+            }
+        }
+    }
     setup
         .query("UPDATE workspaces SET tenant_id='t2' WHERE id='w1'", &[])
         .unwrap();
@@ -1117,4 +1218,39 @@ fn exercise_native_resume(
             &[],
         )
         .unwrap();
+}
+
+fn receive_native_resume_stream(stream: codetether_api::http::events::EventStream) -> String {
+    use codetether_api::http::{self, Outgoing, ServerConfig};
+    use std::{
+        net::{TcpListener, TcpStream},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let shutdown = stop.clone();
+    let pending = Mutex::new(Some(stream));
+    let server = std::thread::spawn(move || {
+        http::serve(listener, ServerConfig::default(), shutdown, move |_| {
+            Outgoing::Events(pending.lock().unwrap().take().unwrap())
+        })
+        .unwrap()
+    });
+    let mut socket = TcpStream::connect(address).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    socket
+        .write_all(b"GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+    let mut output = String::new();
+    let read = socket.read_to_string(&mut output);
+    stop.store(true, Ordering::Release);
+    server.join().unwrap();
+    read.unwrap();
+    output
 }

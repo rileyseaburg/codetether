@@ -226,6 +226,25 @@ impl ConnectedRegistry {
         payload: &ScopedTask,
         owns: impl Fn(&str, &str, &str) -> Result<bool, ()>,
     ) -> Result<Vec<String>, Error> {
+        self.notify_policy(task, payload, owns, false)
+    }
+    /// Session resume requires current ownership even when a worker advertises
+    /// the workspace or matches the requested persistent agent personality.
+    pub fn notify_owned(
+        &self,
+        task: &Task<'_>,
+        payload: &ScopedTask,
+        owns: impl Fn(&str, &str, &str) -> Result<bool, ()>,
+    ) -> Result<Vec<String>, Error> {
+        self.notify_policy(task, payload, owns, true)
+    }
+    fn notify_policy(
+        &self,
+        task: &Task<'_>,
+        payload: &ScopedTask,
+        owns: impl Fn(&str, &str, &str) -> Result<bool, ()>,
+        require_owner: bool,
+    ) -> Result<Vec<String>, Error> {
         let mut notified = vec![];
         for snapshot in self.snapshot(payload.tenant())? {
             if snapshot.registration.tenant != payload.tenant() {
@@ -235,18 +254,21 @@ impl ConnectedRegistry {
             if initial == Eligibility::Ineligible {
                 continue;
             }
-            let ownership = if initial == Eligibility::NeedsOwnershipLookup {
+            let ownership = if initial == Eligibility::NeedsOwnershipLookup || require_owner {
                 Some(
                     owns(
                         payload.tenant(),
                         &snapshot.registration.id,
-                        task.codebase_id.unwrap(),
+                        task.codebase_id.ok_or(Error::OwnershipUnavailable)?,
                     )
                     .map_err(|_| Error::OwnershipUnavailable)?,
                 )
             } else {
                 None
             };
+            if require_owner && ownership != Some(true) {
+                continue;
+            }
             let state = self.state.lock().map_err(|_| Error::Unavailable)?;
             let Some(current) = state
                 .workers

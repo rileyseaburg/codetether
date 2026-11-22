@@ -129,3 +129,92 @@ fn no_store(mut response: Response) -> Response {
     }
     response
 }
+
+/// Remote-resume HTTP composition. Read and write connections must address the
+/// same database. The separate read connection also checks post-commit delivery.
+pub struct RemoteResume<'a, I> {
+    pub identity: &'a I,
+    pub opa: &'a Opa,
+    pub roles: &'a RoleConfig,
+    pub reads: &'a Database,
+    pub writes: &'a mut Database,
+    pub workers: &'a crate::workers::ConnectedRegistry,
+    pub routing: &'a crate::routing::Config,
+}
+impl<I: IdentityVerifier> RemoteResume<'_, I> {
+    pub fn handle(
+        &mut self,
+        request: &Request,
+        now: &crate::timestamp::Timestamp,
+    ) -> Option<Response> {
+        use crate::conversations::{
+            resume_notify, resume_remote, resume_remote_http, resume_request, resume_target,
+        };
+        let route = resume_request::route(request.path())?;
+        let workspace = match access::authorize_workspace(
+            &route.workspace,
+            self.identity,
+            self.reads,
+            self.opa,
+            self.roles,
+        ) {
+            Ok(workspace) => workspace,
+            Err(error) => return Some(failure(error)),
+        };
+        let session = match workspace.bind_session(&route.session, self.reads) {
+            Ok(session) => session,
+            Err(error) => return Some(failure(error)),
+        };
+        if let Err(rejected) = resume_request::validate(request, &session) {
+            let mut response = detail(rejected.status, rejected.code);
+            if let Some(method) = rejected.allow {
+                response.headers.push(("Allow".into(), method.into()));
+            }
+            return Some(response);
+        }
+        match resume_target::resolve(&session, self.reads) {
+            Ok(resume_target::Target::Remote { .. }) => (),
+            Ok(_) => return Some(detail(503, "local_resume_runtime_unavailable")),
+            Err(resume_target::Error::NotFound) => return Some(detail(404, "not_found")),
+            Err(resume_target::Error::Forbidden | resume_target::Error::WrongScope) => {
+                return Some(detail(403, "forbidden"));
+            }
+            Err(resume_target::Error::ChangedWorkspace) => {
+                return Some(detail(409, "workspace_changed"));
+            }
+            Err(_) => return Some(detail(503, "resume_target_unavailable")),
+        }
+        let profiles = |tenant: &str, slug: &str| self.reads.worker_profile(tenant, slug);
+        let owns = |tenant: &str, worker: &str, workspace: &str| {
+            self.reads
+                .worker_owns(tenant, worker, workspace)
+                .map_err(|_| ())
+        };
+        let notifier = resume_notify::Notifier {
+            registry: self.workers,
+            profiles: &profiles,
+            owns: &owns,
+        };
+        Some(no_store(resume_remote_http::handle(
+            request,
+            &session,
+            self.routing,
+            now,
+            resume_remote::Services {
+                database: self.writes,
+                memory: None,
+                redis: None,
+            },
+            &notifier,
+        )))
+    }
+}
+fn detail(status: u16, code: &str) -> Response {
+    no_store(Response::json(
+        status,
+        &Value::Object(Object::from([(
+            "detail".into(),
+            Value::String(code.into()),
+        )])),
+    ))
+}

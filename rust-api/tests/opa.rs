@@ -2936,8 +2936,8 @@ fn exercise_remote_resume(session: &codetether_api::conversations::access::Sessi
             };
             Ok(Some(Profile::from_row(&row).unwrap()))
         };
-        let owns = |_: &str, _: &str, _: &str| -> Result<bool, ()> {
-            panic!("registered workspace needs no lookup")
+        let owns = |tenant: &str, worker: &str, workspace: &str| -> Result<bool, ()> {
+            Ok(tenant == "t1" && worker == "own" && workspace == "workspace")
         };
         let notifier = Notifier {
             registry: &registry,

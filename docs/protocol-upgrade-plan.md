@@ -824,3 +824,24 @@ rejection, empty tools versus NULL namespaces, and current versus former/foreign
 worker ownership. Existing HTTP reads, conversation writes and resume checks
 also passed in that integration run. Library Clippy passed. Live authenticated
 worker registration and final notification/runtime composition remain pending.
+
+`postgres::conversation_http::RemoteResume` now composes request identity/OPA
+checks, authoritative session and target resolution, native prompt/task commits,
+and profile/ownership-backed worker notification. It uses separate read/write
+connections to the same database for post-commit lookups. Non-remote targets
+explicitly report unavailable until local lifecycle composition exists; they are
+never silently queued as remote work. The binary still requires a cryptographic
+identity provider before exposing this composition.
+
+The SSE integration test exposed an ownership bypass in resume notification:
+matching a persistent personality could skip ownership lookup and notify a
+former worker. Resume notification now uses `ConnectedRegistry::notify_owned`,
+which requires current workspace ownership even for an advertised workspace or
+matching persistent personality. Other generic notification behavior is unchanged.
+
+Validation: the PostgreSQL/OPA integration test exercised the remote-resume HTTP
+composition and consumed actual HTTP SSE streams. The current worker received
+the committed task and profile scoping; former and foreign-tenant workers received
+no task. Unsupported methods, local targets and foreign workspaces were rejected.
+Both OPA integration tests and library Clippy passed. This proves task queueing
+and notification delivery, not execution by a live external agent.
