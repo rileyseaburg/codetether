@@ -9,6 +9,8 @@ use std::{net::SocketAddr, time::Duration};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidEndpoint,
+    Unavailable,
+    InvalidHistory,
     OutcomeUnknown,
     Status(u16),
 }
@@ -25,6 +27,35 @@ impl LocalAgent {
         Ok(Self {
             client: LocalClient::new(address, timeout).map_err(|_| Error::InvalidEndpoint)?,
         })
+    }
+    /// Fetch history without initializing or otherwise changing the session.
+    /// Reject malformed or mixed-session responses instead of exposing them.
+    pub fn history(&self, session: &SessionBinding<'_>, limit: usize) -> Result<Vec<Value>, Error> {
+        self.history_at(session.id(), session.workspace().path(), limit)
+    }
+    fn history_at(&self, id: &str, directory: &str, limit: usize) -> Result<Vec<Value>, Error> {
+        let path = format!(
+            "/session/{}/message?directory={}&limit={limit}",
+            component(id),
+            component(directory)
+        );
+        let response = self
+            .client
+            .get_json(&path)
+            .map_err(|_| Error::Unavailable)?;
+        if response.status != 200 {
+            return Err(Error::Status(response.status));
+        }
+        let value =
+            json::parse(std::str::from_utf8(&response.body).map_err(|_| Error::InvalidHistory)?)
+                .map_err(|_| Error::InvalidHistory)?;
+        let Value::Array(messages) = value else {
+            return Err(Error::InvalidHistory);
+        };
+        for message in &messages {
+            super::history::check_message(message, id).map_err(|_| Error::InvalidHistory)?;
+        }
+        Ok(messages)
     }
     /// Initialize first, then optionally send the already-prepared prompt.
     /// Caller updates the active session only after a successful result.
@@ -150,6 +181,42 @@ mod tests {
             panic!()
         };
         o
+    }
+    #[test]
+    fn history_uses_encoded_get_without_session_initialization() {
+        let (agent, server) = server(vec![Some((
+            200,
+            r#"[{"id":"m","sessionID":"s/?","content":"hello"}]"#,
+        ))]);
+        assert_eq!(agent.history_at("s/?", "/a b&x", 25).unwrap().len(), 1);
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "GET");
+        assert!(requests[0].body.is_empty());
+        assert_eq!(
+            requests[0].target,
+            "/session/s%2F%3F/message?directory=%2Fa%20b%26x&limit=25"
+        );
+    }
+    #[test]
+    fn invalid_or_foreign_history_and_failed_reads_are_not_returned_as_empty_success() {
+        for body in [
+            "bad-json",
+            "{}",
+            "null",
+            r#"[{"sessionID":"foreign"}]"#,
+            r#"[{"parts":[{"sessionID":"foreign"}]}]"#,
+        ] {
+            let (agent, server) = server(vec![Some((200, body))]);
+            assert_eq!(agent.history_at("s", "/d", 5), Err(Error::InvalidHistory));
+            assert_eq!(server.join().unwrap().len(), 1);
+        }
+        let (agent, server) = server(vec![Some((403, "private-detail"))]);
+        assert_eq!(agent.history_at("s", "/d", 5), Err(Error::Status(403)));
+        server.join().unwrap();
+        let (agent, server) = self::server(vec![None]);
+        assert_eq!(agent.history_at("s", "/d", 5), Err(Error::Unavailable));
+        server.join().unwrap();
     }
     #[test]
     fn encoded_resume_retries_only_model_validation_once() {

@@ -189,7 +189,7 @@ fn response(id: &str, messages: Vec<Value>, source: &str) -> Object {
 fn object<const N: usize>(fields: [(&str, Value); N]) -> Value {
     Value::Object(fields.into_iter().map(|(k, v)| (k.into(), v)).collect())
 }
-fn check_message(message: &Value, id: &str) -> Result<(), Error> {
+pub(super) fn check_message(message: &Value, id: &str) -> Result<(), Error> {
     let Value::Object(message) = message else {
         return Err(Error::InvalidPayload);
     };

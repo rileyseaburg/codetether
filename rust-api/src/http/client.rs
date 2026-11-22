@@ -23,6 +23,13 @@ impl LocalClient {
     }
     /// No proxy, DNS, redirects, credentials, TLS downgrade, or automatic retries.
     pub fn post_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
+        self.request("POST", path, body)
+    }
+    /// Read a JSON resource using the same bounded transport and no redirects.
+    pub fn get_json(&self, path: &str) -> Result<ClientResponse, Error> {
+        self.request("GET", path, &[])
+    }
+    fn request(&self, method: &str, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         if !path.starts_with('/')
             || path.starts_with("//")
             || path.bytes().any(|b| b <= 32 || b >= 127 || b == b'#')
@@ -39,7 +46,7 @@ impl LocalClient {
         let mut stream = Timed { stream, deadline };
         write!(
             stream,
-            "POST {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
             self.address,
             body.len()
         )?;
@@ -74,7 +81,7 @@ impl Write for Timed {
         self.stream.flush()
     }
 }
-/// Parse a final POST response; informational responses and upgrades are rejected.
+/// Parse a final GET/POST response; informational responses and upgrades are rejected.
 pub fn read_response<R: io::BufRead>(reader: &mut R) -> Result<ClientResponse, Error> {
     let mut total = 0;
     let line = fields::next_line(reader, &mut total)?;

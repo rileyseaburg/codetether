@@ -581,3 +581,13 @@ after a failed message submission. Four real-socket tests pass for sequencing,
 encoding, rejection, connection loss, absent prompts, response decoding, and
 retry bounds. Workspace endpoint resolution, state updates, and API integration
 remain unfinished; all test traffic stayed on ephemeral loopback listeners.
+
+Local-agent history retrieval now uses the shared native HTTP client, which
+supports bounded GET as well as POST without changing its no-redirect/no-retry
+rules. The verified session ID and workspace directory are encoded into the
+request, and returned message associations are validated before release.
+Socket tests verify a single read-only request, encoded parameters, rejection of
+malformed/mixed-session data, and error propagation. All six local-agent tests,
+three HTTP transport tests, and two OPA integration tests pass; library Clippy is
+clean. Full history fallback orchestration, endpoint selection from authoritative
+workspace state, and API wiring remain outstanding.

@@ -621,3 +621,8 @@ encodes path/query values, and retries a model-bearing prompt once without the
 model after HTTP 422. Other errors and uncertain writes stop. Callers must obtain
 the endpoint from the authorized workspace registry and update active-session
 state only after success. This client does not launch replacement agents.
+
+The local-agent client also reads message history through bounded GET requests.
+It uses the verified session/workspace association, checks returned session IDs,
+and keeps transport/status/invalid-history errors distinct from an empty list.
+No session initialization or prompt submission occurs during history retrieval.
