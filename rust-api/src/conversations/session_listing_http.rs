@@ -52,7 +52,7 @@ impl Query {
         Some(query)
     }
 }
-fn decode(raw: &str) -> Option<String> {
+pub(super) fn decode(raw: &str) -> Option<String> {
     let mut bytes = Vec::new();
     let mut input = raw.bytes();
     while let Some(b) = input.next() {

@@ -975,3 +975,14 @@ and durable fallback after removal. At commit `648a11b6`, the complete default
 Rust suite passed 200 tests, with two PostgreSQL integration tests excluded by
 their explicit ignored-test gate. This is a component validation checkpoint,
 not evidence of production cutover or a completed Python migration.
+
+The session-history HTTP adapter now invokes the Rust history pipeline with a
+verified session binding. Exact route matching and workspace/session checks run
+before any source lookup; GET responses preserve existing source-dependent
+history envelopes. Limits are explicitly bounded to 0–4,096 with a default of
+100, replacing Python's negative/unbounded slice behavior. Storage failure is a
+redacted 503 rather than a successful empty response with an exception string.
+Tests cover routes, limits, memory-backed success, mismatch rejection, ordinary
+empty storage, and unavailable storage. The live Python history endpoint remains
+required until production identity, ownership resolution, and storage wiring are
+complete.

@@ -1458,6 +1458,90 @@ fn exercise_history_fallback(
         agent: None,
         read_local_files: false,
     };
+    {
+        use codetether_api::{conversations::history_http, http::Request};
+        let mut request = Request {
+            method: "GET".into(),
+            target: "/v1/agent/workspaces/workspace/sessions/session/messages?limit=1".into(),
+            headers: vec![],
+            trailers: vec![],
+            body: vec![],
+        };
+        let sources = || Inputs {
+            redis: None,
+            memory: Some(&memory),
+            agent: None,
+            read_local_files: false,
+        };
+        let response =
+            history_http::handle(&request, session, sources(), |_, _| panic!("memory hit"));
+        assert_eq!(response.status, 200);
+        assert_eq!(json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap(), json::parse(r#"{"messages":[{"id":"memory","sessionID":"session"}],"session_id":"session","source":"worker_sync"}"#).unwrap());
+        assert!(
+            response
+                .headers
+                .contains(&("Cache-Control".into(), "no-store".into()))
+        );
+        for (method, path, status) in [
+            (
+                "GET",
+                "/v1/agent/workspaces/foreign/sessions/session/messages",
+                403,
+            ),
+            (
+                "GET",
+                "/v1/agent/workspaces/workspace/sessions/foreign/messages",
+                403,
+            ),
+            (
+                "POST",
+                "/v1/agent/workspaces/workspace/sessions/session/messages",
+                405,
+            ),
+            (
+                "GET",
+                "/v1/agent/workspaces/workspace/sessions/session/messages?limit=-1",
+                422,
+            ),
+            (
+                "GET",
+                "/v1/agent/workspaces/workspace/sessions/session/unknown",
+                404,
+            ),
+        ] {
+            request.method = method.into();
+            request.target = path.into();
+            assert_eq!(
+                history_http::handle(&request, session, sources(), |_, _| panic!(
+                    "rejected request reached storage"
+                ))
+                .status,
+                status
+            );
+        }
+        request.method = "GET".into();
+        request.target = "/v1/agent/workspaces/workspace/sessions/session/messages".into();
+        let none = || Inputs {
+            redis: None,
+            memory: None,
+            agent: None,
+            read_local_files: false,
+        };
+        let unavailable =
+            history_http::handle(&request, session, none(), |_, _| Err(DatabaseUnavailable));
+        assert_eq!(unavailable.status, 503);
+        assert!(
+            !std::str::from_utf8(&unavailable.body)
+                .unwrap()
+                .contains("messages")
+        );
+        let empty = history_http::handle(&request, session, none(), |binding, limit| {
+            assert_eq!(binding.id(), "session");
+            assert_eq!(limit, 100);
+            Ok(vec![])
+        });
+        assert_eq!(empty.status, 200);
+    }
     client
         .command(&[
             b"SET",

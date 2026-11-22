@@ -871,3 +871,12 @@ Tenant, workspace, and session selection therefore happen inside the cache.
 The authorization integration test checks that two workspaces sharing a session
 ID receive only their own messages, and that a read-only binding can read data
 seeded through a separately authorized writer without acquiring write access.
+
+`history_http::handle` connects the authorized history fallback to the workspace
+and codebase `GET /sessions/{session}/messages` routes. It verifies both resource
+IDs, requires read permission, defaults to 100 messages, and accepts limits from
+0 through 4,096. Negative or larger limits return 422 instead of Python's
+unbounded/negative slicing behavior. Successful responses retain existing
+history fields and disable caching. Exhausted source failures return a redacted
+503, rather than a successful empty history. Production registration still
+requires the verified session resolver and database transport.
