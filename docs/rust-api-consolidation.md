@@ -324,3 +324,11 @@ explicit; startup environment loading is not connected yet. Model/selector and
 personality resolution, final routing metadata, cron dispatch preparation, and
 actual creation/notification still require porting before scheduled work can
 switch runtimes.
+
+Complete routing selection and metadata enrichment are now ported with explicit
+configuration: request/metadata models, personality maps, automatic tier models,
+worker targets, friendly selectors, and reasoning qualifiers. Tests compare 156
+routing outputs and 38 normalization cases with Python. Startup environment
+parsing, scheduled-dispatch input preparation, durable task creation, and worker
+notification remain unimplemented in this path. Routing metadata is not trusted
+authorization evidence. Existing Python execution remains active.

@@ -1,0 +1,6530 @@
+{
+  "cases": [
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "security architecture migration"
+      },
+      "decision": {
+        "complexity": "standard",
+        "model_tier": "balanced",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "standard",
+          "model_tier": "balanced",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "standard",
+        "model_tier": "balanced"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "model": "sonnet"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "anthropic:claude-sonnet-4-20250514",
+        "model_source": "explicit",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "anthropic:claude-sonnet-4-20250514",
+          "model_source": "explicit",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "anthropic:claude-sonnet-4-20250514",
+        "model": "anthropic/claude-sonnet-4-20250514"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "model_ref": "provider/model:max",
+        "model": "other/model"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "provider:model:max",
+        "model_source": "explicit",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "provider:model:max",
+          "model_source": "explicit",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "provider:model:max",
+        "model": "provider/model:max"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "model_ref": "invalid",
+        "model": "minimax"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "minimax:minimax-m2.1",
+        "model_source": "explicit",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "minimax:minimax-m2.1",
+          "model_source": "explicit",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "minimax:minimax-m2.1",
+        "model": "minimax/minimax-m2.1"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "worker_personality": "Reviewer"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "Reviewer",
+        "worker_personality": "Reviewer"
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "Reviewer",
+          "worker_personality": "Reviewer",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "worker_personality": "Reviewer",
+        "target_agent_name": "Reviewer"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "worker_personality": " "
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "target_agent_name": "explicit",
+        "worker_personality": "reviewer"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "explicit",
+        "worker_personality": "reviewer"
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "explicit",
+          "worker_personality": "reviewer",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "worker_personality": "reviewer",
+        "target_agent_name": "explicit"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model": "",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model": false,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model": "reviewer"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model": "reviewer",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model": "p/model"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "p:model",
+        "model_source": "explicit",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model": "p/model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "p:model",
+          "model_source": "explicit",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "p:model"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model": {
+          "preserved": 1
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model_ref": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model_ref": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model_ref": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model_ref": "",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model_ref": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model_ref": false,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model_ref": "reviewer"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model_ref": "reviewer",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model_ref": "p/model"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "p:model",
+        "model_source": "explicit",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model_ref": "p:model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "p:model",
+          "model_source": "explicit",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model": "p/model"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model_ref": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model_ref": {
+          "preserved": 1
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "worker_personality": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "worker_personality": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "worker_personality": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "worker_personality": "",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "worker_personality": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "worker_personality": false,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "worker_personality": "reviewer"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "reviewer",
+        "worker_personality": "reviewer"
+      },
+      "metadata": {
+        "worker_personality": "reviewer",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "reviewer",
+          "worker_personality": "reviewer",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "target_agent_name": "reviewer"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "worker_personality": "p/model"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "p/model",
+        "worker_personality": "p/model"
+      },
+      "metadata": {
+        "worker_personality": "p/model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "p/model",
+          "worker_personality": "p/model",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "target_agent_name": "p/model"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "worker_personality": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "worker_personality": {
+          "preserved": 1
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "personality": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "personality": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "personality": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "personality": "",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "personality": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "personality": false,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "personality": "reviewer"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "reviewer",
+        "worker_personality": "reviewer"
+      },
+      "metadata": {
+        "personality": "reviewer",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "reviewer",
+          "worker_personality": "reviewer",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "worker_personality": "reviewer",
+        "target_agent_name": "reviewer"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "personality": "p/model"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "p/model",
+        "worker_personality": "p/model"
+      },
+      "metadata": {
+        "personality": "p/model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "p/model",
+          "worker_personality": "p/model",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "worker_personality": "p/model",
+        "target_agent_name": "p/model"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "personality": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "personality": {
+          "preserved": 1
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "target_agent_name": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "target_agent_name": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "target_agent_name": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "target_agent_name": "",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "target_agent_name": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "target_agent_name": false,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "target_agent_name": "reviewer"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "reviewer",
+        "worker_personality": null
+      },
+      "metadata": {
+        "target_agent_name": "reviewer",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "reviewer",
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "target_agent_name": "p/model"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "p/model",
+        "worker_personality": null
+      },
+      "metadata": {
+        "target_agent_name": "p/model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "p/model",
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "target_agent_name": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": {
+          "preserved": 1
+        },
+        "worker_personality": null
+      },
+      "metadata": {
+        "target_agent_name": {
+          "preserved": 1
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": {
+            "preserved": 1
+          },
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "agent_name": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "agent_name": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "agent_name": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "",
+        "worker_personality": null
+      },
+      "metadata": {
+        "agent_name": "",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "",
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "agent_name": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": false,
+        "worker_personality": null
+      },
+      "metadata": {
+        "agent_name": false,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": false,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "agent_name": "reviewer"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "reviewer",
+        "worker_personality": null
+      },
+      "metadata": {
+        "agent_name": "reviewer",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "reviewer",
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "target_agent_name": "reviewer"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "agent_name": "p/model"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "p/model",
+        "worker_personality": null
+      },
+      "metadata": {
+        "agent_name": "p/model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "p/model",
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "target_agent_name": "p/model"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "agent_name": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": {
+          "preserved": 1
+        },
+        "worker_personality": null
+      },
+      "metadata": {
+        "agent_name": {
+          "preserved": 1
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": {
+            "preserved": 1
+          },
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "target_agent_name": {
+          "preserved": 1
+        }
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": "reviewer"
+        }
+      },
+      "error": true
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": "p/model"
+        }
+      },
+      "error": true
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "routing": {
+          "preserved": 1,
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": [
+            [
+              "preserved",
+              1
+            ]
+          ],
+          "model": null,
+          "worker_personality": null
+        },
+        "worker_personality": "reviewer"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "reviewer",
+        "worker_personality": "reviewer"
+      },
+      "metadata": {
+        "routing": {
+          "preserved": 1,
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "reviewer",
+          "worker_personality": "reviewer",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "model": null,
+        "worker_personality": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "complexity": "quick",
+        "model_tier": "fast",
+        "target_agent_name": "reviewer"
+      }
+    },
+    {
+      "config": {},
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "complexity": "deep",
+          "model_tier": "fast",
+          "required_capabilities": [
+            "gpu"
+          ]
+        }
+      },
+      "decision": {
+        "complexity": "deep",
+        "model_tier": "balanced",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "complexity": "deep",
+        "model_tier": "balanced",
+        "required_capabilities": [
+          "gpu",
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "deep",
+          "model_tier": "balanced",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        }
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "security architecture migration"
+      },
+      "decision": {
+        "complexity": "standard",
+        "model_tier": "balanced",
+        "model_ref": "balanced:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "standard",
+          "model_tier": "balanced",
+          "model_ref": "balanced:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "standard",
+        "model_tier": "balanced",
+        "model_ref": "balanced:model",
+        "model": "balanced/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "model": "sonnet"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "anthropic:claude-sonnet-4-20250514",
+        "model_source": "explicit",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "anthropic:claude-sonnet-4-20250514",
+          "model_source": "explicit",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "anthropic:claude-sonnet-4-20250514",
+        "model": "anthropic/claude-sonnet-4-20250514"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "model_ref": "provider/model:max",
+        "model": "other/model"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "provider:model:max",
+        "model_source": "explicit",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "provider:model:max",
+          "model_source": "explicit",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "provider:model:max",
+        "model": "provider/model:max"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "model_ref": "invalid",
+        "model": "minimax"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "minimax:minimax-m2.1",
+        "model_source": "explicit",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "minimax:minimax-m2.1",
+          "model_source": "explicit",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "minimax:minimax-m2.1",
+        "model": "minimax/minimax-m2.1"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "worker_personality": "Reviewer"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "review:model",
+        "model_source": "personality_map",
+        "target_agent_name": "worker-1",
+        "worker_personality": "Reviewer"
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "review:model",
+          "model_source": "personality_map",
+          "target_agent_name": "worker-1",
+          "worker_personality": "Reviewer",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "worker_personality": "Reviewer",
+        "target_agent_name": "worker-1",
+        "model_ref": "review:model",
+        "model": "review/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "worker_personality": " "
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "target_agent_name": "explicit",
+        "worker_personality": "reviewer"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "review:model",
+        "model_source": "personality_map",
+        "target_agent_name": "explicit",
+        "worker_personality": "reviewer"
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "review:model",
+          "model_source": "personality_map",
+          "target_agent_name": "explicit",
+          "worker_personality": "reviewer",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "worker_personality": "reviewer",
+        "target_agent_name": "explicit",
+        "model_ref": "review:model",
+        "model": "review/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model": "",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model": false,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model": "reviewer"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model": "reviewer",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model": "p/model"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "p:model",
+        "model_source": "explicit",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model": "p/model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "p:model",
+          "model_source": "explicit",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "p:model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model": {
+          "preserved": 1
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model_ref": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model_ref": "fast:model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model_ref": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model_ref": "fast:model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model_ref": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model_ref": "fast:model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model_ref": "reviewer"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model_ref": "fast:model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model_ref": "p/model"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "p:model",
+        "model_source": "explicit",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model_ref": "p:model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "p:model",
+          "model_source": "explicit",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model": "p/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model_ref": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model_ref": "fast:model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "worker_personality": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "worker_personality": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "worker_personality": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "worker_personality": "",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "worker_personality": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "worker_personality": false,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "worker_personality": "reviewer"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "review:model",
+        "model_source": "personality_map",
+        "target_agent_name": "worker-1",
+        "worker_personality": "reviewer"
+      },
+      "metadata": {
+        "worker_personality": "reviewer",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "review:model",
+          "model_source": "personality_map",
+          "target_agent_name": "worker-1",
+          "worker_personality": "reviewer",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "target_agent_name": "worker-1",
+        "model_ref": "review:model",
+        "model": "review/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "worker_personality": "p/model"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": "p/model",
+        "worker_personality": "p/model"
+      },
+      "metadata": {
+        "worker_personality": "p/model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": "p/model",
+          "worker_personality": "p/model",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "target_agent_name": "p/model",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "worker_personality": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "worker_personality": {
+          "preserved": 1
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "personality": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "personality": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "personality": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "personality": "",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "personality": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "personality": false,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "personality": "reviewer"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "review:model",
+        "model_source": "personality_map",
+        "target_agent_name": "worker-1",
+        "worker_personality": "reviewer"
+      },
+      "metadata": {
+        "personality": "reviewer",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "review:model",
+          "model_source": "personality_map",
+          "target_agent_name": "worker-1",
+          "worker_personality": "reviewer",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "worker_personality": "reviewer",
+        "target_agent_name": "worker-1",
+        "model_ref": "review:model",
+        "model": "review/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "personality": "p/model"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": "p/model",
+        "worker_personality": "p/model"
+      },
+      "metadata": {
+        "personality": "p/model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": "p/model",
+          "worker_personality": "p/model",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "worker_personality": "p/model",
+        "target_agent_name": "p/model",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "personality": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "personality": {
+          "preserved": 1
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "target_agent_name": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "target_agent_name": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "target_agent_name": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "target_agent_name": "",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "target_agent_name": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "target_agent_name": false,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "target_agent_name": "reviewer"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": "reviewer",
+        "worker_personality": null
+      },
+      "metadata": {
+        "target_agent_name": "reviewer",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": "reviewer",
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "target_agent_name": "p/model"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": "p/model",
+        "worker_personality": null
+      },
+      "metadata": {
+        "target_agent_name": "p/model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": "p/model",
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "target_agent_name": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": {
+          "preserved": 1
+        },
+        "worker_personality": null
+      },
+      "metadata": {
+        "target_agent_name": {
+          "preserved": 1
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": {
+            "preserved": 1
+          },
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "agent_name": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "agent_name": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "agent_name": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": "",
+        "worker_personality": null
+      },
+      "metadata": {
+        "agent_name": "",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": "",
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "agent_name": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": false,
+        "worker_personality": null
+      },
+      "metadata": {
+        "agent_name": false,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": false,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "agent_name": "reviewer"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": "reviewer",
+        "worker_personality": null
+      },
+      "metadata": {
+        "agent_name": "reviewer",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": "reviewer",
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "target_agent_name": "reviewer",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "agent_name": "p/model"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": "p/model",
+        "worker_personality": null
+      },
+      "metadata": {
+        "agent_name": "p/model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": "p/model",
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "target_agent_name": "p/model",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "agent_name": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": {
+          "preserved": 1
+        },
+        "worker_personality": null
+      },
+      "metadata": {
+        "agent_name": {
+          "preserved": 1
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": {
+            "preserved": 1
+          },
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "target_agent_name": {
+          "preserved": 1
+        },
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": "reviewer"
+        }
+      },
+      "error": true
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": "p/model"
+        }
+      },
+      "error": true
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "routing": {
+          "preserved": 1,
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "fast:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "fast:model",
+        "model": "fast/model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": [
+            [
+              "preserved",
+              1
+            ]
+          ],
+          "model": null,
+          "worker_personality": null
+        },
+        "worker_personality": "reviewer"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "review:model",
+        "model_source": "personality_map",
+        "target_agent_name": "worker-1",
+        "worker_personality": "reviewer"
+      },
+      "metadata": {
+        "routing": {
+          "preserved": 1,
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "review:model",
+          "model_source": "personality_map",
+          "target_agent_name": "worker-1",
+          "worker_personality": "reviewer",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "model": null,
+        "worker_personality": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "complexity": "quick",
+        "model_tier": "fast",
+        "target_agent_name": "worker-1",
+        "model_ref": "review:model"
+      }
+    },
+    {
+      "config": {
+        "auto": true,
+        "tiers": {
+          "fast": "fast/model",
+          "balanced": "balanced/model",
+          "heavy": "heavy/model"
+        },
+        "models": {
+          "reviewer": "review/model"
+        },
+        "agents": {
+          "reviewer": "worker-1"
+        }
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "complexity": "deep",
+          "model_tier": "fast",
+          "required_capabilities": [
+            "gpu"
+          ]
+        }
+      },
+      "decision": {
+        "complexity": "deep",
+        "model_tier": "balanced",
+        "model_ref": "balanced:model",
+        "model_source": "tier_map",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "complexity": "deep",
+        "model_tier": "balanced",
+        "required_capabilities": [
+          "gpu",
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "deep",
+          "model_tier": "balanced",
+          "model_ref": "balanced:model",
+          "model_source": "tier_map",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "model_ref": "balanced:model",
+        "model": "balanced/model"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "security architecture migration"
+      },
+      "decision": {
+        "complexity": "standard",
+        "model_tier": "balanced",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "standard",
+          "model_tier": "balanced",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "standard",
+        "model_tier": "balanced"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "model": "sonnet"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "anthropic:claude-sonnet-4-20250514",
+        "model_source": "explicit",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "anthropic:claude-sonnet-4-20250514",
+          "model_source": "explicit",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "anthropic:claude-sonnet-4-20250514",
+        "model": "anthropic/claude-sonnet-4-20250514"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "model_ref": "provider/model:max",
+        "model": "other/model"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "provider:model:max",
+        "model_source": "explicit",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "provider:model:max",
+          "model_source": "explicit",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "provider:model:max",
+        "model": "provider/model:max"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "model_ref": "invalid",
+        "model": "minimax"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "minimax:minimax-m2.1",
+        "model_source": "explicit",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "minimax:minimax-m2.1",
+          "model_source": "explicit",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "minimax:minimax-m2.1",
+        "model": "minimax/minimax-m2.1"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "worker_personality": "Reviewer"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "anthropic:claude-sonnet-4-20250514",
+        "model_source": "personality_map",
+        "target_agent_name": "Reviewer",
+        "worker_personality": "Reviewer"
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "anthropic:claude-sonnet-4-20250514",
+          "model_source": "personality_map",
+          "target_agent_name": "Reviewer",
+          "worker_personality": "Reviewer",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "worker_personality": "Reviewer",
+        "target_agent_name": "Reviewer",
+        "model_ref": "anthropic:claude-sonnet-4-20250514",
+        "model": "anthropic/claude-sonnet-4-20250514"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "worker_personality": " "
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "target_agent_name": "explicit",
+        "worker_personality": "reviewer"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "anthropic:claude-sonnet-4-20250514",
+        "model_source": "personality_map",
+        "target_agent_name": "explicit",
+        "worker_personality": "reviewer"
+      },
+      "metadata": {
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "anthropic:claude-sonnet-4-20250514",
+          "model_source": "personality_map",
+          "target_agent_name": "explicit",
+          "worker_personality": "reviewer",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "worker_personality": "reviewer",
+        "target_agent_name": "explicit",
+        "model_ref": "anthropic:claude-sonnet-4-20250514",
+        "model": "anthropic/claude-sonnet-4-20250514"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model": "",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model": false,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model": "reviewer"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model": "reviewer",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model": "p/model"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "p:model",
+        "model_source": "explicit",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model": "p/model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "p:model",
+          "model_source": "explicit",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "p:model"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model": {
+          "preserved": 1
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model_ref": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model_ref": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model_ref": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model_ref": "",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model_ref": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model_ref": false,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model_ref": "reviewer"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model_ref": "reviewer",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model_ref": "p/model"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "p:model",
+        "model_source": "explicit",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model_ref": "p:model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "p:model",
+          "model_source": "explicit",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model": "p/model"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "model_ref": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "model_ref": {
+          "preserved": 1
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "worker_personality": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "worker_personality": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "worker_personality": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "worker_personality": "",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "worker_personality": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "worker_personality": false,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "worker_personality": "reviewer"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "anthropic:claude-sonnet-4-20250514",
+        "model_source": "personality_map",
+        "target_agent_name": "reviewer",
+        "worker_personality": "reviewer"
+      },
+      "metadata": {
+        "worker_personality": "reviewer",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "anthropic:claude-sonnet-4-20250514",
+          "model_source": "personality_map",
+          "target_agent_name": "reviewer",
+          "worker_personality": "reviewer",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "target_agent_name": "reviewer",
+        "model_ref": "anthropic:claude-sonnet-4-20250514",
+        "model": "anthropic/claude-sonnet-4-20250514"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "worker_personality": "p/model"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "p/model",
+        "worker_personality": "p/model"
+      },
+      "metadata": {
+        "worker_personality": "p/model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "p/model",
+          "worker_personality": "p/model",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "target_agent_name": "p/model"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "worker_personality": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "worker_personality": {
+          "preserved": 1
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "personality": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "personality": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "personality": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "personality": "",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "personality": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "personality": false,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "personality": "reviewer"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "anthropic:claude-sonnet-4-20250514",
+        "model_source": "personality_map",
+        "target_agent_name": "reviewer",
+        "worker_personality": "reviewer"
+      },
+      "metadata": {
+        "personality": "reviewer",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "anthropic:claude-sonnet-4-20250514",
+          "model_source": "personality_map",
+          "target_agent_name": "reviewer",
+          "worker_personality": "reviewer",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "worker_personality": "reviewer",
+        "target_agent_name": "reviewer",
+        "model_ref": "anthropic:claude-sonnet-4-20250514",
+        "model": "anthropic/claude-sonnet-4-20250514"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "personality": "p/model"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "p/model",
+        "worker_personality": "p/model"
+      },
+      "metadata": {
+        "personality": "p/model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "p/model",
+          "worker_personality": "p/model",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "worker_personality": "p/model",
+        "target_agent_name": "p/model"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "personality": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "personality": {
+          "preserved": 1
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "target_agent_name": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "target_agent_name": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "target_agent_name": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "target_agent_name": "",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "target_agent_name": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "target_agent_name": false,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "target_agent_name": "reviewer"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "reviewer",
+        "worker_personality": null
+      },
+      "metadata": {
+        "target_agent_name": "reviewer",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "reviewer",
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "target_agent_name": "p/model"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "p/model",
+        "worker_personality": null
+      },
+      "metadata": {
+        "target_agent_name": "p/model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "p/model",
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "target_agent_name": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": {
+          "preserved": 1
+        },
+        "worker_personality": null
+      },
+      "metadata": {
+        "target_agent_name": {
+          "preserved": 1
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": {
+            "preserved": 1
+          },
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "agent_name": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "agent_name": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "agent_name": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "",
+        "worker_personality": null
+      },
+      "metadata": {
+        "agent_name": "",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "",
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "agent_name": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": false,
+        "worker_personality": null
+      },
+      "metadata": {
+        "agent_name": false,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": false,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "agent_name": "reviewer"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "reviewer",
+        "worker_personality": null
+      },
+      "metadata": {
+        "agent_name": "reviewer",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "reviewer",
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "target_agent_name": "reviewer"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "agent_name": "p/model"
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": "p/model",
+        "worker_personality": null
+      },
+      "metadata": {
+        "agent_name": "p/model",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "p/model",
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "target_agent_name": "p/model"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "agent_name": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": {
+          "preserved": 1
+        },
+        "worker_personality": null
+      },
+      "metadata": {
+        "agent_name": {
+          "preserved": 1
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": {
+            "preserved": 1
+          },
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "target_agent_name": {
+          "preserved": 1
+        }
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": null
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": ""
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": false
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": "reviewer"
+        }
+      },
+      "error": true
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": "p/model"
+        }
+      },
+      "error": true
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": {
+            "preserved": 1
+          }
+        }
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "routing": {
+          "preserved": 1,
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "required_capabilities": [
+          "persistent"
+        ],
+        "complexity": "quick",
+        "model_tier": "fast"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "routing": [
+            [
+              "preserved",
+              1
+            ]
+          ],
+          "model": null,
+          "worker_personality": null
+        },
+        "worker_personality": "reviewer"
+      },
+      "decision": {
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "anthropic:claude-sonnet-4-20250514",
+        "model_source": "personality_map",
+        "target_agent_name": "reviewer",
+        "worker_personality": "reviewer"
+      },
+      "metadata": {
+        "routing": {
+          "preserved": 1,
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "anthropic:claude-sonnet-4-20250514",
+          "model_source": "personality_map",
+          "target_agent_name": "reviewer",
+          "worker_personality": "reviewer",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "model": null,
+        "worker_personality": null,
+        "required_capabilities": [
+          "persistent"
+        ],
+        "complexity": "quick",
+        "model_tier": "fast",
+        "target_agent_name": "reviewer",
+        "model_ref": "anthropic:claude-sonnet-4-20250514"
+      }
+    },
+    {
+      "config": {
+        "auto": false,
+        "models": {
+          "reviewer": "sonnet"
+        },
+        "agents": {}
+      },
+      "request": {
+        "prompt": "run task",
+        "metadata": {
+          "complexity": "deep",
+          "model_tier": "fast",
+          "required_capabilities": [
+            "gpu"
+          ]
+        }
+      },
+      "decision": {
+        "complexity": "deep",
+        "model_tier": "balanced",
+        "model_ref": null,
+        "model_source": "none",
+        "target_agent_name": null,
+        "worker_personality": null
+      },
+      "metadata": {
+        "complexity": "deep",
+        "model_tier": "balanced",
+        "required_capabilities": [
+          "gpu",
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "deep",
+          "model_tier": "balanced",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        }
+      }
+    }
+  ],
+  "normalized": [
+    {
+      "input": "claude-sonnet",
+      "expected": "anthropic:claude-sonnet-4-20250514"
+    },
+    {
+      "input": "claude-sonnet-4",
+      "expected": "anthropic:claude-sonnet-4-20250514"
+    },
+    {
+      "input": "sonnet",
+      "expected": "anthropic:claude-sonnet-4-20250514"
+    },
+    {
+      "input": "claude-opus",
+      "expected": "anthropic:claude-opus-4-20250514"
+    },
+    {
+      "input": "opus",
+      "expected": "anthropic:claude-opus-4-20250514"
+    },
+    {
+      "input": "claude-haiku",
+      "expected": "anthropic:claude-haiku"
+    },
+    {
+      "input": "haiku",
+      "expected": "anthropic:claude-haiku"
+    },
+    {
+      "input": "minimax",
+      "expected": "minimax:minimax-m2.1"
+    },
+    {
+      "input": "minimax-m2",
+      "expected": "minimax:minimax-m2.1"
+    },
+    {
+      "input": "minimax-m2.1",
+      "expected": "minimax:minimax-m2.1"
+    },
+    {
+      "input": "m2.1",
+      "expected": "minimax:minimax-m2.1"
+    },
+    {
+      "input": "gpt-4",
+      "expected": "openai:gpt-4"
+    },
+    {
+      "input": "gpt-4o",
+      "expected": "openai:gpt-4o"
+    },
+    {
+      "input": "gpt-4-turbo",
+      "expected": "openai:gpt-4-turbo"
+    },
+    {
+      "input": "gpt-4.1",
+      "expected": "openai:gpt-4.1"
+    },
+    {
+      "input": "o1",
+      "expected": "openai:o1"
+    },
+    {
+      "input": "o1-mini",
+      "expected": "openai:o1-mini"
+    },
+    {
+      "input": "o3",
+      "expected": "openai:o3"
+    },
+    {
+      "input": "o3-mini",
+      "expected": "openai:o3-mini"
+    },
+    {
+      "input": "gemini",
+      "expected": "google:gemini-2.5-pro"
+    },
+    {
+      "input": "gemini-pro",
+      "expected": "google:gemini-2.5-pro"
+    },
+    {
+      "input": "gemini-2.5-pro",
+      "expected": "google:gemini-2.5-pro"
+    },
+    {
+      "input": "gemini-flash",
+      "expected": "google:gemini-2.5-flash"
+    },
+    {
+      "input": "gemini-2.5-flash",
+      "expected": "google:gemini-2.5-flash"
+    },
+    {
+      "input": "grok",
+      "expected": "xai:grok-3"
+    },
+    {
+      "input": "grok-3",
+      "expected": "xai:grok-3"
+    },
+    {
+      "input": "default",
+      "expected": null
+    },
+    {
+      "input": "",
+      "expected": null
+    },
+    {
+      "input": " provider / model:max ",
+      "expected": "provider:model:max"
+    },
+    {
+      "input": "p:m",
+      "expected": "p:m"
+    },
+    {
+      "input": "p:",
+      "expected": null
+    },
+    {
+      "input": "/model",
+      "expected": null
+    },
+    {
+      "input": ":model",
+      "expected": null
+    },
+    {
+      "input": "unknown",
+      "expected": null
+    },
+    {
+      "input": "p/m/n",
+      "expected": "p:m/n"
+    },
+    {
+      "input": "p:m/n",
+      "expected": "p:m/n"
+    },
+    {
+      "input": "p / :m",
+      "expected": "p::m"
+    },
+    {
+      "input": "SONNET",
+      "expected": "anthropic:claude-sonnet-4-20250514"
+    }
+  ]
+}

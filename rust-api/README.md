@@ -374,3 +374,19 @@ caller capabilities. Tests compare 322 captured Python cases and check custom
 scoring limits. Model/selector resolution, personality maps, complete routing
 metadata, scheduled dispatch preparation, and actual task creation remain
 outstanding. These decisions are routing hints, not authorization checks.
+
+Routing `Config::select` now resolves explicit models, personality models, and
+optional automatic tier models, in that order. It derives worker targets,
+retains legacy selector aliases and reasoning qualifiers, and enriches routing
+metadata without overwriting fields Python preserves with `setdefault`.
+Configuration maps are explicit; personality-map keys must already be normalized
+to lowercase. Startup environment parsing remains pending. Tests match 156
+complete Python routing outputs and 38 model-reference cases. Invalid non-object
+routing metadata is rejected, except supported string-key pair arrays matching
+Python dictionary conversion. Non-string pair keys are not supported.
+
+Target metadata is carried as supplied for compatibility; a routing decision is
+not an authorization result. Consumers must validate and authorize the target
+before dispatch. This selection layer is not yet connected to task creation or
+worker notification, and does not resolve the pending identity/TLS/database
+boundary.

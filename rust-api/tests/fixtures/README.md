@@ -134,3 +134,14 @@ were removed in the capture process to exercise the default thresholds. Cases
 cover Unicode prompt lengths and boundaries, file counts, explicit overrides,
 nested metadata, conflicting limits, persistent task types, and preservation of
 caller capabilities. No task was created and no model endpoint was contacted.
+
+`routing_selection.json` records 156 complete routing decisions and enriched
+metadata outputs, plus 38 model-reference normalization cases. Capture used
+`orchestrate_task_route` from `task_orchestration.py` (blob
+`7db65e23ed6f01c89e3d2c331a205aef603c4dae`). Its lazy model resolver was supplied
+by AST-extracting the actual `resolve_model` function and `MODEL_SELECTOR` data
+from `agent_bridge.py` (blob `af44c87428360f014bdcf2688ed7cb9c8c685acb`), avoiding
+imports of runtime services. Three explicit environment configurations exercised
+manual, personality, and automatic tier selection. No external models or workers
+were contacted. The bundled `src/routing/selectors.json` contains that same
+legacy selector map, not a recommendation of currently available models.

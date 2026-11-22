@@ -1,9 +1,11 @@
 //! Pure task-orchestration policy. Model selection, tenant authorization, and
 //! durable dispatch must be applied separately by the execution service.
+mod selection;
 use crate::{
     json::{Object, Value},
     protocol::models::python_text,
 };
+pub use selection::{Config, Decision, Error, Request, normalize_model_ref, to_provider_model};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Complexity {
     Quick,
