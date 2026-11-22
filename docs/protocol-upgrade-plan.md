@@ -1181,3 +1181,19 @@ All 12 PostgreSQL tests then passed through the new command (five schema tests,
 seven wire/runtime tests). All-target Clippy passed and the dependency tree
 contained only the API crate. This verifies the currently implemented subset;
 it does not establish complete Python migration or production authentication.
+
+### Native worker heartbeat persistence
+
+The shared runtime now dispatches `POST /v1/agent/workers/{id}/heartbeat` to a
+native PostgreSQL transaction. The verified worker ID must match the route;
+the UPDATE also binds its verified tenant. Request body IDs are ignored.
+The handler returns success only after a confirmed COMMIT, returns 404 for a
+missing or differently owned registration, and reports an unconfirmed commit
+without retry. It never reconstructs registration from unverified cached data.
+Responses are non-cacheable.
+
+HTTP/PostgreSQL integration validation passed for persistence, ignored payload
+scope, mismatched worker IDs, anonymous access, method rejection and tenant
+reassignment. A deferred database trigger failed at COMMIT: the endpoint returned
+`heartbeat_outcome_unknown` and the prior heartbeat remained intact. All-target
+Clippy passed. Production credential verification and CLI activation still remain.

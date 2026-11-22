@@ -82,13 +82,17 @@ impl<A: Authenticate> Runtime<A> {
         let tenant = path == "/v1/tenants/me";
         let workspaces = path == "/v1/agent/workspaces/list";
         let workers = super::worker_http::route(path).is_some();
-        if !sync && !resume && !read && !tenant && !workspaces && !workers {
+        let heartbeat = super::worker_heartbeat::route(path).is_some();
+        if !sync && !resume && !read && !tenant && !workspaces && !workers && !heartbeat {
             return None;
         }
         let identity = match self.authentication.authenticate(request) {
             Ok(identity) => identity,
             Err(error) => return Some(failure(error)),
         };
+        if heartbeat {
+            return super::worker_heartbeat::handle(request, &identity, &self.database, now);
+        }
         if workers {
             return super::worker_http::handle(
                 request,

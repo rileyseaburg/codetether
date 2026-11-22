@@ -2505,6 +2505,89 @@ fn exercise_conversation_runtime(
             .status,
         422
     );
+    let mut heartbeat_probe = db.connect();
+    heartbeat_probe
+        .query(
+            "UPDATE workers SET last_seen='2020-01-01' WHERE worker_id='worker-two'",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(
+        client
+            .post_json(
+                "/v1/agent/workers/worker-two/heartbeat",
+                br#"{"worker_id":"listing-foreign","tenant_id":"t2"}"#
+            )
+            .unwrap()
+            .status,
+        200
+    );
+    assert_eq!(
+        heartbeat_probe
+            .query(
+                "SELECT last_seen::date::text FROM workers WHERE worker_id='worker-two'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("2026-01-03".into())]]
+    );
+    assert_eq!(
+        client
+            .post_json("/v1/agent/workers/listing-stale/heartbeat", b"{}")
+            .unwrap()
+            .status,
+        403
+    );
+    assert_eq!(
+        anonymous
+            .post_json("/v1/agent/workers/worker-two/heartbeat", b"{}")
+            .unwrap()
+            .status,
+        401
+    );
+    assert_eq!(
+        client
+            .get_json("/v1/agent/workers/worker-two/heartbeat")
+            .unwrap()
+            .status,
+        405
+    );
+    heartbeat_probe
+        .query(
+            "UPDATE workers SET tenant_id='t2' WHERE worker_id='worker-two'",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(
+        client
+            .post_json("/v1/agent/workers/worker-two/heartbeat", b"{}")
+            .unwrap()
+            .status,
+        404
+    );
+    heartbeat_probe.query("UPDATE workers SET tenant_id='t1', last_seen='2020-01-01' WHERE worker_id='worker-two'", &[]).unwrap();
+    heartbeat_probe.batch("CREATE FUNCTION reject_native_heartbeat() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.worker_id='worker-two' THEN RAISE EXCEPTION 'test heartbeat commit'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_native_heartbeat AFTER UPDATE ON workers DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_native_heartbeat();").unwrap();
+    let uncertain = client
+        .post_json("/v1/agent/workers/worker-two/heartbeat", b"{}")
+        .unwrap();
+    assert_eq!(uncertain.status, 503);
+    assert!(
+        String::from_utf8(uncertain.body)
+            .unwrap()
+            .contains("heartbeat_outcome_unknown")
+    );
+    assert_eq!(
+        heartbeat_probe
+            .query(
+                "SELECT last_seen::date::text FROM workers WHERE worker_id='worker-two'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("2020-01-01".into())]]
+    );
+    heartbeat_probe.batch("DROP TRIGGER reject_native_heartbeat ON workers; DROP FUNCTION reject_native_heartbeat();").unwrap();
 }
 
 fn exercise_native_execution_http(
