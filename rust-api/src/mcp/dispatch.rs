@@ -12,10 +12,13 @@ use crate::{
     protocol::rpc::tasks::AccessError,
 };
 
+#[derive(Debug, PartialEq, Eq)]
 pub enum HandlerError {
     InvalidParams,
     Unsupported,
     Unavailable,
+    Unauthorized,
+    Forbidden,
 }
 
 pub struct Endpoint<'a, I: IdentityVerifier> {
@@ -83,6 +86,10 @@ impl<I: IdentityVerifier> Endpoint<'_, I> {
             Err(HandlerError::InvalidParams) => return reject(400, -32602, "Invalid params"),
             Err(HandlerError::Unsupported) => return reject(404, -32601, "Method not found"),
             Err(HandlerError::Unavailable) => return reject(503, -32603, "Handler unavailable"),
+            Err(HandlerError::Unauthorized) => {
+                return reject(401, -32600, "Authentication required");
+            }
+            Err(HandlerError::Forbidden) => return reject(403, -32600, "Access denied"),
         };
         // Do not accidentally send a legacy result or silently convert an
         // unfinished operation into a successful complete result.

@@ -496,3 +496,23 @@ Validation: the two real-OPA integration tests pass, including new MCP cases
 for viewer read/write distinctions, API-key scope restrictions, verified
 context propagation, unknown methods, invalid identities and transport-first
 rejection. Library Clippy passes with warnings denied.
+
+Rust now implements MCP `get_task` and `cancel_task` on the durable TaskService.
+Each call checks `tasks:read` or `tasks:write` against the requested resource
+before accessing task storage; callers must bind this access checker to the
+same verified identity used by the MCP endpoint. Permission failures remain
+HTTP authorization failures. Missing tasks and terminal-state cancellation
+produce tool error results instead of false success. Successful responses
+preserve the complete stored operational task in structured content and its
+matching JSON text representation.
+
+The deterministic tools/list catalog advertises only these two implemented
+tools with constrained task_id schemas. Argument validation rejects extra
+fields and malformed IDs before resource access. These use the current
+[MCP tool result format](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
+The broader Python tool catalog remains until its handlers are replaced, and
+the Rust tools are not yet mounted in the production runtime.
+Validation: three Redis-backed task-tool tests pass, covering durable reads and
+cancellation, repeat cancellation without mutation, missing tasks, denied
+access, argument rejection and deterministic discovery. Library Clippy passes
+with warnings denied.
