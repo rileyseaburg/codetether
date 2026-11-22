@@ -77,3 +77,8 @@ roles, and contexts with and without tenants. No live credentials are included.
 and `UserSession.to_dict()` pairs with fixed timestamps, role lists, and tenant
 contexts. Token values are synthetic. The expected public outputs exclude the
 stored access and refresh tokens.
+
+`keycloak_policy.json` captures nine `issuer_for_realm` cases and 36
+`allowed_audiences`/`audience_allowed` cases. Environment values were supplied
+explicitly during capture. Claims use synthetic, correctly typed audiences;
+malformed-value rejection is covered separately as a stricter native behavior.

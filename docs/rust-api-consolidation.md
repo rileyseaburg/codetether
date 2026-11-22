@@ -213,3 +213,12 @@ ID. This covers local refresh/revocation coordination; the provider adapter stil
 needs token validation and handling for issued tokens whose local commit fails.
 Separate logins must use distinct session IDs, and refresh must use the snapshot
 API rather than the generic login store operation.
+
+Keycloak issuer/audience helpers now have 45 captured Python reference cases.
+The candidate claim policy restricts realm selection to the configured issuer
+base and checks explicit integer expiry/not-before dates. Tests reject issuer
+host substitution, path traversal, malformed audience types, and expiry-boundary
+use. These are policy helpers only: JWT parsing, signature verification, key
+transport/rotation, and an authenticated identity adapter remain incomplete.
+The stricter realm-name and date-type acceptance rules are documented in the
+Rust README and require deployment compatibility checks before cutover.

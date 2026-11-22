@@ -183,6 +183,23 @@ refresh, because refresh-token validity is checked by Keycloak. The generic
 The provider adapter must still verify returned tokens, handle provider logout
 and failed local commits, and use distinct session IDs for separate logins.
 
+Keycloak claim-policy helpers preserve the public-issuer/transport separation
+and the existing `aud`-or-`azp` audience rule for well-typed claims, checked against
+45 Python fixtures. Realm selection accepts only the configured issuer base and
+a bounded, unencoded realm path segment, preventing token-selected hosts or path
+traversal. Malformed audience types are rejected instead of string-coerced.
+The candidate claim policy requires integer `exp`, accepts optional integer
+`nbf`, and rejects use at or after expiry with no clock-skew allowance. The time
+boundaries follow [RFC 7519](https://www.rfc-editor.org/rfc/rfc7519.html#section-4.1.4);
+requiring expiry and restricting date types are deliberate tighter input rules
+that need coverage in the eventual login cutover tests.
+
+These helpers neither decode nor cryptographically verify JWTs and never return
+an authenticated identity. Signature algorithms, key selection/rotation, trusted
+key transport, and production integration are still pending. Realm names outside
+ASCII letters, digits, `.`, `_`, and `-` are currently rejected; deployment realm
+inventory must be checked before rollout.
+
 The HTTP client supports bounded Content-Length, chunked, and connection-close
 responses with a total request deadline. It does not use proxies, follow redirects,
 retry requests, or connect beyond loopback. TLS and remote service support remain

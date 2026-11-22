@@ -4,6 +4,7 @@
 //! the running Python API. No third-party dependencies are permitted.
 pub mod app;
 pub mod http;
+pub mod identity;
 pub mod json;
 pub mod policy;
 pub mod protocol;
