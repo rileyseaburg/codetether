@@ -1959,3 +1959,74 @@ fn native_usage_transactions_charge_once_and_rollback_commit_failure() {
         vec![vec![Some("996000".into())]]
     );
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated database"]
+fn copied_binary_initializes_database_without_external_migrations() {
+    let db = Database::start();
+    let isolated = db.dir.join("standalone");
+    fs::create_dir(&isolated).unwrap();
+    let executable = isolated.join("codetether-api");
+    fs::copy(env!("CARGO_BIN_EXE_codetether-api"), &executable).unwrap();
+    let run = || {
+        Command::new(&executable)
+            .current_dir(&isolated)
+            .env_clear()
+            .arg("--postgres-socket")
+            .arg(db.dir.join(".s.PGSQL.5432"))
+            .args([
+                "--postgres-user",
+                "postgres",
+                "--postgres-database",
+                "postgres",
+                "--migrate-only",
+            ])
+            .output()
+            .unwrap()
+    };
+    let count = codetether_api::migrations::bundled().len();
+    let first = run();
+    assert!(
+        first.status.success(),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&first.stderr).contains(&format!("{count} applied, 0 skipped"))
+    );
+    let mut connection = db.connect();
+    connection
+        .query(
+            "INSERT INTO tenants (id,realm_name) VALUES ('standalone-preserved','Preserved')",
+            &[],
+        )
+        .unwrap();
+    let second = run();
+    assert!(
+        second.status.success(),
+        "{}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&second.stderr).contains(&format!("0 applied, {count} skipped"))
+    );
+    assert_eq!(
+        connection
+            .query(
+                "SELECT realm_name FROM tenants WHERE id='standalone-preserved'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("Preserved".into())]]
+    );
+    assert_eq!(
+        connection
+            .query("SELECT count(*)::text FROM schema_migrations", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some(count.to_string())]]
+    );
+    // The copied executable is the only file provided to its working directory.
+    assert_eq!(fs::read_dir(&isolated).unwrap().count(), 1);
+}

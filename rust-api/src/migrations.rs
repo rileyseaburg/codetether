@@ -61,24 +61,39 @@ pub fn discover(directory: &Path) -> Result<Vec<Migration>, Error> {
             if sql.len() > 16 * 1024 * 1024 || sql.contains('\0') {
                 return Err(Error::InvalidFile);
             }
-            // Preserve the legacy runner's convention: direct-psql transaction
-            // wrapper lines are removed because the adapter owns the transaction.
-            let sql = sql
-                .lines()
-                .filter(|line| {
-                    !matches!(
-                        line.trim().to_ascii_uppercase().as_str(),
-                        "BEGIN;" | "COMMIT;"
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
+            let sql = normalize(&sql);
             Ok(Migration {
                 name: path.file_stem().unwrap().to_str().unwrap().into(),
                 sql,
             })
         })
         .collect()
+}
+
+include!(concat!(env!("OUT_DIR"), "/bundled_migrations.rs"));
+
+/// Numbered migrations packaged at build time, requiring no runtime source tree.
+pub fn bundled() -> Vec<Migration> {
+    BUNDLED
+        .iter()
+        .map(|(name, sql)| Migration {
+            name: (*name).into(),
+            sql: normalize(sql),
+        })
+        .collect()
+}
+
+fn normalize(sql: &str) -> String {
+    // The adapter owns the transaction, including the migration tracking row.
+    sql.lines()
+        .filter(|line| {
+            !matches!(
+                line.trim().to_ascii_uppercase().as_str(),
+                "BEGIN;" | "COMMIT;"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Implementations own a dedicated database connection for their entire life.

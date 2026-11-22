@@ -29,7 +29,7 @@ fn run() -> Result<(), String> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Usage: codetether-api [--listen IP:PORT] --postgres-socket PATH --postgres-user USER --postgres-database DB --migrations DIR [--migrate-only]\n       codetether-api --probe-only [--listen IP:PORT]\n\nApplies missing migrations before opening the loopback listener. PostgreSQL uses local peer/trust authentication. --migrate-only exits after migrations. --probe-only skips database setup for transport diagnostics.\n/health/live is liveness; /health and /health/ready remain 503 until services are wired."
+                    "Usage: codetether-api [--listen IP:PORT] --postgres-socket PATH --postgres-user USER --postgres-database DB [--migrations DIR] [--migrate-only]\n       codetether-api --probe-only [--listen IP:PORT]\n\nApplies bundled migrations (or --migrations DIR) before opening the loopback listener. PostgreSQL uses local peer/trust authentication. --migrate-only exits after migrations. --probe-only skips database setup for transport diagnostics.\n/health/live is liveness; /health and /health/ready remain 503 until services are wired."
                 );
                 return Ok(());
             }
@@ -98,10 +98,12 @@ fn migrate(settings: &BTreeMap<String, String>) -> Result<(), String> {
     let socket = get("--postgres-socket")?;
     let user = get("--postgres-user")?;
     let database = get("--postgres-database")?;
-    let directory = get("--migrations")?;
     // Validate and load the entire plan before connecting or mutating the database.
-    let plan = migrations::discover(Path::new(directory))
-        .map_err(|error| format!("migration discovery failed: {error:?}"))?;
+    let plan = match settings.get("--migrations") {
+        Some(directory) => migrations::discover(Path::new(directory))
+            .map_err(|error| format!("migration discovery failed: {error:?}"))?,
+        None => migrations::bundled(),
+    };
     let connection = postgres::migrations::Database::connect(
         Path::new(socket),
         user,

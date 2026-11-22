@@ -164,3 +164,13 @@ fn embedded_schema_retains_all_captured_python_statements_in_order() {
     );
     assert!(!migrations::BASE_SCHEMA.contains("WHEN OTHERS"));
 }
+
+#[test]
+fn bundled_plan_matches_repository_migrations() {
+    let directory =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../a2a_server/migrations");
+    assert_eq!(
+        migrations::bundled(),
+        migrations::discover(&directory).unwrap()
+    );
+}

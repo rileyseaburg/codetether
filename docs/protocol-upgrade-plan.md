@@ -1030,3 +1030,24 @@ Validation covers real PostgreSQL and OPA session/message synchronization,
 forged worker IDs, changed assignments, and persistence during a usage database
 outage. Existing usage transaction tests cover replay, concurrent duplicate
 charges and uncertain commits.
+
+### Bundled startup migrations
+
+The Rust build now packages all numbered migrations into the executable using
+only the standard library. Startup defaults to that embedded plan;
+`--migrations DIR` remains an explicit replacement for development and migration
+failure testing. The build watches the migration directory for additions,
+changes and removals, excludes administrative RLS scripts, and rejects invalid
+migration files. Embedded and externally loaded SQL use the same transaction
+wrapper normalization.
+
+This removes the runtime dependency on the Python source directory. SQL still
+lives in the shared `a2a_server/migrations` directory at build time while the
+remaining Python consumers are being replaced. The change does not move or
+modify existing SQL or remove the remaining Python application.
+
+Validation: eight migration/CLI tests passed, including equality of bundled and
+filesystem plans. An isolated PostgreSQL test ran a copied executable with an
+empty environment from a directory containing only that executable: its first
+run applied the bundle, and its second skipped all migrations while preserving
+tenant data. The external-plan startup/failure test and all-target Clippy passed.

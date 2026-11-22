@@ -20,11 +20,15 @@ no Python process is involved):
 cargo run --manifest-path rust-api/Cargo.toml -- \
   --listen 127.0.0.1:8003 \
   --postgres-socket /var/run/postgresql/.s.PGSQL.5432 \
-  --postgres-user codetether --postgres-database codetether \
-  --migrations a2a_server/migrations
+  --postgres-user codetether --postgres-database codetether
 curl http://127.0.0.1:8003/health/live
 curl -i http://127.0.0.1:8003/health/ready
 ```
+
+The executable bundles the base schema and numbered migrations at build time;
+a copied binary needs no Python source tree or external SQL files to initialize
+its database. Use `--migrations DIR` only to supply an explicit replacement plan.
+Builds currently obtain the numbered SQL from `a2a_server/migrations`.
 
 Startup initializes the base schema and applies missing numbered migrations
 under an advisory lock before opening the listener. A migration failure exits
