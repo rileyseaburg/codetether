@@ -11,6 +11,7 @@ pub mod policy;
 pub mod protocol;
 pub mod redis;
 pub mod registry;
+pub mod rules;
 pub mod sessions;
 pub mod task_state;
 pub mod tasks;

@@ -351,3 +351,15 @@ Sixty payloads captured from the Python broker methods match real Redis
 publication on global and event-specific channels. These events still do not
 prove recipient processing, authorize agent names, or run proactive-rule hooks.
 Production dispatch and worker stream integration remain pending.
+
+`rules` ports the proactive engine's pure event filters and threshold predicates.
+It preserves empty-filter behavior, AND conditions, list alternatives, missing
+values, recursive Python-style equality, and exact comparisons between large
+integers and integral floating-point values. Invalid non-object filters return a
+redacted error where Python would fail. The threshold parser preserves the
+existing equality/inequality string comparisons and non-healthy fallback; it
+does not execute expressions. It reuses the existing Python-style value renderer.
+Tests match 441 filter and 64 threshold cases captured from the Python methods.
+The rule repository, cron scheduling, durable cooldowns, audit records, tenant
+checks, and task dispatch are still required before attaching the engine to
+broker events.

@@ -12,6 +12,7 @@ mod task;
 use crate::json::Value;
 pub use artifact::Artifact;
 pub use card::AgentCard;
+pub(crate) use legacy::text as python_text;
 pub use message::{Message, Role};
 pub use part::{FileContent, Part};
 pub use status::TaskStatusInfo;

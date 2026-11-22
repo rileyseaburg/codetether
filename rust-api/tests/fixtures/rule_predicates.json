@@ -1,0 +1,5226 @@
+{
+  "filters": [
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": null
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": false
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": true
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": null
+      },
+      "event": {},
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": [
+          null
+        ]
+      },
+      "event": {
+        "value": null
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": false
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": true
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": false
+      },
+      "event": {},
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          false
+        ]
+      },
+      "event": {
+        "value": false
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": false
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": true
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": true
+      },
+      "event": {},
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          true
+        ]
+      },
+      "event": {
+        "value": true
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": false
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": true
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 0
+      },
+      "event": {},
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          0
+        ]
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": false
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": true
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1
+      },
+      "event": {},
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": false
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": true
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": -0.0
+      },
+      "event": {},
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          -0.0
+        ]
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": false
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": true
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.0
+      },
+      "event": {},
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1.0
+        ]
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": false
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": true
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1.5
+      },
+      "event": {},
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1.5
+        ]
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": false
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": true
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": "1"
+      },
+      "event": {},
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          "1"
+        ]
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": false
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": true
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": ""
+      },
+      "event": {},
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          ""
+        ]
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": false
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": true
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": []
+      },
+      "event": {},
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          []
+        ]
+      },
+      "event": {
+        "value": []
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": false
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": true
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1
+        ]
+      },
+      "event": {},
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          [
+            1
+          ]
+        ]
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": false
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": true
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {}
+      },
+      "event": {},
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          {}
+        ]
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": false
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": true
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": {
+          "x": true
+        }
+      },
+      "event": {},
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          {
+            "x": true
+          }
+        ]
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": false
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": true
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992
+      },
+      "event": {},
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          9007199254740992
+        ]
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": false
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": true
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740993
+      },
+      "event": {},
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          9007199254740993
+        ]
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": false
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": true
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 9007199254740992.0
+      },
+      "event": {},
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          9007199254740992.0
+        ]
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": false
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": true
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "event": {},
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+        ]
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": null
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": false
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": true
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": 0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": 1
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": -0.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": 1.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": 1.5
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": "1"
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": ""
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": []
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": [
+          1
+        ]
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": {}
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": {
+          "x": true
+        }
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": 9007199254740992
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": 9007199254740993
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": 9007199254740992.0
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": 10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+      },
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "value": 1e+100
+      },
+      "event": {},
+      "expected": false
+    },
+    {
+      "filter": {
+        "value": [
+          1e+100
+        ]
+      },
+      "event": {
+        "value": 1e+100
+      },
+      "expected": true
+    },
+    {
+      "filter": null,
+      "event": null,
+      "expected": true
+    },
+    {
+      "filter": null,
+      "event": [],
+      "expected": true
+    },
+    {
+      "filter": null,
+      "event": {},
+      "expected": true
+    },
+    {
+      "filter": null,
+      "event": {
+        "a": 1
+      },
+      "expected": true
+    },
+    {
+      "filter": false,
+      "event": null,
+      "expected": true
+    },
+    {
+      "filter": false,
+      "event": [],
+      "expected": true
+    },
+    {
+      "filter": false,
+      "event": {},
+      "expected": true
+    },
+    {
+      "filter": false,
+      "event": {
+        "a": 1
+      },
+      "expected": true
+    },
+    {
+      "filter": 0,
+      "event": null,
+      "expected": true
+    },
+    {
+      "filter": 0,
+      "event": [],
+      "expected": true
+    },
+    {
+      "filter": 0,
+      "event": {},
+      "expected": true
+    },
+    {
+      "filter": 0,
+      "event": {
+        "a": 1
+      },
+      "expected": true
+    },
+    {
+      "filter": "",
+      "event": null,
+      "expected": true
+    },
+    {
+      "filter": "",
+      "event": [],
+      "expected": true
+    },
+    {
+      "filter": "",
+      "event": {},
+      "expected": true
+    },
+    {
+      "filter": "",
+      "event": {
+        "a": 1
+      },
+      "expected": true
+    },
+    {
+      "filter": [],
+      "event": null,
+      "expected": true
+    },
+    {
+      "filter": [],
+      "event": [],
+      "expected": true
+    },
+    {
+      "filter": [],
+      "event": {},
+      "expected": true
+    },
+    {
+      "filter": [],
+      "event": {
+        "a": 1
+      },
+      "expected": true
+    },
+    {
+      "filter": {},
+      "event": null,
+      "expected": true
+    },
+    {
+      "filter": {},
+      "event": [],
+      "expected": true
+    },
+    {
+      "filter": {},
+      "event": {},
+      "expected": true
+    },
+    {
+      "filter": {},
+      "event": {
+        "a": 1
+      },
+      "expected": true
+    },
+    {
+      "filter": true,
+      "event": null,
+      "expected": false
+    },
+    {
+      "filter": true,
+      "event": [],
+      "expected": false
+    },
+    {
+      "filter": true,
+      "event": {},
+      "error": true
+    },
+    {
+      "filter": true,
+      "event": {
+        "a": 1
+      },
+      "error": true
+    },
+    {
+      "filter": 1,
+      "event": null,
+      "expected": false
+    },
+    {
+      "filter": 1,
+      "event": [],
+      "expected": false
+    },
+    {
+      "filter": 1,
+      "event": {},
+      "error": true
+    },
+    {
+      "filter": 1,
+      "event": {
+        "a": 1
+      },
+      "error": true
+    },
+    {
+      "filter": "invalid",
+      "event": null,
+      "expected": false
+    },
+    {
+      "filter": "invalid",
+      "event": [],
+      "expected": false
+    },
+    {
+      "filter": "invalid",
+      "event": {},
+      "error": true
+    },
+    {
+      "filter": "invalid",
+      "event": {
+        "a": 1
+      },
+      "error": true
+    },
+    {
+      "filter": [
+        1
+      ],
+      "event": null,
+      "expected": false
+    },
+    {
+      "filter": [
+        1
+      ],
+      "event": [],
+      "expected": false
+    },
+    {
+      "filter": [
+        1
+      ],
+      "event": {},
+      "error": true
+    },
+    {
+      "filter": [
+        1
+      ],
+      "event": {
+        "a": 1
+      },
+      "error": true
+    },
+    {
+      "filter": {
+        "a": 1,
+        "b": 2
+      },
+      "event": {
+        "a": true,
+        "b": 2.0
+      },
+      "expected": true
+    },
+    {
+      "filter": {
+        "a": 1,
+        "b": 2
+      },
+      "event": {
+        "a": 1
+      },
+      "expected": false
+    }
+  ],
+  "thresholds": [
+    {
+      "condition": "",
+      "status": "healthy",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": false
+    },
+    {
+      "condition": "   ",
+      "status": "healthy",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": false
+    },
+    {
+      "condition": "status == 'failed'",
+      "status": "healthy",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": false
+    },
+    {
+      "condition": "status != \"healthy\"",
+      "status": "healthy",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": false
+    },
+    {
+      "condition": "count == 2",
+      "status": "healthy",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "fraction == 1.5",
+      "status": "healthy",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "ok == True",
+      "status": "healthy",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "empty == None",
+      "status": "healthy",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "missing == None",
+      "status": "healthy",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "list == [1, None]",
+      "status": "healthy",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "object == {'x': False}",
+      "status": "healthy",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "status >= failed",
+      "status": "healthy",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": false
+    },
+    {
+      "condition": "status == \"'failed'\"",
+      "status": "healthy",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": false
+    },
+    {
+      "condition": "name != other",
+      "status": "healthy",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "count == 2 == 2",
+      "status": "healthy",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": false
+    },
+    {
+      "condition": "\u001cstatus == healthy\u001f",
+      "status": "healthy",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "",
+      "status": "failed",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "   ",
+      "status": "failed",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "status == 'failed'",
+      "status": "failed",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "status != \"healthy\"",
+      "status": "failed",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "count == 2",
+      "status": "failed",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "fraction == 1.5",
+      "status": "failed",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "ok == True",
+      "status": "failed",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "empty == None",
+      "status": "failed",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "missing == None",
+      "status": "failed",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "list == [1, None]",
+      "status": "failed",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "object == {'x': False}",
+      "status": "failed",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "status >= failed",
+      "status": "failed",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "status == \"'failed'\"",
+      "status": "failed",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "name != other",
+      "status": "failed",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "count == 2 == 2",
+      "status": "failed",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": false
+    },
+    {
+      "condition": "\u001cstatus == healthy\u001f",
+      "status": "failed",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": false
+    },
+    {
+      "condition": "",
+      "status": "degraded",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "   ",
+      "status": "degraded",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "status == 'failed'",
+      "status": "degraded",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": false
+    },
+    {
+      "condition": "status != \"healthy\"",
+      "status": "degraded",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "count == 2",
+      "status": "degraded",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "fraction == 1.5",
+      "status": "degraded",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "ok == True",
+      "status": "degraded",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "empty == None",
+      "status": "degraded",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "missing == None",
+      "status": "degraded",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "list == [1, None]",
+      "status": "degraded",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "object == {'x': False}",
+      "status": "degraded",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "status >= failed",
+      "status": "degraded",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "status == \"'failed'\"",
+      "status": "degraded",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": false
+    },
+    {
+      "condition": "name != other",
+      "status": "degraded",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "count == 2 == 2",
+      "status": "degraded",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": false
+    },
+    {
+      "condition": "\u001cstatus == healthy\u001f",
+      "status": "degraded",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": false
+    },
+    {
+      "condition": "",
+      "status": "",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "   ",
+      "status": "",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "status == 'failed'",
+      "status": "",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": false
+    },
+    {
+      "condition": "status != \"healthy\"",
+      "status": "",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "count == 2",
+      "status": "",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "fraction == 1.5",
+      "status": "",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "ok == True",
+      "status": "",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "empty == None",
+      "status": "",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "missing == None",
+      "status": "",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "list == [1, None]",
+      "status": "",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "object == {'x': False}",
+      "status": "",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "status >= failed",
+      "status": "",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "status == \"'failed'\"",
+      "status": "",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": false
+    },
+    {
+      "condition": "name != other",
+      "status": "",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": true
+    },
+    {
+      "condition": "count == 2 == 2",
+      "status": "",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": false
+    },
+    {
+      "condition": "\u001cstatus == healthy\u001f",
+      "status": "",
+      "result": {
+        "count": 2,
+        "fraction": 1.5,
+        "ok": true,
+        "empty": null,
+        "name": "test",
+        "list": [
+          1,
+          null
+        ],
+        "object": {
+          "x": false
+        }
+      },
+      "expected": false
+    }
+  ]
+}

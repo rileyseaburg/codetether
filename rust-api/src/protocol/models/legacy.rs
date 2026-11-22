@@ -37,7 +37,7 @@ pub(super) fn normalize(fields: &Object) -> Result<Object, ModelError> {
     ]))
 }
 
-fn text(value: &Value) -> String {
+pub(crate) fn text(value: &Value) -> String {
     match value {
         Value::String(value) => value.clone(),
         _ => repr(value),

@@ -308,3 +308,10 @@ nulls; status timestamps are preserved separately from publication time.
 Sixty outputs captured from the Python methods are checked against both Redis
 delivery channels. This completes those publication payloads, not the broker's
 proactive-rule callbacks, recipient processing, or worker-stream integration.
+
+Proactive-rule event filters and threshold predicates are now implemented in
+Rust, matching 505 captured Python cases. Coverage includes numeric precision,
+recursive equality, empty and malformed filters, and the legacy threshold DSL.
+This is the decision-predicate layer only: PostgreSQL-backed rule selection,
+cooldown/audit persistence, cron scheduling, tenant checks, and actual dispatch
+remain incomplete. No active rule has switched from the Python engine.

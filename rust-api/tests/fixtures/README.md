@@ -114,3 +114,13 @@ in-memory `publish_event` recorder. `message_broker.py` source blob:
 empty, and supplied status timestamps. Capture was offline with synthetic agent
 names; Rust tests publish each fixture through a private Redis instance and
 compare both global and event-specific deliveries.
+
+`rule_predicates.json` captures 441 filter and 64 threshold cases from
+`ProactiveRuleEngine._matches_filter` and `_evaluate_threshold_condition` in
+`a2a_server/rule_engine.py` (blob
+`c6d0d67da0b7271001d634c9e28739b99053c31f`). Those two methods were extracted
+with Python's AST and executed without importing the service or database layer.
+Cases cover absent/empty/invalid filters, missing values, list alternatives,
+recursive values, boolean/numeric equality, integers beyond float precision,
+and threshold comparisons/fallbacks. These are predicate fixtures; they do not
+verify scheduling, cooldown persistence, tenant isolation, or dispatch.
