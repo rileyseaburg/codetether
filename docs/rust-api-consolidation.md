@@ -15,7 +15,34 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
-## Current worker lifecycle checkpoint (2026-11-22)
+## Full integration checkpoint (2026-11-22)
+
+At implementation commit `fb84809b`, both reproducible check commands pass:
+
+- `./rust-api/check.sh check`: 293 passed, zero failed, 12 PostgreSQL tests
+  intentionally ignored. Strict all-target Clippy and the offline dependency
+  guard pass; the crate has no third-party normal, build, or dev dependencies.
+- `./rust-api/check.sh postgres`: all 12 isolated database tests pass (five
+  schema tests and seven native transport/runtime tests). These include copied
+  executable migration packaging, migration failure before listening, ownership,
+  transaction rollback, and native usage persistence.
+
+Since the earlier checkpoint, the shared HTTP runtime gained routed task
+creation, post-commit worker notifications, registered worker SSE subscriptions,
+verified credential expiry bounds, durable pending-task discovery, and paginated
+unfinished-run discovery. The runtime fixture verifies task submission and event
+receipt over actual HTTP sockets, registration revocation, queue routing and
+size limits, checkpoints, leases, and recovery discovery. Identity verification
+in that fixture is synthetic; it is not a production authentication test.
+
+Completion remains unproven and the migration remains active. Current source
+inspection still finds 251 Python application files, Python startup in `make dev`, and probe-only routes in the standalone Rust executable. Production
+Keycloak/SPIFFE verification, the permitted TLS/system-service boundary, real
+worker/UI cutover, remaining background services/integrations, and Python
+retirement are still required. The SQL checks use the current worktree, including
+pre-existing migration edits that are separate from this checkpoint commit.
+
+## Earlier worker lifecycle checkpoint (2026-11-22)
 
 The implementation through `98699214`, with the Redis fixture directory fix,
 passes `./rust-api/check.sh`: 287 regular tests passed, 12 PostgreSQL tests
