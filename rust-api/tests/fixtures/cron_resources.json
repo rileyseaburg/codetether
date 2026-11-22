@@ -1,0 +1,1775 @@
+{
+  "cases": [
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token"
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "UTC",
+        "enabled": false,
+        "tenant_id": "tenant",
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "tenant"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": true,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 300,
+          "successfulJobsHistoryLimit": 1,
+          "failedJobsHistoryLimit": 3,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 600,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "tenant"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "timeZone": "UTC"
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": ""
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": null,
+        "enabled": true,
+        "tenant_id": null,
+        "namespace": "default"
+      },
+      "invalid": true
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "  test-token  "
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "",
+        "enabled": false,
+        "tenant_id": "",
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "global"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": true,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 300,
+          "successfulJobsHistoryLimit": 1,
+          "failedJobsHistoryLimit": 3,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 600,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "global"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_JOB_SERVICE_ACCOUNT": " scheduler "
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "America/New_York",
+        "enabled": true,
+        "tenant_id": "tenant",
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "tenant"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": false,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 300,
+          "successfulJobsHistoryLimit": 1,
+          "failedJobsHistoryLimit": 3,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 600,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "tenant"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ],
+                  "serviceAccountName": "scheduler"
+                }
+              }
+            }
+          },
+          "timeZone": "America/New_York"
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_JOB_IMAGE": "custom:1",
+        "CRON_TRIGGER_BASE_URL": "https://api.example"
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "UTC",
+        "enabled": false,
+        "tenant_id": null,
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "global"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": true,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 300,
+          "successfulJobsHistoryLimit": 1,
+          "failedJobsHistoryLimit": 3,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 600,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "global"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "custom:1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "https://api.example"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "timeZone": "UTC"
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_STARTING_DEADLINE_SECONDS": "0"
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": null,
+        "enabled": true,
+        "tenant_id": "",
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "global"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": false,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 0,
+          "successfulJobsHistoryLimit": 1,
+          "failedJobsHistoryLimit": 3,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 600,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "global"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_STARTING_DEADLINE_SECONDS": "-1"
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "",
+        "enabled": false,
+        "tenant_id": "tenant",
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "tenant"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": true,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": -1,
+          "successfulJobsHistoryLimit": 1,
+          "failedJobsHistoryLimit": 3,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 600,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "tenant"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_STARTING_DEADLINE_SECONDS": " 1_024 "
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "America/New_York",
+        "enabled": true,
+        "tenant_id": null,
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "global"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": false,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 1024,
+          "successfulJobsHistoryLimit": 1,
+          "failedJobsHistoryLimit": 3,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 600,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "global"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "timeZone": "America/New_York"
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_STARTING_DEADLINE_SECONDS": "١٢"
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "UTC",
+        "enabled": false,
+        "tenant_id": "",
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "global"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": true,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 12,
+          "successfulJobsHistoryLimit": 1,
+          "failedJobsHistoryLimit": 3,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 600,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "global"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "timeZone": "UTC"
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_STARTING_DEADLINE_SECONDS": "invalid"
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": null,
+        "enabled": true,
+        "tenant_id": "tenant",
+        "namespace": "default"
+      },
+      "invalid": true
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_STARTING_DEADLINE_SECONDS": ""
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "",
+        "enabled": false,
+        "tenant_id": null,
+        "namespace": "default"
+      },
+      "invalid": true
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_SUCCESS_HISTORY_LIMIT": "0"
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "America/New_York",
+        "enabled": true,
+        "tenant_id": "",
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "global"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": false,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 300,
+          "successfulJobsHistoryLimit": 0,
+          "failedJobsHistoryLimit": 3,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 600,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "global"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "timeZone": "America/New_York"
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_SUCCESS_HISTORY_LIMIT": "-1"
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "UTC",
+        "enabled": false,
+        "tenant_id": "tenant",
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "tenant"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": true,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 300,
+          "successfulJobsHistoryLimit": -1,
+          "failedJobsHistoryLimit": 3,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 600,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "tenant"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "timeZone": "UTC"
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_SUCCESS_HISTORY_LIMIT": " 1_024 "
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": null,
+        "enabled": true,
+        "tenant_id": null,
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "global"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": false,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 300,
+          "successfulJobsHistoryLimit": 1024,
+          "failedJobsHistoryLimit": 3,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 600,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "global"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_SUCCESS_HISTORY_LIMIT": "١٢"
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "",
+        "enabled": false,
+        "tenant_id": "",
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "global"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": true,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 300,
+          "successfulJobsHistoryLimit": 12,
+          "failedJobsHistoryLimit": 3,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 600,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "global"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_SUCCESS_HISTORY_LIMIT": "invalid"
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "America/New_York",
+        "enabled": true,
+        "tenant_id": "tenant",
+        "namespace": "default"
+      },
+      "invalid": true
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_SUCCESS_HISTORY_LIMIT": ""
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "UTC",
+        "enabled": false,
+        "tenant_id": null,
+        "namespace": "default"
+      },
+      "invalid": true
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_FAILURE_HISTORY_LIMIT": "0"
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": null,
+        "enabled": true,
+        "tenant_id": "",
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "global"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": false,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 300,
+          "successfulJobsHistoryLimit": 1,
+          "failedJobsHistoryLimit": 0,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 600,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "global"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_FAILURE_HISTORY_LIMIT": "-1"
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "",
+        "enabled": false,
+        "tenant_id": "tenant",
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "tenant"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": true,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 300,
+          "successfulJobsHistoryLimit": 1,
+          "failedJobsHistoryLimit": -1,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 600,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "tenant"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_FAILURE_HISTORY_LIMIT": " 1_024 "
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "America/New_York",
+        "enabled": true,
+        "tenant_id": null,
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "global"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": false,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 300,
+          "successfulJobsHistoryLimit": 1,
+          "failedJobsHistoryLimit": 1024,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 600,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "global"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "timeZone": "America/New_York"
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_FAILURE_HISTORY_LIMIT": "١٢"
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "UTC",
+        "enabled": false,
+        "tenant_id": "",
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "global"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": true,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 300,
+          "successfulJobsHistoryLimit": 1,
+          "failedJobsHistoryLimit": 12,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 600,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "global"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "timeZone": "UTC"
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_FAILURE_HISTORY_LIMIT": "invalid"
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": null,
+        "enabled": true,
+        "tenant_id": "tenant",
+        "namespace": "default"
+      },
+      "invalid": true
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_FAILURE_HISTORY_LIMIT": ""
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "",
+        "enabled": false,
+        "tenant_id": null,
+        "namespace": "default"
+      },
+      "invalid": true
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_JOB_TTL_SECONDS": "0"
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "America/New_York",
+        "enabled": true,
+        "tenant_id": "",
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "global"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": false,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 300,
+          "successfulJobsHistoryLimit": 1,
+          "failedJobsHistoryLimit": 3,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 0,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "global"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "timeZone": "America/New_York"
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_JOB_TTL_SECONDS": "-1"
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "UTC",
+        "enabled": false,
+        "tenant_id": "tenant",
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "tenant"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": true,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 300,
+          "successfulJobsHistoryLimit": 1,
+          "failedJobsHistoryLimit": 3,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": -1,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "tenant"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "timeZone": "UTC"
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_JOB_TTL_SECONDS": " 1_024 "
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": null,
+        "enabled": true,
+        "tenant_id": null,
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "global"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": false,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 300,
+          "successfulJobsHistoryLimit": 1,
+          "failedJobsHistoryLimit": 3,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 1024,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "global"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_JOB_TTL_SECONDS": "١٢"
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "",
+        "enabled": false,
+        "tenant_id": "",
+        "namespace": "default"
+      },
+      "expected": {
+        "apiVersion": "batch/v1",
+        "kind": "CronJob",
+        "metadata": {
+          "name": "ct-cron-2eda8ad1632af052b0c7",
+          "namespace": "default",
+          "labels": {
+            "app.kubernetes.io/managed-by": "a2a-server",
+            "codetether.run/component": "cron",
+            "codetether.run/cronjob-id": "job",
+            "codetether.run/tenant": "global"
+          }
+        },
+        "spec": {
+          "schedule": "*/5 * * * *",
+          "suspend": true,
+          "concurrencyPolicy": "Forbid",
+          "startingDeadlineSeconds": 300,
+          "successfulJobsHistoryLimit": 1,
+          "failedJobsHistoryLimit": 3,
+          "jobTemplate": {
+            "spec": {
+              "ttlSecondsAfterFinished": 12,
+              "template": {
+                "metadata": {
+                  "labels": {
+                    "codetether.run/cronjob-id": "job",
+                    "codetether.run/tenant": "global"
+                  }
+                },
+                "spec": {
+                  "restartPolicy": "Never",
+                  "containers": [
+                    {
+                      "name": "trigger",
+                      "image": "curlimages/curl:8.11.1",
+                      "imagePullPolicy": "IfNotPresent",
+                      "env": [
+                        {
+                          "name": "CRON_TRIGGER_BASE_URL",
+                          "value": "http://127.0.0.1:8000"
+                        },
+                        {
+                          "name": "CRON_INTERNAL_TOKEN",
+                          "value": "test-token"
+                        },
+                        {
+                          "name": "CRONJOB_ID",
+                          "value": "job"
+                        }
+                      ],
+                      "command": [
+                        "/bin/sh",
+                        "-c",
+                        "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\""
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_JOB_TTL_SECONDS": "invalid"
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "America/New_York",
+        "enabled": true,
+        "tenant_id": "tenant",
+        "namespace": "default"
+      },
+      "invalid": true
+    },
+    {
+      "env": {
+        "CRON_INTERNAL_TOKEN": "test-token",
+        "CRON_JOB_TTL_SECONDS": ""
+      },
+      "job": {
+        "job_id": "job",
+        "cron_expression": "*/5 * * * *",
+        "timezone": "UTC",
+        "enabled": false,
+        "tenant_id": null,
+        "namespace": "default"
+      },
+      "invalid": true
+    }
+  ],
+  "names": [
+    {
+      "id": "",
+      "expected": "ct-cron-da39a3ee5e6b4b0d3255"
+    },
+    {
+      "id": "abc",
+      "expected": "ct-cron-a9993e364706816aba3e"
+    },
+    {
+      "id": "job",
+      "expected": "ct-cron-2eda8ad1632af052b0c7"
+    },
+    {
+      "id": "任务😀",
+      "expected": "ct-cron-773c0768e3bd1369640e"
+    },
+    {
+      "id": "x",
+      "expected": "ct-cron-11f6ad8ec52a2984abaa"
+    },
+    {
+      "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expected": "ct-cron-cef734ba81a024479e09"
+    },
+    {
+      "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expected": "ct-cron-901305367c259952f4e7"
+    },
+    {
+      "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expected": "ct-cron-0ddc4e0cccd9a12850de"
+    },
+    {
+      "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expected": "ct-cron-bb2fa3ee7afb9f54c6df"
+    },
+    {
+      "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expected": "ct-cron-78c741ddc482e4cdf8c4"
+    },
+    {
+      "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expected": "ct-cron-4300320394f7ee239bcd"
+    },
+    {
+      "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expected": "ct-cron-ceb2821639c4b6dcb10b"
+    },
+    {
+      "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expected": "ct-cron-e463484d274607e1897d"
+    },
+    {
+      "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expected": "ct-cron-150fa3fbdc899bd0b8f9"
+    },
+    {
+      "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expected": "ct-cron-2699b675922cc84a9b0d"
+    },
+    {
+      "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "expected": "ct-cron-d5a3c9bd7e746c98b4ae"
+    }
+  ]
+}

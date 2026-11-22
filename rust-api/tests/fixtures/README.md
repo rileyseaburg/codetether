@@ -230,3 +230,12 @@ eight legacy renames in column-presence checks, and appends the tracking table
 from `db_run_migrations`. Unlike Python's blanket exception suppression, a
 rename conflict or other SQL failure must propagate. Fixture comparison verifies
 extraction fidelity, not execution against PostgreSQL.
+
+`cron_resources.json` captures `_build_cronjob_body` and `_cronjob_name` from
+`a2a_server/knative_cron.py` (SHA-256
+`66c6ce87534f58503e627356010cfda06589755731d8b0b0f3eb60802609167d`).
+Only those methods and `_env_str` were compiled from their AST, with a cleared,
+synthetic environment and fake token. No Kubernetes/database imports or network
+calls occurred. Cases cover 29 configurations and 16 resource names, including
+Unicode input and SHA-1 block-padding boundaries. The private SHA-1 implementation
+exists only to preserve existing object names and is not used for authentication.

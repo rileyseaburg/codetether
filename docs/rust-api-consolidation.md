@@ -463,3 +463,12 @@ infrastructure; it does not implement or select the production database adapter.
 Existing uncommitted SQL changes in the worktree were not included in this
 scoped test commit. Deployment parity, broader upgrade fixtures, and the actual
 Rust connection/transaction implementation remain outstanding.
+
+Kubernetes CronJob resource generation now has a native implementation with no
+third-party crates. It preserves legacy resource names (a private SHA-1 prefix
+used only for naming), configuration defaults, trigger command/environment,
+labels, suspension, timezone, history limits, deadline, and TTL. Tests pass for
+29 offline Python resource cases and 16 naming cases, plus missing-token refusal.
+No resources were applied. This migrates resource preparation, not the scheduler:
+namespace lookup/authorization, cluster API reconciliation, authenticated trigger
+execution, and the in-process cron/calendar path remain outstanding.

@@ -5,6 +5,7 @@
 pub mod app;
 pub mod broker;
 mod compat;
+pub mod cron;
 pub mod dispatch;
 pub mod execution;
 pub mod http;

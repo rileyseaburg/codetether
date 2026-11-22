@@ -564,3 +564,9 @@ memory-backed data directory, and removes it on exit. It verifies base-schema
 reruns, preservation of a task through a legacy column rename, all current
 numbered migrations, and initialization after those migrations. It never reads
 `DATABASE_URL`. This tests the SQL via `psql`, not a production Rust adapter.
+
+`cron` prepares Kubernetes CronJob JSON with the legacy stable naming convention,
+trigger settings, labels, concurrency policy, and environment overrides. It does
+not send requests to Kubernetes. Resource JSON contains the configured internal
+trigger credential and must not be logged. Namespace authorization, cluster
+reconciliation, and authentication of trigger requests remain separate work.
