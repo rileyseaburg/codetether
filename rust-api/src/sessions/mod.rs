@@ -4,7 +4,7 @@ use crate::{
     json::{Object, Value},
     timestamp::Timestamp,
 };
-pub use store::SessionStore;
+pub use store::{RefreshTicket, SessionStore};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidRecord,

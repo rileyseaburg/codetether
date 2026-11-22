@@ -169,8 +169,19 @@ Token collisions across session IDs return conflict; reserved `token:` session
 IDs and malformed records are rejected. There is no in-memory failure fallback.
 These are deliberate tightening changes from the Python storage implementation.
 The store is not an identity verifier and is not wired into login or HTTP yet.
-OAuth refresh/logout calls, refresh-versus-revocation coordination, and migration
-from mixed Python writers remain to be completed before cutover.
+OAuth refresh/logout calls and migration from mixed Python writers remain to be
+completed before cutover.
+
+Refresh storage uses `begin_refresh` and `finish_refresh`: a single-use snapshot
+is captured before contacting Keycloak, then the verified replacement is saved
+only if the original record still exists unchanged. A logout or a competing
+rotation makes that commit fail; it is never retried against a newer record.
+The replacement must retain the user, tenant, realm, and session ID and have a
+nonexpired access-token deadline. An expired old access token can still begin
+refresh, because refresh-token validity is checked by Keycloak. The generic
+`store` operation is for login results and must not be used to finish refresh.
+The provider adapter must still verify returned tokens, handle provider logout
+and failed local commits, and use distinct session IDs for separate logins.
 
 The HTTP client supports bounded Content-Length, chunked, and connection-close
 responses with a total request deadline. It does not use proxies, follow redirects,

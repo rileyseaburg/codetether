@@ -7,7 +7,51 @@ use crate::{
 pub struct SessionStore {
     client: Client,
 }
+/// Single-use snapshot captured before contacting the token provider.
+/// Contains secrets; deliberately has neither Clone nor Debug.
+pub struct RefreshTicket {
+    raw: String,
+    old: Session,
+}
 impl SessionStore {
+    /// Begin refresh even when the access token has expired. Provider validation
+    /// of the refresh token is still required before finish_refresh is called.
+    pub fn begin_refresh(
+        &self,
+        id: &str,
+        refresh_token: &str,
+        now: &Timestamp,
+    ) -> Result<RefreshTicket, Error> {
+        let raw = self.raw(&Self::key(id)?)?.ok_or(Error::Conflict)?;
+        let old = Self::decode(&raw, now)?;
+        if old.id() != id || refresh_token.is_empty() || old.refresh_token() != Some(refresh_token)
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(RefreshTicket { raw, old })
+    }
+    /// Commit only if the exact session read before the provider call still
+    /// exists. Never re-read and retry against a logged-out or newer session.
+    pub fn finish_refresh(
+        &self,
+        ticket: RefreshTicket,
+        new: &Session,
+        now: &Timestamp,
+    ) -> Result<(), Error> {
+        if new.id() != ticket.old.id() || new.access_token().is_empty() || !new.valid_at(now)? {
+            return Err(Error::InvalidRecord);
+        }
+        for key in ["user_id", "tenant_id", "realm_name"] {
+            if new.fields.get(key) != ticket.old.fields.get(key) {
+                return Err(Error::InvalidRecord);
+            }
+        }
+        match self.commit(new.id(), Some(&ticket.raw), Some(&ticket.old), Some(new))? {
+            Reply::Integer(1) => Ok(()),
+            Reply::Integer(0 | -1) => Err(Error::Conflict),
+            _ => Err(Error::InvalidRecord),
+        }
+    }
     pub fn new(client: Client) -> Self {
         Self { client }
     }
@@ -53,6 +97,7 @@ impl SessionStore {
         // Reject legacy stale indexes after token rotation.
         Ok(self.get(&id, now)?.filter(|s| s.access_token() == token))
     }
+    /// Store a login result. Refresh callers must use the conditional ticket API.
     pub fn store(&self, session: &Session, now: &Timestamp) -> Result<(), Error> {
         if session.access_token().is_empty() {
             return Err(Error::InvalidRecord);
@@ -79,26 +124,7 @@ impl SessionStore {
             if old.is_none() && new.is_none() {
                 return Ok(None);
             }
-            let old_token = old.as_ref().map(Session::access_token).unwrap_or("");
-            let new_token = new.map(Session::access_token).unwrap_or(old_token);
-            let old_key = format!("kc:session:token:{old_token}");
-            let new_key = format!("kc:session:token:{new_token}");
-            let encoded = new
-                .map(|s| json::encode(&s.stored_value()))
-                .unwrap_or_default();
-            let result = self.client.command(&[
-                b"EVAL",
-                include_bytes!("commit.lua"),
-                b"3",
-                key.as_bytes(),
-                old_key.as_bytes(),
-                new_key.as_bytes(),
-                id.as_bytes(),
-                if raw.is_some() { b"1" } else { b"0" },
-                raw.as_deref().unwrap_or("").as_bytes(),
-                encoded.as_bytes(),
-                b"86400",
-            ])?;
+            let result = self.commit(id, raw.as_deref(), old.as_ref(), new)?;
             match result {
                 Reply::Integer(1) => return Ok(old),
                 Reply::Integer(0) => continue,
@@ -107,5 +133,36 @@ impl SessionStore {
             }
         }
         Err(Error::Conflict)
+    }
+    fn commit(
+        &self,
+        id: &str,
+        raw: Option<&str>,
+        old: Option<&Session>,
+        new: Option<&Session>,
+    ) -> Result<Reply, Error> {
+        let key = Self::key(id)?;
+        let old_token = old.map(Session::access_token).unwrap_or("");
+        let new_token = new.map(Session::access_token).unwrap_or(old_token);
+        let old_key = format!("kc:session:token:{old_token}");
+        let new_key = format!("kc:session:token:{new_token}");
+        let encoded = new
+            .map(|s| json::encode(&s.stored_value()))
+            .unwrap_or_default();
+        self.client
+            .command(&[
+                b"EVAL",
+                include_bytes!("commit.lua"),
+                b"3",
+                key.as_bytes(),
+                old_key.as_bytes(),
+                new_key.as_bytes(),
+                id.as_bytes(),
+                if raw.is_some() { b"1" } else { b"0" },
+                raw.unwrap_or("").as_bytes(),
+                encoded.as_bytes(),
+                b"86400",
+            ])
+            .map_err(Error::from)
     }
 }

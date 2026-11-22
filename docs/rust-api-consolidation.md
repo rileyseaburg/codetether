@@ -202,5 +202,14 @@ revocation. Native mutations update token indexes atomically and stale indexes
 cannot authenticate an old token. Six Python fixtures cover the public metadata
 shape; Redis tests cover restart, expiry, collisions, and index type errors.
 Tokens remain private to stored records and explicit accessors. OAuth verification,
-provider logout/refresh, refresh-revocation races, and login route integration are
+provider logout/refresh, and login route integration are
 still outstanding. No live sessions were read or modified during validation.
+
+Conditional refresh storage now captures a single-use record snapshot before the
+provider call and checks it atomically on completion. Tests exercise logout in
+both commit orderings and eight competing refreshes, with one changed-record
+commit succeeding. A replacement cannot switch user, tenant, realm, or session
+ID. This covers local refresh/revocation coordination; the provider adapter still
+needs token validation and handling for issued tokens whose local commit fails.
+Separate logins must use distinct session IDs, and refresh must use the snapshot
+API rather than the generic login store operation.

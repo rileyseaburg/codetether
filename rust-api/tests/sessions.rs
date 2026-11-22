@@ -112,3 +112,118 @@ fn public_session_shape_matches_python_reference() {
         assert_eq!(session.public_value(), case["expected"]);
     }
 }
+
+#[test]
+fn logout_wins_in_either_order_relative_to_refresh_commit() {
+    let server = support::Redis::start(None);
+    let store = SessionStore::new(server.client());
+    store
+        .store(&session("before", "old-before"), &now())
+        .unwrap();
+    let ticket = store
+        .begin_refresh("before", "synthetic-refresh", &now())
+        .unwrap();
+    store.delete("before", &now()).unwrap();
+    assert!(matches!(
+        store.finish_refresh(ticket, &session("before", "new-before"), &now()),
+        Err(Error::Conflict)
+    ));
+    assert!(store.get("before", &now()).unwrap().is_none());
+    assert!(store.by_token("new-before", &now()).unwrap().is_none());
+    store.store(&session("after", "old-after"), &now()).unwrap();
+    let ticket = store
+        .begin_refresh("after", "synthetic-refresh", &now())
+        .unwrap();
+    store
+        .finish_refresh(ticket, &session("after", "new-after"), &now())
+        .unwrap();
+    store.delete("after", &now()).unwrap();
+    assert!(store.by_token("old-after", &now()).unwrap().is_none());
+    assert!(store.by_token("new-after", &now()).unwrap().is_none());
+}
+
+#[test]
+fn only_one_competing_refresh_commits_for_a_snapshot() {
+    use std::sync::{Arc, Barrier};
+    let server = support::Redis::start(None);
+    let store = Arc::new(SessionStore::new(server.client()));
+    store.store(&session("race", "old-race"), &now()).unwrap();
+    let barrier = Arc::new(Barrier::new(8));
+    let mut threads = Vec::new();
+    for index in 0..8 {
+        let ticket = store
+            .begin_refresh("race", "synthetic-refresh", &now())
+            .unwrap();
+        let store = store.clone();
+        let barrier = barrier.clone();
+        threads.push(std::thread::spawn(move || {
+            barrier.wait();
+            store.finish_refresh(ticket, &session("race", &format!("new-{index}")), &now())
+        }));
+    }
+    let results: Vec<_> = threads
+        .into_iter()
+        .map(|thread| thread.join().unwrap())
+        .collect();
+    assert_eq!(results.iter().filter(|result| result.is_ok()).count(), 1);
+    assert!(
+        results
+            .iter()
+            .all(|result| matches!(result, Ok(()) | Err(Error::Conflict)))
+    );
+    assert!(store.by_token("old-race", &now()).unwrap().is_none());
+    let current = store.get("race", &now()).unwrap().unwrap();
+    assert_eq!(
+        store
+            .by_token(current.access_token(), &now())
+            .unwrap()
+            .unwrap()
+            .id(),
+        "race"
+    );
+}
+
+#[test]
+fn refresh_preserves_identity_and_accepts_an_expired_access_token_snapshot() {
+    let server = support::Redis::start(None);
+    let store = SessionStore::new(server.client());
+    store
+        .store(&session("identity", "old-identity"), &now())
+        .unwrap();
+    assert!(
+        store
+            .begin_refresh("identity", "wrong-refresh", &now())
+            .is_err()
+    );
+    // An expired access token does not imply an expired refresh token.
+    assert!(
+        store
+            .begin_refresh(
+                "identity",
+                "synthetic-refresh",
+                &time("2026-11-22T14:00:00")
+            )
+            .is_ok()
+    );
+    let ticket = store
+        .begin_refresh("identity", "synthetic-refresh", &now())
+        .unwrap();
+    let Value::Object(mut fields) = session("identity", "new-identity").public_value() else {
+        panic!()
+    };
+    fields.insert("user_id".into(), Value::String("different-user".into()));
+    fields.insert("access_token".into(), Value::String("new-identity".into()));
+    let changed_identity = Session::from_stored(Value::Object(fields), &now()).unwrap();
+    assert!(matches!(
+        store.finish_refresh(ticket, &changed_identity, &now()),
+        Err(Error::InvalidRecord)
+    ));
+    assert_eq!(
+        store
+            .get("identity", &now())
+            .unwrap()
+            .unwrap()
+            .access_token(),
+        "old-identity"
+    );
+}
