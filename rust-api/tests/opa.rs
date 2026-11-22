@@ -1727,4 +1727,106 @@ fn exercise_session_list_sync(
             .unwrap()
             .is_none()
     );
+    exercise_session_listing(workspace, client);
+}
+
+fn exercise_session_listing(
+    workspace: &codetether_api::conversations::access::WorkspaceBinding,
+    client: &codetether_api::redis::Client,
+) {
+    use codetether_api::conversations::session_listing::{
+        self, Inputs, Page, Reader, Source, Unavailable,
+    };
+    let key = b"a2a:agent:workspaces:workspace:sessions";
+    client.command(&[b"SET",key,br#"{"updated_at":"now","sessions":[{"id":"s","title":"worker","summary":{"worker":true}}]}"#]).unwrap();
+    let inputs = Inputs {
+        redis: Some(client),
+        memory: None,
+        agent: None,
+        local: None,
+    };
+    let query = || Page {
+        limit: 50,
+        offset: 0,
+        query: None,
+    };
+    let database = || {
+        json::parse(r#"{"authorized":true,"sessions":[{"id":"s","workspace_id":"workspace","tenant_id":"t1","project_id":null,"directory":null,"title":"database","version":null,"summary":{"durable":true},"created_at":null,"updated_at":null},{"id":"durable-only","workspace_id":"workspace","project_id":null,"directory":null,"title":"persisted","version":null,"summary":{},"created_at":null,"updated_at":null}]}"#).unwrap()
+    };
+    let loaded = inputs
+        .list(workspace, query(), |binding, limit| {
+            assert_eq!(binding.id(), "workspace");
+            assert_eq!(limit, 500);
+            Ok(database())
+        })
+        .unwrap();
+    assert!(loaded.degraded.is_empty());
+    let Value::Object(page) = loaded.response else {
+        panic!()
+    };
+    assert_eq!(page["total"], Value::from(2_u64));
+    assert_eq!(page["source"], Value::String("worker_sync".into()));
+    let Value::Array(rows) = &page["sessions"] else {
+        panic!()
+    };
+    assert!(rows.iter().any(
+        |v| matches!(v,Value::Object(o) if o.get("title")==Some(&Value::String("worker".into())))
+    ));
+    let degraded = inputs
+        .list(workspace, query(), |_, _| Err(Unavailable))
+        .unwrap();
+    assert_eq!(degraded.degraded, vec![Source::Database]);
+    assert!(matches!(
+        inputs.list(workspace, query(), |_, _| Ok(json::parse(
+            r#"{"authorized":false,"sessions":[]}"#
+        )
+        .unwrap())),
+        Err(session_listing::Error::Database(_))
+    ));
+    client.command(&[b"SET", key, b"invalid"]).unwrap();
+    let memory = vec![Object::from([(
+        "id".into(),
+        Value::String("memory".into()),
+    )])];
+    let inputs = Inputs {
+        memory: Some(&memory),
+        ..inputs
+    };
+    let loaded = inputs
+        .list(workspace, query(), |_, _| Err(Unavailable))
+        .unwrap();
+    assert_eq!(loaded.degraded, vec![Source::Redis, Source::Database]);
+    struct Empty;
+    impl Reader for Empty {
+        fn read(
+            &self,
+            _: &codetether_api::conversations::access::WorkspaceBinding,
+        ) -> Result<Option<Vec<Object>>, Unavailable> {
+            Ok(Some(vec![]))
+        }
+    }
+    let inputs = Inputs {
+        redis: None,
+        memory: None,
+        agent: Some(&Empty),
+        local: None,
+    };
+    let loaded = inputs
+        .list(workspace, query(), |_, _| {
+            panic!("empty agent should stop fallback")
+        })
+        .unwrap();
+    let Value::Object(page) = loaded.response else {
+        panic!()
+    };
+    assert_eq!(page["total"], Value::from(0_u64));
+    assert_eq!(page["source"], Value::String("agent_api".into()));
+    let inputs = Inputs {
+        agent: None,
+        ..inputs
+    };
+    assert!(matches!(
+        inputs.list(workspace, query(), |_, _| Err(Unavailable)),
+        Err(session_listing::Error::Unavailable)
+    ));
 }

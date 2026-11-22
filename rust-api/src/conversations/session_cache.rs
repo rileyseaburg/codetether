@@ -47,20 +47,7 @@ pub fn read(client: &Client, workspace: &WorkspaceBinding) -> Result<Option<Snap
             let Value::Object(session) = session else {
                 return Err(Error::InvalidPayload);
             };
-            if !matches!(session.get("id"),Some(Value::String(id)) if !id.is_empty()) {
-                return Err(Error::InvalidPayload);
-            }
-            for (field, expected) in [
-                ("workspace_id", workspace.id()),
-                ("codebase_id", workspace.id()),
-                ("tenant_id", workspace.tenant_id()),
-            ] {
-                if let Some(value) = session.get(field).filter(|v| **v != Value::Null)
-                    && value != &Value::String(expected.into())
-                {
-                    return Err(Error::WrongScope);
-                }
-            }
+            validate(workspace, &session)?;
             Ok(session)
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -68,4 +55,22 @@ pub fn read(client: &Client, workspace: &WorkspaceBinding) -> Result<Option<Snap
         sessions,
         synced_at: payload.remove("updated_at").unwrap_or(Value::Null),
     }))
+}
+
+pub(super) fn validate(workspace: &WorkspaceBinding, session: &Object) -> Result<(), Error> {
+    if !matches!(session.get("id"),Some(Value::String(id)) if !id.is_empty()) {
+        return Err(Error::InvalidPayload);
+    }
+    for (field, expected) in [
+        ("workspace_id", workspace.id()),
+        ("codebase_id", workspace.id()),
+        ("tenant_id", workspace.tenant_id()),
+    ] {
+        if let Some(value) = session.get(field).filter(|v| **v != Value::Null)
+            && value != &Value::String(expected.into())
+        {
+            return Err(Error::WrongScope);
+        }
+    }
+    Ok(())
 }

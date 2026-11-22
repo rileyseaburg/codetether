@@ -894,3 +894,13 @@ The helper accepts already-authorized records and performs no I/O. It uses the
 existing extended ISO date parser; broader Python `fromisoformat` syntax remains
 outside this fixture coverage. The complete source-selection and HTTP listing
 pipeline still need wiring.
+
+The session-list selection pipeline now connects Redis, a supplied memory
+snapshot, optional agent/local reader adapters, durable row decoding, merge,
+and pagination. All source rows are scope-checked; explicit database denial
+is returned even with cache data. Source/storage outages are retained as
+degradation diagnostics, and no-source/database-failure does not become an empty
+success. OPA/Redis tests cover durable enrichment, cached degradation, database
+denial, corrupt Redis with memory fallback, and the legacy empty-agent stop.
+Agent/local reader implementations, production database execution, and HTTP
+listing route wiring remain pending.

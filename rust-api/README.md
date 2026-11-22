@@ -810,6 +810,13 @@ duplicates, empty sources, field precedence, and timestamp ordering. This uses
 the existing extended ISO timestamp parser; uncommon Python-only date syntax is
 not yet covered. The source-selection pipeline and listing route remain pending.
 
+`session_listing` now connects source selection, durable merge, and pagination.
+It uses the concrete Redis reader, a supplied memory snapshot, optional agent/
+local readers, and a database callback. A successful empty agent list stops
+fallback; an unavailable database can degrade a valid source list, but an explicit
+database denial never returns cached data. Concrete agent/local list readers,
+production database execution, and HTTP routing are still required.
+
 `session_sync::run` now commits a validated session-list batch and publishes the
 legacy Redis workspace-session snapshot only after all writes succeed. Partial
 or unknown commit failures report the confirmed prefix and leave the cache
