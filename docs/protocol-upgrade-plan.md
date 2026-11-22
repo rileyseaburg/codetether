@@ -845,3 +845,19 @@ the committed task and profile scoping; former and foreign-tenant workers receiv
 no task. Unsupported methods, local targets and foreign workspaces were rejected.
 Both OPA integration tests and library Clippy passed. This proves task queueing
 and notification delivery, not execution by a live external agent.
+
+The native resume HTTP composition is now named `ResumeEndpoint` and dispatches
+to either remote resume or an existing local agent based on the authoritative
+resume target. Local transport uses only 127.0.0.1 and the stored agent port;
+request content cannot supply an agent URL. The existing local sequence commits
+the prompt, initializes/sends to the recorded session, then commits the active
+session after agent success. A target requiring agent startup still returns an
+explicit unavailable response until lifecycle management is implemented.
+
+Validation: the PostgreSQL/OPA integration test now includes a loopback HTTP
+agent fixture. It checked the exact encoded session/directory URLs, prompt
+visibility from an independent PostgreSQL connection before both agent requests,
+absence of the active-session update during those requests, and the final active
+session after a successful response. The same run retained remote/SSE and access
+control checks. Library Clippy passed. This fixture verifies protocol composition;
+it is not an end-to-end run of an external agent executable.

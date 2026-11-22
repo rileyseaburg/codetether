@@ -858,7 +858,7 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
     {
         use codetether_api::{
             http::Request,
-            postgres::conversation_http::RemoteResume,
+            postgres::conversation_http::ResumeEndpoint,
             routing::Config,
             workers::{ConnectedRegistry, Registration},
         };
@@ -897,7 +897,7 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
         };
         let roles = RoleConfig::default();
         let routing = Config::default();
-        let mut endpoint = RemoteResume {
+        let mut endpoint = ResumeEndpoint {
             identity: &identity,
             opa: &opa,
             roles: &roles,
@@ -936,6 +936,29 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
             .query("UPDATE workspaces SET worker_id=NULL WHERE id='w1'", &[])
             .unwrap();
         assert_eq!(endpoint.handle(&request, &now).unwrap().status, 503);
+        let (port, local_agent) = native_local_resume_agent(db.connect());
+        setup
+            .query(
+                "UPDATE workspaces SET agent_port=$1, session_id=NULL WHERE id='w1'",
+                &[Some(&port.to_string())],
+            )
+            .unwrap();
+        request.body = br#"{"prompt":"Native local resume prompt","agent":"build"}"#.to_vec();
+        let local_response = endpoint.handle(&request, &now).unwrap();
+        local_agent.join().unwrap();
+        assert_eq!(local_response.status, 200);
+        assert_eq!(
+            setup
+                .query("SELECT session_id FROM workspaces WHERE id='w1'", &[])
+                .unwrap()
+                .rows,
+            vec![vec![Some("native-session".into())]]
+        );
+        assert!(
+            String::from_utf8(local_response.body)
+                .unwrap()
+                .contains("Local agent completed")
+        );
         setup
             .query(
                 "UPDATE workspaces SET worker_id='worker-two' WHERE id='w1'",
@@ -1253,4 +1276,61 @@ fn receive_native_resume_stream(stream: codetether_api::http::events::EventStrea
     server.join().unwrap();
     read.unwrap();
     output
+}
+
+fn native_local_resume_agent(mut probe: Session) -> (u16, std::thread::JoinHandle<()>) {
+    use std::{io::BufReader, net::TcpListener};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    listener.set_nonblocking(true).unwrap();
+    let server = std::thread::spawn(move || {
+        for path in [
+            "/session/native-session/init?directory=%2Fone",
+            "/session/native-session/message?directory=%2Fone",
+        ] {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut socket = loop {
+                match listener.accept() {
+                    Ok((socket, _)) => break socket,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline, "local agent received no request");
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("{error}"),
+                }
+            };
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let request = codetether_api::http::read_request(&mut BufReader::new(
+                socket.try_clone().unwrap(),
+            ))
+            .unwrap();
+            assert_eq!(request.method, "POST");
+            assert_eq!(request.target, path);
+            assert_eq!(
+                probe
+                    .query("SELECT session_id FROM workspaces WHERE id='w1'", &[])
+                    .unwrap()
+                    .rows,
+                vec![vec![None]]
+            );
+            assert_eq!(probe.query("SELECT count(*)::text FROM session_messages WHERE session_id='native-session' AND content='Native local resume prompt'", &[]).unwrap().rows, vec![vec![Some("1".into())]]);
+            if path.contains("/message?") {
+                assert!(
+                    String::from_utf8(request.body)
+                        .unwrap()
+                        .contains("Native local resume prompt")
+                );
+            }
+            let body = r#"{"message":"Local agent completed"}"#;
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    (port, server)
 }

@@ -130,9 +130,9 @@ fn no_store(mut response: Response) -> Response {
     response
 }
 
-/// Remote-resume HTTP composition. Read and write connections must address the
+/// Resume HTTP composition. Read and write connections must address the
 /// same database. The separate read connection also checks post-commit delivery.
-pub struct RemoteResume<'a, I> {
+pub struct ResumeEndpoint<'a, I> {
     pub identity: &'a I,
     pub opa: &'a Opa,
     pub roles: &'a RoleConfig,
@@ -141,7 +141,7 @@ pub struct RemoteResume<'a, I> {
     pub workers: &'a crate::workers::ConnectedRegistry,
     pub routing: &'a crate::routing::Config,
 }
-impl<I: IdentityVerifier> RemoteResume<'_, I> {
+impl<I: IdentityVerifier> ResumeEndpoint<'_, I> {
     pub fn handle(
         &mut self,
         request: &Request,
@@ -174,7 +174,31 @@ impl<I: IdentityVerifier> RemoteResume<'_, I> {
         }
         match resume_target::resolve(&session, self.reads) {
             Ok(resume_target::Target::Remote { .. }) => (),
-            Ok(_) => return Some(detail(503, "local_resume_runtime_unavailable")),
+            Ok(resume_target::Target::Local { port }) => {
+                use crate::conversations::{
+                    local_agent::LocalAgent, resume_local, resume_local_http,
+                };
+                let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+                let agent = match LocalAgent::new(address, std::time::Duration::from_secs(30)) {
+                    Ok(agent) => agent,
+                    Err(_) => return Some(detail(503, "local_agent_unavailable")),
+                };
+                return Some(no_store(resume_local_http::handle(
+                    request,
+                    &session,
+                    self.routing,
+                    now,
+                    resume_local::Services {
+                        agent: &agent,
+                        database: self.writes,
+                        memory: None,
+                        redis: None,
+                    },
+                )));
+            }
+            Ok(resume_target::Target::Start) => {
+                return Some(detail(503, "local_agent_start_unavailable"));
+            }
             Err(resume_target::Error::NotFound) => return Some(detail(404, "not_found")),
             Err(resume_target::Error::Forbidden | resume_target::Error::WrongScope) => {
                 return Some(detail(403, "forbidden"));
