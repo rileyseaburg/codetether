@@ -611,3 +611,19 @@ test pass. PostgreSQL confirms tenant isolation, global-row exclusion, stable
 priority ordering, missing-ID behavior and bound handling of SQL-like IDs.
 Clippy passes with warnings denied. Integration used a disposable network-isolated
 database, not application data.
+
+`execution::store::Store` now implements the execution Repository contract by
+composing tenant-scoped reads and commit-confirmed cancellation. It takes an
+explicit database transport and publisher, retains the verified tenant scope,
+and exposes publication attempt/failure counters. Unknown commit outcomes stay
+`OutcomeUnknown` through the repository API. No retries or publications occur
+on unconfirmed writes. Publication failure preserves the committed cancellation
+as success while recording the failed notification attempt. The database borrow
+ends before invoking the publisher. This request-scoped composition does not
+supply a production transport, global-task access, or replace OPA checks.
+Validation: the full default Rust suite passes with 279 tests, zero failures and
+five opt-in PostgreSQL tests skipped. The expanded PostgreSQL repository test
+was run explicitly and passed: it exercises reads, tenant isolation, cancellation,
+commit visibility, broker failure counters and repeat-cancellation behavior
+through Store. Two store contract tests cover unknown outcomes and no retry/
+publication on failures. Library Clippy passes with warnings denied.

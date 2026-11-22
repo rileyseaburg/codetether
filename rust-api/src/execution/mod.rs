@@ -2,6 +2,7 @@
 pub mod repository;
 pub mod cancel;
 pub mod read;
+pub mod store;
 use crate::{
     json::{Object, Value},
     timestamp::Timestamp,

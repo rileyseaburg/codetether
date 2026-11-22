@@ -545,4 +545,26 @@ fn execution_reads_filter_tenants_and_preserve_priority_order() {
     assert!(reader.get("'; DROP TABLE tasks;--").unwrap().is_none());
     assert_eq!(Reader::new(&adapter, "t2").unwrap().list().unwrap().len(), 1);
     assert_eq!(db.sql("SELECT count(*) FROM tasks;"), "5");
+    use codetether_api::{execution::{cancel, repository::Repository, store::{Store, PublicationStatus}, AgentTask}, timestamp::Timestamp};
+    impl cancel::Database for Adapter<'_> {
+        fn commit_cancellation(&mut self, sql: &str, parameters: &[Value]) -> Result<Value, cancel::Error> {
+            let args: Vec<_> = parameters.iter().map(|value| { let Value::String(v) = value else { panic!() }; format!("'{}'", v.replace('\'', "''")) }).collect();
+            let response = self.0.sql(&format!("BEGIN; PREPARE cancellation(text,text,timestamptz) AS {sql}; EXECUTE cancellation({}); COMMIT;", args.join(",")));
+            json::parse(&response).map_err(|_| cancel::Error::InvalidResult)
+        }
+    }
+    let store = Store::new(Adapter(&db), "t1", |task: &AgentTask| {
+        assert_eq!(task.id(), "low");
+        assert_eq!(db.sql("SELECT status FROM tasks WHERE id='low';"), "cancelled");
+        Err("broker unavailable")
+    }).unwrap();
+    let now = Timestamp::from_value(&Value::String("2026-11-22T13:00:00".into())).unwrap();
+    assert_eq!(store.list().unwrap().len(), 3);
+    assert!(store.get("foreign").unwrap().is_none());
+    assert!(store.cancel_pending("foreign", &now).unwrap().is_none());
+    assert_eq!(store.publication_status(), PublicationStatus::default());
+    assert_eq!(store.cancel_pending("low", &now).unwrap().unwrap().id(), "low");
+    assert_eq!(store.publication_status(), PublicationStatus { attempted: 1, failed: 1 });
+    assert!(matches!(store.cancel_pending("low", &now), Err(Error::NotCancelable)));
+    assert_eq!(store.publication_status(), PublicationStatus { attempted: 1, failed: 1 });
 }

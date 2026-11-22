@@ -10,6 +10,7 @@ pub const CANCEL_SQL: &str = include_str!("../../sql/cancel_execution.sql");
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Unavailable,
+    OutcomeUnknown,
     InvalidRecord,
     NotCancelable,
 }
