@@ -347,3 +347,84 @@ fn native_execution_repository_reads_cancels_and_tracks_commit_failures() {
         "failed connection must not reconnect implicitly"
     );
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated Unix socket database"]
+fn native_migrations_initialize_skip_and_rollback_failed_batches() {
+    use codetether_api::{
+        migrations::{self, Migration},
+        postgres::migrations::Database as Migrator,
+    };
+    let db = Database::start();
+    let connect = || {
+        Migrator::connect(
+            &db.dir.join(".s.PGSQL.5432"),
+            "postgres",
+            "postgres",
+            Duration::from_secs(30),
+        )
+        .unwrap()
+    };
+    let plans = migrations::discover(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../a2a_server/migrations"),
+    )
+    .unwrap();
+    assert!(!plans.is_empty());
+    let first = migrations::run(connect(), &plans).unwrap();
+    assert_eq!(first.applied.len(), plans.len());
+    let second = migrations::run(connect(), &plans).unwrap();
+    assert!(second.applied.is_empty());
+    assert_eq!(second.skipped.len(), plans.len());
+
+    let failure = Migration {
+        name: "999_native_failure".into(),
+        sql: "CREATE TABLE native_rollback(id integer); INSERT INTO native_rollback VALUES (1); SELECT 1/0;".into(),
+    };
+    assert_eq!(
+        migrations::run(connect(), &[failure]),
+        Err(migrations::Error::MigrationFailed)
+    );
+    let mut probe = db.connect();
+    assert_eq!(
+        probe
+            .query("SELECT to_regclass('native_rollback')::text", &[])
+            .unwrap()
+            .rows,
+        vec![vec![None]]
+    );
+    assert_eq!(probe.query("SELECT count(*)::text FROM schema_migrations WHERE migration_name = '999_native_failure'", &[]).unwrap().rows, vec![vec![Some("0".into())]]);
+    // A new connection can acquire the lock after both success and failure.
+    assert_eq!(
+        probe
+            .query("SELECT pg_try_advisory_lock(1129268293, 1)::text", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some("true".into())]]
+    );
+    probe
+        .query("SELECT pg_advisory_unlock(1129268293, 1)", &[])
+        .unwrap();
+
+    let quoted = Migration {
+        name: "998_native_quoted';--".into(),
+        sql: "CREATE TABLE native_quoted(id integer); DO $body$ BEGIN INSERT INTO native_quoted VALUES (1); INSERT INTO native_quoted VALUES (2); END $body$; SELECT id FROM native_quoted ORDER BY id;".into(),
+    };
+    migrations::run(connect(), std::slice::from_ref(&quoted)).unwrap();
+    assert_eq!(
+        probe
+            .query("SELECT count(*)::text FROM native_quoted", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some("2".into())]]
+    );
+    assert_eq!(
+        probe
+            .query(
+                "SELECT migration_name FROM schema_migrations WHERE migration_name=$1",
+                &[Some(&quoted.name)]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some(quoted.name)]]
+    );
+}

@@ -689,3 +689,21 @@ produced OutcomeUnknown without publication. Subsequent use of the failed
 connection returned unavailable instead of reconnecting. Library Clippy passes.
 This completes the local peer/trust execution transport path; authenticated API
 runtime wiring, migration batches, TLS and password authentication remain pending.
+
+The native PostgreSQL transport now also supports bounded simple-query batches
+for trusted migration scripts, leaving PostgreSQL to parse statements and
+quoted function bodies. Request values still use the extended-query bind path.
+`postgres::migrations::Database` implements the startup migration session with a
+dedicated connection, the existing advisory lock, transactional base-schema
+initialization, bound tracking names, and atomic script/tracking commits. Errors
+close the connection, releasing the lock and rolling back an open transaction;
+commit failures remain explicitly uncertain and are never retried automatically.
+
+Validation: a real isolated PostgreSQL database applied the complete discovered
+migration plan through the native Rust transport, then skipped it on a second
+run. A failing multi-statement migration rolled back both DDL and its tracking
+entry. Tests also verified lock release, dollar-quoted bodies, SELECT results
+within batches, and a quoted migration name stored through a bind parameter.
+The three default wire tests and library Clippy passed. This supplies the local
+migration adapter; startup wiring and production authenticated transports still
+remain. The Python startup path is not removed until its replacement is wired.

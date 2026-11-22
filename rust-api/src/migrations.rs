@@ -1,5 +1,5 @@
-//! Startup migration orchestration. A production PostgreSQL session adapter is
-//! still required; this module never claims readiness without a successful run.
+//! Startup migration orchestration. The native local PostgreSQL adapter lives
+//! in `postgres::migrations`; readiness must wait for a successful run.
 use std::{collections::BTreeSet, fs, io::Read, path::Path};
 
 /// Embedded schema removes any need to import Python during initialization.
