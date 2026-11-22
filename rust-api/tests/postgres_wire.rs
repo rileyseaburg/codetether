@@ -1,0 +1,258 @@
+#![cfg(unix)]
+use codetether_api::postgres::{Error, Session, Transaction};
+use std::{
+    fs,
+    io::{Read, Write},
+    os::unix::{fs::PermissionsExt, net::UnixListener},
+    path::PathBuf,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+fn directory(label: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!(
+        "ct-pg-{label}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&path).unwrap();
+    path
+}
+#[test]
+fn local_transport_refuses_password_authentication_without_sending_credentials() {
+    let dir = directory("auth");
+    let path = dir.join("socket");
+    let server = UnixListener::bind(&path).unwrap();
+    let thread = std::thread::spawn(move || {
+        let (mut socket, _) = server.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut size = [0; 4];
+        socket.read_exact(&mut size).unwrap();
+        let mut startup = vec![0; u32::from_be_bytes(size) as usize - 4];
+        socket.read_exact(&mut startup).unwrap();
+        assert_eq!(&startup[..4], &196610_u32.to_be_bytes());
+        socket.write_all(&[b'R', 0, 0, 0, 8, 0, 0, 0, 3]).unwrap();
+        let mut one = [0];
+        assert_eq!(socket.read(&mut one).unwrap(), 0);
+    });
+    assert!(matches!(
+        Session::connect(&path, "user", "db", Duration::from_secs(2)),
+        Err(Error::UnsupportedAuth)
+    ));
+    thread.join().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+#[test]
+fn malformed_startup_frames_are_bounded_and_invalid_configuration_never_connects() {
+    assert!(matches!(
+        Session::connect(
+            std::path::Path::new("relative"),
+            "u",
+            "d",
+            Duration::from_secs(1)
+        ),
+        Err(Error::InvalidInput)
+    ));
+    let dir = directory("bounds");
+    let path = dir.join("socket");
+    let server = UnixListener::bind(&path).unwrap();
+    let thread = std::thread::spawn(move || {
+        let (mut socket, _) = server.accept().unwrap();
+        let mut len = [0; 4];
+        socket.read_exact(&mut len).unwrap();
+        let mut startup = vec![0; u32::from_be_bytes(len) as usize - 4];
+        socket.read_exact(&mut startup).unwrap();
+        socket.write_all(&[b'R', 0x7f, 0xff, 0xff, 0xff]).unwrap();
+    });
+    assert!(matches!(
+        Session::connect(&path, "u", "d", Duration::from_secs(2)),
+        Err(Error::Limit)
+    ));
+    thread.join().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}
+struct Database {
+    id: String,
+    dir: PathBuf,
+}
+impl Drop for Database {
+    fn drop(&mut self) {
+        let _ = Command::new("docker")
+            .args(["rm", "-f", &self.id])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+        let _ = fs::remove_dir_all(&self.dir);
+    }
+}
+impl Database {
+    fn start() -> Self {
+        let dir = directory("real");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
+        let output = Command::new("docker")
+            .args([
+                "run",
+                "--detach",
+                "--pull=never",
+                "--network",
+                "none",
+                "--tmpfs",
+                "/var/lib/postgresql/data",
+                "-e",
+                "POSTGRES_HOST_AUTH_METHOD=trust",
+                "-v",
+            ])
+            .arg(format!("{}:/socket", dir.display()))
+            .args([
+                "postgres:16-alpine",
+                "-c",
+                "unix_socket_directories=/socket,/var/run/postgresql",
+                "-c",
+                "listen_addresses=",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let db = Self {
+            id: String::from_utf8(output.stdout).unwrap().trim().into(),
+            dir,
+        };
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            let state = Command::new("docker")
+                .args(["inspect", "--format", "{{.State.Running}}", &db.id])
+                .output()
+                .unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(&state.stdout).trim(),
+                "true",
+                "test database exited during startup"
+            );
+            if Command::new("docker")
+                .args([
+                    "exec",
+                    &db.id,
+                    "sh",
+                    "-c",
+                    "test \"$(cat /proc/1/comm)\" = postgres && pg_isready -h /socket -U postgres",
+                ])
+                .output()
+                .unwrap()
+                .status
+                .success()
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        db
+    }
+    fn connect(&self) -> Session {
+        Session::connect(
+            &self.dir.join(".s.PGSQL.5432"),
+            "postgres",
+            "postgres",
+            Duration::from_secs(5),
+        )
+        .unwrap()
+    }
+}
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated Unix socket database"]
+fn native_wire_executes_bound_queries_transactions_and_closes_on_errors() {
+    let db = Database::start();
+    let mut session = db.connect();
+    assert_eq!(
+        session.protocol_minor(),
+        0,
+        "PostgreSQL 16 negotiates protocol 3.0"
+    );
+    let value = "'; DROP TABLE retained; -- 世界";
+    let result = session
+        .query(
+            "SELECT $1::text AS value, $2::text AS missing, $3::text AS empty",
+            &[Some(value), None, Some("")],
+        )
+        .unwrap();
+    assert_eq!(result.columns, ["value", "missing", "empty"]);
+    assert_eq!(
+        result.rows,
+        vec![vec![Some(value.into()), None, Some("".into())]]
+    );
+    assert_eq!(result.command, "SELECT 1");
+    assert_eq!(result.transaction, Transaction::Idle);
+    session
+        .query("CREATE TABLE retained (value text)", &[])
+        .unwrap();
+    assert_eq!(
+        session.query("BEGIN", &[]).unwrap().transaction,
+        Transaction::InTransaction
+    );
+    session
+        .query("INSERT INTO retained VALUES ($1)", &[Some(value)])
+        .unwrap();
+    assert_eq!(
+        session.query("COMMIT", &[]).unwrap().transaction,
+        Transaction::Idle
+    );
+    let mut other = db.connect();
+    assert_eq!(
+        other.query("SELECT value FROM retained", &[]).unwrap().rows[0][0],
+        Some(value.into())
+    );
+    session.query("BEGIN", &[]).unwrap();
+    session
+        .query("INSERT INTO retained VALUES ('uncommitted')", &[])
+        .unwrap();
+    assert!(
+        matches!(session.query("SELECT 1 / 0", &[]), Err(Error::Server(code)) if code == *b"22012")
+    );
+    assert!(matches!(session.query("SELECT 1", &[]), Err(Error::Closed)));
+    // A failed session is closed, rolling back its outstanding transaction.
+    assert_eq!(
+        other
+            .query("SELECT count(*)::text FROM retained", &[])
+            .unwrap()
+            .rows[0][0],
+        Some("1".into())
+    );
+}
+
+#[test]
+fn current_protocol_accepts_variable_length_backend_keys() {
+    let dir = directory("v32");
+    let path = dir.join("socket");
+    let listener = UnixListener::bind(&path).unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        let mut size = [0; 4];
+        socket.read_exact(&mut size).unwrap();
+        let mut startup = vec![0; u32::from_be_bytes(size) as usize - 4];
+        socket.read_exact(&mut startup).unwrap();
+        let mut send = |tag: u8, body: &[u8]| {
+            socket.write_all(&[tag]).unwrap();
+            socket
+                .write_all(&((body.len() + 4) as u32).to_be_bytes())
+                .unwrap();
+            socket.write_all(body).unwrap();
+        };
+        send(b'R', &[0, 0, 0, 0]);
+        send(b'S', b"client_encoding\0UTF8\0");
+        send(b'K', &[0; 36]);
+        send(b'Z', b"I");
+    });
+    let session = Session::connect(&path, "user", "db", Duration::from_secs(2)).unwrap();
+    assert_eq!(session.protocol_minor(), 2);
+    drop(session);
+    server.join().unwrap();
+    fs::remove_dir_all(dir).unwrap();
+}

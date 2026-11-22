@@ -17,6 +17,8 @@ pub mod json;
 pub mod mcp;
 pub mod migrations;
 pub mod policy;
+#[cfg(unix)]
+pub mod postgres;
 pub mod protocol;
 pub mod redis;
 pub mod registry;

@@ -1,0 +1,289 @@
+//! PostgreSQL protocol over explicit local Unix sockets, std only. Peer/trust
+//! authentication only: no passwords, TCP, TLS, subprocesses or auto-reconnect.
+mod wire;
+use std::{
+    io::{Read, Write},
+    net::Shutdown,
+    os::unix::net::UnixStream,
+    path::Path,
+    time::{Duration, Instant},
+};
+use wire::Fields;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    InvalidInput,
+    Io,
+    Protocol,
+    UnsupportedAuth,
+    Server([u8; 5]),
+    Limit,
+    Closed,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transaction {
+    Idle,
+    InTransaction,
+    Failed,
+}
+pub struct ResultSet {
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<Option<String>>>,
+    pub command: String,
+    pub transaction: Transaction,
+}
+pub struct Session {
+    socket: UnixStream,
+    timeout: Duration,
+    closed: bool,
+    minor: u32,
+}
+impl Session {
+    pub fn connect(
+        path: &Path,
+        user: &str,
+        database: &str,
+        timeout: Duration,
+    ) -> Result<Self, Error> {
+        if !path.is_absolute()
+            || user.is_empty()
+            || database.is_empty()
+            || user.len() > 1024
+            || database.len() > 1024
+            || timeout.is_zero()
+            || timeout > Duration::from_secs(60)
+        {
+            return Err(Error::InvalidInput);
+        }
+        let mut body = 196610_u32.to_be_bytes().to_vec(); // protocol 3.2, negotiate older minor versions
+        for (key, value) in [
+            ("user", user),
+            ("database", database),
+            ("client_encoding", "UTF8"),
+            ("DateStyle", "ISO"),
+            ("TimeZone", "UTC"),
+            ("application_name", "codetether-rust-api"),
+        ] {
+            wire::cstring(&mut body, key)?;
+            wire::cstring(&mut body, value)?;
+        }
+        body.push(0);
+        let mut startup = ((body.len() + 4) as u32).to_be_bytes().to_vec();
+        startup.extend(body);
+        let socket = UnixStream::connect(path).map_err(|_| Error::Io)?;
+        let mut session = Self {
+            socket,
+            timeout,
+            closed: false,
+            minor: 2,
+        };
+        let deadline = Instant::now() + timeout;
+        session.send(&startup, deadline)?;
+        let (mut authenticated, mut utf8, mut negotiated) = (false, false, false);
+        let mut budget = 0;
+        loop {
+            let (tag, body) = session.receive(deadline, &mut budget)?;
+            match tag {
+                b'R' if !authenticated => {
+                    let mut f = Fields(&body);
+                    let auth = f.i32()?;
+                    if auth != 0 {
+                        return Err(Error::UnsupportedAuth);
+                    }
+                    f.end()?;
+                    authenticated = true;
+                }
+                b'v' if !negotiated => {
+                    let mut f = Fields(&body);
+                    // PostgreSQL sends PG_PROTOCOL_LATEST as a packed major/minor.
+                    let version = f.i32()?;
+                    if version >> 16 != 3 || version & 0xffff > 2 || f.i32()? != 0 {
+                        return Err(Error::Protocol);
+                    }
+                    f.end()?;
+                    session.minor = (version & 0xffff) as u32;
+                    negotiated = true;
+                }
+                b'S' => {
+                    if parameter(&body)? {
+                        utf8 = true;
+                    }
+                }
+                b'K' if authenticated && (8..=260).contains(&body.len()) => {}
+                b'N' => {
+                    wire::server_error(&body)?;
+                }
+                b'E' => return Err(wire::server_error(&body)?),
+                b'Z' if authenticated && utf8 && body == b"I" => return Ok(session),
+                _ => return Err(Error::Protocol),
+            }
+        }
+    }
+    pub fn protocol_minor(&self) -> u32 {
+        self.minor
+    }
+    /// Execute one statement with separate text/NULL bind parameters. Any I/O,
+    /// server or protocol error closes this session; callers must not retry a
+    /// possibly committed write. Transaction commands are explicit statements.
+    pub fn query(&mut self, sql: &str, parameters: &[Option<&str>]) -> Result<ResultSet, Error> {
+        if self.closed {
+            return Err(Error::Closed);
+        }
+        let packet = wire::query(sql, parameters)?;
+        let result = self.execute(&packet);
+        if result.is_err() {
+            self.closed = true;
+            let _ = self.socket.shutdown(Shutdown::Both);
+        }
+        result
+    }
+    fn execute(&mut self, packet: &[u8]) -> Result<ResultSet, Error> {
+        let deadline = Instant::now() + self.timeout;
+        self.send(packet, deadline)?;
+        let mut result = ResultSet {
+            columns: vec![],
+            rows: vec![],
+            command: String::new(),
+            transaction: Transaction::Idle,
+        };
+        let (mut step, mut budget) = (0, 0);
+        loop {
+            let (tag, body) = self.receive(deadline, &mut budget)?;
+            let mut f = Fields(&body);
+            match tag {
+                b'1' if step == 0 => {
+                    f.end()?;
+                    step = 1;
+                }
+                b'2' if step == 1 => {
+                    f.end()?;
+                    step = 2;
+                }
+                b'n' if step == 2 => {
+                    f.end()?;
+                    step = 3;
+                }
+                b'T' if step == 2 => {
+                    let count = f.u16()?;
+                    if count > 1024 {
+                        return Err(Error::Limit);
+                    }
+                    for _ in 0..count {
+                        result.columns.push(f.string()?.into());
+                        f.take(16)?;
+                        if f.u16()? != 0 {
+                            return Err(Error::Protocol);
+                        }
+                    }
+                    f.end()?;
+                    step = 3;
+                }
+                b'D' if step == 3 => {
+                    let count = f.u16()?;
+                    if count != result.columns.len() || result.rows.len() >= 100_000 {
+                        return Err(Error::Limit);
+                    }
+                    let mut row = Vec::with_capacity(count);
+                    for _ in 0..count {
+                        let len = f.i32()?;
+                        row.push(if len == -1 {
+                            None
+                        } else if len < 0 {
+                            return Err(Error::Protocol);
+                        } else {
+                            Some(
+                                std::str::from_utf8(f.take(len as usize)?)
+                                    .map_err(|_| Error::Protocol)?
+                                    .into(),
+                            )
+                        });
+                    }
+                    f.end()?;
+                    result.rows.push(row);
+                }
+                b'C' if step == 3 => {
+                    result.command = f.string()?.into();
+                    f.end()?;
+                    step = 4;
+                }
+                b'I' if step == 3 => {
+                    f.end()?;
+                    step = 4;
+                }
+                b'Z' if step == 4 => {
+                    result.transaction = match body.as_slice() {
+                        b"I" => Transaction::Idle,
+                        b"T" => Transaction::InTransaction,
+                        b"E" => Transaction::Failed,
+                        _ => return Err(Error::Protocol),
+                    };
+                    return Ok(result);
+                }
+                b'S' => {
+                    parameter(&body)?;
+                }
+                b'N' => {
+                    wire::server_error(&body)?;
+                }
+                b'E' => return Err(wire::server_error(&body)?),
+                _ => return Err(Error::Protocol),
+            }
+        }
+    }
+    fn send(&mut self, mut bytes: &[u8], deadline: Instant) -> Result<(), Error> {
+        while !bytes.is_empty() {
+            self.socket
+                .set_write_timeout(Some(remaining(deadline)?))
+                .map_err(|_| Error::Io)?;
+            let n = self.socket.write(bytes).map_err(|_| Error::Io)?;
+            if n == 0 {
+                return Err(Error::Io);
+            }
+            bytes = &bytes[n..];
+        }
+        Ok(())
+    }
+    fn exact(&mut self, mut bytes: &mut [u8], deadline: Instant) -> Result<(), Error> {
+        while !bytes.is_empty() {
+            self.socket
+                .set_read_timeout(Some(remaining(deadline)?))
+                .map_err(|_| Error::Io)?;
+            let n = self.socket.read(bytes).map_err(|_| Error::Io)?;
+            if n == 0 {
+                return Err(Error::Io);
+            }
+            bytes = &mut bytes[n..];
+        }
+        Ok(())
+    }
+    fn receive(&mut self, deadline: Instant, budget: &mut usize) -> Result<(u8, Vec<u8>), Error> {
+        let mut header = [0; 5];
+        self.exact(&mut header, deadline)?;
+        let length = u32::from_be_bytes(header[1..].try_into().unwrap()) as usize;
+        if !(4..=wire::FRAME_LIMIT).contains(&length) {
+            return Err(Error::Limit);
+        }
+        *budget += length + 1;
+        if *budget > 64 * 1024 * 1024 {
+            return Err(Error::Limit);
+        }
+        let mut body = vec![0; length - 4];
+        self.exact(&mut body, deadline)?;
+        Ok((header[0], body))
+    }
+}
+fn remaining(deadline: Instant) -> Result<Duration, Error> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|d| !d.is_zero())
+        .ok_or(Error::Io)
+}
+fn parameter(body: &[u8]) -> Result<bool, Error> {
+    let mut f = Fields(body);
+    let key = f.string()?;
+    let value = f.string()?;
+    f.end()?;
+    if key == "client_encoding" && value != "UTF8" {
+        return Err(Error::Protocol);
+    }
+    Ok(key == "client_encoding")
+}

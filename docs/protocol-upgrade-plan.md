@@ -640,3 +640,33 @@ PostgreSQL repository test pass. They cover metadata impersonation rejection,
 missing/foreign/global scope denial, failure propagation and the composed MCP
 interface using one data/resource repository. Library Clippy passes. Production
 credential verification and database transport are still required.
+
+A native PostgreSQL transport now uses Rust standard-library Unix sockets
+without third-party crates, subprocesses or system-library bindings. This
+resolves the local peer/trust transport path without making assumptions about
+the still-unresolved TLS/password/identity boundary. It requests current wire
+protocol 3.2 and accepts explicit server negotiation down to older supported
+minor versions. Startup requires authentication success and UTF-8 encoding;
+password/SASL challenges are rejected rather than silently bypassed.
+
+Single-statement queries use Parse/Bind/Describe/Execute/Sync with separate
+text or NULL parameters. Results retain text columns, rows, command completion
+and transaction state. Frames, total response bytes, column/row counts and
+operation deadlines are bounded. Server/protocol/I/O errors close the session;
+there is no automatic retry or reconnect of potentially committed operations.
+Only SQLSTATE is exposed for server errors, not server-provided query details.
+
+Sources: PostgreSQL's [current message formats](https://www.postgresql.org/docs/current/protocol-message-formats.html)
+and [message flow](https://www.postgresql.org/docs/current/protocol-flow.html).
+TCP/TLS, password authentication, COPY, asynchronous notifications, query
+cancellation, multi-statement migration batches, and production repository
+wiring remain outside this first local transport implementation.
+Validation: three protocol tests pass (3.2 backend-key framing, rejection of
+password authentication without sending credentials, and oversized-frame/config
+rejection). The opt-in real PostgreSQL test passed using only native Rust socket
+I/O for all database operations: 3.0 negotiation with PostgreSQL 16, separate
+Unicode/quoted/empty/NULL parameters, transaction state, cross-connection commit
+visibility, and rollback after a server error closes the session. Docker is
+used only to start the isolated test database. Library Clippy passes. The 3.2
+negotiation response is decoded using the packed protocol version emitted by
+[PostgreSQL's implementation](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/postmaster/postmaster.c).
