@@ -1,0 +1,5173 @@
+[
+  {
+    "setting": null,
+    "status": "failed",
+    "error": null,
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": null,
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "permanent unknown",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "permanent unknown",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "permanent unknown",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "permanent unknown",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "codex-retryable",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "codex-retryable",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "codex-retryable",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "codex-retryable",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "currently overloaded",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "currently overloaded",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "currently overloaded",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "currently overloaded",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "temporarily overloaded",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "temporarily overloaded",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "temporarily overloaded",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "temporarily overloaded",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "server_error",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "server_error",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "server_error",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "server_error",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "service unavailable",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "bad gateway",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "bad gateway",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "bad gateway",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "bad gateway",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "gateway timeout",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "gateway timeout",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "gateway timeout",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "gateway timeout",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "too many requests",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "too many requests",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "too many requests",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "too many requests",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "rate limit",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "rate limit",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "rate limit",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "rate limit",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "timed out",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "timed out",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "timed out",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "timed out",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "timeout waiting",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "timeout waiting",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "timeout waiting",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "timeout waiting",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "connection reset",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "connection reset",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "connection reset",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "connection reset",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "connection closed",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "connection closed",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "connection closed",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "connection closed",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "sse stream error",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "sse stream error",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "sse stream error",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "sse stream error",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "error decoding response body",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "error decoding response body",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "error decoding response body",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "error decoding response body",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "incomplete message",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "incomplete message",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "incomplete message",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "incomplete message",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "unexpected eof",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "unexpected eof",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "unexpected eof",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "unexpected eof",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "stream closed before",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "stream closed before",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "stream closed before",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "stream closed before",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "stream disconnected",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "stream disconnected",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "stream disconnected",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "stream disconnected",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "internal server error",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "internal server error",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "internal server error",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "internal server error",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "please try again",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "please try again",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "please try again",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "please try again",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "has expired",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "has expired",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "has expired",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "has expired",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "package has expired",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "package has expired",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "package has expired",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "package has expired",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "subscription has expired",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "subscription has expired",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "subscription has expired",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "subscription has expired",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "renewing the subscription",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "renewing the subscription",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "renewing the subscription",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "renewing the subscription",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "renew the subscription",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "renew the subscription",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "renew the subscription",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "renew the subscription",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "insufficient balance",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "insufficient balance",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "insufficient balance",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "insufficient balance",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "insufficient credits",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "insufficient credits",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "insufficient credits",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "insufficient credits",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "payment required",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "payment required",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "payment required",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "payment required",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "account has been suspended",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "account has been suspended",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "account has been suspended",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "account has been suspended",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "account is locked",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "account is locked",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "account is locked",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "account is locked",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "permission_denied",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "permission_denied",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "permission_denied",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "permission_denied",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "invalid api key",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "invalid api key",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "invalid api key",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "invalid api key",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "unauthorized",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "unauthorized",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "unauthorized",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "unauthorized",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "backend is disabled",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "backend is disabled",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "backend is disabled",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "backend is disabled",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "too long after rlm compaction",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "too long after rlm compaction",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "too long after rlm compaction",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "too long after rlm compaction",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "prompt as too long",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "prompt as too long",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "prompt as too long",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "prompt as too long",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "\"1309\"",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "\"1309\"",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "\"1309\"",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "\"1309\"",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "code\":1309",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "code\":1309",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "code\":1309",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "code\":1309",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "RATE LIMIT has expired",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT has expired",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "RATE LIMIT has expired",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT has expired",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "RATE LIMIT package has expired",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT package has expired",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "RATE LIMIT package has expired",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT package has expired",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "RATE LIMIT subscription has expired",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT subscription has expired",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "RATE LIMIT subscription has expired",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT subscription has expired",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "RATE LIMIT renewing the subscription",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT renewing the subscription",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "RATE LIMIT renewing the subscription",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT renewing the subscription",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "RATE LIMIT renew the subscription",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT renew the subscription",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "RATE LIMIT renew the subscription",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT renew the subscription",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "RATE LIMIT insufficient balance",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT insufficient balance",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "RATE LIMIT insufficient balance",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT insufficient balance",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "RATE LIMIT insufficient credits",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT insufficient credits",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "RATE LIMIT insufficient credits",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT insufficient credits",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "RATE LIMIT payment required",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT payment required",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "RATE LIMIT payment required",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT payment required",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "RATE LIMIT account has been suspended",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT account has been suspended",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "RATE LIMIT account has been suspended",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT account has been suspended",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "RATE LIMIT account is locked",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT account is locked",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "RATE LIMIT account is locked",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT account is locked",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "RATE LIMIT permission_denied",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT permission_denied",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "RATE LIMIT permission_denied",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT permission_denied",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "RATE LIMIT invalid api key",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT invalid api key",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "RATE LIMIT invalid api key",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT invalid api key",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "RATE LIMIT unauthorized",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT unauthorized",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "RATE LIMIT unauthorized",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT unauthorized",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "RATE LIMIT backend is disabled",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT backend is disabled",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "RATE LIMIT backend is disabled",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT backend is disabled",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "RATE LIMIT too long after rlm compaction",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT too long after rlm compaction",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "RATE LIMIT too long after rlm compaction",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT too long after rlm compaction",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "RATE LIMIT prompt as too long",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT prompt as too long",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "RATE LIMIT prompt as too long",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT prompt as too long",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "RATE LIMIT \"1309\"",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT \"1309\"",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "RATE LIMIT \"1309\"",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT \"1309\"",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "RATE LIMIT code\":1309",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT code\":1309",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "completed",
+    "error": "RATE LIMIT code\":1309",
+    "metadata": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": true,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "keep": true,
+      "session_id": "task-abc",
+      "worker_session_id": "agent-session",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "RATE LIMIT code\":1309",
+      "resume_session_id": "agent-session"
+    },
+    "resume": "agent-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": null,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": -1,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 0,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 2,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 120
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 3,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 4,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": true,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 1,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 2,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 60
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": "2",
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 120
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 2.9,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 120
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": "invalid",
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": null,
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 1000000000000000000000000000000,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 1000000000000000000000000000000,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 1000000000000000000000000000001,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": null,
+      "session_id": "saved-session"
+    },
+    "max": 0,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": -1,
+      "session_id": "saved-session"
+    },
+    "max": 0,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 0,
+      "session_id": "saved-session"
+    },
+    "max": 0,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 2,
+      "session_id": "saved-session"
+    },
+    "max": 0,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session"
+    },
+    "max": 0,
+    "used": 3,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 4,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": true,
+      "session_id": "saved-session"
+    },
+    "max": 0,
+    "used": 1,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 2,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": "2",
+      "session_id": "saved-session"
+    },
+    "max": 0,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 2.9,
+      "session_id": "saved-session"
+    },
+    "max": 0,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": "invalid",
+      "session_id": "saved-session"
+    },
+    "max": 0,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 1000000000000000000000000000000,
+      "session_id": "saved-session"
+    },
+    "max": 0,
+    "used": 1000000000000000000000000000000,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 1000000000000000000000000000001,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": null,
+      "session_id": "saved-session"
+    },
+    "max": 1,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": -1,
+      "session_id": "saved-session"
+    },
+    "max": 1,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 0,
+      "session_id": "saved-session"
+    },
+    "max": 1,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 2,
+      "session_id": "saved-session"
+    },
+    "max": 1,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session"
+    },
+    "max": 1,
+    "used": 3,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 4,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": true,
+      "session_id": "saved-session"
+    },
+    "max": 1,
+    "used": 1,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 2,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": "2",
+      "session_id": "saved-session"
+    },
+    "max": 1,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 2.9,
+      "session_id": "saved-session"
+    },
+    "max": 1,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": "invalid",
+      "session_id": "saved-session"
+    },
+    "max": 1,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 1000000000000000000000000000000,
+      "session_id": "saved-session"
+    },
+    "max": 1,
+    "used": 1000000000000000000000000000000,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 1000000000000000000000000000001,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "8",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": null,
+      "session_id": "saved-session"
+    },
+    "max": 8,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "8",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": -1,
+      "session_id": "saved-session"
+    },
+    "max": 8,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "8",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 0,
+      "session_id": "saved-session"
+    },
+    "max": 8,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "8",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 2,
+      "session_id": "saved-session"
+    },
+    "max": 8,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 120
+  },
+  {
+    "setting": "8",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session"
+    },
+    "max": 8,
+    "used": 3,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 4,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 240
+  },
+  {
+    "setting": "8",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": true,
+      "session_id": "saved-session"
+    },
+    "max": 8,
+    "used": 1,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 2,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 60
+  },
+  {
+    "setting": "8",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": "2",
+      "session_id": "saved-session"
+    },
+    "max": 8,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 120
+  },
+  {
+    "setting": "8",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 2.9,
+      "session_id": "saved-session"
+    },
+    "max": 8,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 120
+  },
+  {
+    "setting": "8",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": "invalid",
+      "session_id": "saved-session"
+    },
+    "max": 8,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "8",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 1000000000000000000000000000000,
+      "session_id": "saved-session"
+    },
+    "max": 8,
+    "used": 1000000000000000000000000000000,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 1000000000000000000000000000001,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "invalid",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": null,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "invalid",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": -1,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "invalid",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 0,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "invalid",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 2,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 120
+  },
+  {
+    "setting": "invalid",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 3,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 4,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "invalid",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": true,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 1,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 2,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 60
+  },
+  {
+    "setting": "invalid",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": "2",
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 120
+  },
+  {
+    "setting": "invalid",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 2.9,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 120
+  },
+  {
+    "setting": "invalid",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": "invalid",
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "invalid",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 1000000000000000000000000000000,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 1000000000000000000000000000000,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 1000000000000000000000000000001,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "-1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": null,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "-1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": -1,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "-1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 0,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "-1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 2,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 120
+  },
+  {
+    "setting": "-1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 3,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 4,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "-1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": true,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 1,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 2,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 60
+  },
+  {
+    "setting": "-1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": "2",
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 120
+  },
+  {
+    "setting": "-1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 2.9,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 120
+  },
+  {
+    "setting": "-1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": "invalid",
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "-1",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 1000000000000000000000000000000,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 1000000000000000000000000000000,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 1000000000000000000000000000001,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": " ٣ ",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": null,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": " ٣ ",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": -1,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": " ٣ ",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 0,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": " ٣ ",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 2,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 120
+  },
+  {
+    "setting": " ٣ ",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 3,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 4,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": " ٣ ",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": true,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 1,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 2,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 60
+  },
+  {
+    "setting": " ٣ ",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": "2",
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 120
+  },
+  {
+    "setting": " ٣ ",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 2.9,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 120
+  },
+  {
+    "setting": " ٣ ",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": "invalid",
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": " ٣ ",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 1000000000000000000000000000000,
+      "session_id": "saved-session"
+    },
+    "max": 3,
+    "used": 1000000000000000000000000000000,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 1000000000000000000000000000001,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "1_0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": null,
+      "session_id": "saved-session"
+    },
+    "max": 10,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "1_0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": -1,
+      "session_id": "saved-session"
+    },
+    "max": 10,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "1_0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 0,
+      "session_id": "saved-session"
+    },
+    "max": 10,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "1_0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 2,
+      "session_id": "saved-session"
+    },
+    "max": 10,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 120
+  },
+  {
+    "setting": "1_0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session"
+    },
+    "max": 10,
+    "used": 3,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 4,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 240
+  },
+  {
+    "setting": "1_0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": true,
+      "session_id": "saved-session"
+    },
+    "max": 10,
+    "used": 1,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 2,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 60
+  },
+  {
+    "setting": "1_0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": "2",
+      "session_id": "saved-session"
+    },
+    "max": 10,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 120
+  },
+  {
+    "setting": "1_0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 2.9,
+      "session_id": "saved-session"
+    },
+    "max": 10,
+    "used": 2,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 3,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 120
+  },
+  {
+    "setting": "1_0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": "invalid",
+      "session_id": "saved-session"
+    },
+    "max": 10,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": 30
+  },
+  {
+    "setting": "1_0",
+    "status": "failed",
+    "error": "service unavailable",
+    "metadata": {
+      "transient_retry_attempts": 1000000000000000000000000000000,
+      "session_id": "saved-session"
+    },
+    "max": 10,
+    "used": 1000000000000000000000000000000,
+    "permanent": false,
+    "transient": true,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 1000000000000000000000000000001,
+      "session_id": "saved-session",
+      "transient_retry_last_error": "service unavailable",
+      "resume_session_id": "saved-session"
+    },
+    "resume": "saved-session",
+    "delay": null
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": null,
+    "metadata": {},
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "transient_retry_attempts": 1
+    },
+    "resume": null,
+    "delay": null
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": "temporary service unavailable\n\tλ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ",
+    "metadata": {},
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "temporary service unavailable λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ..."
+    },
+    "resume": null,
+    "delay": 30
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": null,
+    "metadata": {
+      "resume_session_id": " explicit ",
+      "worker_session_id": "worker"
+    },
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "resume_session_id": "explicit",
+      "worker_session_id": "worker",
+      "transient_retry_attempts": 1
+    },
+    "resume": "explicit",
+    "delay": null
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": "temporary service unavailable\n\tλ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ",
+    "metadata": {
+      "resume_session_id": " explicit ",
+      "worker_session_id": "worker"
+    },
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "resume_session_id": "explicit",
+      "worker_session_id": "worker",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "temporary service unavailable λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ..."
+    },
+    "resume": "explicit",
+    "delay": 30
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": null,
+    "metadata": {
+      "resume_session_id": "task-derived",
+      "worker_session_id": "worker"
+    },
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "resume_session_id": "worker",
+      "worker_session_id": "worker",
+      "transient_retry_attempts": 1
+    },
+    "resume": "worker",
+    "delay": null
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": "temporary service unavailable\n\tλ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ",
+    "metadata": {
+      "resume_session_id": "task-derived",
+      "worker_session_id": "worker"
+    },
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "resume_session_id": "worker",
+      "worker_session_id": "worker",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "temporary service unavailable λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ..."
+    },
+    "resume": "worker",
+    "delay": 30
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": null,
+    "metadata": {
+      "worker_session_id": "task-derived",
+      "session_id": "saved"
+    },
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "worker_session_id": "task-derived",
+      "session_id": "saved",
+      "transient_retry_attempts": 1,
+      "resume_session_id": "saved"
+    },
+    "resume": "saved",
+    "delay": null
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": "temporary service unavailable\n\tλ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ",
+    "metadata": {
+      "worker_session_id": "task-derived",
+      "session_id": "saved"
+    },
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "worker_session_id": "task-derived",
+      "session_id": "saved",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "temporary service unavailable λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ...",
+      "resume_session_id": "saved"
+    },
+    "resume": "saved",
+    "delay": 30
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": null,
+    "metadata": {
+      "session_id": "task-derived"
+    },
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "session_id": "task-derived",
+      "transient_retry_attempts": 1
+    },
+    "resume": null,
+    "delay": null
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": "temporary service unavailable\n\tλ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ",
+    "metadata": {
+      "session_id": "task-derived"
+    },
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "session_id": "task-derived",
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "temporary service unavailable λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ..."
+    },
+    "resume": null,
+    "delay": 30
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": null,
+    "metadata": {
+      "session_id": true
+    },
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "session_id": true,
+      "transient_retry_attempts": 1,
+      "resume_session_id": "True"
+    },
+    "resume": "True",
+    "delay": null
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": "temporary service unavailable\n\tλ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ",
+    "metadata": {
+      "session_id": true
+    },
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "session_id": true,
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "temporary service unavailable λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ...",
+      "resume_session_id": "True"
+    },
+    "resume": "True",
+    "delay": 30
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": null,
+    "metadata": {
+      "session_id": 42
+    },
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "session_id": 42,
+      "transient_retry_attempts": 1,
+      "resume_session_id": "42"
+    },
+    "resume": "42",
+    "delay": null
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": "temporary service unavailable\n\tλ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ",
+    "metadata": {
+      "session_id": 42
+    },
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "session_id": 42,
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "temporary service unavailable λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ...",
+      "resume_session_id": "42"
+    },
+    "resume": "42",
+    "delay": 30
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": null,
+    "metadata": {
+      "session_id": []
+    },
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "session_id": [],
+      "transient_retry_attempts": 1
+    },
+    "resume": null,
+    "delay": null
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": "temporary service unavailable\n\tλ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ",
+    "metadata": {
+      "session_id": []
+    },
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "session_id": [],
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "temporary service unavailable λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ..."
+    },
+    "resume": null,
+    "delay": 30
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": null,
+    "metadata": {
+      "session_id": [
+        "s"
+      ]
+    },
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "session_id": [
+        "s"
+      ],
+      "transient_retry_attempts": 1,
+      "resume_session_id": "['s']"
+    },
+    "resume": "['s']",
+    "delay": null
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": "temporary service unavailable\n\tλ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ",
+    "metadata": {
+      "session_id": [
+        "s"
+      ]
+    },
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "session_id": [
+        "s"
+      ],
+      "transient_retry_attempts": 1,
+      "transient_retry_last_error": "temporary service unavailable λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ...",
+      "resume_session_id": "['s']"
+    },
+    "resume": "['s']",
+    "delay": 30
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": null,
+    "metadata": {
+      "resume_session_id": "",
+      "transient_retry_last_error": "preserved"
+    },
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": false,
+    "requeue": false,
+    "next": {
+      "resume_session_id": "",
+      "transient_retry_last_error": "preserved",
+      "transient_retry_attempts": 1
+    },
+    "resume": null,
+    "delay": null
+  },
+  {
+    "setting": "5",
+    "status": "failed",
+    "error": "temporary service unavailable\n\tλ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ",
+    "metadata": {
+      "resume_session_id": "",
+      "transient_retry_last_error": "preserved"
+    },
+    "max": 5,
+    "used": 0,
+    "permanent": false,
+    "transient": true,
+    "requeue": true,
+    "next": {
+      "resume_session_id": "",
+      "transient_retry_last_error": "temporary service unavailable λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ λ ...",
+      "transient_retry_attempts": 1
+    },
+    "resume": null,
+    "delay": 30
+  }
+]

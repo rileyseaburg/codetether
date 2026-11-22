@@ -470,3 +470,17 @@ as Python does. Sixty-four Python cases verify payload compatibility; failure
 cases verify no scoped value is produced, and a socket test verifies authoritative
 restrictions reach the worker. This is preparation and delivery of restrictions,
 not proof of authenticated identity or worker-side enforcement.
+
+`retry::Policy` now prepares transient-failure retry plans using the existing
+`CODETETHER_TRANSIENT_RETRY_MAX_ATTEMPTS` setting and error-pattern precedence.
+Plans advance the retry counter, preserve other metadata, summarize the error,
+and select a resumable session in the existing order: explicit resume pointer,
+worker session, then recorded session, skipping derived `task-*` IDs. Backoff
+starts at 30 seconds and caps at 600 seconds. Integer counters retain precision
+beyond machine integer range. Nonfinite counters return an error.
+
+Tests compare 220 Python cases plus backoff and invalid-counter boundaries.
+A plan is not an executed retry. Before applying it, the persistence layer must
+atomically verify the worker owns the same running task and metadata snapshot,
+clear the claim, and schedule the next eligible time. That PostgreSQL transition,
+release-session persistence, and completion hooks remain outstanding.

@@ -183,3 +183,12 @@ with a synthetic database module returning explicit rows; no database connected.
 Cases distinguish SQL NULL, empty arrays, populated arrays, and JSON-encoded
 arrays. The source task was checked for nonmutation. Native failure tests
 intentionally differ from Python's permissive missing/failed lookup behavior.
+
+`transient_retry.json` captures 220 cases from `transient_retry.py` (blob
+`1334a2429a879d68744bf7e30c19f9c6905a092f`). It calls the actual classifier,
+attempt-budget, metadata, resume-target, and backoff helpers in a subprocess
+with explicit retry settings. Cases cover every permanent/transient pattern,
+permanent precedence, statuses, numeric/string attempt counters, disabled and
+invalid limits, derived versus resumable sessions, and Unicode error summaries.
+No task was retried. Native tests additionally bound large backoff inputs and
+reject nonfinite attempt counters.

@@ -13,6 +13,7 @@ pub mod policy;
 pub mod protocol;
 pub mod redis;
 pub mod registry;
+pub mod retry;
 pub mod routing;
 pub mod rules;
 pub mod sessions;

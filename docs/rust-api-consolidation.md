@@ -375,3 +375,10 @@ silently delivering an unscoped task. Lookup receives separate authenticated
 tenant context, but its PostgreSQL implementation and tenant/shared visibility
 rules are still pending. Worker-side enforcement and authenticated endpoint
 integration remain unverified; Python production delivery has not changed.
+
+Transient retry classification, attempt limits, capped backoff, error summaries,
+and resumable-session selection are ported and match 220 Python reference cases.
+The native component produces a plan without changing a task. Atomic durable
+requeue, authoritative worker ownership checks, release-session persistence,
+and terminal hooks are still required. No Python release endpoint has been
+replaced, and the system-library/service boundary for PostgreSQL remains open.
