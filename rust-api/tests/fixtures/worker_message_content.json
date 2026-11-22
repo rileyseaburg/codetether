@@ -1,0 +1,211 @@
+[
+  {
+    "input": {},
+    "expected": null
+  },
+  {
+    "input": {
+      "content": "hello"
+    },
+    "expected": "hello"
+  },
+  {
+    "input": {
+      "content": "  hello  ",
+      "parts": [
+        {
+          "text": "ignored"
+        }
+      ]
+    },
+    "expected": "  hello  "
+  },
+  {
+    "input": {
+      "content": " \t\n",
+      "parts": [
+        {
+          "text": "one"
+        },
+        null,
+        4,
+        {
+          "text": ""
+        },
+        {
+          "text": " two"
+        }
+      ]
+    },
+    "expected": "one two"
+  },
+  {
+    "input": {
+      "parts": [
+        {
+          "text": " "
+        }
+      ],
+      "info": {
+        "content": "ignored"
+      }
+    },
+    "expected": " "
+  },
+  {
+    "input": {
+      "info": {
+        "content": " caf\u00e9 \ud83d\ude00 "
+      }
+    },
+    "expected": " caf\u00e9 \ud83d\ude00 "
+  },
+  {
+    "input": {
+      "info": {
+        "content": {
+          "z": "caf\u00e9 \ud83d\ude00",
+          "a": [
+            true,
+            null,
+            1,
+            "\n"
+          ]
+        }
+      }
+    },
+    "expected": "{\"z\": \"caf\\u00e9 \\ud83d\\ude00\", \"a\": [true, null, 1, \"\\n\"]}"
+  },
+  {
+    "input": {
+      "info": {
+        "content": []
+      }
+    },
+    "expected": "[]"
+  },
+  {
+    "input": {
+      "info": {
+        "content": false
+      }
+    },
+    "expected": null
+  },
+  {
+    "input": {
+      "info": {
+        "content": {
+          "worker_id": "w",
+          "models": [],
+          "registered_at": "now"
+        }
+      }
+    },
+    "expected": null
+  },
+  {
+    "input": {
+      "info": {
+        "content": {
+          "models": [],
+          "global_workspace_id": "w",
+          "last_seen": "now"
+        }
+      }
+    },
+    "expected": null
+  },
+  {
+    "input": {
+      "info": {
+        "content": [
+          {
+            "provider_id": "p",
+            "capabilities": []
+          },
+          {
+            "provider_id": "q",
+            "capabilities": []
+          }
+        ]
+      }
+    },
+    "expected": null
+  },
+  {
+    "input": {
+      "info": {
+        "content": [
+          {
+            "provider_id": "p",
+            "capabilities": []
+          },
+          {}
+        ]
+      }
+    },
+    "expected": "[{\"provider_id\": \"p\", \"capabilities\": []}, {}]"
+  },
+  {
+    "input": {
+      "info": {
+        "content": [
+          {
+            "provider_id": "p",
+            "capabilities": []
+          },
+          {
+            "provider_id": "p",
+            "capabilities": []
+          },
+          {
+            "provider_id": "p",
+            "capabilities": []
+          },
+          {}
+        ]
+      }
+    },
+    "expected": null
+  },
+  {
+    "input": {
+      "info": {
+        "content": [
+          {
+            "provider_id": "p",
+            "capabilities": []
+          },
+          {
+            "provider_id": "p",
+            "capabilities": []
+          },
+          {
+            "provider_id": "p",
+            "capabilities": []
+          },
+          null
+        ]
+      }
+    },
+    "expected": "[{\"provider_id\": \"p\", \"capabilities\": []}, {\"provider_id\": \"p\", \"capabilities\": []}, {\"provider_id\": \"p\", \"capabilities\": []}, null]"
+  },
+  {
+    "input": {
+      "content": 12,
+      "parts": {},
+      "info": "invalid"
+    },
+    "expected": null
+  },
+  {
+    "input": {
+      "content": "\u001c",
+      "info": {
+        "content": "fallback"
+      }
+    },
+    "expected": "fallback"
+  }
+]

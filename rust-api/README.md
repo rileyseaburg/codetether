@@ -674,3 +674,10 @@ message ID before the publication callback runs. Denial, malformed results, and
 unknown commit outcomes never publish or retry. Publication failure is returned
 separately from database success so callers can repair caches without repeating
 the write. The production database adapter and endpoint wiring remain pending.
+
+`conversations::worker_message::content` projects worker-sync message content:
+explicit text, concatenated parts, then `info.content`, while suppressing embedded
+worker registry data. Python-captured fixtures cover 17 cases. Structured fallback
+text uses ASCII escapes and Python-style separators, but numeric tokens retain
+their original spelling. Full worker-sync normalization, billing, and endpoint
+wiring remain pending.

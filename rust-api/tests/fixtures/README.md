@@ -1,5 +1,14 @@
 # Python compatibility fixtures
 
+`worker_message_content.json` contains 17 synthetic cases captured on 2026-11-22
+by extracting and executing `_extract_message_content` from the AST of
+`monitor_api.py::sync_session_messages`, with Python's standard `json` module.
+It covers explicit-content precedence, text-part concatenation, alternate info
+content, Unicode and control whitespace, structured fallback JSON, malformed
+shapes, and both object and sampled-array worker-registry suppression. No server,
+database, or external service was used. Arbitrary floating-point fallback-text
+formatting is not covered; Rust currently retains original numeric token spelling.
+
 `errors.json` was captured on 2026-11-22 from the current working copy of
 `a2a_server/a2a_errors.py`, using its real error constructors, `to_jsonrpc_error`,
 `to_problem_details`, and `to_http_response` methods. No network or database was

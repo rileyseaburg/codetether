@@ -667,3 +667,12 @@ publication failure after a successful commit. Unlike the Python resume path's
 best-effort persistence followed by unconditional cache append, this operation
 retains the distinction between durable success and cache repair. The production
 PostgreSQL adapter is still required before this can replace the Python route.
+
+The worker-sync content projection has been ported, with 17 fixtures captured
+directly from the Python handler's nested extraction function. Tests cover its
+content precedence, text-part joining, registry-payload suppression, malformed
+shapes, and Unicode JSON fallback. The fixture test and strict library Clippy
+pass. This is not yet a replacement sync endpoint: remaining work includes the
+other normalized fields, persistence/cache coordination, and token billing.
+Numeric fallback JSON currently preserves input token spelling rather than
+Python's float formatting, so byte-for-byte parity is not yet established there.
