@@ -9,6 +9,7 @@ pub enum Error {
     Redis(redis::Error),
     InvalidPayload,
     WrongSession,
+    Forbidden,
     Conflict,
     Limit,
 }
@@ -22,6 +23,9 @@ pub fn append(
     worker_id: Option<&str>,
     now: &crate::timestamp::Timestamp,
 ) -> Result<(), Error> {
+    if !session.may_write() {
+        return Err(Error::Forbidden);
+    }
     check_message(message, session.id())?;
     let key = format!("a2a:agent:sessions:{}:messages", session.id());
     for _ in 0..8 {

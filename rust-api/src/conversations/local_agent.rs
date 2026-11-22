@@ -9,6 +9,7 @@ use std::{net::SocketAddr, time::Duration};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidEndpoint,
+    Forbidden,
     Unavailable,
     InvalidHistory,
     OutcomeUnknown,
@@ -66,6 +67,9 @@ impl LocalAgent {
         session: &SessionBinding<'_>,
         payload: Option<&Object>,
     ) -> Result<Resumed, Error> {
+        if !session.may_write() {
+            return Err(Error::Forbidden);
+        }
         self.resume_at(session.id(), session.workspace().path(), payload)
     }
     fn resume_at(

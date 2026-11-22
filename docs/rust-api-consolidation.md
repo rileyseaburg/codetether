@@ -612,3 +612,12 @@ corrupt/foreign-source fallback, skipped database calls after hits, scoped
 callback parameters, database failure, and empty-agent termination. They pass.
 Production database callbacks, process cache lifecycle, and API route wiring
 remain unfinished; the local-file branch retains its documented platform limits.
+
+Permission integration now distinguishes read-only history bindings from writable
+recovery bindings. A new sessions:read authorization entry point supports viewers
+and read-scoped API keys without requiring write permission. The binding retains
+its mutation capability privately; cache append and local-agent resume reject
+read-only bindings before I/O. Actual OPA policy tests verify successful history
+access and denied mutation for both identity types, alongside the existing
+write-path cases. Tests and strict library Clippy pass. Production route and
+identity/storage adapters remain required before exposing these paths.

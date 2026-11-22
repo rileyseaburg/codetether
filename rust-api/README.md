@@ -639,3 +639,8 @@ session binding and an explicit database callback. Successful empty agent reads
 stop fallback; cache/file misses continue. Source failures remain available as
 redacted diagnostics, and a failed final database read is not reported as empty
 history. The production database callback and route wiring are still pending.
+
+History callers can use `authorize_history_workspace` with `sessions:read`;
+the resulting session binding is read-only. Cache append and local-agent resume
+check mutation permission before any I/O. `authorize_workspace` retains the
+`sessions:write` recovery behavior. Both paths enforce recorded tenant ownership.

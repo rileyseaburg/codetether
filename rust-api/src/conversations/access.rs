@@ -38,6 +38,7 @@ pub struct WorkspaceBinding {
     id: String,
     path: String,
     tenant: String,
+    may_write: bool,
 }
 /// Ownership fields from an authoritative session record, not a history payload.
 pub struct SessionResource {
@@ -61,6 +62,10 @@ pub struct SessionBinding<'a> {
     id: String,
 }
 impl SessionBinding<'_> {
+    pub fn may_write(&self) -> bool {
+        self.workspace.may_write
+    }
+
     pub fn id(&self) -> &str {
         &self.id
     }
@@ -129,8 +134,33 @@ pub fn authorize_workspace(
     opa: &Opa,
     roles: &RoleConfig,
 ) -> Result<WorkspaceBinding, Error> {
+    authorize(id, identity, resolver, opa, roles, true)
+}
+/// Read-only history access. The returned binding cannot authorize mutation.
+pub fn authorize_history_workspace(
+    id: &str,
+    identity: &impl IdentityVerifier,
+    resolver: &impl WorkspaceResolver,
+    opa: &Opa,
+    roles: &RoleConfig,
+) -> Result<WorkspaceBinding, Error> {
+    authorize(id, identity, resolver, opa, roles, false)
+}
+fn authorize(
+    id: &str,
+    identity: &impl IdentityVerifier,
+    resolver: &impl WorkspaceResolver,
+    opa: &Opa,
+    roles: &RoleConfig,
+    may_write: bool,
+) -> Result<WorkspaceBinding, Error> {
+    let permission = if may_write {
+        "sessions:write"
+    } else {
+        "sessions:read"
+    };
     let user = identity.verify()?;
-    let base = build_input(&user, "sessions:write", &Object::new(), roles)
+    let base = build_input(&user, permission, &Object::new(), roles)
         .map_err(|_| Error::Unauthenticated)?;
     // Mirror the route's require_permission dependency before storage lookup.
     enforce(opa, &base)?;
@@ -146,8 +176,8 @@ pub fn authorize_workspace(
         return Err(Error::Forbidden);
     }
     let resource = Object::from([("tenant_id".into(), Value::String(user_tenant.clone()))]);
-    let scoped = build_input(&user, "sessions:write", &resource, roles)
-        .map_err(|_| Error::Unauthenticated)?;
+    let scoped =
+        build_input(&user, permission, &resource, roles).map_err(|_| Error::Unauthenticated)?;
     enforce(opa, &scoped)?;
     let path = workspace
         .path
@@ -160,6 +190,7 @@ pub fn authorize_workspace(
         id: workspace.id,
         path,
         tenant: user_tenant.clone(),
+        may_write,
     })
 }
 fn enforce(opa: &Opa, input: &Object) -> Result<(), Error> {

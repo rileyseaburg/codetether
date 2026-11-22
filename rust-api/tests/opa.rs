@@ -401,6 +401,81 @@ fn exercise_workspace_access(opa: &Opa) {
             assert_eq!(resolver.calls.get(), 0);
         }
     }
+    // Read-only callers can retrieve history, but cannot reuse the binding to
+    // mutate the cache or initialize/send to a local agent.
+    for source in ["keycloak", "api_key"] {
+        use codetether_api::{
+            conversations::{
+                access::{SessionResolver, SessionResource},
+                history,
+                history_reader::Inputs,
+                local_agent,
+            },
+            redis::{Client, Endpoint},
+        };
+        struct Session;
+        impl SessionResolver for Session {
+            fn resolve_session(
+                &self,
+                tenant: &str,
+                workspace: &str,
+                session: &str,
+            ) -> Result<Option<SessionResource>, Error> {
+                assert_eq!(tenant, "t1");
+                Ok(Some(SessionResource {
+                    id: session.into(),
+                    workspace_id: workspace.into(),
+                    tenant_id: Some(tenant.into()),
+                }))
+            }
+        }
+        let context = input("viewer", "sessions:read", "t1", source, &["sessions:read"]);
+        let Value::Object(user) = &context["user"] else {
+            panic!()
+        };
+        let identity = Identity(user.clone());
+        let resolver = Resolver {
+            tenant: Some("t1"),
+            path: Some("/workspace"),
+            missing: false,
+            calls: Cell::new(0),
+        };
+        let workspace = access::authorize_history_workspace(
+            "workspace",
+            &identity,
+            &resolver,
+            opa,
+            &RoleConfig::default(),
+        )
+        .unwrap();
+        let session = workspace.bind_session("session", &Session).unwrap();
+        assert!(!session.may_write());
+        let message = json::parse(r#"{"id":"readable","sessionID":"session"}"#).unwrap();
+        let memory = vec![message.clone()];
+        let reader = Inputs {
+            redis: None,
+            memory: Some(&memory),
+            agent: None,
+            read_local_files: false,
+        };
+        let loaded = reader
+            .read(&session, 1, |_, _| panic!("memory hit"))
+            .unwrap();
+        assert!(json::encode(&loaded.response).contains("readable"));
+        let client = Client::new(Endpoint::Tcp("127.0.0.1:1".parse().unwrap())).unwrap();
+        let now = codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
+        assert_eq!(
+            history::append(&client, &session, &message, None, &now),
+            Err(history::Error::Forbidden)
+        );
+        let agent =
+            local_agent::LocalAgent::new("127.0.0.1:1".parse().unwrap(), Duration::from_millis(10))
+                .unwrap();
+        assert_eq!(
+            agent.resume(&session, None),
+            Err(local_agent::Error::Forbidden)
+        );
+    }
 }
 
 fn exercise_session_binding(binding: &codetether_api::conversations::access::WorkspaceBinding) {
