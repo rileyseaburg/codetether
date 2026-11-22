@@ -258,3 +258,12 @@ and routing call are replaced with deterministic offline fakes. Routing returns
 the input metadata and a fixed model reference; routing algorithm parity is
 covered separately. These captures verify task submission fields and generated
 user messages, not authentication, persistence, or live agent requests.
+
+`conversation_records.json` contains 34 session and 35 message conversions from
+`database._row_to_session` and `_row_to_message` (Git blob
+`320eac2f75c4959bb5e073c1573f88d553bea4a4`). Only those functions were compiled
+from AST with the JSON module; input timestamp strings were converted to Python
+datetime objects to simulate database rows. No database access occurred. Cases
+cover encoded JSON/nulls, missing columns, legacy workspace names, and timestamps.
+Rust additionally validates identifiers and preserves session tenant ownership
+privately for access resolution, without changing the public response shape.

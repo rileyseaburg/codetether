@@ -610,8 +610,11 @@ fn exercise_bound_history(session: &codetether_api::conversations::access::Sessi
     }
     let Value::Object(mut row)=json::parse(r#"{"id":"m","session_id":"session","role":"user","content":"hello","model":null,"created_at":"2026-11-22T12:00:00","cost":0,"tokens":{}}"#).unwrap() else{panic!()};
     let expected=json::parse(r#"{"messages":[{"id":"m","sessionID":"session","role":"user","info":{"role":"user","model":null,"content":"hello"},"time":{"created":"2026-11-22T12:00:00"},"model":null,"cost":0,"tokens":{}}],"session_id":"session","source":"database"}"#).unwrap();
+    row.insert("tokens".into(), Value::String("{}".into()));
+    row.insert("tool_calls".into(), Value::String("[]".into()));
+    let record = codetether_api::conversations::records::MessageRecord::from_row(&row).unwrap();
     assert_eq!(
-        history::database(session, &[row.clone()]),
+        history::database(session, &[record.fields().clone()]),
         Ok(Some(expected))
     );
     row.insert("session_id".into(), Value::String("other".into()));

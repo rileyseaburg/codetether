@@ -544,3 +544,11 @@ simultaneous appenders with every acknowledged message present exactly once,
 unchanged data after rejected writes, and legacy worker/expiry behavior. This
 updates only Redis; authoritative database writes, local cache coordination,
 and wiring into the resume endpoint remain outstanding.
+
+Conversation database codecs now normalize session and message rows, including
+JSON-valued columns and timestamp output. Session records retain tenant ownership
+internally and provide a checked resource projection for the access resolver;
+public output retains the Python shape. Sixty-nine captured conversion cases
+pass, and the real OPA/Redis history test now includes the message-row codec
+before UI projection. This supplies conversion logic for the future database
+adapter; it does not query PostgreSQL or replace active Python endpoints.

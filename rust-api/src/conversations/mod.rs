@@ -1,6 +1,7 @@
 //! Workspace conversation continuity, distinct from OAuth login sessions.
 pub mod access;
 pub mod history;
+pub mod records;
 use crate::{
     dispatch::Prepared,
     json::{Object, Value},
