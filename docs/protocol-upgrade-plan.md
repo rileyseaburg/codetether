@@ -670,3 +670,22 @@ visibility, and rollback after a server error closes the session. Docker is
 used only to start the isolated test database. Library Clippy passes. The 3.2
 negotiation response is decoded using the packed protocol version emitted by
 [PostgreSQL's implementation](https://github.com/postgres/postgres/blob/REL_16_STABLE/src/backend/postmaster/postmaster.c).
+
+`postgres::execution::Database` now implements the execution read and cancellation
+transport interfaces using the native Unix-socket Session. It accepts only the
+repository's known SQL statements, sends values as protocol bind parameters,
+checks result shape and transaction state, and owns BEGIN/COMMIT boundaries.
+Read and cancellation failures discard the connection. Any failure during
+COMMIT remains OutcomeUnknown; there is no implicit reconnect or write retry.
+The validated Store can now perform its real reads and cancellations without
+Python, psql, libpq, or third-party Rust dependencies at runtime.
+
+Validation: the native execution repository integration test passed against
+an isolated PostgreSQL server. All setup and repository database operations used
+the Rust transport. It covered tenant isolation, resource scope, committed
+cancellation visibility before publication, failed-publication counters,
+repeat cancellation, and a deferred constraint-trigger failure at COMMIT that
+produced OutcomeUnknown without publication. Subsequent use of the failed
+connection returned unavailable instead of reconnecting. Library Clippy passes.
+This completes the local peer/trust execution transport path; authenticated API
+runtime wiring, migration batches, TLS and password authentication remain pending.

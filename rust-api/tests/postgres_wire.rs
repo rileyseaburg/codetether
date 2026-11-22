@@ -256,3 +256,94 @@ fn current_protocol_accepts_variable_length_backend_keys() {
     server.join().unwrap();
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated Unix socket database"]
+fn native_execution_repository_reads_cancels_and_tracks_commit_failures() {
+    use codetether_api::{
+        execution::{
+            AgentTask,
+            repository::{Error as StoreError, Repository},
+            store::{PublicationStatus, Store},
+        },
+        json::Value,
+        policy::access::{ResourceResolver, ResourceScope},
+        postgres::execution,
+        timestamp::Timestamp,
+    };
+    use std::cell::{Cell, RefCell};
+    let db = Database::start();
+    let mut setup = db.connect();
+    setup.query("CREATE TABLE tasks (id text PRIMARY KEY, tenant_id text, title text NOT NULL, prompt text NOT NULL, status text NOT NULL, priority integer DEFAULT 0, created_at timestamptz DEFAULT now(), updated_at timestamptz DEFAULT now(), completed_at timestamptz)", &[]).unwrap();
+    for (id, tenant, status) in [
+        ("own", "t1", "pending"),
+        ("assigned", "t1", "assigned"),
+        ("foreign", "t2", "pending"),
+        ("deferred", "t1", "pending"),
+    ] {
+        setup.query("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ($1,$2,'Title','Prompt',$3)", &[Some(id), Some(tenant), Some(status)]).unwrap();
+    }
+    setup.query("CREATE FUNCTION reject_deferred() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = 'deferred' THEN RAISE EXCEPTION 'synthetic deferred failure'; END IF; RETURN NEW; END $$", &[]).unwrap();
+    setup.query("CREATE CONSTRAINT TRIGGER reject_deferred AFTER UPDATE ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_deferred()", &[]).unwrap();
+    let observer = RefCell::new(db.connect());
+    let published = Cell::new(0);
+    let transport = execution::Database::connect(
+        &db.dir.join(".s.PGSQL.5432"),
+        "postgres",
+        "postgres",
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    let store = Store::new(transport, "t1", |task: &AgentTask| {
+        published.set(published.get() + 1);
+        assert_eq!(
+            observer
+                .borrow_mut()
+                .query("SELECT status FROM tasks WHERE id=$1", &[Some(task.id())])
+                .unwrap()
+                .rows[0][0],
+            Some("cancelled".into())
+        );
+        Err("synthetic broker outage")
+    })
+    .unwrap();
+    assert_eq!(store.list().unwrap().len(), 3);
+    assert!(store.get("foreign").unwrap().is_none());
+    let resource = store.resolve("own").unwrap();
+    assert!(matches!(resource.scope, ResourceScope::Tenant(ref id) if id == "t1"));
+    let now = Timestamp::from_value(&Value::String("2026-11-22T12:00:00".into())).unwrap();
+    assert_eq!(
+        store.cancel_pending("own", &now).unwrap().unwrap().id(),
+        "own"
+    );
+    assert_eq!(
+        store.publication_status(),
+        PublicationStatus {
+            attempted: 1,
+            failed: 1
+        }
+    );
+    assert!(matches!(
+        store.cancel_pending("own", &now),
+        Err(StoreError::NotCancelable)
+    ));
+    assert!(store.cancel_pending("foreign", &now).unwrap().is_none());
+    // Deferred database errors occur at COMMIT, after UPDATE returned its row.
+    assert!(matches!(
+        store.cancel_pending("deferred", &now),
+        Err(StoreError::OutcomeUnknown)
+    ));
+    assert_eq!(published.get(), 1);
+    assert_eq!(
+        observer
+            .borrow_mut()
+            .query("SELECT status FROM tasks WHERE id='deferred'", &[])
+            .unwrap()
+            .rows[0][0],
+        Some("pending".into())
+    );
+    assert!(
+        matches!(store.get("assigned"), Err(StoreError::Unavailable)),
+        "failed connection must not reconnect implicitly"
+    );
+}

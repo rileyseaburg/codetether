@@ -1,6 +1,7 @@
 //! PostgreSQL protocol over explicit local Unix sockets, std only. Peer/trust
 //! authentication only: no passwords, TCP, TLS, subprocesses or auto-reconnect.
 mod wire;
+pub mod execution;
 use std::{
     io::{Read, Write},
     net::Shutdown,
