@@ -2939,17 +2939,52 @@ fn exercise_remote_resume(session: &codetether_api::conversations::access::Sessi
             profiles: &profiles,
             owns: &owns,
         };
-        let completed = remote::run_connected(
+        use codetether_api::{conversations::resume_remote_http as http, http::Request};
+        let mut request = Request {
+            method: "POST".into(),
+            target: "/v1/agent/workspaces/workspace/sessions/session/resume".into(),
+            headers: vec![],
+            trailers: vec![],
+            body: br#"{"worker_personality":"auditor"}"#.to_vec(),
+        };
+        let target = request.target.clone();
+        for (method, path, body, status) in [
+            ("GET", target.as_str(), "{}", 405),
+            (
+                "POST",
+                "/v1/agent/workspaces/foreign/sessions/session/resume",
+                "{}",
+                403,
+            ),
+            ("POST", target.as_str(), "null", 422),
+        ] {
+            request.method = method.into();
+            request.target = path.into();
+            request.body = body.as_bytes().to_vec();
+            assert_eq!(
+                http::handle(
+                    &request,
+                    session,
+                    &Config::default(),
+                    &now,
+                    remote::Services {
+                        database: &mut store,
+                        memory: None,
+                        redis: None
+                    },
+                    &notifier
+                )
+                .status,
+                status
+            );
+            assert!(steps.borrow().is_empty());
+        }
+        request.method = "POST".into();
+        request.target = target;
+        request.body = br#"{"worker_personality":"auditor"}"#.to_vec();
+        let completed = http::handle(
+            &request,
             session,
-            Resume {
-                workspace_id: session.workspace().id(),
-                session_id: session.id(),
-                prompt: None,
-                agent: "build",
-                model: None,
-                model_ref: None,
-                worker_personality: Some("auditor"),
-            },
             &Config::default(),
             &now,
             remote::Services {
@@ -2958,9 +2993,23 @@ fn exercise_remote_resume(session: &codetether_api::conversations::access::Sessi
                 redis: None,
             },
             &notifier,
-        )
-        .unwrap();
-        assert_eq!(completed.publication, Ok(()));
+        );
+        assert_eq!(completed.status, 200);
+        assert!(
+            !completed
+                .headers
+                .iter()
+                .any(|(name, _)| name == "X-CodeTether-Notification-Errors")
+        );
+        let Value::Object(body) =
+            json::parse(std::str::from_utf8(&completed.body).unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(
+            body["task_id"],
+            Value::String(store.task_id.clone().unwrap())
+        );
         registry.remove("t1", "own").unwrap();
         registry.remove("t2", "foreign").unwrap();
         registry.remove("t1", "incapable").unwrap();
@@ -2972,6 +3021,33 @@ fn exercise_remote_resume(session: &codetether_api::conversations::access::Sessi
         assert!(own.contains("read"));
         assert!(!receive_resume_stream(foreign_stream).contains("event: task_available"));
         assert!(!receive_resume_stream(incapable_stream).contains("event: task_available"));
+        let unavailable = |_: &str, _: &str| Err(codetether_api::workers::ScopeError::Unavailable);
+        let notifier = Notifier {
+            registry: &registry,
+            profiles: &unavailable,
+            owns: &owns,
+        };
+        let queued = http::handle(
+            &request,
+            session,
+            &Config::default(),
+            &now,
+            remote::Services {
+                database: &mut store,
+                memory: None,
+                redis: None,
+            },
+            &notifier,
+        );
+        assert_eq!(
+            queued.status, 200,
+            "notification failure must not lose the committed task"
+        );
+        assert!(
+            queued
+                .headers
+                .contains(&("X-CodeTether-Notification-Errors".into(), "1".into()))
+        );
     }
 }
 

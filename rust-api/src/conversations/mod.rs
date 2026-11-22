@@ -15,6 +15,8 @@ pub mod resume_local_http;
 pub mod resume_notify;
 pub mod resume_prompt;
 pub mod resume_remote;
+pub mod resume_remote_http;
+pub mod resume_request;
 pub mod resume_task;
 pub mod session_cache;
 pub mod session_details;

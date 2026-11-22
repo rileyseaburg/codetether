@@ -1083,3 +1083,12 @@ profile lookup occurs afterward, and reads actual SSE output to verify task ID
 and persona restrictions reach the eligible worker while a worker in another
 tenant and a worker missing the required runtime capability get no task event. Queued delivery is not a claim or execution acknowledgement. Real
 profile/ownership resolvers and authenticated runtime connections remain open.
+
+The remote-resume HTTP adapter is now connected, with shared local/remote request
+validation. The integration fixture drives remote task creation and scoped SSE
+through HTTP, verifies invalid requests do not touch storage, and checks that
+notification failure preserves the successful durable queue result with an
+error-count header. A unit test verifies uncertain task commits retain the task
+ID and confirmed prompt state. Local resume's socket tests continue to exercise
+the extracted common validator. Authoritative branch selection and production
+runtime wiring are still required before the Python route can be retired.

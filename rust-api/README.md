@@ -967,3 +967,11 @@ and applies worker targeting, capabilities, and ownership filtering. Publication
 means queued SSE delivery, not worker acknowledgement or task completion.
 Profile and ownership lookups must still use authoritative runtime storage;
 production worker authentication and registration remain required.
+
+`resume_remote_http::handle` now connects the remote HTTP branch to native ID
+creation, prompt/task persistence, and scoped SSE notification. Local and remote
+branches share `resume_request` validation. A committed task retains a successful
+queued response when notification fails, with an explicit notification-error
+header; an uncertain task commit returns its task ID and confirmed prompt state.
+The production router still must select the branch from authoritative workspace
+state and provide real identity, persistence, and worker registrations.
