@@ -662,3 +662,8 @@ decodes its result through the message-record codec. The query reports current
 authorization separately from the message array, preserving the distinction
 between empty history and revoked access. A production database executor is
 still required; the SQL is currently verified using isolated PostgreSQL tests.
+
+Session bindings retain read and write permissions separately. A write-scoped
+API key must also pass `sessions:read` policy evaluation to read history. Every
+history entry point checks this capability before accessing a source, including
+the database parameter builder and the combined fallback reader.

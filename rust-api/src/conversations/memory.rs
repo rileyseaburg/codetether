@@ -43,6 +43,9 @@ impl MemoryHistory {
         })
     }
     pub fn snapshot(&self, session: &SessionBinding<'_>) -> Result<Option<Vec<Value>>, Error> {
+        if !session.may_read() {
+            return Err(Error::Forbidden);
+        }
         Ok(self
             .state
             .lock()

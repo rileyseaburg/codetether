@@ -105,6 +105,9 @@ pub fn cached(
     session: &SessionBinding<'_>,
     limit: usize,
 ) -> Result<Option<Value>, Error> {
+    if !session.may_read() {
+        return Err(Error::Forbidden);
+    }
     let key = format!("a2a:agent:sessions:{}:messages", session.id());
     let raw = match client
         .command(&[b"GET", key.as_bytes()])
@@ -145,6 +148,9 @@ pub fn cached(
 /// Rows must retain session_id from storage so accidental mixed-session reads
 /// cannot be disguised by stamping the requested ID onto every response item.
 pub fn database(session: &SessionBinding<'_>, rows: &[Object]) -> Result<Option<Value>, Error> {
+    if !session.may_read() {
+        return Err(Error::Forbidden);
+    }
     if rows.is_empty() {
         return Ok(None);
     }

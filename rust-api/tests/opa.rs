@@ -622,8 +622,12 @@ fn exercise_session_binding(binding: &codetether_api::conversations::access::Wor
                 },
             )
             .unwrap();
-        exercise_bound_history(&session);
-        exercise_memory_history(&session);
+        if session.may_read() {
+            exercise_bound_history(&session);
+            exercise_memory_history(&session);
+        } else {
+            exercise_write_only_binding(&session);
+        }
     }
     struct Missing(bool);
     impl SessionResolver for Missing {
@@ -992,4 +996,62 @@ fn exercise_memory_history(session: &codetether_api::conversations::access::Sess
     assert_eq!(memory.snapshot(session).unwrap().unwrap().len(), 1);
     memory.remove(session).unwrap();
     assert!(memory.snapshot(session).unwrap().is_none());
+}
+
+#[cfg(unix)]
+fn exercise_write_only_binding(
+    session: &codetether_api::conversations::access::SessionBinding<'_>,
+) {
+    use codetether_api::{
+        conversations::{
+            history,
+            history_reader::{Inputs, Source},
+            local_agent, local_files, memory, message_read,
+        },
+        redis::{Client, Endpoint},
+    };
+    assert!(session.may_write());
+    assert!(!session.may_read());
+    let client = Client::new(Endpoint::Tcp("127.0.0.1:1".parse().unwrap())).unwrap();
+    assert_eq!(
+        history::cached(&client, session, 10),
+        Err(history::Error::Forbidden)
+    );
+    assert_eq!(
+        history::database(session, &[]),
+        Err(history::Error::Forbidden)
+    );
+    assert_eq!(
+        message_read::parameters(session, 10),
+        Err(message_read::Error::Forbidden)
+    );
+    assert_eq!(
+        message_read::decode(session, Value::Null),
+        Err(message_read::Error::Forbidden)
+    );
+    assert_eq!(
+        local_files::history(session),
+        Err(local_files::Error::Forbidden)
+    );
+    let agent =
+        local_agent::LocalAgent::new("127.0.0.1:1".parse().unwrap(), Duration::from_millis(10))
+            .unwrap();
+    assert_eq!(
+        agent.history(session, 10),
+        Err(local_agent::Error::Forbidden)
+    );
+    let memory = memory::MemoryHistory::new(1, 1024).unwrap();
+    let message =
+        json::parse(r#"{"id":"write-only","sessionID":"session","content":"new"}"#).unwrap();
+    memory.append(session, message).unwrap();
+    assert_eq!(memory.snapshot(session), Err(memory::Error::Forbidden));
+    let sources = Inputs {
+        redis: Some(&client),
+        memory: None,
+        agent: Some(&agent),
+        read_local_files: true,
+    };
+    assert!(
+        matches!(sources.read(session,10,|_,_|panic!("denied read reached database")),Err(errors) if errors==[Source::Authorization])
+    );
 }

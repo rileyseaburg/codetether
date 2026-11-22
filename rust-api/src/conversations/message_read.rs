@@ -4,12 +4,16 @@ use crate::json::{Object, Value};
 pub const READ_SQL: &str = include_str!("../../sql/read_session_messages.sql");
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
+    Forbidden,
     InvalidLimit,
     Denied,
     InvalidResponse,
     WrongSession,
 }
 pub fn parameters(session: &SessionBinding<'_>, limit: usize) -> Result<Vec<Value>, Error> {
+    if !session.may_read() {
+        return Err(Error::Forbidden);
+    }
     let limit = i64::try_from(limit).map_err(|_| Error::InvalidLimit)?;
     Ok(vec![
         Value::String(session.id().into()),
@@ -20,6 +24,9 @@ pub fn parameters(session: &SessionBinding<'_>, limit: usize) -> Result<Vec<Valu
 }
 /// No rows are released when the query reports missing/currently denied ownership.
 pub fn decode(session: &SessionBinding<'_>, response: Value) -> Result<Vec<Object>, Error> {
+    if !session.may_read() {
+        return Err(Error::Forbidden);
+    }
     let Value::Object(mut response) = response else {
         return Err(Error::InvalidResponse);
     };

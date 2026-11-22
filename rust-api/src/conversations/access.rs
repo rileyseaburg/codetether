@@ -39,6 +39,7 @@ pub struct WorkspaceBinding {
     path: String,
     tenant: String,
     may_write: bool,
+    may_read: bool,
 }
 /// Ownership fields from an authoritative session record, not a history payload.
 pub struct SessionResource {
@@ -62,6 +63,9 @@ pub struct SessionBinding<'a> {
     id: String,
 }
 impl SessionBinding<'_> {
+    pub fn may_read(&self) -> bool {
+        self.workspace.may_read
+    }
     pub fn may_write(&self) -> bool {
         self.workspace.may_write
     }
@@ -179,6 +183,15 @@ fn authorize(
     let scoped =
         build_input(&user, permission, &resource, roles).map_err(|_| Error::Unauthenticated)?;
     enforce(opa, &scoped)?;
+    // sessions:write does not imply sessions:read for scoped API keys.
+    let may_read = if may_write {
+        let read = build_input(&user, "sessions:read", &resource, roles)
+            .map_err(|_| Error::Unauthenticated)?;
+        opa.evaluate(Rule::Access, &read)
+            .map_err(|_| Error::Unavailable)?
+    } else {
+        true
+    };
     let path = workspace
         .path
         .filter(|p| {
@@ -191,6 +204,7 @@ fn authorize(
         path,
         tenant: user_tenant.clone(),
         may_write,
+        may_read,
     })
 }
 fn enforce(opa: &Opa, input: &Object) -> Result<(), Error> {

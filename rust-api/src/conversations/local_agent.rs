@@ -32,6 +32,9 @@ impl LocalAgent {
     /// Fetch history without initializing or otherwise changing the session.
     /// Reject malformed or mixed-session responses instead of exposing them.
     pub fn history(&self, session: &SessionBinding<'_>, limit: usize) -> Result<Vec<Value>, Error> {
+        if !session.may_read() {
+            return Err(Error::Forbidden);
+        }
         self.history_at(session.id(), session.workspace().path(), limit)
     }
     fn history_at(&self, id: &str, directory: &str, limit: usize) -> Result<Vec<Value>, Error> {

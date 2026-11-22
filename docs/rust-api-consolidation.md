@@ -651,3 +651,10 @@ results and foreign-session rows before UI projection. PostgreSQL tests with all
 current migrations pass for normal reads, limits, absent/foreign sessions, empty
 history, and ownership revocation. OPA-backed parameter/codec tests and strict
 Clippy pass. The production PostgreSQL executor remains unfinished.
+
+Session authorization now preserves separate read and write capabilities, since
+OPA does not make `sessions:write` imply `sessions:read` for API keys. All history
+sources and the combined reader reject write-only bindings before I/O. Tests
+against the repository's OPA policies verify that these keys can still append
+messages but cannot read cached, local, agent, or database history. The targeted
+OPA and workspace-access suites, formatting check, and strict library Clippy pass.

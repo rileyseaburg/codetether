@@ -4,6 +4,7 @@ use crate::json::{self, Value};
 use std::path::Path;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
+    Forbidden,
     UnsafePath,
     Unavailable,
     InvalidHistory,
@@ -11,6 +12,9 @@ pub enum Error {
     UnsupportedPlatform,
 }
 pub fn history(session: &SessionBinding<'_>) -> Result<Option<Vec<Value>>, Error> {
+    if !session.may_read() {
+        return Err(Error::Forbidden);
+    }
     read(Path::new(session.workspace().path()), session.id())
 }
 fn read(workspace: &Path, id: &str) -> Result<Option<Vec<Value>>, Error> {

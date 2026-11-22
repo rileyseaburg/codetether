@@ -6,6 +6,7 @@ use crate::{
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
+    Authorization,
     Redis,
     Memory,
     Agent,
@@ -34,6 +35,9 @@ impl Inputs<'_> {
         limit: usize,
         database: impl FnOnce(&SessionBinding<'_>, usize) -> Result<Vec<Object>, DatabaseUnavailable>,
     ) -> Result<Loaded, Vec<Source>> {
+        if !session.may_read() {
+            return Err(vec![Source::Authorization]);
+        }
         let mut degraded = vec![];
         if let Some(redis) = self.redis {
             match history::cached(redis, session, limit) {
