@@ -59,15 +59,21 @@ pub(super) fn naive_micros(time: &Timestamp) -> Result<i128, TimestampError> {
     if time.offset_minutes.is_some() {
         return Err(TimestampError);
     }
+    Ok(wall_micros(time))
+}
+
+pub(super) fn utc_micros(time: &Timestamp) -> i128 {
+    wall_micros(time) - i128::from(time.offset_minutes.unwrap_or(0)) * 60_000_000
+}
+
+fn wall_micros(time: &Timestamp) -> i128 {
     let mut days = days_before_year(i128::from(time.year));
     for month in 1..time.month {
         days += i128::from(month_days(time.year, month));
     }
     days += i128::from(time.day - 1);
-    Ok(
-        (((days * 24 + i128::from(time.hour)) * 60 + i128::from(time.minute)) * 60
-            + i128::from(time.second))
-            * 1_000_000
-            + i128::from(time.micros),
-    )
+    (((days * 24 + i128::from(time.hour)) * 60 + i128::from(time.minute)) * 60
+        + i128::from(time.second))
+        * 1_000_000
+        + i128::from(time.micros)
 }

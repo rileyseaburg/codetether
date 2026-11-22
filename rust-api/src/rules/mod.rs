@@ -58,3 +58,16 @@ pub fn threshold_matches(condition: &str, status: &str, result: &Object) -> bool
 fn python_whitespace(c: char) -> bool {
     c.is_whitespace() || matches!(c, '\u{1c}'..='\u{1f}')
 }
+
+/// Cooldown gate for a database rule snapshot. It is not a reservation: the
+/// eventual trigger transaction must check/update the cooldown atomically.
+pub fn cooldown_active(
+    last_triggered: Option<&crate::timestamp::Timestamp>,
+    cooldown_seconds: i64,
+    now: &crate::timestamp::Timestamp,
+) -> bool {
+    cooldown_seconds > 0
+        && last_triggered.is_some_and(|last| {
+            now.elapsed_utc_micros(last) < i128::from(cooldown_seconds) * 1_000_000
+        })
+}

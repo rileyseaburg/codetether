@@ -23,6 +23,12 @@ pub struct Timestamp {
 pub struct TimestampError;
 
 impl Timestamp {
+    /// Signed UTC elapsed time. Naive database timestamps are interpreted as UTC.
+    /// Unlike compare_naive, this intentionally normalizes explicit offsets.
+    pub fn elapsed_utc_micros(&self, earlier: &Self) -> i128 {
+        calendar::utc_micros(self) - calendar::utc_micros(earlier)
+    }
+
     /// Signed elapsed microseconds between naive wall-clock timestamps.
     pub fn elapsed_naive_micros(&self, earlier: &Self) -> Result<i128, TimestampError> {
         Ok(calendar::naive_micros(self)? - calendar::naive_micros(earlier)?)

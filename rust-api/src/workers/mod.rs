@@ -1,6 +1,8 @@
 //! Notify-time worker routing. Eligibility is not a claim, identity proof, or
 //! authorization grant; durable claim-time checks remain mandatory.
 mod connected;
+mod freshness;
+pub use freshness::worker_recent;
 mod persona;
 mod release;
 use crate::{json::Value, protocol::models::python_text};

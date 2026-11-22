@@ -201,3 +201,13 @@ results, and recorded requested metadata patches without executing SQL. It
 covers request defaults/types/extra fields and preservation of an existing
 transcript session when a worker reports a different session. Native tests
 add ownership, task binding, lookup failures, and release-to-retry composition.
+
+`time_gates.json` contains 60 worker-freshness decisions from
+`worker_claim_routing.db_worker_recent` and 24 cooldown decisions from
+`ProactiveRuleEngine._try_trigger_rule`. Source blobs are
+`259d36a363c90016d7b9d0242d013aca7943105e` and
+`c6d0d67da0b7271001d634c9e28739b99053c31f`, respectively. Capture fixed the clock
+at `2026-11-22T12:00:00Z`, supplied synthetic database rows, and stopped rule
+execution at dispatch. It exercised positive/zero/negative limits, exact
+cutoffs, offsets, naive timestamps, future times, and heartbeat fallback.
+No database writes or task dispatch occurred.

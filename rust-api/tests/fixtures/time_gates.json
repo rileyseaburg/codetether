@@ -1,0 +1,666 @@
+{
+  "freshness": [
+    {
+      "record": {
+        "status": "active",
+        "last_seen": null,
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": null,
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": null,
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": true
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": null,
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": null,
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": true
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": null,
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": true
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": true
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "invalid",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "invalid",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "invalid",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "invalid",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "invalid",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "invalid",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T11:57:59.999999",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T11:57:59.999999",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T11:57:59.999999",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T11:57:59.999999",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T11:57:59.999999",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T11:57:59.999999",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T11:58:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T11:58:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T11:58:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T11:58:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T11:58:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": true
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T11:58:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T12:00:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T12:00:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T12:00:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": true
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T12:00:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T12:00:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": true
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T12:00:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T12:01:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": true
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T12:01:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T12:01:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": true
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T12:01:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T12:01:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": true
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T12:01:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T13:58:00+02:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T13:58:00+02:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T13:58:00+02:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T13:58:00+02:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T13:58:00+02:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": true
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T13:58:00+02:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T06:58:00-05:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T06:58:00-05:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T06:58:00-05:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T06:58:00-05:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T06:58:00-05:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": true
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T06:58:00-05:00",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T11:58:00Z",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T11:58:00Z",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T11:58:00Z",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T11:58:00Z",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "record": {
+        "status": "active",
+        "last_seen": "2026-11-22T11:58:00Z",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": true
+    },
+    {
+      "record": {
+        "status": "inactive",
+        "last_seen": "2026-11-22T11:58:00Z",
+        "last_heartbeat": "2026-11-22T12:00:00Z"
+      },
+      "limit": 120,
+      "expected": false
+    }
+  ],
+  "cooldowns": [
+    {
+      "last": null,
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "last": null,
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "last": null,
+      "limit": 120,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T11:57:59.999999",
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T11:57:59.999999",
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T11:57:59.999999",
+      "limit": 120,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T11:58:00",
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T11:58:00",
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T11:58:00",
+      "limit": 120,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T12:00:00",
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T12:00:00",
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T12:00:00",
+      "limit": 120,
+      "expected": true
+    },
+    {
+      "last": "2026-11-22T12:01:00",
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T12:01:00",
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T12:01:00",
+      "limit": 120,
+      "expected": true
+    },
+    {
+      "last": "2026-11-22T13:58:00+02:00",
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T13:58:00+02:00",
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T13:58:00+02:00",
+      "limit": 120,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T06:58:00-05:00",
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T06:58:00-05:00",
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T06:58:00-05:00",
+      "limit": 120,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T11:58:00Z",
+      "limit": -1,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T11:58:00Z",
+      "limit": 0,
+      "expected": false
+    },
+    {
+      "last": "2026-11-22T11:58:00Z",
+      "limit": 120,
+      "expected": false
+    }
+  ]
+}

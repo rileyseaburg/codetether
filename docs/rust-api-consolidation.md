@@ -390,3 +390,10 @@ The plan retains the expected durable snapshot for conditional persistence;
 no release is committed by this component. PostgreSQL transaction integration,
 tenant authorization, revalidation of transcript state, claim release, and
 terminal hooks remain outstanding. Python release endpoints are still active.
+
+UTC-aware worker freshness and rule cooldown gates now match 84 captured Python
+cases. Timestamp arithmetic normalizes offsets and treats naive database times
+as UTC for these gates while preserving strict naive-only comparison elsewhere.
+Boundary and registry/timestamp regressions pass. Authoritative worker lookup,
+heartbeat persistence, and transactional cooldown reservation remain unfinished;
+no background service has switched to the new helpers yet.

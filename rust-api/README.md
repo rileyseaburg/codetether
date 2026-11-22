@@ -502,3 +502,15 @@ authenticated tenant context, transactional transcript revalidation and commit,
 claim release, and completion hooks. Original result/error fields in the plan
 are reports for audit/hooks; a retry transition must clear the stored task error
 as specified by the Python path.
+
+Timestamp arithmetic now has an explicit UTC-normalizing comparison that treats
+naive database timestamps as UTC. Strict naive-only comparisons retain their
+previous behavior. `workers::worker_recent` checks fetched worker rows using
+active status, last-seen/heartbeat fallback, and the inclusive age cutoff.
+Malformed or absent rows are not considered recent. `rules::cooldown_active`
+uses the strict elapsed-time cutoff from Python, including future timestamps
+and disabled nonpositive cooldowns. Eighty-four captured Python cases and
+microsecond tests verify these decisions; timestamp and registry regressions
+also pass. These helpers do not fetch workers or reserve rule execution.
+Freshness must be read from authoritative storage, and cooldown checking and
+updating must be part of the eventual trigger transaction.
