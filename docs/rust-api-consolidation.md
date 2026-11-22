@@ -916,3 +916,11 @@ success. OPA/Redis tests cover durable enrichment, cached degradation, database
 denial, corrupt Redis with memory fallback, and the legacy empty-agent stop.
 Agent/local reader implementations, production database execution, and HTTP
 listing route wiring remain pending.
+
+The concrete running-agent session-list reader is now connected to the listing
+pipeline's reader interface. It encodes the authorized workspace directory,
+requires read permission, accepts only bounded arrays with valid session IDs,
+and rejects explicit foreign scope. Socket tests cover GET/path encoding,
+empty results, malformed responses, and non-success status responses. The
+endpoint registry and production listing route remain unwired, and the
+local-file list reader is still outstanding.

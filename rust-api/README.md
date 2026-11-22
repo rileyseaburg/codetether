@@ -817,6 +817,12 @@ fallback; an unavailable database can degrade a valid source list, but an explic
 database denial never returns cached data. Concrete agent/local list readers,
 production database execution, and HTTP routing are still required.
 
+`LocalAgent` now implements the session-list reader using a bounded loopback
+`GET /session?directory=...` request. It requires workspace read permission,
+validates returned session IDs and scope, and preserves successful empty lists.
+The endpoint must still come from the authorized workspace's agent registry.
+The local-file list reader and production listing route remain pending.
+
 `session_sync::run` now commits a validated session-list batch and publishes the
 legacy Redis workspace-session snapshot only after all writes succeed. Partial
 or unknown commit failures report the confirmed prefix and leave the cache

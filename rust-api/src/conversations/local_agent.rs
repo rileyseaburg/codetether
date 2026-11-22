@@ -1,6 +1,6 @@
 //! Loopback agent resume transport. Endpoint selection must come from the
 //! authorized workspace's running-agent registry, never a request-supplied URL.
-use super::access::SessionBinding;
+use super::access::{SessionBinding, WorkspaceBinding};
 use crate::{
     http::client::LocalClient,
     json::{self, Object, Value},
@@ -24,6 +24,46 @@ pub struct LocalAgent {
     client: LocalClient,
 }
 impl LocalAgent {
+    pub fn sessions(&self, workspace: &WorkspaceBinding) -> Result<Vec<Object>, Error> {
+        if !workspace.may_read() {
+            return Err(Error::Forbidden);
+        }
+        let sessions = self.sessions_at(workspace.path())?;
+        for session in &sessions {
+            super::session_cache::validate(workspace, session)
+                .map_err(|_| Error::InvalidHistory)?;
+        }
+        Ok(sessions)
+    }
+    fn sessions_at(&self, directory: &str) -> Result<Vec<Object>, Error> {
+        let response = self
+            .client
+            .get_json(&format!("/session?directory={}", component(directory)))
+            .map_err(|_| Error::Unavailable)?;
+        if response.status != 200 {
+            return Err(Error::Status(response.status));
+        }
+        let value =
+            json::parse(std::str::from_utf8(&response.body).map_err(|_| Error::InvalidHistory)?)
+                .map_err(|_| Error::InvalidHistory)?;
+        let Value::Array(rows) = value else {
+            return Err(Error::InvalidHistory);
+        };
+        if rows.len() > 4096 {
+            return Err(Error::InvalidHistory);
+        }
+        rows.into_iter()
+            .map(|row| {
+                let Value::Object(row) = row else {
+                    return Err(Error::InvalidHistory);
+                };
+                if !matches!(row.get("id"),Some(Value::String(id)) if !id.is_empty()) {
+                    return Err(Error::InvalidHistory);
+                }
+                Ok(row)
+            })
+            .collect()
+    }
     pub fn new(address: SocketAddr, timeout: Duration) -> Result<Self, Error> {
         Ok(Self {
             client: LocalClient::new(address, timeout).map_err(|_| Error::InvalidEndpoint)?,
@@ -121,6 +161,16 @@ impl LocalAgent {
         Ok(Resumed::Message(value))
     }
 }
+impl super::session_listing::Reader for LocalAgent {
+    fn read(
+        &self,
+        workspace: &WorkspaceBinding,
+    ) -> Result<Option<Vec<Object>>, super::session_listing::Unavailable> {
+        self.sessions(workspace)
+            .map(Some)
+            .map_err(|_| super::session_listing::Unavailable)
+    }
+}
 fn component(value: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     let mut output = String::new();
@@ -188,6 +238,30 @@ mod tests {
             panic!()
         };
         o
+    }
+    #[test]
+    fn session_listing_uses_encoded_directory_and_get_only() {
+        let (agent, server) = server(vec![Some((200, r#"[{"id":"session","title":"Title"}]"#))]);
+        assert_eq!(agent.sessions_at("/work space&x").unwrap().len(), 1);
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(requests[0].target, "/session?directory=%2Fwork%20space%26x");
+        assert!(requests[0].body.is_empty());
+    }
+    #[test]
+    fn session_listing_preserves_empty_and_rejects_malformed_responses() {
+        for body in ["bad", "{}", "null", "[null]", "[{}]", r#"[{"id":""}]"#] {
+            let (agent, server) = server(vec![Some((200, body))]);
+            assert_eq!(agent.sessions_at("/work"), Err(Error::InvalidHistory));
+            server.join().unwrap();
+        }
+        let (agent, server) = server(vec![Some((200, "[]"))]);
+        assert!(agent.sessions_at("/work").unwrap().is_empty());
+        server.join().unwrap();
+        let (agent, server) = self::server(vec![Some((503, "private message"))]);
+        assert_eq!(agent.sessions_at("/work"), Err(Error::Status(503)));
+        server.join().unwrap();
     }
     #[test]
     fn history_uses_encoded_get_without_session_initialization() {
