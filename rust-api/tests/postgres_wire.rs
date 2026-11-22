@@ -2755,6 +2755,14 @@ fn exercise_conversation_runtime(
     assert_eq!(heartbeat_probe.query("SELECT status,worker_id,tenant_id FROM tasks WHERE id='http-claim'", &[]).unwrap().rows, vec![vec![Some("running".into()),Some("worker-two".into()),Some("t1".into())]]);
     let finish_path = "/v1/agent/tasks/http-claim/complete";
     let run_id = heartbeat_probe.query("SELECT id FROM task_runs WHERE task_id='http-claim'", &[]).unwrap().rows[0][0].clone().unwrap();
+    let input_path = format!("/v1/agent/tasks/http-claim/input?run_id={run_id}");
+    let input = client.get_json(&input_path).unwrap();
+    assert_eq!(input.status, 200);
+    assert!(String::from_utf8(input.body).unwrap().contains("Prompt"));
+    assert_eq!(anonymous.get_json(&input_path).unwrap().status, 401);
+    assert_eq!(client.post_json(&input_path, b"{}").unwrap().status, 405);
+    assert_eq!(client.get_json("/v1/agent/tasks/http-claim/input?run_id=wrong").unwrap().status, 404);
+    assert_eq!(client.get_json("/v1/agent/tasks/http-claim/input").unwrap().status, 422);
     let runs_path = codetether_api::postgres::worker_runs::PATH;
     let active_runs = client.get_json(runs_path).unwrap();
     assert_eq!(active_runs.status, 200);
@@ -2838,6 +2846,7 @@ fn exercise_conversation_runtime(
     assert_eq!(finished.status, 200, "{}", String::from_utf8_lossy(&finished.body));
     assert!(String::from_utf8(finished.body).unwrap().contains("completed"));
     assert_eq!(heartbeat_probe.query("SELECT t.status,t.result,r.status,r.result_summary FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='http-claim'", &[]).unwrap().rows, vec![vec![Some("completed".into()),Some("finished over HTTP".into()),Some("completed".into()),Some("finished over HTTP".into())]]);
+    assert_eq!(client.get_json(&input_path).unwrap().status, 404);
     assert_eq!(client.post_json(finish_path, completion.as_bytes()).unwrap().status, 409);
     let observed = client.get_json(run_path).unwrap();
     assert_eq!(observed.status, 200);
@@ -3934,11 +3943,36 @@ fn exercise_pending_queue(db: &Database, now: &codetether_api::timestamp::Timest
         }).collect()
     };
     assert_eq!(ids(worker_pending::read(&config, &worker, now).unwrap()), vec!["queue-first", "queue-second"]);
-    execution_claim::claim(&config, &worker, "queue-first", 60, now).unwrap();
+    let claimed = execution_claim::claim(&config, &worker, "queue-first", 60, now).unwrap();
+    let Value::String(input_run) = &claimed["run_id"] else { panic!("run id") };
+    use codetether_api::postgres::worker_input;
+    let leased_input = worker_input::read(&config, &worker, "queue-first", input_run, now).unwrap().unwrap();
+    assert!(codetether_api::json::encode(&leased_input).contains("prompt"));
+    probe.batch("INSERT INTO task_runs(id,task_id,tenant_id,status) VALUES ('input-conflict','queue-first','t2','queued');").unwrap();
+    assert!(worker_input::read(&config, &worker, "queue-first", input_run, now).unwrap().is_none());
+    probe.query("DELETE FROM task_runs WHERE id='input-conflict'", &[]).unwrap();
+    probe.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{worker_personality}','\"missing-input-persona\"') WHERE id='queue-first'", &[]).unwrap();
+    assert!(matches!(worker_input::read(&config, &worker, "queue-first", input_run, now), Err(execution_claim::Error::Unavailable)));
+    probe.query("UPDATE tasks SET metadata=metadata-'worker_personality' WHERE id='queue-first'", &[]).unwrap();
+
+    assert!(worker_input::read(&config, &worker, "queue-first", "wrong", now).unwrap().is_none());
+    let foreign = WorkerIdentity { id: worker.id.clone(), tenant: "t2".into() };
+    assert!(worker_input::read(&config, &foreign, "queue-first", input_run, now).unwrap().is_none());
+    probe.query("UPDATE workspaces SET worker_id='worker-two' WHERE id='queue-own'", &[]).unwrap();
+    assert!(worker_input::read(&config, &worker, "queue-first", input_run, now).unwrap().is_none());
+    probe.query("UPDATE workspaces SET worker_id='queue-worker' WHERE id='queue-own'", &[]).unwrap();
+    let boundary = codetether_api::timestamp::Timestamp::from_value(&Value::String("2026-01-03T00:01:00Z".into())).unwrap();
+    assert!(worker_input::read(&config, &worker, "queue-first", input_run, &boundary).unwrap().is_none());
+    probe.query("UPDATE task_runs SET lease_expires_at='2099-01-01' WHERE task_id='queue-first'", &[]).unwrap();
+    let deadline = codetether_api::timestamp::Timestamp::from_value(&Value::String("2026-01-03T00:10:00Z".into())).unwrap();
+    assert!(worker_input::read(&config, &worker, "queue-first", input_run, &deadline).unwrap().is_none());
+
+
     assert_eq!(ids(worker_pending::read(&config, &worker, now).unwrap()), vec!["queue-second"]);
     use codetether_api::postgres::worker_runs;
     let discovery = |after: &str| codetether_api::json::encode(&worker_runs::read(&config, &worker, after).unwrap());
     probe.query("UPDATE task_runs SET checkpoint='{\"cursor\":42}', checkpoint_seq=3, lease_expires_at='2020-01-01' WHERE task_id='queue-first'", &[]).unwrap();
+    assert!(worker_input::read(&config, &worker, "queue-first", input_run, now).unwrap().is_none());
     let discovered = discovery("");
     assert!(discovered.contains("queue-first"));
     assert!(discovered.contains("\"checkpoint_seq\":3"));

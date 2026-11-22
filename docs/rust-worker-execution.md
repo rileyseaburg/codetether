@@ -176,3 +176,19 @@ the existing claim/renew endpoints to establish a valid lease, and do not resume
 a task whose claim is rejected. Ambiguous multiple-active-run records are
 excluded rather than selecting one arbitrarily. This endpoint makes recorded
 run IDs discoverable; automatic worker restart orchestration remains to be wired.
+
+### Retrieving input for a reclaimed run
+
+After successfully claiming or renewing a run, a worker can read
+`GET /v1/agent/tasks/{task_id}/input?run_id={run_id}`. The response contains the
+scoped `task`, `run_id`, `lease_expires_at`, and `execution_deadline`. It requires
+an active same-tenant worker, current task ownership, the exact running lease,
+and both deadlines strictly later than request time. Conflicting active runs,
+foreign/missing runs, completed tasks, and expired leases return no input.
+Workspace ownership is rechecked, with the same global/clone exceptions used by
+claims. Stored persona restrictions are applied before returning the task.
+
+This read never grants or extends a lease. Workers must still renew before
+expiry and handle a rejected claim/renewal by stopping execution. This supplies
+the server-side input retrieval step; worker-side automatic restart recovery
+and production authentication are still not connected.

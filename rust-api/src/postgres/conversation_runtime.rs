@@ -101,6 +101,7 @@ impl<A: Authenticate> Runtime<A> {
         let finish = super::execution_finish_http::route(path).is_some();
         let renew = super::execution_renew_http::route(path).is_some();
         let worker_run = super::worker_run::route(path).is_some();
+        let worker_input = super::worker_input::route(path).is_some();
         let pending = path == super::worker_pending::PATH;
         let runs = path == super::worker_runs::PATH;
         if !sync
@@ -116,6 +117,7 @@ impl<A: Authenticate> Runtime<A> {
             && !finish
             && !renew
             && !worker_run
+            && !worker_input
             && !pending
             && !runs
         {
@@ -130,6 +132,9 @@ impl<A: Authenticate> Runtime<A> {
         }
         if pending {
             return Some(super::worker_pending::handle(request, &identity, &self.database, now));
+        }
+        if worker_input {
+            return super::worker_input::handle(request, &identity, &self.database, now);
         }
         if worker_run {
             return super::worker_run::handle(request, &identity, &self.database);
