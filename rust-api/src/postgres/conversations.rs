@@ -1,4 +1,4 @@
-//! Native authoritative conversation ownership and history reads.
+//! Native conversation ownership, reads, and commit-confirmed persistence.
 use super::{Session, Transaction};
 use crate::{
     conversations::{
@@ -161,5 +161,110 @@ impl SessionResolver for Database {
             },
             _ => Err(access::Error::Unavailable),
         }
+    }
+}
+
+impl Database {
+    fn commit_ids(
+        &mut self,
+        sql: &str,
+        values: &[Value],
+        count: usize,
+    ) -> Result<Vec<String>, crate::conversations::message_write::CommitError> {
+        use crate::conversations::message_write::CommitError as Error;
+        if values.len() != count {
+            return Err(Error::InvalidResult);
+        }
+        let parameters: Result<Vec<_>, _> = values
+            .iter()
+            .map(|value| match value {
+                Value::Null => Ok(None),
+                Value::String(s) if s.len() <= 1024 * 1024 && !s.contains('\0') => {
+                    Ok(Some(s.as_str()))
+                }
+                Value::Number(n) => Ok(Some(n.as_str())),
+                _ => Err(Error::InvalidResult),
+            })
+            .collect();
+        let parameters = parameters?;
+        let Some(Value::String(expected)) = values.first() else {
+            return Err(Error::InvalidResult);
+        };
+        let slot = self.connection.get_mut();
+        let connection = slot.as_mut().ok_or(Error::Unavailable)?;
+        let result = (|| {
+            let begin = connection
+                .query("BEGIN", &[])
+                .map_err(|_| Error::Unavailable)?;
+            if begin.command != "BEGIN" || begin.transaction != Transaction::InTransaction {
+                return Err(Error::InvalidResult);
+            }
+            let written = connection
+                .query(sql, &parameters)
+                .map_err(|_| Error::Unavailable)?;
+            if written.transaction != Transaction::InTransaction
+                || written.columns.len() != 1
+                || !written.command.starts_with("INSERT ")
+                || written.rows.len() > 1
+            {
+                return Err(Error::InvalidResult);
+            }
+            let mut ids = Vec::new();
+            for row in written.rows {
+                match row.as_slice() {
+                    [Some(id)] if id == expected => ids.push(id.clone()),
+                    _ => return Err(Error::InvalidResult),
+                }
+            }
+            let commit = connection
+                .query("COMMIT", &[])
+                .map_err(|_| Error::OutcomeUnknown)?;
+            if commit.command != "COMMIT" || commit.transaction != Transaction::Idle {
+                return Err(Error::OutcomeUnknown);
+            }
+            Ok(ids)
+        })();
+        if result.is_err() {
+            // Close to roll back uncommitted changes. Never retry uncertain commits.
+            slot.take();
+        }
+        result
+    }
+}
+impl crate::conversations::message_write::Database for Database {
+    fn commit_message(
+        &mut self,
+        sql: &str,
+        parameters: &[Value],
+    ) -> Result<Vec<String>, crate::conversations::message_write::CommitError> {
+        use crate::conversations::message_write::{CommitError, UPSERT_SQL, WORKER_UPSERT_SQL};
+        let count = if sql == UPSERT_SQL {
+            11
+        } else if sql == WORKER_UPSERT_SQL {
+            12
+        } else {
+            return Err(CommitError::InvalidResult);
+        };
+        self.commit_ids(sql, parameters, count)
+    }
+}
+impl crate::conversations::session_write::Database for Database {
+    fn commit_session(
+        &mut self,
+        sql: &str,
+        parameters: &[Value],
+    ) -> Result<Vec<String>, crate::conversations::message_write::CommitError> {
+        use crate::conversations::{
+            message_write::CommitError,
+            session_write::{SQL, WORKER_SQL},
+        };
+        let count = if sql == SQL {
+            10
+        } else if sql == WORKER_SQL {
+            11
+        } else {
+            return Err(CommitError::InvalidResult);
+        };
+        self.commit_ids(sql, parameters, count)
     }
 }

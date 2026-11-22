@@ -528,7 +528,7 @@ fn executable_migrates_before_listening_and_aborts_on_migration_failure() {
 
 #[test]
 #[ignore = "requires Docker, local postgres:16-alpine image and OPA; isolated database and policy server"]
-fn native_conversation_reads_recheck_tenant_ownership() {
+fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
     use codetether_api::{
         conversations::access::{self, SessionResolver, WorkspaceResolver},
         json::{self, Object, Value},
@@ -588,7 +588,7 @@ fn native_conversation_reads_recheck_tenant_ownership() {
         INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('w1','one','/one','t1'),('w2','two','/two','t2');
         INSERT INTO sessions(id,workspace_id,tenant_id) VALUES ('s1','w1','t1'),('foreign','w2','t2'),('conflicting','w1','t2'),('legacy','w1',NULL);
         INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES ('m2','s1','assistant','second','2026-01-02'),('m1','s1','user','first','2026-01-01'),('secret','foreign','user','private','2026-01-01');").unwrap();
-    let store = Conversations::connect(
+    let mut store = Conversations::connect(
         &db.dir.join(".s.PGSQL.5432"),
         "postgres",
         "postgres",
@@ -629,6 +629,148 @@ fn native_conversation_reads_recheck_tenant_ownership() {
     assert!(
         matches!(store.details(&session).unwrap(), Value::Object(row) if matches!(&row["sessions"], Value::Array(rows) if rows.len() == 1))
     );
+    use codetether_api::{
+        conversations::{message_write, session_write},
+        timestamp::Timestamp,
+    };
+    let writable =
+        access::authorize_workspace("w1", &identity, &store, &opa, &RoleConfig::default()).unwrap();
+    let now = Timestamp::from_value(&Value::String("2026-01-03T00:00:00Z".into())).unwrap();
+    let created = Object::from([
+        ("id".into(), Value::String("native-session".into())),
+        ("title".into(), Value::String("Native session".into())),
+    ]);
+    session_write::prepare(&writable, &created, &now)
+        .unwrap()
+        .commit(&mut store)
+        .unwrap();
+    let created_binding = writable.bind_session("native-session", &store).unwrap();
+    let message = Object::from([
+        ("id".into(), Value::String("native-message".into())),
+        ("session_id".into(), Value::String("native-session".into())),
+        ("role".into(), Value::String("user".into())),
+        (
+            "content".into(),
+            Value::String("Quoted '; SELECT secret; -- 世界".into()),
+        ),
+        ("cost".into(), Value::from(2_i64)),
+    ]);
+    let confirmed = message_write::prepare(&created_binding, &message, &now)
+        .unwrap()
+        .commit(&mut store, || {
+            assert_eq!(
+                setup
+                    .query(
+                        "SELECT content FROM session_messages WHERE id='native-message'",
+                        &[]
+                    )
+                    .unwrap()
+                    .rows,
+                vec![vec![Some("Quoted '; SELECT secret; -- 世界".into())]]
+            );
+            Err("synthetic cache failure")
+        })
+        .unwrap();
+    assert_eq!(confirmed.publication, Err("synthetic cache failure"));
+    assert_eq!(store.history(&created_binding, 10).unwrap().len(), 1);
+    // Global message IDs cannot be used to overwrite another session's content.
+    let mut collision = message.clone();
+    collision.insert("id".into(), Value::String("secret".into()));
+    assert!(matches!(
+        message_write::prepare(&created_binding, &collision, &now)
+            .unwrap()
+            .commit(&mut store, || -> Result<(), ()> {
+                panic!("denied write published")
+            }),
+        Err(message_write::CommitError::Denied)
+    ));
+    // A deferred database failure during COMMIT never publishes or retries.
+    setup.batch("CREATE FUNCTION reject_native_message() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = 'deferred-message' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_native_message AFTER INSERT ON session_messages DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_native_message();").unwrap();
+    let mut failed_store = Conversations::connect(
+        &db.dir.join(".s.PGSQL.5432"),
+        "postgres",
+        "postgres",
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    let mut deferred = message.clone();
+    deferred.insert("id".into(), Value::String("deferred-message".into()));
+    assert!(matches!(
+        message_write::prepare(&created_binding, &deferred, &now)
+            .unwrap()
+            .commit(&mut failed_store, || -> Result<(), ()> {
+                panic!("failed commit published")
+            }),
+        Err(message_write::CommitError::OutcomeUnknown)
+    ));
+    assert!(matches!(
+        failed_store.history(&created_binding, 1),
+        Err(access::Error::Unavailable)
+    ));
+    assert_eq!(
+        setup
+            .query(
+                "SELECT count(*)::text FROM session_messages WHERE id='deferred-message'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("0".into())]]
+    );
+    // Exercise worker-specific SQL with the same native transaction adapter.
+    setup.batch("INSERT INTO workers(worker_id,name,tenant_id) VALUES ('worker-one','one','t1'),('worker-two','two','t1'); UPDATE workspaces SET worker_id='worker-one' WHERE id='w1';").unwrap();
+    let mut worker_session = session_write::prepare(&writable, &created, &now)
+        .unwrap()
+        .parameters()
+        .to_vec();
+    worker_session.push(Value::String("worker-one".into()));
+    assert_eq!(
+        session_write::Database::commit_session(
+            &mut store,
+            session_write::WORKER_SQL,
+            &worker_session
+        )
+        .unwrap(),
+        vec!["native-session"]
+    );
+    let mut worker_message = message_write::prepare(&created_binding, &message, &now)
+        .unwrap()
+        .parameters()
+        .to_vec();
+    worker_message.push(Value::String("worker-one".into()));
+    assert_eq!(
+        message_write::Database::commit_message(
+            &mut store,
+            message_write::WORKER_UPSERT_SQL,
+            &worker_message
+        )
+        .unwrap(),
+        vec!["native-message"]
+    );
+    setup
+        .query(
+            "UPDATE workspaces SET worker_id='worker-two' WHERE id='w1'",
+            &[],
+        )
+        .unwrap();
+    assert!(
+        session_write::Database::commit_session(
+            &mut store,
+            session_write::WORKER_SQL,
+            &worker_session
+        )
+        .unwrap()
+        .is_empty()
+    );
+    assert!(
+        message_write::Database::commit_message(
+            &mut store,
+            message_write::WORKER_UPSERT_SQL,
+            &worker_message
+        )
+        .unwrap()
+        .is_empty()
+    );
     setup
         .query("UPDATE workspaces SET tenant_id='t2' WHERE id='w1'", &[])
         .unwrap();
@@ -643,5 +785,19 @@ fn native_conversation_reads_recheck_tenant_ownership() {
             .resolve_session("t1", "w1", "legacy")
             .unwrap()
             .is_none()
+    );
+    assert!(matches!(
+        message_write::prepare(&created_binding, &message, &now)
+            .unwrap()
+            .commit(&mut store, || -> Result<(), ()> {
+                panic!("revoked write published")
+            }),
+        Err(message_write::CommitError::Denied)
+    ));
+    assert_eq!(
+        session_write::prepare(&writable, &created, &now)
+            .unwrap()
+            .commit(&mut store),
+        Err(message_write::CommitError::Denied)
     );
 }

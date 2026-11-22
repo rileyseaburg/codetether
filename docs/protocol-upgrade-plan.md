@@ -741,3 +741,21 @@ ownership changed. Library Clippy passed. The test uses a synthetic verified
 identity to isolate database/policy behavior; it does not prove cryptographic
 login verification. Conversation writes, resume dispatch and authenticated HTTP
 composition still need native runtime wiring.
+
+The native conversation adapter now implements both message and session write
+contracts, including their worker-specific SQL variants. It accepts only the
+known parameterized statements, validates scalar bind values, owns explicit
+BEGIN/COMMIT boundaries, and returns IDs only after a confirmed commit. Returned
+IDs are checked against the requested record before commit. Connection or result
+failures close the connection; COMMIT failures return OutcomeUnknown and never
+trigger automatic write retries. Existing write plans still control publication
+after confirmation and distinguish denied writes from successful writes.
+
+Validation: the real PostgreSQL/OPA conversation test passed with session creation,
+quoted Unicode message content, numeric and NULL fields, independent-connection
+visibility before publication, cache publication failure, cross-session ID
+collision denial, a deferred constraint failure at COMMIT, and no reuse of the
+failed connection. Both worker SQL variants accepted an assigned worker and
+returned no rows after reassignment; stale tenant bindings could not write after
+workspace ownership changed. Library Clippy passed. This completes the native
+conversation read/write adapter, not authenticated endpoint or resume wiring.
