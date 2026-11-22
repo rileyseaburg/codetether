@@ -374,3 +374,50 @@ impl crate::conversations::worker_sync::AssignmentResolver for Database {
         }
     }
 }
+
+impl Database {
+    /// Resolve a personality slug within the verified tenant or shared builtins.
+    /// User-only profiles without tenant ownership cannot be granted by this API.
+    pub fn worker_profile(
+        &self,
+        tenant: &str,
+        slug: &str,
+    ) -> Result<Option<crate::workers::Profile>, crate::workers::ScopeError> {
+        use crate::workers::{Profile, ScopeError};
+        if tenant.is_empty() {
+            return Err(ScopeError::MissingTenant);
+        }
+        if slug.is_empty() {
+            return Err(ScopeError::MissingProfile);
+        }
+        let rows = self.rows("SELECT allowed_tools::text, allowed_paths::text, allowed_namespaces::text FROM worker_profiles WHERE slug=$2 AND (tenant_id=$1 OR (is_builtin=TRUE AND tenant_id IS NULL))", &[Some(tenant), Some(slug)]).map_err(|_| ScopeError::Unavailable)?;
+        match rows.as_slice() {
+            [] => Ok(None),
+            [row] if row.len() == 3 => {
+                let fields = ["allowed_tools", "allowed_paths", "allowed_namespaces"]
+                    .into_iter()
+                    .zip(row.iter())
+                    .map(|(key, value)| {
+                        (
+                            key.into(),
+                            value.clone().map(Value::String).unwrap_or(Value::Null),
+                        )
+                    })
+                    .collect();
+                Profile::from_row(&fields).map(Some)
+            }
+            _ => Err(ScopeError::InvalidProfile),
+        }
+    }
+    /// Re-read worker ownership when dispatching a tenant's workspace task.
+    pub fn worker_owns(
+        &self,
+        tenant: &str,
+        worker: &str,
+        workspace: &str,
+    ) -> Result<bool, crate::conversations::worker_sync::Error> {
+        use crate::conversations::worker_sync::AssignmentResolver;
+        Ok(AssignmentResolver::resolve(self, tenant, workspace)?
+            .is_some_and(|assignment| assignment.worker == worker))
+    }
+}

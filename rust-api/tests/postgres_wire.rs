@@ -581,9 +581,18 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
     }
     let db = Database::start();
     let mut setup = db.connect();
-    setup
-        .batch(codetether_api::migrations::BASE_SCHEMA)
-        .unwrap();
+    let migration_plan = codetether_api::migrations::discover(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../a2a_server/migrations"),
+    )
+    .unwrap();
+    let migrator = codetether_api::postgres::migrations::Database::connect(
+        &db.dir.join(".s.PGSQL.5432"),
+        "postgres",
+        "postgres",
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    codetether_api::migrations::run(migrator, &migration_plan).unwrap();
     setup.batch("INSERT INTO tenants(id,realm_name) VALUES ('t1','r1'),('t2','r2');
         INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('w1','one','/one','t1'),('w2','two','/two','t2');
         INSERT INTO sessions(id,workspace_id,tenant_id) VALUES ('s1','w1','t1'),('foreign','w2','t2'),('conflicting','w1','t2'),('legacy','w1',NULL);
@@ -903,6 +912,59 @@ fn exercise_native_resume(
     probe: &mut Session,
     now: &codetether_api::timestamp::Timestamp,
 ) {
+    use codetether_api::{
+        json::{self, Value},
+        workers,
+    };
+    probe.batch("INSERT INTO worker_profiles(slug,name,tenant_id,is_builtin,allowed_tools,allowed_paths,allowed_namespaces) VALUES
+        ('native-owned','owned','t1',false,'[]','[\"/workspace\"]',NULL),
+        ('native-foreign','foreign','t2',false,NULL,NULL,NULL),
+        ('native-shared','shared',NULL,true,NULL,NULL,NULL),
+        ('native-unshared','unshared',NULL,false,NULL,NULL,NULL),
+        ('native-foreign-builtin','foreign builtin','t2',true,NULL,NULL,NULL),
+        ('native-invalid','invalid','t1',false,'{}',NULL,NULL);").unwrap();
+    for slug in [
+        "native-foreign",
+        "native-unshared",
+        "native-foreign-builtin",
+        "missing",
+        "native-owned' OR true --",
+    ] {
+        assert!(database.worker_profile("t1", slug).unwrap().is_none());
+    }
+    assert!(
+        database
+            .worker_profile("t1", "native-shared")
+            .unwrap()
+            .is_some()
+    );
+    assert!(matches!(
+        database.worker_profile("t1", "native-invalid"),
+        Err(workers::ScopeError::InvalidProfile)
+    ));
+    let task = json::parse(r#"{"metadata":{"worker_personality":"native-owned"}}"#).unwrap();
+    let scoped = workers::scope_task(&task, "t1", |tenant, slug| {
+        database.worker_profile(tenant, slug)
+    })
+    .unwrap();
+    let Value::Object(task) = scoped.value() else {
+        panic!()
+    };
+    let Value::Object(metadata) = &task["metadata"] else {
+        panic!()
+    };
+    let Value::Object(scoping) = &metadata["persona_scoping"] else {
+        panic!()
+    };
+    assert_eq!(scoping["allowed_tools"], Value::Array(vec![]));
+    assert_eq!(
+        scoping["allowed_paths"],
+        Value::Array(vec![Value::String("/workspace".into())])
+    );
+    assert!(!scoping.contains_key("allowed_namespaces"));
+    assert!(database.worker_owns("t1", "worker-two", "w1").unwrap());
+    assert!(!database.worker_owns("t1", "worker-one", "w1").unwrap());
+    assert!(!database.worker_owns("t2", "worker-two", "w1").unwrap());
     use codetether_api::conversations::{
         resume_target::{self, Target},
         worker_sync::AssignmentResolver,

@@ -807,3 +807,20 @@ workspace (403), foreign/missing session (404), unsupported method (405), invali
 limit (422), and no-store responses. A subsequent HTTP request was denied after
 workspace ownership changed. Existing native conversation write and resume checks
 also passed in that run. Library Clippy passed.
+
+Native conversation storage now provides the profile and ownership lookups used
+by worker notification. Profile lookup binds the requested slug and verified
+tenant, admitting tenant-owned profiles or explicitly shared builtins with no
+tenant owner. A foreign tenant's builtin flag does not make its profile shared.
+User-only profiles cannot be authorized by this tenant-only lookup. Profile
+restriction columns pass through the existing strict decoder, retaining SQL
+NULL versus empty-array semantics. Worker ownership is re-read through the
+workspace/registered-worker tenant join rather than inferred from task metadata.
+
+Validation: the PostgreSQL/OPA conversation test now initializes its database
+through the complete migration plan. It verified owned/shared profile access,
+foreign/unshared profile exclusion, quoted identifiers, invalid restriction
+rejection, empty tools versus NULL namespaces, and current versus former/foreign
+worker ownership. Existing HTTP reads, conversation writes and resume checks
+also passed in that integration run. Library Clippy passed. Live authenticated
+worker registration and final notification/runtime composition remain pending.
