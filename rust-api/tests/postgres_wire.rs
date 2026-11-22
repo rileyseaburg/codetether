@@ -1103,6 +1103,7 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
     }
     exercise_conversation_runtime(&db, identity.0.clone(), address, &now);
     exercise_native_execution_http(&db, identity.0.clone(), address, &now);
+    exercise_native_tenant_lookup(&db, &identity.0);
     {
         use codetether_api::{
             http::Request,
@@ -2294,6 +2295,23 @@ fn exercise_conversation_runtime(
         401
     );
     assert_eq!(calls.load(Ordering::SeqCst), 12);
+    let tenant = client.get_json("/v1/tenants/me?tenant_id=t2").unwrap();
+    assert_eq!(tenant.status, 200);
+    let codetether_api::json::Value::Object(tenant) =
+        codetether_api::json::parse(std::str::from_utf8(&tenant.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        tenant["id"],
+        codetether_api::json::Value::String("t1".into())
+    );
+    assert_eq!(anonymous.get_json("/v1/tenants/me").unwrap().status, 401);
+    assert_eq!(
+        client.post_json("/v1/tenants/me", b"{}").unwrap().status,
+        405
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 15);
 }
 
 fn exercise_native_execution_http(
@@ -2449,4 +2467,106 @@ fn exercise_native_execution_http(
         execution_http::handle(&endpoint, &denied_origin, &unavailable, publish, now).status,
         403
     );
+}
+
+fn exercise_native_tenant_lookup(db: &Database, user: &codetether_api::json::Object) {
+    use codetether_api::{
+        http::Request,
+        json::{self, Object, Value},
+        policy::{access::IdentityVerifier, input::RoleConfig},
+        postgres::{tenant_http, usage},
+        protocol::rpc::tasks::AccessError,
+    };
+    struct Identity(Object);
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> {
+            Ok(self.0.clone())
+        }
+    }
+    let roles = RoleConfig::default();
+    let config = usage::Config {
+        socket: db.dir.join(".s.PGSQL.5432"),
+        user: "postgres".into(),
+        database: "postgres".into(),
+        timeout: Duration::from_secs(5),
+    };
+    let request = Request {
+        method: "GET".into(),
+        target: "/v1/tenants/me?tenant_id=t2&realm_name=r2".into(),
+        headers: vec![],
+        trailers: vec![],
+        body: br#"{"tenant_id":"t2"}"#.to_vec(),
+    };
+    for (id, realm, expected) in [
+        (Some("t1"), Some("r2"), Some("t1")),
+        (Some("missing"), Some("r1"), Some("t1")),
+        (None, Some("r2"), Some("t2")),
+        (None, None, None),
+        (Some("t1' OR true --"), None, None),
+        (None, Some("missing"), None),
+    ] {
+        let mut user = user.clone();
+        user.insert(
+            "tenant_id".into(),
+            id.map(|s| Value::String(s.into())).unwrap_or(Value::Null),
+        );
+        user.insert(
+            "realm_name".into(),
+            realm
+                .map(|s| Value::String(s.into()))
+                .unwrap_or(Value::Null),
+        );
+        let result = tenant_http::handle(&request, &Identity(user), &config, &roles).unwrap();
+        assert!(
+            result
+                .headers
+                .contains(&("Cache-Control".into(), "no-store".into()))
+        );
+        if let Some(expected) = expected {
+            assert_eq!(result.status, 200);
+            let Value::Object(tenant) =
+                json::parse(std::str::from_utf8(&result.body).unwrap()).unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(tenant["id"], Value::String(expected.into()));
+            assert_eq!(tenant.len(), 8);
+        } else {
+            assert_eq!(result.status, 404);
+        }
+    }
+    let unavailable = usage::Config {
+        socket: db.dir.join("missing-socket"),
+        ..config
+    };
+    assert_eq!(
+        tenant_http::handle(&request, &Identity(user.clone()), &unavailable, &roles)
+            .unwrap()
+            .status,
+        503
+    );
+    let mut invalid = user.clone();
+    invalid.insert("realm_name".into(), Value::Array(vec![]));
+    assert_eq!(
+        tenant_http::handle(&request, &Identity(invalid), &unavailable, &roles)
+            .unwrap()
+            .status,
+        401
+    );
+    db.connect()
+        .query("UPDATE tenants SET plan=NULL WHERE id='t1'", &[])
+        .unwrap();
+    let config = usage::Config {
+        socket: db.dir.join(".s.PGSQL.5432"),
+        ..unavailable
+    };
+    assert_eq!(
+        tenant_http::handle(&request, &Identity(user.clone()), &config, &roles)
+            .unwrap()
+            .status,
+        503
+    );
+    db.connect()
+        .query("UPDATE tenants SET plan='free' WHERE id='t1'", &[])
+        .unwrap();
 }

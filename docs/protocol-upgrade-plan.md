@@ -1104,3 +1104,20 @@ verifies cross-tenant and anonymous denial, no authentication for a rejected
 origin, and one credential verification per accepted request. The test and
 all-target Clippy passed. CLI activation remains pending production identity
 and deployment configuration.
+
+### Native current-tenant endpoint
+
+The shared runtime now dispatches `GET /v1/tenants/me` to native PostgreSQL.
+The endpoint preserves the existing authenticated self-lookup behavior: use the
+verified tenant ID first, then fall back to the verified realm when that ID has
+no row. URL and body fields never select a tenant. The response explicitly
+projects the eight existing tenant response fields; no new database columns
+are exposed automatically. Missing association returns 404, while database or
+invalid stored-record failures return 503. All responses are non-cacheable.
+
+The HTTP/PostgreSQL integration test covers authenticated lookup, anonymous
+rejection and method rejection. Direct endpoint checks cover lookup precedence,
+realm fallback, ignored caller scope, SQL-like identifier input, missing
+association, malformed identity, unavailable database and an invalid stored
+plan. The integration test and all-target Clippy passed. The credential provider
+remains a required deployment dependency; the test uses synthetic identities.

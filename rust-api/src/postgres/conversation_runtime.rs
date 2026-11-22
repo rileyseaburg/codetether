@@ -79,13 +79,17 @@ impl<A: Authenticate> Runtime<A> {
         let read = history_http::route(path).is_some()
             || session_details_http::route(path).is_some()
             || session_listing_http::route(path).is_some();
-        if !sync && !resume && !read {
+        let tenant = path == "/v1/tenants/me";
+        if !sync && !resume && !read && !tenant {
             return None;
         }
         let identity = match self.authentication.authenticate(request) {
             Ok(identity) => identity,
             Err(error) => return Some(failure(error)),
         };
+        if tenant {
+            return super::tenant_http::handle(request, &identity, &self.database, &self.roles);
+        }
         let connect = || {
             Database::connect(
                 &self.database.socket,

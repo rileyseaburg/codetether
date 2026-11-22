@@ -10,6 +10,7 @@ pub mod migrations;
 pub mod usage;
 pub mod execution;
 pub mod execution_http;
+pub mod tenant_http;
 pub mod conversations;
 pub mod conversation_http;
 pub mod conversation_runtime;
