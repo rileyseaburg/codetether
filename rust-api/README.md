@@ -950,3 +950,12 @@ the same tenant. Task ID collisions never update existing tasks. Publication
 runs only after one matching ID and confirmed commit, and publication failure
 remains separate from successful task creation. This is the persistence step;
 remote resume orchestration and concrete worker notification remain pending.
+
+`resume_remote::run` now sequences native IDs, optional prompt persistence,
+creation of a pending resume task, and post-commit publication. It shares the
+prompt/cache step with local resume. Task preparation happens before prompt
+storage, and a failed prompt commit prevents task creation. If a task commit is
+uncertain, the failure retains its generated task ID and the confirmed prompt
+state. A publication failure remains separate from the durable task result.
+The worker publication callback and production branch selection still require
+runtime wiring; no remote HTTP route has been registered yet.

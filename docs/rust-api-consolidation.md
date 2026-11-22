@@ -1063,3 +1063,14 @@ upsert. PostgreSQL tests cover valid/legacy sessions, collisions, foreign scope,
 and missing worker assignment. OPA fixtures cover no publication on failed or
 ambiguous commit and preservation of successful creation when publication fails.
 The remote resume coordinator and actual notification wiring remain unfinished.
+
+The remote-resume coordinator now connects preparation, native IDs, shared
+prompt persistence, durable task creation, and publication after commit. Local
+resume uses the same extracted prompt/cache implementation. Tests exercise
+prompt failure preventing task creation, task failure preventing publication,
+retention of the task ID on uncertain commit, publication failure after a
+successful task write, and prompt-free resume. Existing local socket tests and
+Python-derived resume preparation fixtures continue to validate shared behavior.
+These are ordered separate commits, not an atomic prompt-plus-task transaction;
+failures report the confirmed prefix. Worker notification and runtime routing
+remain to be connected.

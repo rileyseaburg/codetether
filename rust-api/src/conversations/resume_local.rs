@@ -3,7 +3,6 @@
 use super::{
     MessageIds, Resume,
     access::SessionBinding,
-    history,
     local_agent::{LocalAgent, Resumed},
     memory::MemoryHistory,
     message_write,
@@ -54,19 +53,8 @@ pub fn run_with_generated_ids(
     services: Services<'_, impl message_write::Database + super::active_session::Database>,
 ) -> Result<Completed, Failure> {
     authorize(session, &request)?;
-    let ids = if request.prompt.is_some_and(|prompt| !prompt.is_empty()) {
-        let generate = || {
-            crate::ids::Uuid::generate()
-                .map(|id| id.simple())
-                .map_err(|_| before(Error::EntropyUnavailable))
-        };
-        Some((
-            format!("msg_{}", generate()?),
-            format!("prt_{}", generate()?),
-        ))
-    } else {
-        None
-    };
+    let ids = super::resume_prompt::ids(request.prompt.is_some_and(|prompt| !prompt.is_empty()))
+        .map_err(|_| before(Error::EntropyUnavailable))?;
     let borrowed = ids
         .as_ref()
         .map(|(message, part)| MessageIds { message, part });
@@ -99,31 +87,22 @@ pub fn run(
     authorize(session, &request)?;
     let plan = super::prepare_resume(config, request, ids, now)
         .map_err(|e| before(Error::Preparation(e)))?;
-    let mut prompt_committed = false;
-    let mut cache_errors = 0;
-    if let Some(message) = plan.user_message {
-        let Value::Object(row) = message.database else {
-            unreachable!("resume preparation produces a message object")
-        };
-        let write =
-            message_write::prepare(session, &row, now).map_err(|e| before(Error::Message(e)))?;
-        write
-            .commit(services.database, || {
-                if let Some(memory) = services.memory
-                    && memory.append(session, message.cache.clone()).is_err()
-                {
-                    cache_errors += 1;
-                }
-                if let Some(redis) = services.redis
-                    && history::append(redis, session, &message.cache, None, now).is_err()
-                {
-                    cache_errors += 1;
-                }
-                Ok::<(), ()>(())
-            })
-            .map_err(|e| before(Error::Persistence(e)))?;
-        prompt_committed = true;
-    }
+    let prompt = super::resume_prompt::persist(
+        session,
+        plan.user_message,
+        now,
+        services.database,
+        services.memory,
+        services.redis,
+    )
+    .map_err(|error| {
+        before(match error {
+            super::resume_prompt::Error::Message(error) => Error::Message(error),
+            super::resume_prompt::Error::Persistence(error) => Error::Persistence(error),
+        })
+    })?;
+    let prompt_committed = prompt.committed;
+    let cache_errors = prompt.cache_errors;
     let payload = match &plan.local_payload {
         Some(Value::Object(payload)) => Some(payload),
         _ => None,

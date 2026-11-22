@@ -1585,6 +1585,7 @@ fn exercise_history_fallback(
     }
     exercise_local_resume(session);
     exercise_resume_task(session);
+    exercise_remote_resume(session);
     let key = b"a2a:agent:sessions:session:messages";
     let memory = codetether_api::conversations::memory::MemoryHistory::new(2, 4096).unwrap();
     memory
@@ -2750,4 +2751,140 @@ fn exercise_resume_task(session: &codetether_api::conversations::access::Session
         resume_task::prepare(session, &plan.task, "task", &now),
         Err(resume_task::Error::WrongScope)
     ));
+}
+
+fn exercise_remote_resume(session: &codetether_api::conversations::access::SessionBinding<'_>) {
+    use codetether_api::{
+        conversations::{
+            Resume,
+            message_write::{self, CommitError},
+            resume_remote as remote, resume_task,
+        },
+        routing::Config,
+        timestamp::Timestamp,
+    };
+    use std::{cell::RefCell, rc::Rc};
+    struct Store {
+        steps: Rc<RefCell<Vec<&'static str>>>,
+        fail: &'static str,
+        task_id: Option<String>,
+    }
+    impl message_write::Database for Store {
+        fn commit_message(
+            &mut self,
+            sql: &str,
+            parameters: &[Value],
+        ) -> Result<Vec<String>, CommitError> {
+            assert_eq!(sql, message_write::UPSERT_SQL);
+            self.steps.borrow_mut().push("prompt");
+            if self.fail == "prompt" {
+                return Err(CommitError::OutcomeUnknown);
+            }
+            let Value::String(id) = &parameters[0] else {
+                panic!()
+            };
+            assert!(id.starts_with("msg_"));
+            Ok(vec![id.clone()])
+        }
+    }
+    impl resume_task::Database for Store {
+        fn commit_resume_task(
+            &mut self,
+            sql: &str,
+            parameters: &[Value],
+        ) -> Result<Vec<String>, CommitError> {
+            assert_eq!(sql, resume_task::SQL);
+            self.steps.borrow_mut().push("task");
+            let Value::String(id) = &parameters[0] else {
+                panic!()
+            };
+            self.task_id = Some(id.clone());
+            if self.fail == "task" {
+                return Err(CommitError::OutcomeUnknown);
+            }
+            Ok(vec![id.clone()])
+        }
+    }
+    let now = Timestamp::now_naive_utc().unwrap();
+    for (fail, prompt) in [
+        ("prompt", Some("continue")),
+        ("task", Some("continue")),
+        ("none", Some("continue")),
+        ("none", None),
+    ] {
+        let steps = Rc::new(RefCell::new(vec![]));
+        let mut store = Store {
+            steps: steps.clone(),
+            fail,
+            task_id: None,
+        };
+        let result = remote::run(
+            session,
+            Resume {
+                workspace_id: session.workspace().id(),
+                session_id: session.id(),
+                prompt,
+                agent: "build",
+                model: None,
+                model_ref: None,
+                worker_personality: None,
+            },
+            &Config::default(),
+            &now,
+            remote::Services {
+                database: &mut store,
+                memory: None,
+                redis: None,
+            },
+            |task| {
+                assert_eq!(task.id().len(), 36);
+                steps.borrow_mut().push("publish");
+                Err("notification unavailable")
+            },
+        );
+        match fail {
+            "prompt" => {
+                let failure = result.err().unwrap();
+                assert!(!failure.prompt_committed);
+                assert!(failure.task_id.is_none());
+                assert_eq!(*steps.borrow(), ["prompt"]);
+            }
+            "task" => {
+                let failure = result.err().unwrap();
+                assert!(failure.prompt_committed);
+                assert_eq!(failure.task_id, store.task_id);
+                assert_eq!(
+                    failure.error,
+                    remote::Error::TaskCommit(CommitError::OutcomeUnknown)
+                );
+                assert_eq!(*steps.borrow(), ["prompt", "task"]);
+            }
+            _ => {
+                let done = result.unwrap();
+                assert_eq!(done.prompt_committed, prompt.is_some());
+                assert_eq!(done.publication, Err("notification unavailable"));
+                let Value::Object(response) = done.response else {
+                    panic!()
+                };
+                assert_eq!(response["success"], Value::Bool(true));
+                assert_eq!(response["task_id"], Value::String(store.task_id.unwrap()));
+                assert_eq!(
+                    response["active_session_id"],
+                    Value::String("session".into())
+                );
+                let Value::Object(routing) = &response["routing"] else {
+                    panic!()
+                };
+                assert!(!routing.contains_key("model_source"));
+                assert_eq!(
+                    *steps.borrow(),
+                    if prompt.is_some() {
+                        vec!["prompt", "task", "publish"]
+                    } else {
+                        vec!["task", "publish"]
+                    }
+                );
+            }
+        }
+    }
 }
