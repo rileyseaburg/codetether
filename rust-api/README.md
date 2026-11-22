@@ -791,6 +791,12 @@ an empty list, and each decoded row is checked against the workspace and tenant.
 Legacy null-tenant sessions remain readable through their verified workspace.
 The production query executor and listing route are still required.
 
+`session_cache::read` retrieves worker-synced session lists under a readable
+workspace binding. It preserves the snapshot timestamp and cache TTL, treats
+empty snapshots as misses, and rejects malformed records or explicit foreign
+scope. Durable-list merging, filtering, pagination, and full source fallback
+remain to be connected for the session-list route.
+
 `session_sync::run` now commits a validated session-list batch and publishes the
 legacy Redis workspace-session snapshot only after all writes succeed. Partial
 or unknown commit failures report the confirmed prefix and leave the cache

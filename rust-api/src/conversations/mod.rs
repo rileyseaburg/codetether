@@ -8,6 +8,7 @@ pub mod memory;
 pub mod message_read;
 pub mod message_write;
 pub mod records;
+pub mod session_cache;
 pub mod session_read;
 pub mod session_sync;
 pub mod session_write;

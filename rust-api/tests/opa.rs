@@ -978,7 +978,7 @@ fn exercise_worker_sync(
     let new_session = workspace_permit
         .prepare_session(&worker_session, &clock)
         .unwrap();
-    exercise_session_list_sync(&workspace_permit, client, &clock);
+    exercise_session_list_sync(&workspace_permit, session.workspace(), client, &clock);
     assert_eq!(
         new_session.sql(),
         codetether_api::conversations::session_write::WORKER_SQL
@@ -1613,6 +1613,7 @@ fn exercise_write_only_binding(
 
 fn exercise_session_list_sync(
     permit: &codetether_api::conversations::worker_sync::WorkspacePermit<'_>,
+    workspace: &codetether_api::conversations::access::WorkspaceBinding,
     client: &codetether_api::redis::Client,
     now: &codetether_api::timestamp::Timestamp,
 ) {
@@ -1690,7 +1691,40 @@ fn exercise_session_list_sync(
         Value::Array(sessions.into_iter().map(Value::Object).collect())
     );
     assert_eq!(payload["worker_id"], Value::String("worker".into()));
+    let loaded = codetether_api::conversations::session_cache::read(client, workspace)
+        .unwrap()
+        .unwrap();
+    assert_eq!(loaded.sessions.len(), 2);
+    assert_eq!(loaded.synced_at, Value::String(now.isoformat()));
+    client.command(&[b"EXPIRE", key, b"60"]).unwrap();
+    assert!(
+        codetether_api::conversations::session_cache::read(client, workspace)
+            .unwrap()
+            .is_some()
+    );
+    assert!(matches!(client.command(&[b"TTL",key]).unwrap(),Reply::Integer(n) if n>0));
+    client
+        .command(&[
+            b"SET",
+            key,
+            br#"{"sessions":[{"id":"foreign","tenant_id":"other"}]}"#,
+        ])
+        .unwrap();
+    assert!(matches!(
+        codetether_api::conversations::session_cache::read(client, workspace),
+        Err(codetether_api::conversations::session_cache::Error::WrongScope)
+    ));
+    client.command(&[b"SET", key, b"invalid json"]).unwrap();
+    assert!(matches!(
+        codetether_api::conversations::session_cache::read(client, workspace),
+        Err(codetether_api::conversations::session_cache::Error::InvalidPayload)
+    ));
     let empty = session_sync::run(permit, &[], now, &mut store, Some(client)).unwrap();
     assert_eq!(empty.committed, 0);
     assert_eq!(store.calls, 2);
+    assert!(
+        codetether_api::conversations::session_cache::read(client, workspace)
+            .unwrap()
+            .is_none()
+    );
 }

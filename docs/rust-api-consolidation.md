@@ -870,3 +870,11 @@ access from an authorized empty list and rejects any row outside the bound
 workspace/tenant. OPA tests cover permissions and result scope; PostgreSQL checks
 cover legacy rows, limits, and foreign-tenant denial. Production execution and
 the HTTP listing route remain unfinished.
+
+Redis-backed session-list reads now require workspace read permission and check
+each session's identifier and any explicit workspace/codebase/tenant fields.
+They preserve snapshot timestamps without changing TTL, distinguish invalid
+payloads from empty/missing snapshots, and reject cross-scope cache contents.
+OPA/Redis integration checks cover a synced list, timestamp/TTL preservation,
+foreign scope, corrupt JSON, and an empty snapshot. Source merging, pagination,
+and the production listing route remain unfinished.
