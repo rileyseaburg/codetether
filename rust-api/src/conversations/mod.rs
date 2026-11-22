@@ -12,6 +12,7 @@ pub mod message_write;
 pub mod records;
 pub mod resume_local;
 pub mod resume_local_http;
+pub mod resume_notify;
 pub mod resume_prompt;
 pub mod resume_remote;
 pub mod resume_task;

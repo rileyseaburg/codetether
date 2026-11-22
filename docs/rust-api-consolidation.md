@@ -1074,3 +1074,12 @@ Python-derived resume preparation fixtures continue to validate shared behavior.
 These are ordered separate commits, not an atomic prompt-plus-task transaction;
 failures report the confirmed prefix. Worker notification and runtime routing
 remain to be connected.
+
+Remote resume now has a concrete connected-worker publication path. It validates
+pending task state and resume scope, applies trusted persona profile scoping,
+and delegates tenant-aware targeting and live SSE publication to the existing
+worker registry. The integration fixture commits a resume task, checks that the
+profile lookup occurs afterward, and reads actual SSE output to verify task ID
+and persona restrictions reach the eligible worker while a worker in another
+tenant and a worker missing the required runtime capability get no task event. Queued delivery is not a claim or execution acknowledgement. Real
+profile/ownership resolvers and authenticated runtime connections remain open.

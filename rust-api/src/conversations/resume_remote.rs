@@ -117,3 +117,18 @@ pub fn run<E>(
         publication: created.publication,
     })
 }
+
+/// Publish through the authenticated registry after confirmed task creation.
+/// No connected recipients is still a durable queued task, available to polling.
+pub fn run_connected(
+    session: &SessionBinding<'_>,
+    request: Resume<'_>,
+    config: &Config,
+    now: &Timestamp,
+    services: Services<'_, impl message_write::Database + resume_task::Database>,
+    notifier: &super::resume_notify::Notifier<'_>,
+) -> Result<Completed<super::resume_notify::Error>, Failure> {
+    run(session, request, config, now, services, |task| {
+        notifier.publish(session, task).map(|_| ())
+    })
+}

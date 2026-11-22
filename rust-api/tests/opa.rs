@@ -2887,4 +2887,125 @@ fn exercise_remote_resume(session: &codetether_api::conversations::access::Sessi
             }
         }
     }
+    {
+        use codetether_api::{
+            conversations::resume_notify::Notifier,
+            workers::{ConnectedRegistry, Profile, Registration},
+        };
+        let registry = ConnectedRegistry::new(3, 8).unwrap();
+        let registration = |tenant: &str, id: &str| Registration {
+            tenant: tenant.into(),
+            id: id.into(),
+            agent_name: "auditor".into(),
+            codebases: vec!["workspace".into()],
+            capabilities: vec!["persistent".into()],
+        };
+        let (_, own_stream) = registry
+            .connect(registration("t1", "own"), &now, None)
+            .unwrap();
+        let (_, foreign_stream) = registry
+            .connect(registration("t2", "foreign"), &now, None)
+            .unwrap();
+        let mut incapable = registration("t1", "incapable");
+        incapable.capabilities.clear();
+        let (_, incapable_stream) = registry.connect(incapable, &now, None).unwrap();
+        let steps = Rc::new(RefCell::new(vec![]));
+        let mut store = Store {
+            steps: steps.clone(),
+            fail: "none",
+            task_id: None,
+        };
+        let profiles = |tenant: &str, slug: &str| {
+            assert_eq!(tenant, "t1");
+            assert_eq!(slug, "auditor");
+            assert_eq!(
+                *steps.borrow(),
+                ["task"],
+                "profile lookup must follow task commit"
+            );
+            let Value::Object(row) = json::parse(
+                r#"{"allowed_tools":["read"],"allowed_paths":[],"allowed_namespaces":null}"#,
+            )
+            .unwrap() else {
+                panic!()
+            };
+            Ok(Some(Profile::from_row(&row).unwrap()))
+        };
+        let owns = |_: &str, _: &str, _: &str| -> Result<bool, ()> {
+            panic!("registered workspace needs no lookup")
+        };
+        let notifier = Notifier {
+            registry: &registry,
+            profiles: &profiles,
+            owns: &owns,
+        };
+        let completed = remote::run_connected(
+            session,
+            Resume {
+                workspace_id: session.workspace().id(),
+                session_id: session.id(),
+                prompt: None,
+                agent: "build",
+                model: None,
+                model_ref: None,
+                worker_personality: Some("auditor"),
+            },
+            &Config::default(),
+            &now,
+            remote::Services {
+                database: &mut store,
+                memory: None,
+                redis: None,
+            },
+            &notifier,
+        )
+        .unwrap();
+        assert_eq!(completed.publication, Ok(()));
+        registry.remove("t1", "own").unwrap();
+        registry.remove("t2", "foreign").unwrap();
+        registry.remove("t1", "incapable").unwrap();
+        let own = receive_resume_stream(own_stream);
+        assert!(own.contains("event: task_available"));
+        assert!(own.contains(store.task_id.as_ref().unwrap()));
+        assert!(own.contains("persona_scoping"));
+        assert!(own.contains("allowed_tools"));
+        assert!(own.contains("read"));
+        assert!(!receive_resume_stream(foreign_stream).contains("event: task_available"));
+        assert!(!receive_resume_stream(incapable_stream).contains("event: task_available"));
+    }
+}
+
+fn receive_resume_stream(stream: codetether_api::http::events::EventStream) -> String {
+    use codetether_api::http::{self, Outgoing, ServerConfig};
+    use std::{
+        io::Read,
+        net::TcpStream,
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let shutdown = stop.clone();
+    let pending = Mutex::new(Some(stream));
+    let server = std::thread::spawn(move || {
+        http::serve(listener, ServerConfig::default(), shutdown, move |_| {
+            Outgoing::Events(pending.lock().unwrap().take().unwrap())
+        })
+        .unwrap()
+    });
+    let mut socket = TcpStream::connect(address).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    socket
+        .write_all(b"GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+    let mut output = String::new();
+    socket.read_to_string(&mut output).unwrap();
+    stop.store(true, Ordering::Release);
+    server.join().unwrap();
+    output
 }

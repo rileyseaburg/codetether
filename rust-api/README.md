@@ -959,3 +959,11 @@ uncertain, the failure retains its generated task ID and the confirmed prompt
 state. A publication failure remains separate from the durable task result.
 The worker publication callback and production branch selection still require
 runtime wiring; no remote HTTP route has been registered yet.
+
+`resume_remote::run_connected` now publishes committed resume tasks through
+`resume_notify::Notifier` and the existing connected-worker registry. The adapter
+checks task/session scope, loads persona restrictions in the verified tenant,
+and applies worker targeting, capabilities, and ownership filtering. Publication
+means queued SSE delivery, not worker acknowledgement or task completion.
+Profile and ownership lookups must still use authoritative runtime storage;
+production worker authentication and registration remain required.
