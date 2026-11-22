@@ -422,3 +422,60 @@ fn message_upsert_checks_ownership_and_never_overwrites_another_session() {
         "updated"
     );
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; creates disposable isolated database"]
+fn execution_cancellation_is_tenant_scoped_atomic_and_preserves_worker_claims() {
+    use codetether_api::{execution::repository::CANCEL_SQL, json::{self, Value}};
+    let db = Database::start();
+    db.sql(BASE_SCHEMA);
+    db.sql("INSERT INTO tenants(id,realm_name) VALUES ('t1','r1'),('t2','r2');
+        INSERT INTO workers(worker_id,name,tenant_id) VALUES ('worker','Worker','t1');
+        INSERT INTO tasks(id,title,prompt,status,tenant_id,worker_id,metadata) SELECT s,s,'retained prompt',s,'t1','worker','{\"retained\":true}'::jsonb FROM unnest(ARRAY['pending','assigned','queued','running','completed','failed','cancelled']) s;
+        INSERT INTO tasks(id,title,prompt,status,tenant_id) VALUES ('foreign','Foreign','private','pending','t2'), ('rollback','Rollback','test','pending','t1'), ('race','Race','test','pending','t1');");
+    let cancel = |id: &str, tenant: &str| {
+        let response = db.sql(&format!("PREPARE cancel_execution(text,text,timestamptz) AS {CANCEL_SQL}; EXECUTE cancel_execution('{id}','{tenant}','2026-11-22T12:00:00Z');"));
+        let Value::Object(row) = json::parse(&response).unwrap() else { panic!() };
+        row
+    };
+    for state in ["pending", "assigned", "queued", "running", "completed", "failed", "cancelled"] {
+        let before = db.sql(&format!("SELECT to_jsonb(t) FROM tasks t WHERE id='{state}';"));
+        let response = cancel(state, "t1");
+        if matches!(state, "pending" | "assigned") {
+            assert_eq!(response["outcome"], Value::String("cancelled".into()));
+            let Value::Object(task) = &response["task"] else { panic!() };
+            assert_eq!(task["status"], Value::String("cancelled".into()));
+            assert_eq!(task["worker_id"], Value::String("worker".into()));
+            assert_eq!(task["prompt"], Value::String("retained prompt".into()));
+            assert_eq!(task["metadata"], json::parse(r#"{"retained":true}"#).unwrap());
+            let after = db.sql(&format!("SELECT to_jsonb(t) FROM tasks t WHERE id='{state}';"));
+            assert_eq!(cancel(state, "t1")["outcome"], Value::String("not_cancelable".into()));
+            assert_eq!(db.sql(&format!("SELECT to_jsonb(t) FROM tasks t WHERE id='{state}';")), after);
+        } else {
+            assert_eq!(response["outcome"], Value::String("not_cancelable".into()));
+            assert_eq!(response["task"], Value::Null);
+            assert_eq!(db.sql(&format!("SELECT to_jsonb(t) FROM tasks t WHERE id='{state}';")), before);
+        }
+    }
+    for (id, tenant) in [("foreign", "t1"), ("missing", "t1"), ("rollback", "")] {
+        let response = cancel(id, tenant);
+        assert_eq!(response["outcome"], Value::String("missing".into()));
+        assert_eq!(response["task"], Value::Null);
+    }
+    assert_eq!(db.sql("SELECT status FROM tasks WHERE id='foreign';"), "pending");
+    db.sql(&format!("BEGIN; PREPARE cancel_execution(text,text,timestamptz) AS {CANCEL_SQL}; EXECUTE cancel_execution('rollback','t1','2026-11-22T12:00:00Z'); ROLLBACK;"));
+    assert_eq!(db.sql("SELECT status FROM tasks WHERE id='rollback';"), "pending", "RETURNING is not commit confirmation");
+
+    thread::scope(|scope| {
+        let claim = scope.spawn(|| db.sql("SET application_name='codetether-claim-race'; BEGIN; UPDATE tasks SET status='running',worker_id='worker' WHERE id='race'; SELECT pg_sleep(2); COMMIT;"));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if db.sql("SELECT count(*) FROM pg_stat_activity WHERE application_name='codetether-claim-race' AND wait_event='PgSleep';") == "1" { break; }
+            assert!(Instant::now() < deadline, "worker claim did not acquire row lock");
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(cancel("race", "t1")["outcome"], Value::String("not_cancelable".into()));
+        claim.join().unwrap();
+    });
+    assert_eq!(db.sql("SELECT status || ':' || worker_id FROM tasks WHERE id='race';"), "running:worker");
+}

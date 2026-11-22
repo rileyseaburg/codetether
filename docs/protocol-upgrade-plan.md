@@ -556,3 +556,23 @@ no repository calls after denied single-task access, authorized cancellation,
 and exclusion of foreign records from listings. Each case asserts a single
 credential-verification call. Execution storage is a contract test double;
 this does not prove PostgreSQL persistence. Library Clippy passes.
+
+Execution cancellation now has a parameterized PostgreSQL statement exported
+as `execution::repository::CANCEL_SQL`. It locks the tenant-matched execution
+before deciding whether pending/assigned state permits cancellation, updates
+status/completion/update time, and returns the changed record. Worker ownership,
+prompt and metadata are retained. Missing and foreign-tenant IDs share the same
+missing outcome. Non-cancellable states return no task payload. Empty tenant
+IDs cannot select a row. Global/null-tenant executions need an explicit future
+storage authorization path; this statement does not bypass tenant checks.
+
+Adapters must execute this in a transaction, wait for commit confirmation and
+only then report success or publish a notification. A returned row before
+COMMIT is provisional. The statement alone does not implement the production
+PostgreSQL transport or the complete execution repository.
+Validation: the explicit PostgreSQL integration test passed in a disposable,
+network-isolated postgres:16-alpine container. It covers every execution state,
+repeat cancellation, foreign/missing/empty-tenant rejection, retained task
+fields, transaction rollback, and a concurrent worker claim holding the row
+lock before cancellation. Cancellation observes the committed running state
+and leaves the worker claim intact. No application database was used.

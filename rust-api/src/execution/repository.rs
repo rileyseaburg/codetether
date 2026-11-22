@@ -3,6 +3,10 @@
 use super::AgentTask;
 use crate::timestamp::Timestamp;
 
+/// Atomic, tenant-scoped cancellation for a production PostgreSQL adapter.
+/// The returned row is provisional until the transaction's COMMIT succeeds.
+pub const CANCEL_SQL: &str = include_str!("../../sql/cancel_execution.sql");
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Unavailable,
