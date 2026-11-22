@@ -324,3 +324,21 @@ cutoffs, calendar boundaries, both kinds of concurrent update, missing hashes,
 and index-type failures before mutation. Scanning is not a transaction across
 all agents; full AgentCard validation and the enriched discovery response are
 still pending.
+
+`AgentCard` now validates and normalizes the card schema, including capabilities,
+skills, extensions, interfaces, providers, signatures, legacy authentication,
+and advertised security schemes/OAuth flows. It provides both legacy snake_case
+storage with nulls and camelCase wire output omitting optional model nulls.
+Arbitrary extension parameter dictionaries retain their contents. Tests compare
+355 captured Python cases; parsing a signature or security scheme does not
+verify it or establish trust.
+
+Registry `register_card` and `get_card` now use that model. `discover` returns the
+legacy enriched response (including snake_case capabilities), omits invalid
+cards, and optionally performs conditional stale cleanup. `discover_by_role`
+preserves the existing role-index gate and response filtering. The Python
+behavior for a plain name is preserved: discovery uses that name as the role,
+even when a separate role is stored. Cleanup errors are surfaced instead of
+silently swallowed. Integration tests cover response shape, filtering, card
+validation, metadata fallbacks, and cleanup. Authentication and HTTP routing
+are still required before exposing these operations.

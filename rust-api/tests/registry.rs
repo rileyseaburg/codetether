@@ -239,3 +239,82 @@ fn naive_elapsed_time_handles_calendar_boundaries_exactly() {
             .is_err()
     );
 }
+
+#[test]
+fn validated_discovery_enriches_cards_filters_roles_and_cleans_stale_records() {
+    use codetether_api::protocol::models::{AgentCard, WireModel};
+    let redis = support::Redis::start(None);
+    let registry = Registry::new(redis.client());
+    let card = AgentCard::from_value(&card()).unwrap();
+    registry
+        .register_card(&card, None, None, &["provider:model".into()], &now())
+        .unwrap();
+    assert_eq!(registry.get_card(card.name()).unwrap().unwrap(), card);
+    let expected = json::parse(r#"{"name":"reviewer:machine:1","role":"reviewer","instance_id":"machine:1","description":"Review code","url":"https://example.test","capabilities":{"streaming":true,"push_notifications":false,"state_transition_history":false,"extensions":[],"media":null},"models_supported":["provider:model"],"last_seen":"2026-11-22T12:00:00"}"#).unwrap();
+    assert_eq!(
+        registry.discover(120, false, &now()).unwrap(),
+        std::slice::from_ref(&expected)
+    );
+    assert_eq!(
+        registry.discover_by_role("reviewer", &now()).unwrap(),
+        [expected]
+    );
+    assert!(
+        registry
+            .discover_by_role("other", &now())
+            .unwrap()
+            .is_empty()
+    );
+    // A malformed card remains stored but is never exposed as a valid agent.
+    redis
+        .client()
+        .command(&[b"HSET", b"agents:reviewer:machine:1", b"card", b"{}"])
+        .unwrap();
+    assert!(registry.discover(120, false, &now()).unwrap().is_empty());
+    assert!(registry.get_card(card.name()).unwrap().is_none());
+    registry
+        .register_card(&card, None, None, &[], &at("2026-11-22T11:00:00"))
+        .unwrap();
+    assert!(registry.discover(120, false, &now()).unwrap().is_empty());
+    assert_eq!(registry.candidates(None).unwrap().len(), 1);
+    assert!(registry.discover(120, true, &now()).unwrap().is_empty());
+    assert!(registry.candidates(None).unwrap().is_empty());
+}
+
+#[test]
+fn discovery_retains_legacy_plain_name_role_and_null_metadata() {
+    use codetether_api::protocol::models::{AgentCard, WireModel};
+    let redis = support::Redis::start(None);
+    let registry = Registry::new(redis.client());
+    let card = AgentCard::from_value(
+        &json::parse(r#"{"name":"plain","description":"test","url":"x"}"#).unwrap(),
+    )
+    .unwrap();
+    registry
+        .register_card(&card, Some("explicit"), None, &[], &now())
+        .unwrap();
+    redis
+        .client()
+        .command(&[
+            b"HSET",
+            b"agents:plain",
+            b"last_seen",
+            b"invalid",
+            b"models_supported",
+            b"invalid",
+        ])
+        .unwrap();
+    let result = registry.discover(120, false, &now()).unwrap();
+    let Value::Object(agent) = &result[0] else {
+        panic!()
+    };
+    assert_eq!(agent["role"], Value::String("plain".into()));
+    assert_eq!(agent["last_seen"], Value::Null);
+    assert_eq!(agent["models_supported"], Value::Null);
+    assert!(
+        registry
+            .discover_by_role("explicit", &now())
+            .unwrap()
+            .is_empty()
+    );
+}

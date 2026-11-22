@@ -292,3 +292,12 @@ registration. Tests exercise those interleavings, missing-hash registration,
 index corruption, and calendar/microsecond boundaries. Full AgentCard validation,
 enriched discovery responses, and authenticated endpoints are still incomplete;
 the Python discovery API remains active.
+
+AgentCard validation/serialization and enriched registry discovery are now
+implemented. The model matches 355 captured Python cases across nested card
+metadata and security schemes. Registry tests exercise typed registration,
+lookup, response shape, role filtering, invalid cards, metadata fallbacks, and
+optional stale cleanup. These replace the previously missing model and response
+layers, but remain unconnected to public authenticated routes. Advertised
+signatures and security schemes are metadata only; cryptographic verification
+is still unresolved under the dependency boundary.

@@ -93,3 +93,14 @@ tests verify parsing and key selection only, not a native signature verifier.
 unsigned cursor IDs and empty/invalid inputs, against five replay-window states.
 The native implementation intentionally does not reproduce Python integer
 coercion of signed, whitespace-padded, or underscore-separated sequence values.
+
+`agent_cards.json` contains 355 synthetic cases captured from `AgentCard` in
+`a2a_server/models.py` (blob `7c6c791212a62dddaa2739853406f3e500c36182`).
+It records `model_validate`, `model_dump(mode='json')`, and
+`model_dump(mode='json', by_alias=True, exclude_none=True)`. Cases cover top-level
+field types, boolean coercion, aliases, nested interfaces/skills/signatures,
+legacy authentication, security-scheme selection, and all four OAuth flow
+schemas. Only Pydantic ValidationError is classified as invalid input. Capture
+used the local Python environment offline, with no services or real credentials.
+These fixtures verify advertised metadata serialization, not signature or token
+verification.
