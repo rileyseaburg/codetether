@@ -2755,6 +2755,16 @@ fn exercise_conversation_runtime(
     assert_eq!(heartbeat_probe.query("SELECT status,worker_id,tenant_id FROM tasks WHERE id='http-claim'", &[]).unwrap().rows, vec![vec![Some("running".into()),Some("worker-two".into()),Some("t1".into())]]);
     let finish_path = "/v1/agent/tasks/http-claim/complete";
     let run_id = heartbeat_probe.query("SELECT id FROM task_runs WHERE task_id='http-claim'", &[]).unwrap().rows[0][0].clone().unwrap();
+    let runs_path = codetether_api::postgres::worker_runs::PATH;
+    let active_runs = client.get_json(runs_path).unwrap();
+    assert_eq!(active_runs.status, 200);
+    assert!(String::from_utf8(active_runs.body).unwrap().contains("http-claim"));
+    assert_eq!(anonymous.get_json(runs_path).unwrap().status, 401);
+    assert_eq!(client.post_json(runs_path, b"{}").unwrap().status, 405);
+    for query in ["tenant_id=t2", "after=x&after=y", "after=%00", "after=%ff"] {
+        assert_eq!(client.get_json(&format!("{runs_path}?{query}")).unwrap().status, 422);
+    }
+
     let run_path = "/v1/agent/tasks/http-claim/run";
     assert_eq!(anonymous.get_json(run_path).unwrap().status, 401);
     assert_eq!(client.post_json(run_path, b"{}").unwrap().status, 405);
@@ -3926,6 +3936,33 @@ fn exercise_pending_queue(db: &Database, now: &codetether_api::timestamp::Timest
     assert_eq!(ids(worker_pending::read(&config, &worker, now).unwrap()), vec!["queue-first", "queue-second"]);
     execution_claim::claim(&config, &worker, "queue-first", 60, now).unwrap();
     assert_eq!(ids(worker_pending::read(&config, &worker, now).unwrap()), vec!["queue-second"]);
+    use codetether_api::postgres::worker_runs;
+    let discovery = |after: &str| codetether_api::json::encode(&worker_runs::read(&config, &worker, after).unwrap());
+    probe.query("UPDATE task_runs SET checkpoint='{\"cursor\":42}', checkpoint_seq=3, lease_expires_at='2020-01-01' WHERE task_id='queue-first'", &[]).unwrap();
+    let discovered = discovery("");
+    assert!(discovered.contains("queue-first"));
+    assert!(discovered.contains("\"checkpoint_seq\":3"));
+    assert!(discovered.contains("\"cursor\":42"));
+    assert!(!discovered.contains("prompt"));
+    assert!(!discovered.contains("queue-foreign"));
+    assert!(!discovery("queue-first").contains("queue-first"));
+    probe.query("UPDATE tasks SET worker_id='worker-two' WHERE id='queue-first'", &[]).unwrap();
+    assert!(!discovery("").contains("queue-first"));
+    probe.query("UPDATE tasks SET worker_id='queue-worker' WHERE id='queue-first'", &[]).unwrap();
+    probe.batch("INSERT INTO task_runs(id,task_id,tenant_id,status,lease_owner) VALUES ('queue-conflicting','queue-first','t2','running','queue-worker');").unwrap();
+    assert!(!discovery("").contains("queue-first"));
+    probe.query("DELETE FROM task_runs WHERE id='queue-conflicting'", &[]).unwrap();
+    assert!(discovery("").contains("queue-first"));
+    probe.batch("INSERT INTO tasks(id,title,prompt,tenant_id,workspace_id,status,worker_id) SELECT 'recovery-'||lpad(n::text,3,'0'),'Recovery','Prompt','t1','queue-own','running','queue-worker' FROM generate_series(1,101) n; INSERT INTO task_runs(id,task_id,tenant_id,status,lease_owner) SELECT id||'-run',id,'t1','running','queue-worker' FROM tasks WHERE id LIKE 'recovery-%';").unwrap();
+    let Value::Object(page) = worker_runs::read(&config, &worker, "").unwrap() else { panic!("page") };
+    let Value::Array(runs) = &page["runs"] else { panic!("runs") };
+    assert_eq!(runs.len(), 100);
+    let Value::String(cursor) = &page["next_cursor"] else { panic!("cursor") };
+    let Value::Object(page) = worker_runs::read(&config, &worker, cursor).unwrap() else { panic!("page") };
+    let Value::Array(runs) = &page["runs"] else { panic!("runs") };
+    assert_eq!(runs.len(), 2);
+    assert_eq!(page["next_cursor"], Value::Null);
+
     probe.batch("INSERT INTO tasks(id,title,prompt,tenant_id,workspace_id,status,priority,metadata) SELECT 'queue-page-'||n,'page','prompt','t1','queue-own','pending',0,'{}'::jsonb FROM generate_series(1,101) n;").unwrap();
     let Value::Object(page) = worker_pending::read(&config, &worker, now).unwrap() else { panic!("page") };
     assert_eq!(page["has_more"], Value::Bool(true));
@@ -3938,4 +3975,5 @@ fn exercise_pending_queue(db: &Database, now: &codetether_api::timestamp::Timest
     assert_eq!(tasks.len(), 3);
     probe.query("UPDATE workers SET status='inactive' WHERE worker_id='queue-worker'", &[]).unwrap();
     assert!(matches!(worker_pending::read(&config, &worker, now), Err(execution_claim::Error::Forbidden)));
+    assert!(matches!(worker_runs::read(&config, &worker, ""), Err(execution_claim::Error::Forbidden)));
 }

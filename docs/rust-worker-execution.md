@@ -158,3 +158,21 @@ selected ID using the existing claim endpoint, and handle a competing claim.
 Tasks with an active queued/running run are excluded; use run reconciliation
 and the existing claim-by-ID flow for interrupted executions. This endpoint
 currently covers owned workspaces, not global or unassigned tasks.
+
+### Discovering unfinished runs after restart
+
+`GET /v1/worker/runs` returns the verified worker's unfinished run snapshots as
+`{ "runs": [...], "next_cursor": null }`. Follow a non-null cursor with
+`?after=<URL-encoded cursor>`. Pages contain at most 100 runs and approximately
+1 MiB of snapshot JSON. They are ordered by task ID; this is live pagination,
+not a frozen snapshot of concurrent changes.
+
+A result requires an active same-tenant worker, a running task currently assigned
+to that worker, and exactly one active run, also owned by that worker and tenant.
+The projection includes checkpoints, lease expiry and execution deadline; it
+excludes prompts, task metadata and provider settings. Expired leases remain
+visible for reconciliation. Discovery does not grant execution authority: use
+the existing claim/renew endpoints to establish a valid lease, and do not resume
+a task whose claim is rejected. Ambiguous multiple-active-run records are
+excluded rather than selecting one arbitrarily. This endpoint makes recorded
+run IDs discoverable; automatic worker restart orchestration remains to be wired.
