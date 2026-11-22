@@ -631,3 +631,14 @@ OPA-backed tests pass for simultaneous appends, same session ID across different
 workspaces, capacity recovery after removal, malformed/foreign data, and read-only
 mutation denial. Strict library Clippy is clean. Coordinating this cache with
 authoritative message commits and wiring worker-sync endpoints remain pending.
+
+Durable message-write SQL now accompanies the Rust record path. Prepared values
+come from a writable session binding; missing timestamps use the supplied clock,
+while malformed timestamps are rejected. The parameterized upsert checks current
+workspace/session tenancy, holds shared row locks against ownership changes,
+and updates an existing message only within the same session. An isolated
+PostgreSQL 16 test with all current worktree migrations applied passes for insert,
+same-session update, foreign-ID collision, wrong tenant/workspace, legacy tenant
+absence, and stale ownership. OPA-backed preparation tests and strict Clippy pass.
+This verifies the statement through psql test infrastructure; the production
+Rust PostgreSQL transport/transaction adapter is still not implemented.

@@ -650,3 +650,9 @@ with verified tenant/workspace/session keys, read-only snapshots, and authorized
 replace/append/remove operations. Session count and serialized-message bytes are
 bounded; rejected updates preserve prior state. Snapshots can feed the history
 reader's memory input. The serialized-byte limit is not an exact heap-use limit.
+
+`conversations::message_write` prepares bound parameters for the native message
+upsert. The SQL rechecks and locks session/workspace ownership and refuses an
+ID conflict belonging to another session. Zero returned rows means no authorized
+write. A production adapter must bind parameters, check the result, commit, and
+only then update caches; that adapter remains unimplemented.

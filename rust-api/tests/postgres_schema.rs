@@ -126,3 +126,41 @@ fn base_schema_upgrades_preserve_data_and_numbered_migrations_apply() {
         "workspace:preserved"
     );
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; creates disposable isolated database"]
+fn message_upsert_checks_ownership_and_never_overwrites_another_session() {
+    use codetether_api::conversations::message_write::UPSERT_SQL;
+    let db = Database::start();
+    db.sql(BASE_SCHEMA);
+    let directory =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../a2a_server/migrations");
+    for migration in discover(&directory).unwrap() {
+        db.sql(&format!("BEGIN;\n{}\n; COMMIT;", migration.sql));
+    }
+    db.sql("INSERT INTO tenants(id,realm_name) VALUES ('t1','r1'),('t2','r2');
+        INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('w1','one','/one','t1'),('w2','two','/two','t2');
+        INSERT INTO sessions(id,workspace_id,tenant_id) VALUES ('s1','w1','t1'),('s2','w2','t2'),('legacy','w1',NULL);");
+    let write = |id: &str, session: &str, workspace: &str, tenant: &str, content: &str| {
+        // Only fixed synthetic values are interpolated by this test harness.
+        db.sql(&format!("PREPARE write_message(text,text,text,text,text,double precision,text,text,timestamptz,text,text) AS {UPSERT_SQL};
+            EXECUTE write_message('{id}','{session}','user','{content}','original-model',1.5,'{{}}','[]','2026-11-22T12:00:00Z','{workspace}','{tenant}');"))
+    };
+    assert_eq!(write("m1", "s1", "w1", "t1", "first"), "m1");
+    assert_eq!(write("m1", "s1", "w1", "t1", "updated"), "m1");
+    assert_eq!(write("m1", "s2", "w2", "t2", "cross-session"), "");
+    assert_eq!(write("m2", "s2", "w1", "t1", "wrong-owner"), "");
+    assert_eq!(write("m2", "s1", "w1", "t2", "wrong-tenant"), "");
+    assert_eq!(write("m3", "legacy", "w1", "t1", "legacy"), "m3");
+    assert_eq!(
+        db.sql("SELECT content FROM session_messages WHERE id='m1';"),
+        "updated"
+    );
+    assert_eq!(db.sql("SELECT count(*) FROM session_messages;"), "2");
+    db.sql("UPDATE workspaces SET tenant_id='t2' WHERE id='w1';");
+    assert_eq!(write("m1", "s1", "w1", "t1", "stale-binding"), "");
+    assert_eq!(
+        db.sql("SELECT content FROM session_messages WHERE id='m1';"),
+        "updated"
+    );
+}

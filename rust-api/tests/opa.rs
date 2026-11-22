@@ -520,6 +520,11 @@ fn exercise_workspace_access(opa: &Opa) {
         .unwrap();
         let session = workspace.bind_session("session", &Session).unwrap();
         assert!(!session.may_write());
+        let now = codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
+        assert!(matches!(
+            codetether_api::conversations::message_write::prepare(&session, &Object::new(), &now),
+            Err(codetether_api::conversations::message_write::Error::Forbidden)
+        ));
         let memory = codetether_api::conversations::memory::MemoryHistory::new(1, 1024).unwrap();
         assert_eq!(
             memory.replace(&session, vec![]),
@@ -780,6 +785,20 @@ fn exercise_bound_history(session: &codetether_api::conversations::access::Sessi
     );
     assert_eq!(history::database(session, &[]), Ok(None));
     exercise_history_fallback(session, &client);
+    let Value::Object(message) =
+        json::parse(r#"{"id":"write","session_id":"session","role":"user","content":"hello"}"#)
+            .unwrap()
+    else {
+        panic!()
+    };
+    let now = codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
+    let write =
+        codetether_api::conversations::message_write::prepare(session, &message, &now).unwrap();
+    assert_eq!(write.parameters.len(), 11);
+    assert_eq!(write.parameters[6], Value::String("{}".into()));
+    assert_eq!(write.parameters[7], Value::String("[]".into()));
+    assert_eq!(write.parameters[9], Value::String("workspace".into()));
+    assert_eq!(write.parameters[10], Value::String("t1".into()));
 }
 
 #[cfg(unix)]
