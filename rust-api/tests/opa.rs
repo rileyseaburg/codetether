@@ -1,3 +1,7 @@
+#[cfg(unix)]
+#[path = "support/redis.rs"]
+#[allow(dead_code)]
+mod redis_support;
 use codetether_api::{
     json::{self, Object, Value},
     policy::{Opa, Rule},
@@ -446,6 +450,20 @@ fn exercise_session_binding(binding: &codetether_api::conversations::access::Wor
             assert_eq!(session.workspace().path(), binding.path());
         }
     }
+    #[cfg(unix)]
+    {
+        let session = binding
+            .bind_session(
+                "session",
+                &Lookup {
+                    id: "session",
+                    workspace: "workspace",
+                    tenant: Some("t1"),
+                },
+            )
+            .unwrap();
+        exercise_bound_history(&session);
+    }
     struct Missing(bool);
     impl SessionResolver for Missing {
         fn resolve_session(
@@ -469,4 +487,61 @@ fn exercise_session_binding(binding: &codetether_api::conversations::access::Wor
         binding.bind_session("session", &Missing(false)),
         Err(Error::Unavailable)
     ));
+}
+
+#[cfg(unix)]
+fn exercise_bound_history(session: &codetether_api::conversations::access::SessionBinding<'_>) {
+    use codetether_api::{conversations::history, redis::Reply};
+    let redis = redis_support::Redis::start(None);
+    let client = redis.client();
+    let key = b"a2a:agent:sessions:session:messages";
+    assert_eq!(history::cached(&client, session, 10), Ok(None));
+    let payload = r#"{"worker_id":"w","updated_at":"now","messages":[{"id":"m1","sessionID":"session","info":{"sessionID":"session"},"parts":[{"sessionID":"session","type":"text","text":"hello"}]},{"id":"m2","info":null,"parts":null}]}"#;
+    client
+        .command(&[b"SET", key, payload.as_bytes(), b"EX", b"300"])
+        .unwrap();
+    let result = history::cached(&client, session, 1).unwrap().unwrap();
+    let Value::Object(response) = result else {
+        panic!()
+    };
+    assert_eq!(response["source"], Value::String("worker_sync".into()));
+    assert_eq!(response["synced_at"], Value::String("now".into()));
+    let Value::Array(messages) = &response["messages"] else {
+        panic!()
+    };
+    assert_eq!(messages.len(), 1);
+    assert!(matches!(client.command(&[b"TTL",key]).unwrap(),Reply::Integer(n) if n>0));
+    assert!(
+        client.command(&[b"GET", key]).unwrap() == Reply::Bulk(Some(payload.as_bytes().to_vec()))
+    );
+    for payload in [
+        r#"{"messages":[{"sessionID":"other"}]}"#,
+        r#"{"messages":[{"info":{"sessionID":"other"}}]}"#,
+        r#"{"messages":[{"parts":[{"session_id":"other"}]}]}"#,
+    ] {
+        client.command(&[b"SET", key, payload.as_bytes()]).unwrap();
+        assert_eq!(
+            history::cached(&client, session, 0),
+            Err(history::Error::WrongSession)
+        );
+    }
+    for payload in ["broken", r#"{"messages":"not-a-list"}"#] {
+        client.command(&[b"SET", key, payload.as_bytes()]).unwrap();
+        assert_eq!(
+            history::cached(&client, session, 10),
+            Err(history::Error::InvalidPayload)
+        );
+    }
+    let Value::Object(mut row)=json::parse(r#"{"id":"m","session_id":"session","role":"user","content":"hello","model":null,"created_at":"2026-11-22T12:00:00","cost":0,"tokens":{}}"#).unwrap() else{panic!()};
+    let expected=json::parse(r#"{"messages":[{"id":"m","sessionID":"session","role":"user","info":{"role":"user","model":null,"content":"hello"},"time":{"created":"2026-11-22T12:00:00"},"model":null,"cost":0,"tokens":{}}],"session_id":"session","source":"database"}"#).unwrap();
+    assert_eq!(
+        history::database(session, &[row.clone()]),
+        Ok(Some(expected))
+    );
+    row.insert("session_id".into(), Value::String("other".into()));
+    assert_eq!(
+        history::database(session, &[row]),
+        Err(history::Error::WrongSession)
+    );
+    assert_eq!(history::database(session, &[]), Ok(None));
 }

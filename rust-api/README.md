@@ -595,3 +595,10 @@ The resolver receives the authenticated tenant, workspace, and requested session
 ID. Returned IDs and ownership are checked before a binding is released. Legacy
 sessions without a tenant column are accepted only through a matching recorded
 workspace; conflicting explicit tenant ownership is rejected.
+
+`conversations::history` reads the legacy Redis worker-message cache and projects
+canonical database messages into the UI format. Both operations require a
+verified session binding. Embedded foreign session IDs are rejected, cache
+misses remain distinct from failures, and Redis reads leave values and TTLs
+unchanged. Database transport and the complete multi-source fallback sequence
+are not yet connected.

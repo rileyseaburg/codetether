@@ -522,3 +522,14 @@ access. OPA-backed tests cover matching and legacy sessions, foreign/missing
 workspaces, conflicting/empty tenants, wrong IDs, missing rows, and storage
 failure. Tests pass. This closes a native integration gap; the production
 session resolver and history/resume endpoint wiring remain unfinished.
+
+Verified session bindings now gate native history reads. The Redis reader uses
+the legacy worker-message key and response shape, preserves expiry and contents,
+and applies the requested limit. It rejects malformed envelopes and explicit
+foreign session IDs at message/info/part levels. Database projection preserves
+the existing UI shape while requiring each canonical row to retain the matching
+session_id, preventing accidental relabeling of a mixed-session query result.
+Integration tests run real isolated OPA and Redis together and pass for cache
+misses, read-only behavior, limits, malformed/foreign data, and database response
+projection. The actual database transport, memory/local-agent/local-file sources,
+and full fallback orchestration remain unfinished; no live service was touched.
