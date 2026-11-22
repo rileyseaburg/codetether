@@ -1101,6 +1101,7 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
             .unwrap();
         assert_eq!(setup.query("SELECT id FROM session_messages WHERE id IN ('native-http-message','forged-http-message')", &[]).unwrap().rows, vec![vec![Some("native-http-message".into())]]);
     }
+    exercise_conversation_runtime(&db, identity.0.clone(), address, &now);
     {
         use codetether_api::{
             http::Request,
@@ -2029,4 +2030,154 @@ fn copied_binary_initializes_database_without_external_migrations() {
     );
     // The copied executable is the only file provided to its working directory.
     assert_eq!(fs::read_dir(&isolated).unwrap().count(), 1);
+}
+
+fn exercise_conversation_runtime(
+    db: &Database,
+    user: codetether_api::json::Object,
+    opa: std::net::SocketAddr,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{
+        conversations::worker_sync,
+        http::{self, Request, Response, client::LocalClient},
+        json::Object,
+        policy::{self, access::IdentityVerifier},
+        postgres::{
+            conversation_runtime::{Authenticate, Runtime},
+            usage,
+        },
+        protocol::rpc::tasks::AccessError,
+    };
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+    };
+    struct Identity(Object);
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> {
+            Ok(self.0.clone())
+        }
+    }
+    impl worker_sync::IdentityVerifier for Identity {
+        fn verify_worker(&self) -> Result<worker_sync::WorkerIdentity, worker_sync::Error> {
+            Ok(worker_sync::WorkerIdentity {
+                id: "worker-two".into(),
+                tenant: "t1".into(),
+            })
+        }
+    }
+    // Synthetic credential verification for the HTTP/database integration test only.
+    struct Authentication {
+        user: Object,
+        calls: Arc<AtomicUsize>,
+    }
+    impl Authenticate for Authentication {
+        type Identity = Identity;
+        fn authenticate(&self, request: &Request) -> Result<Identity, AccessError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if request.header_values("authorization").collect::<Vec<_>>()
+                == vec![b"Bearer synthetic-test-credential".as_slice()]
+            {
+                Ok(Identity(self.user.clone()))
+            } else {
+                Err(AccessError::Unauthenticated)
+            }
+        }
+    }
+    let calls = Arc::new(AtomicUsize::new(0));
+    let runtime = Runtime {
+        authentication: Authentication {
+            user,
+            calls: calls.clone(),
+        },
+        database: usage::Config {
+            socket: db.dir.join(".s.PGSQL.5432"),
+            user: "postgres".into(),
+            database: "postgres".into(),
+            timeout: Duration::from_secs(5),
+        },
+        opa: policy::Opa::new(opa).unwrap(),
+        roles: policy::input::RoleConfig::default(),
+        workers: codetether_api::workers::ConnectedRegistry::new(3, 8).unwrap(),
+        routing: codetether_api::routing::Config::default(),
+        local_bearer: None,
+        local_runtime: None,
+    };
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let stopped = stop.clone();
+    let now = now.clone();
+    let thread = std::thread::spawn(move || {
+        http::serve(
+            listener,
+            http::ServerConfig::default(),
+            stopped,
+            move |request| {
+                runtime
+                    .handle(&request, &now)
+                    .unwrap_or_else(|| Response::json(404, &codetether_api::json::Value::Null))
+            },
+        )
+        .unwrap()
+    });
+    struct Server(Arc<AtomicBool>, Option<std::thread::JoinHandle<()>>);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+            let _ = self.1.take().unwrap().join();
+        }
+    }
+    let _server = Server(stop, Some(thread));
+    let anonymous = LocalClient::new(address, Duration::from_secs(5)).unwrap();
+    assert_eq!(anonymous.get_json("/unrelated").unwrap().status, 404);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        anonymous
+            .get_json("/v1/agent/workspaces/w1/sessions")
+            .unwrap()
+            .status,
+        401
+    );
+    let client = LocalClient::new(address, Duration::from_secs(5))
+        .unwrap()
+        .with_bearer("synthetic-test-credential")
+        .unwrap();
+    assert_eq!(
+        client
+            .get_json("/v1/agent/workspaces/w1/sessions")
+            .unwrap()
+            .status,
+        200
+    );
+    assert_eq!(client.post_json("/v1/agent/workspaces/w1/sessions/sync", br#"{"worker_id":"worker-two","sessions":[{"id":"runtime-session","title":"Native dispatch"}]}"#).unwrap().status, 200);
+    assert_eq!(client.post_json("/v1/agent/workspaces/w1/sessions/runtime-session/messages/sync", br#"{"worker_id":"worker-two","messages":[{"id":"runtime-message","role":"user","content":"Runtime persisted message"}]}"#).unwrap().status, 200);
+    let history = client
+        .get_json("/v1/agent/workspaces/w1/sessions/runtime-session/messages")
+        .unwrap();
+    assert_eq!(history.status, 200);
+    assert!(
+        String::from_utf8(history.body)
+            .unwrap()
+            .contains("Runtime persisted message")
+    );
+    assert_eq!(
+        client
+            .post_json(
+                "/v1/agent/workspaces/w1/sessions/runtime-session/messages/sync",
+                br#"{"worker_id":"worker-one","messages":[]}"#
+            )
+            .unwrap()
+            .status,
+        403
+    );
+    assert_eq!(
+        client
+            .get_json("/v1/agent/workspaces/w2/sessions")
+            .unwrap()
+            .status,
+        403
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 7);
 }

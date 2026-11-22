@@ -11,6 +11,7 @@ pub mod usage;
 pub mod execution;
 pub mod conversations;
 pub mod conversation_http;
+pub mod conversation_runtime;
 use std::{
     io::{Read, Write},
     net::Shutdown,

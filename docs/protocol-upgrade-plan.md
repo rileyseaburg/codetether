@@ -1051,3 +1051,22 @@ filesystem plans. An isolated PostgreSQL test ran a copied executable with an
 empty environment from a directory containing only that executable: its first
 run applied the bundle, and its second skipped all migrations while preserving
 tenant data. The external-plan startup/failure test and all-target Clippy passed.
+
+### Native conversation request dispatcher
+
+`postgres::conversation_runtime::Runtime` now dispatches conversation reads,
+worker synchronization and session resumes through the existing native endpoint
+implementations. One explicit database configuration supplies read/write and
+usage connections. A request credential verifier runs once before database
+access; its request-scoped identity supplies both policy and worker identity
+views. Unrelated routes are passed through without authentication or database
+work. Dependency and authentication failures remain non-cacheable failures.
+
+The runtime owns the shared worker registry and optional local process runtime,
+so it can be used by the native multithreaded HTTP server. An isolated integration
+test exercised that server over real loopback HTTP with PostgreSQL and OPA:
+session creation, message synchronization, history retrieval, anonymous denial,
+forged-worker denial, cross-tenant denial, and exactly one authentication call
+per handled request all passed. Test credentials are synthetic; this is not proof
+of production credential verification. All-target Clippy passed. The CLI still
+serves probes until the production authentication/deployment boundary is wired.
