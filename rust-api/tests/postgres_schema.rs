@@ -513,3 +513,36 @@ fn execution_cancel_adapter_publishes_only_after_visible_commit() {
     let repeated = Write::prepare("task", "tenant", &now).unwrap().commit(&mut Adapter(&db), |_| -> Result<(), ()> { panic!("repeat cancellation published") }).unwrap();
     assert!(matches!(repeated, Outcome::NotCancelable));
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; creates disposable isolated database"]
+fn execution_reads_filter_tenants_and_preserve_priority_order() {
+    use codetether_api::{execution::{read::{self, Reader}, repository::Error}, json::{self, Object, Value}};
+    struct Adapter<'a>(&'a Database);
+    impl read::Database for Adapter<'_> {
+        fn query_rows(&self, sql: &str, parameters: &[Value]) -> Result<Vec<Object>, Error> {
+            let types = vec!["text"; parameters.len()].join(",");
+            let args: Vec<_> = parameters.iter().map(|value| { let Value::String(v) = value else { panic!() }; format!("'{}'", v.replace('\'', "''")) }).collect();
+            let response = self.0.sql(&format!("PREPARE execution_read({types}) AS {sql}; EXECUTE execution_read({});", args.join(",")));
+            response.lines().filter(|line| !line.is_empty()).map(|line| match json::parse(line) {
+                Ok(Value::Object(row)) => Ok(row), _ => Err(Error::InvalidRecord),
+            }).collect()
+        }
+    }
+    let db = Database::start(); db.sql(BASE_SCHEMA);
+    db.sql("INSERT INTO tenants(id,realm_name) VALUES ('t1','r1'),('t2','r2');
+        INSERT INTO tasks(id,title,prompt,priority,created_at,tenant_id) VALUES
+        ('low','Low','Prompt',1,'2026-11-22T10:00:00Z','t1'),
+        ('later','Later','Prompt',2,'2026-11-22T12:00:00Z','t1'),
+        ('earlier','Earlier','Prompt',2,'2026-11-22T11:00:00Z','t1'),
+        ('foreign','Foreign','Secret',99,'2026-11-22T10:00:00Z','t2'),
+        ('global','Global','Global',99,'2026-11-22T10:00:00Z',NULL);");
+    let adapter = Adapter(&db); let reader = Reader::new(&adapter, "t1").unwrap();
+    assert_eq!(reader.list().unwrap().iter().map(|task| task.id()).collect::<Vec<_>>(), ["earlier", "later", "low"]);
+    assert_eq!(reader.get("low").unwrap().unwrap().id(), "low");
+    assert!(reader.get("foreign").unwrap().is_none()); assert!(reader.get("global").unwrap().is_none());
+    assert!(reader.get("missing").unwrap().is_none());
+    assert!(reader.get("'; DROP TABLE tasks;--").unwrap().is_none());
+    assert_eq!(Reader::new(&adapter, "t2").unwrap().list().unwrap().len(), 1);
+    assert_eq!(db.sql("SELECT count(*) FROM tasks;"), "5");
+}

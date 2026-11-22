@@ -593,3 +593,21 @@ callback reports a broker outage. Unknown outcomes, malformed rows and bound
 parameters are covered by contract tests. Clippy passes with warnings denied.
 The PostgreSQL transport in the integration test is test-only; production
 transport and repository wiring remain pending.
+
+Execution reads now have parameterized PostgreSQL queries and a tenant-scoped
+Rust `execution::read::Reader`. Single reads bind tenant and execution ID;
+list reads bind tenant and preserve descending priority / ascending creation
+time / ID ordering. Both SQL predicates require a nonempty tenant, excluding
+foreign and null-tenant rows. The decoder independently rejects foreign tenant
+IDs, mismatched single-read IDs, duplicate list IDs, missing required fields and
+invalid creation timestamps. Query failures remain failures rather than empty
+successful listings. Returned records preserve execution-specific fields.
+
+The reader still needs the production query transport. Per-resource OPA checks
+remain required above it, and global/null-tenant records need a separate explicit
+authorization path. It does not reinterpret A2A conversation tasks as executions.
+Validation: three reader contract tests and one explicit PostgreSQL integration
+test pass. PostgreSQL confirms tenant isolation, global-row exclusion, stable
+priority ordering, missing-ID behavior and bound handling of SQL-like IDs.
+Clippy passes with warnings denied. Integration used a disposable network-isolated
+database, not application data.
