@@ -5,6 +5,7 @@
 pub mod app;
 pub mod http;
 pub mod json;
+pub mod policy;
 pub mod protocol;
 pub mod redis;
 pub mod task_state;

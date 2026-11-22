@@ -1,6 +1,7 @@
 //! Bounded HTTP/1 transport for the Rust API, without external dependencies.
 //! Each connection serves one request and explicitly closes afterwards.
 mod chunked;
+pub mod client;
 mod fields;
 mod request;
 mod response;

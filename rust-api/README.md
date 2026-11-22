@@ -114,5 +114,20 @@ does not truncate history, matching current Python behavior. Invalid parameters
 and storage failures use redacted error text rather than Python exception dumps.
 Other RPC methods, production security adapters, and HTTP wiring remain pending.
 
+The local OPA client evaluates the repository's authorization, tenant, API-key,
+and ownership rules over loopback HTTP. It uses the
+[OPA Data API](https://www.openpolicyagent.org/docs/rest-api), accepts only explicit
+boolean decisions, and reports undefined/malformed decisions or transport failures
+as errors. It has no fail-open mode, cache, or local policy fallback. Callers must
+supply verified identity and authoritative resource context; this client does not
+validate identity claims or automatically combine the separate policy rules.
+
+The HTTP client supports bounded Content-Length, chunked, and connection-close
+responses with a total request deadline. It does not use proxies, follow redirects,
+retry requests, or connect beyond loopback. TLS and remote service support remain
+pending. OPA integration tests require `opa` on PATH; they launch a separate local
+process with this repository's policy files and check roles, tenant separation,
+API-key scopes, ownership, undefined decisions, and service failure.
+
 See [migration scope](../docs/rust-api-consolidation.md) for the remaining work
 and unresolved system-library/service boundary.

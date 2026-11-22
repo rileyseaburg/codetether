@@ -1,0 +1,166 @@
+//! Bounded, direct loopback HTTP requests for local service integrations.
+use super::{Error, MAX_BODY, MAX_HEADERS, chunked, fields};
+use std::{
+    io::{self, BufReader, Read, Write},
+    net::{SocketAddr, TcpStream},
+    time::{Duration, Instant},
+};
+
+pub struct LocalClient {
+    address: SocketAddr,
+    timeout: Duration,
+}
+pub struct ClientResponse {
+    pub status: u16,
+    pub body: Vec<u8>,
+}
+impl LocalClient {
+    pub fn new(address: SocketAddr, timeout: Duration) -> Result<Self, Error> {
+        if !address.ip().is_loopback() || timeout.is_zero() {
+            return Err(Error::BadRequest);
+        }
+        Ok(Self { address, timeout })
+    }
+    /// No proxy, DNS, redirects, credentials, TLS downgrade, or automatic retries.
+    pub fn post_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
+        if !path.starts_with('/')
+            || path.starts_with("//")
+            || path.bytes().any(|b| b <= 32 || b >= 127 || b == b'#')
+        {
+            return Err(Error::BadRequest);
+        }
+        if body.len() > MAX_BODY {
+            return Err(Error::PayloadTooLarge);
+        }
+        let deadline = Instant::now()
+            .checked_add(self.timeout)
+            .ok_or(Error::BadRequest)?;
+        let stream = TcpStream::connect_timeout(&self.address, self.timeout)?;
+        let mut stream = Timed { stream, deadline };
+        write!(
+            stream,
+            "POST {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+            self.address,
+            body.len()
+        )?;
+        stream.write_all(body)?;
+        read_response(&mut BufReader::new(stream))
+    }
+}
+struct Timed {
+    stream: TcpStream,
+    deadline: Instant,
+}
+impl Timed {
+    fn remaining(&self) -> io::Result<Duration> {
+        self.deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+            .ok_or(io::ErrorKind::TimedOut.into())
+    }
+}
+impl Read for Timed {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.stream.set_read_timeout(Some(self.remaining()?))?;
+        self.stream.read(bytes)
+    }
+}
+impl Write for Timed {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.stream.set_write_timeout(Some(self.remaining()?))?;
+        self.stream.write(bytes)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+/// Parse a final POST response; informational responses and upgrades are rejected.
+pub fn read_response<R: io::BufRead>(reader: &mut R) -> Result<ClientResponse, Error> {
+    let mut total = 0;
+    let line = fields::next_line(reader, &mut total)?;
+    let line = std::str::from_utf8(&line).map_err(|_| Error::BadRequest)?;
+    let mut parts = line.splitn(3, ' ');
+    let version = parts.next().ok_or(Error::BadRequest)?;
+    if !matches!(version, "HTTP/1.0" | "HTTP/1.1") {
+        return Err(Error::UnsupportedVersion);
+    }
+    let code = parts.next().ok_or(Error::BadRequest)?;
+    if code.len() != 3 || !code.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(Error::BadRequest);
+    }
+    let status = code.parse::<u16>().map_err(|_| Error::BadRequest)?;
+    if !(200..600).contains(&status)
+        || parts
+            .next()
+            .is_none_or(|s| s.bytes().any(|b| b < 32 || b == 127))
+    {
+        return Err(Error::BadRequest);
+    }
+    let mut headers = Vec::<super::Header>::new();
+    loop {
+        let line = fields::next_line(reader, &mut total)?;
+        if line.is_empty() {
+            break;
+        }
+        if headers.len() >= MAX_HEADERS {
+            return Err(Error::HeaderTooLarge);
+        }
+        let field = fields::field(&line)?;
+        if matches!(
+            field.name.as_str(),
+            "content-length" | "transfer-encoding" | "content-encoding"
+        ) && headers.iter().any(|h| h.name == field.name)
+        {
+            return Err(Error::BadRequest);
+        }
+        headers.push(field);
+    }
+    let value = |name| {
+        headers
+            .iter()
+            .find(|h| h.name == name)
+            .map(|h| h.value.as_slice())
+    };
+    let length = value("content-length");
+    let coding = value("transfer-encoding");
+    if length.is_some() && coding.is_some() {
+        return Err(Error::BadRequest);
+    }
+    if value("content-encoding").is_some_and(|v| !v.eq_ignore_ascii_case(b"identity")) {
+        return Err(Error::UnsupportedCoding);
+    }
+    if status == 204 || status == 304 {
+        return Ok(ClientResponse {
+            status,
+            body: Vec::new(),
+        });
+    }
+    let body = if let Some(coding) = coding {
+        if version != "HTTP/1.1" || !coding.eq_ignore_ascii_case(b"chunked") {
+            return Err(Error::UnsupportedCoding);
+        }
+        chunked::read(reader)?.0
+    } else if let Some(length) = length {
+        if length.is_empty() || !length.iter().all(u8::is_ascii_digit) {
+            return Err(Error::BadRequest);
+        }
+        let length = std::str::from_utf8(length)
+            .map_err(|_| Error::BadRequest)?
+            .parse::<usize>()
+            .map_err(|_| Error::PayloadTooLarge)?;
+        if length > MAX_BODY {
+            return Err(Error::PayloadTooLarge);
+        }
+        let mut bytes = vec![0; length];
+        reader.read_exact(&mut bytes)?;
+        bytes
+    } else {
+        let mut bytes = Vec::new();
+        reader.take((MAX_BODY + 1) as u64).read_to_end(&mut bytes)?;
+        if bytes.len() > MAX_BODY {
+            return Err(Error::PayloadTooLarge);
+        }
+        bytes
+    };
+    Ok(ClientResponse { status, body })
+}

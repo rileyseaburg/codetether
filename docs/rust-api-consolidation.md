@@ -153,3 +153,15 @@ explicit nulls. Integration tests exercise reads, cancellation, denied mutation,
 and invalid history parameters. Error text is deliberately redacted instead of
 returning validation or storage exception details. This does not establish full
 endpoint or security parity.
+
+The native loopback HTTP client now supports the OPA Data API without third-party
+Rust dependencies. The OPA adapter evaluates authorization, tenant, API-key scope,
+and ownership rules and never grants permission on service errors or malformed
+decisions. Integration tests run an isolated OPA process with the repository's
+actual policies. These tests also establish that ownership denials can be
+undefined rather than explicit false; both outcomes are non-permitting.
+The Python tenant-check exception path can permit access when OPA_FAIL_OPEN is
+false; that failure behavior is intentionally not reproduced. Verified identity
+input construction, authoritative resource resolution, combined rule enforcement,
+and production dispatcher wiring are still required. Existing Python enforcement
+and the candidate listener remain unchanged.

@@ -1,0 +1,64 @@
+//! OPA sidecar decisions. Identity claims must be verified before reaching here.
+use crate::{
+    http::client::LocalClient,
+    json::{self, Object, Value},
+};
+use std::{net::SocketAddr, time::Duration};
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Unavailable,
+    InvalidResponse,
+}
+#[derive(Clone, Copy)]
+pub enum Rule {
+    Authorization,
+    Tenant,
+    ApiKey,
+    OwnedMutation,
+}
+impl Rule {
+    fn path(self) -> &'static str {
+        match self {
+            Self::Authorization => "/v1/data/authz/allow",
+            Self::Tenant => "/v1/data/tenants/allow",
+            Self::ApiKey => "/v1/data/api_keys/allow",
+            Self::OwnedMutation => "/v1/data/tenants/allow_mutation",
+        }
+    }
+}
+pub struct Opa {
+    client: LocalClient,
+}
+impl Opa {
+    pub fn new(address: SocketAddr) -> Result<Self, Error> {
+        Ok(Self {
+            client: LocalClient::new(address, Duration::from_secs(2))
+                .map_err(|_| Error::Unavailable)?,
+        })
+    }
+    /// Input is the policy input object (user, action, resource, provenance).
+    /// A missing, null, or nonboolean decision is an error, never permission.
+    pub fn evaluate(&self, rule: Rule, input: &Object) -> Result<bool, Error> {
+        let body = json::encode(&Value::Object(Object::from([(
+            "input".into(),
+            Value::Object(input.clone()),
+        )])));
+        let response = self
+            .client
+            .post_json(rule.path(), body.as_bytes())
+            .map_err(|_| Error::Unavailable)?;
+        if response.status != 200 {
+            return Err(Error::Unavailable);
+        }
+        let value =
+            json::parse(std::str::from_utf8(&response.body).map_err(|_| Error::InvalidResponse)?)
+                .map_err(|_| Error::InvalidResponse)?;
+        let Value::Object(value) = value else {
+            return Err(Error::InvalidResponse);
+        };
+        match value.get("result") {
+            Some(Value::Bool(result)) => Ok(*result),
+            _ => Err(Error::InvalidResponse),
+        }
+    }
+}
