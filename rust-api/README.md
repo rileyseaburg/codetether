@@ -982,3 +982,11 @@ startup, matching the existing precedence. It verifies the worker's tenant,
 rejects malformed ports, and requires the path to match the authorized workspace
 binding. Missing storage rows and changed scope do not become implicit startup.
 The selector still requires a production database adapter and dispatcher wiring.
+
+The local agent HTTP adapter can now create a session and submit its first
+prompt as separate operations. Creation validates the returned session ID and
+workspace scope; prompting requires a resolved, writable session binding. This
+allows the startup coordinator to record ownership before submitting work.
+Transport failures remain uncertain outcomes and are not retried. The on-demand
+process coordinator and production route wiring still need implementation, so
+these operations do not yet replace the live Python startup branch.

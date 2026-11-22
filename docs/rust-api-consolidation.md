@@ -1101,3 +1101,11 @@ workspace authorization. OPA fixtures cover precedence, invalid ports, changed
 paths, and missing records; isolated PostgreSQL tests cover real target fields,
 legacy sessions, and denied scope. Production dispatch through this selector and
 the on-demand startup branch remain unfinished.
+
+The local agent adapter now implements session creation and initial prompt
+submission without additional dependencies. Socket tests verify encoded
+workspace/session paths, the existing provider/model payload, malformed creation
+responses, and no retries after ambiguous writes. OPA integration checks reject
+both operations for read-only bindings. Creation and prompting are separate so
+ownership can be persisted between them; process startup and that persistence
+sequence remain required before deleting the corresponding Python branch.

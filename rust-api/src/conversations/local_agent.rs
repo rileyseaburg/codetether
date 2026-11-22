@@ -12,6 +12,7 @@ pub enum Error {
     Forbidden,
     Unavailable,
     InvalidHistory,
+    InvalidSession,
     OutcomeUnknown,
     Status(u16),
 }
@@ -24,6 +25,103 @@ pub struct LocalAgent {
     client: LocalClient,
 }
 impl LocalAgent {
+    /// Create only; the caller must persist ownership before prompting this ID.
+    pub fn create_session(&self, workspace: &WorkspaceBinding) -> Result<Object, Error> {
+        if !workspace.may_write() {
+            return Err(Error::Forbidden);
+        }
+        let row = self.create_at(workspace.path())?;
+        super::session_cache::validate(workspace, &row).map_err(|_| Error::InvalidSession)?;
+        Ok(row)
+    }
+    fn create_at(&self, directory: &str) -> Result<Object, Error> {
+        let response = self
+            .client
+            .post_json(&format!("/session?directory={}", component(directory)), b"")
+            .map_err(|_| Error::OutcomeUnknown)?;
+        if response.status != 200 {
+            return Err(Error::Status(response.status));
+        }
+        let Value::Object(row) =
+            json::parse(std::str::from_utf8(&response.body).map_err(|_| Error::InvalidSession)?)
+                .map_err(|_| Error::InvalidSession)?
+        else {
+            return Err(Error::InvalidSession);
+        };
+        if !matches!(row.get("id"), Some(Value::String(id)) if !id.is_empty() && id.len() <= 512 && !id.chars().any(char::is_control))
+        {
+            return Err(Error::InvalidSession);
+        }
+        Ok(row)
+    }
+    /// Requires the new session's ownership to have been recorded and resolved.
+    pub fn prompt(
+        &self,
+        session: &SessionBinding<'_>,
+        prompt: &str,
+        agent: &str,
+        model: Option<&str>,
+    ) -> Result<(), Error> {
+        if !session.may_write() {
+            return Err(Error::Forbidden);
+        }
+        self.prompt_at(
+            session.id(),
+            session.workspace().path(),
+            prompt,
+            agent,
+            model,
+        )
+    }
+    fn prompt_at(
+        &self,
+        id: &str,
+        directory: &str,
+        prompt: &str,
+        agent: &str,
+        model: Option<&str>,
+    ) -> Result<(), Error> {
+        let mut payload = Object::from([
+            ("sessionID".into(), Value::String(id.into())),
+            ("agent".into(), Value::String(agent.into())),
+            (
+                "parts".into(),
+                Value::Array(vec![Value::Object(Object::from([
+                    ("type".into(), Value::String("text".into())),
+                    ("text".into(), Value::String(prompt.into())),
+                ]))]),
+            ),
+        ]);
+        if let Some(model) = model {
+            let parts: Vec<_> = model.split('/').collect();
+            if let [provider, model] = parts.as_slice() {
+                payload.insert(
+                    "model".into(),
+                    Value::Object(Object::from([
+                        ("providerID".into(), Value::String((*provider).into())),
+                        ("modelID".into(), Value::String((*model).into())),
+                    ])),
+                );
+            }
+        }
+        let response = self
+            .client
+            .post_json(
+                &format!(
+                    "/session/{}/prompt?directory={}",
+                    component(id),
+                    component(directory)
+                ),
+                json::encode(&Value::Object(payload)).as_bytes(),
+            )
+            .map_err(|_| Error::OutcomeUnknown)?;
+        if response.status == 200 {
+            Ok(())
+        } else {
+            Err(Error::Status(response.status))
+        }
+    }
+
     pub fn details(&self, session: &SessionBinding<'_>) -> Result<Object, Error> {
         if !session.may_read() {
             return Err(Error::Forbidden);
@@ -281,6 +379,55 @@ mod tests {
             panic!()
         };
         o
+    }
+    #[test]
+    fn creation_and_prompt_are_separate_scoped_mutations() {
+        let (agent, server) = server(vec![
+            Some((200, r#"{"id":"new-session","title":"new"}"#)),
+            Some((200, "")),
+        ]);
+        let row = agent.create_at("/work space").unwrap();
+        assert_eq!(row.get("id"), Some(&Value::String("new-session".into())));
+        agent
+            .prompt_at(
+                "new/session",
+                "/work space",
+                "continue",
+                "build",
+                Some("provider/model"),
+            )
+            .unwrap();
+        let requests = server.join().unwrap();
+        assert_eq!(requests[0].method, "POST");
+        assert_eq!(requests[0].target, "/session?directory=%2Fwork%20space");
+        assert!(requests[0].body.is_empty());
+        assert_eq!(
+            requests[1].target,
+            "/session/new%2Fsession/prompt?directory=%2Fwork%20space"
+        );
+        assert_eq!(json::parse(std::str::from_utf8(&requests[1].body).unwrap()).unwrap(), json::parse(r#"{"sessionID":"new/session","agent":"build","parts":[{"type":"text","text":"continue"}],"model":{"providerID":"provider","modelID":"model"}}"#).unwrap());
+    }
+    #[test]
+    fn creation_rejects_invalid_ids_and_mutations_do_not_retry() {
+        for body in ["null", "[]", "{}", r#"{"id":""}"#, r#"{"id":42}"#] {
+            let (agent, server) = server(vec![Some((200, body))]);
+            assert_eq!(agent.create_at("/w"), Err(Error::InvalidSession));
+            assert_eq!(server.join().unwrap().len(), 1);
+        }
+        let (agent, server) = server(vec![None, Some((422, "private error"))]);
+        assert_eq!(agent.create_at("/w"), Err(Error::OutcomeUnknown));
+        assert_eq!(
+            agent.prompt_at("s", "/w", "hello", "build", Some("ambiguous/a/b")),
+            Err(Error::Status(422))
+        );
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 2);
+        let Value::Object(body) =
+            json::parse(std::str::from_utf8(&requests[1].body).unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        assert!(!body.contains_key("model"));
     }
     #[test]
     fn details_use_encoded_read_only_request_and_validate_session() {

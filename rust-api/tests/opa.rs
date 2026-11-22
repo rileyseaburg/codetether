@@ -589,6 +589,14 @@ fn exercise_workspace_access(opa: &Opa) {
             agent.resume(&session, None),
             Err(local_agent::Error::Forbidden)
         );
+        assert_eq!(
+            agent.create_session(&workspace),
+            Err(local_agent::Error::Forbidden)
+        );
+        assert_eq!(
+            agent.prompt(&session, "hello", "build", None),
+            Err(local_agent::Error::Forbidden)
+        );
     }
 }
 
