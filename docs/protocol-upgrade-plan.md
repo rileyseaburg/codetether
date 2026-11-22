@@ -477,3 +477,22 @@ execution remain pending. Callers must authorize the validated request before
 running tools. Ten MCP unit tests pass, covering origins, mirrored header
 checks, Unicode/padded/sentinel names, malformed encoding and core metadata.
 Library Clippy passes with warnings denied.
+
+The MCP dispatch boundary now composes HTTP validation, request-bound identity
+verification, tenant context, and the existing OPA access policy before serving
+discovery or invoking tool handlers. Discovery and tool listing require
+`mcp:read`; tool invocation requires `mcp:write`. The verified identity supplies
+the handler's user/tenant context; clientInfo metadata cannot override it.
+Policy/identity unavailability fails closed. Unknown methods use HTTP 404 with
+JSON-RPC -32601, and legacy untagged handler results are rejected.
+
+This is the endpoint composition API, not a mounted production route. The
+production credential verifier is still required. Tool handlers must perform
+their own operation/resource permission checks in addition to MCP access;
+this boundary does not grant arbitrary execution. Tool implementations,
+streaming, response negotiation, and complete result schema validation remain
+pending.
+Validation: the two real-OPA integration tests pass, including new MCP cases
+for viewer read/write distinctions, API-key scope restrictions, verified
+context propagation, unknown methods, invalid identities and transport-first
+rejection. Library Clippy passes with warnings denied.

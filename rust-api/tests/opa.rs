@@ -70,6 +70,7 @@ fn actual_repository_policies_enforce_roles_tenants_scopes_and_ownership() {
     assert!(ready, "isolated OPA failed to become ready");
     exercise_request_access(&opa);
     exercise_current_a2a_policy(&opa);
+    exercise_mcp_dispatch(&opa);
     exercise_stream_policy(opa.clone());
     exercise_workspace_access(&opa);
     assert_eq!(opa.evaluate(Rule::Authorization, &viewer), Ok(true));
@@ -3363,4 +3364,76 @@ fn exercise_stream_policy(opa: std::sync::Arc<Opa>) {
     assert_eq!(policy.check("tasks:read", "own"), Err(AccessError::Forbidden), "scope revocation is live");
     assert!(matches!(StreamPolicy::authorize(identity.clone(), resources.clone(), opa.clone(), roles.clone(), "SendStreamingMessage", Some("t2")), Err(Error::Forbidden)));
     assert!(matches!(StreamPolicy::authorize(identity, resources, opa, roles, "GetTask", Some("t1")), Err(Error::InvalidParams)));
+}
+
+fn exercise_mcp_dispatch(opa: &Opa) {
+    use codetether_api::{
+        http::{Header, Request},
+        mcp::{self, Discovery, dispatch::Endpoint},
+        policy::{access::IdentityVerifier, input::RoleConfig},
+        protocol::rpc::tasks::AccessError,
+    };
+    use std::cell::Cell;
+    struct Identity(Result<Object, AccessError>, Cell<usize>);
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> {
+            self.1.set(self.1.get() + 1);
+            self.0.clone()
+        }
+    }
+    fn request(method: &str) -> Request {
+        let body = format!(r#"{{"jsonrpc":"2.0","id":9,"method":"{method}","params":{{"_meta":{{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{{}},"io.modelcontextprotocol/clientInfo":{{"name":"admin","version":"1","tenant_id":"forged"}}}}{}}}}}"#,
+            if method == "tools/call" { r#", "name":"synthetic""# } else { "" });
+        let mut headers = vec![
+            Header { name: "Content-Type".into(), value: b"application/json".to_vec() },
+            Header { name: "MCP-Protocol-Version".into(), value: mcp::VERSION.as_bytes().to_vec() },
+            Header { name: "Mcp-Method".into(), value: method.as_bytes().to_vec() },
+        ];
+        if method == "tools/call" { headers.push(Header { name: "Mcp-Name".into(), value: b"synthetic".to_vec() }); }
+        Request { method: "POST".into(), target: "/mcp".into(), headers, trailers: vec![], body: body.into_bytes() }
+    }
+    let discovery = Discovery { name: "private-discovery".into(), version: "test".into(), capabilities: Object::new(), instructions: None };
+    let roles = RoleConfig::default();
+    for (role, scopes, method, status) in [
+        ("viewer", None, "server/discover", 200),
+        ("viewer", None, "tools/list", 200),
+        ("viewer", None, "tools/call", 403),
+        ("admin", Some("mcp:read"), "tools/call", 403),
+        ("admin", Some("mcp:read"), "tools/list", 200),
+        ("admin", Some("mcp:write"), "tools/call", 200),
+        ("admin", Some("tasks:read"), "server/discover", 403),
+        ("viewer", None, "missing/method", 404),
+    ] {
+        let mut user = Object::from([
+            ("user_id".into(), Value::String("verified-user".into())),
+            ("tenant_id".into(), Value::String("verified-tenant".into())),
+            ("roles".into(), Value::Array(vec![Value::String(role.into())])),
+            ("auth_source".into(), Value::String(if scopes.is_some() { "api_key" } else { "keycloak" }.into())),
+        ]);
+        if let Some(scope) = scopes { user.insert("scopes".into(), Value::Array(vec![Value::String(scope.into())])); }
+        let identity = Identity(Ok(user), Cell::new(0));
+        let endpoint = Endpoint { identity: &identity, opa, roles: &roles, discovery: &discovery, allowed_origins: &[] };
+        let called = Cell::new(false);
+        let response = endpoint.handle(&request(method), |call, context| {
+            called.set(true);
+            assert_eq!(call.method, method);
+            assert_eq!(context["tenant_id"], Value::String("verified-tenant".into()));
+            assert_eq!(context["user_id"], Value::String("verified-user".into()));
+            Ok(Object::from([("resultType".into(), Value::String("complete".into()))]))
+        });
+        assert_eq!(response.status, status, "{role} {scopes:?} {method}");
+        assert_eq!(called.get(), status == 200 && method != "server/discover");
+        assert_eq!(identity.1.get(), 1);
+        if status != 200 { assert!(!String::from_utf8(response.body).unwrap().contains("private-discovery")); }
+    }
+    for (identity_result, status) in [(Err(AccessError::Unauthenticated), 401), (Err(AccessError::Unavailable), 503), (Ok(Object::new()), 403)] {
+        let identity = Identity(identity_result, Cell::new(0));
+        let endpoint = Endpoint { identity: &identity, opa, roles: &roles, discovery: &discovery, allowed_origins: &[] };
+        let response = endpoint.handle(&request("tools/call"), |_, _| panic!("invalid identity reached handler"));
+        assert_eq!(response.status, status);
+        let mut malformed = request("tools/call");
+        malformed.headers.retain(|h| h.name != "Mcp-Method");
+        assert_eq!(endpoint.handle(&malformed, |_, _| panic!("invalid transport reached handler")).status, 400);
+        assert_eq!(identity.1.get(), 1, "invalid transport must not invoke verifier");
+    }
 }
