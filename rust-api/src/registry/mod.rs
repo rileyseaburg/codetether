@@ -6,6 +6,8 @@ use crate::{
     timestamp::Timestamp,
 };
 use std::collections::BTreeMap;
+mod discovery;
+pub use discovery::{DiscoverySnapshot, StaleRecord};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     Redis(crate::redis::Error),

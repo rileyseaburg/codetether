@@ -54,3 +54,20 @@ pub(super) fn from_epoch_micros(micros: i128) -> Result<Timestamp, TimestampErro
         offset_minutes: Some(0),
     })
 }
+
+pub(super) fn naive_micros(time: &Timestamp) -> Result<i128, TimestampError> {
+    if time.offset_minutes.is_some() {
+        return Err(TimestampError);
+    }
+    let mut days = days_before_year(i128::from(time.year));
+    for month in 1..time.month {
+        days += i128::from(month_days(time.year, month));
+    }
+    days += i128::from(time.day - 1);
+    Ok(
+        (((days * 24 + i128::from(time.hour)) * 60 + i128::from(time.minute)) * 60
+            + i128::from(time.second))
+            * 1_000_000
+            + i128::from(time.micros),
+    )
+}

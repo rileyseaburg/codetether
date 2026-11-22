@@ -23,6 +23,10 @@ pub struct Timestamp {
 pub struct TimestampError;
 
 impl Timestamp {
+    /// Signed elapsed microseconds between naive wall-clock timestamps.
+    pub fn elapsed_naive_micros(&self, earlier: &Self) -> Result<i128, TimestampError> {
+        Ok(calendar::naive_micros(self)? - calendar::naive_micros(earlier)?)
+    }
     /// Compare the naive UTC timestamps used by legacy login sessions.
     /// Mixing aware/naive timestamps is rejected, as with Python datetime.
     pub fn compare_naive(&self, other: &Self) -> Result<std::cmp::Ordering, TimestampError> {

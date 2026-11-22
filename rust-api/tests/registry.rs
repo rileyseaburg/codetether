@@ -115,3 +115,127 @@ fn reserved_names_and_bad_cards_are_rejected_without_writes() {
     }
     assert!(registry.candidates(None).unwrap().is_empty());
 }
+
+fn at(text: &str) -> Timestamp {
+    Timestamp::from_value(&Value::String(text.into())).unwrap()
+}
+#[test]
+fn discovery_age_boundary_future_clock_and_invalid_dates_match_legacy_filter() {
+    let redis = support::Redis::start(None);
+    let registry = Registry::new(redis.client());
+    registry.register(&card(), None, None, &[], &now()).unwrap();
+    for (seen, expected_stale) in [
+        ("2026-11-22T11:58:00", false),
+        ("2026-11-22T11:57:59.999999", true),
+        ("2026-11-22T12:01:00", false),
+        ("invalid", false),
+        ("2026-11-22T11:00:00+00:00", false),
+    ] {
+        redis
+            .client()
+            .command(&[
+                b"HSET",
+                b"agents:reviewer:machine:1",
+                b"last_seen",
+                seen.as_bytes(),
+            ])
+            .unwrap();
+        let snapshot = registry.scan(120, &now()).unwrap();
+        assert_eq!(snapshot.stale.len(), usize::from(expected_stale), "{seen}");
+        assert_eq!(snapshot.live.len(), usize::from(!expected_stale), "{seen}");
+        assert_eq!(registry.scan(0, &now()).unwrap().live.len(), 1);
+    }
+    redis
+        .client()
+        .command(&[b"HDEL", b"agents:reviewer:machine:1", b"last_seen"])
+        .unwrap();
+    assert_eq!(registry.scan(120, &now()).unwrap().live.len(), 1);
+}
+#[test]
+fn stale_cleanup_does_not_remove_a_new_heartbeat_or_registration() {
+    let redis = support::Redis::start(None);
+    let registry = Registry::new(redis.client());
+    let old = at("2026-11-22T11:00:00");
+    registry.register(&card(), None, None, &[], &old).unwrap();
+    let stale = registry.scan(120, &now()).unwrap().stale.pop().unwrap();
+    registry.heartbeat("reviewer:machine:1", &now()).unwrap();
+    assert!(!registry.cleanup_stale(stale, &now()).unwrap());
+    assert_eq!(registry.candidates(None).unwrap().len(), 1);
+    registry.register(&card(), None, None, &[], &old).unwrap();
+    let stale = registry.scan(120, &now()).unwrap().stale.pop().unwrap();
+    registry
+        .register(&card(), Some("changed-role"), None, &[], &old)
+        .unwrap();
+    assert!(!registry.cleanup_stale(stale, &now()).unwrap());
+    assert_eq!(registry.candidates(Some("changed-role")).unwrap().len(), 1);
+    let stale = registry.scan(120, &now()).unwrap().stale.pop().unwrap();
+    assert!(registry.cleanup_stale(stale, &now()).unwrap());
+    assert!(registry.candidates(None).unwrap().is_empty());
+    assert!(
+        registry
+            .candidates(Some("changed-role"))
+            .unwrap()
+            .is_empty()
+    );
+    let record = registry.get("reviewer:machine:1").unwrap().unwrap();
+    assert_eq!(record.fields["status"], "stale");
+    assert_eq!(record.fields["stale_at"], now().isoformat());
+    assert!(record.fields.contains_key("card"));
+}
+#[test]
+fn missing_hash_cleanup_checks_for_reregistration_and_preflights_indexes() {
+    let redis = support::Redis::start(None);
+    let registry = Registry::new(redis.client());
+    redis
+        .client()
+        .command(&[b"SADD", b"agents:registry", b"reviewer:machine:1"])
+        .unwrap();
+    let stale = registry.scan(0, &now()).unwrap().stale.pop().unwrap();
+    registry.register(&card(), None, None, &[], &now()).unwrap();
+    assert!(!registry.cleanup_stale(stale, &now()).unwrap());
+    redis
+        .client()
+        .command(&[b"DEL", b"agents:reviewer:machine:1"])
+        .unwrap();
+    let stale = registry.scan(0, &now()).unwrap().stale.pop().unwrap();
+    redis
+        .client()
+        .command(&[b"SET", b"agents:role:reviewer", b"invalid"])
+        .unwrap();
+    assert!(matches!(
+        registry.cleanup_stale(stale, &now()),
+        Err(Error::Redis(RedisError::WrongType))
+    ));
+    assert_eq!(registry.candidates(None).unwrap().len(), 1);
+    redis
+        .client()
+        .command(&[b"DEL", b"agents:role:reviewer"])
+        .unwrap();
+    let stale = registry.scan(0, &now()).unwrap().stale.pop().unwrap();
+    assert!(registry.cleanup_stale(stale, &now()).unwrap());
+    assert!(registry.candidates(None).unwrap().is_empty());
+}
+#[test]
+fn naive_elapsed_time_handles_calendar_boundaries_exactly() {
+    for (end, start, micros) in [
+        (
+            "2024-03-01T00:00:00",
+            "2024-02-28T00:00:00",
+            172_800_000_000,
+        ),
+        ("2100-03-01T00:00:00", "2100-02-28T00:00:00", 86_400_000_000),
+        ("2000-01-01T00:00:00", "1999-12-31T23:59:59.999999", 1),
+        (
+            "0001-01-01T00:00:00",
+            "0001-01-02T00:00:00",
+            -86_400_000_000,
+        ),
+    ] {
+        assert_eq!(at(end).elapsed_naive_micros(&at(start)).unwrap(), micros);
+    }
+    assert!(
+        at("2026-11-22T00:00:00Z")
+            .elapsed_naive_micros(&now())
+            .is_err()
+    );
+}

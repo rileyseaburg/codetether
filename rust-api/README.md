@@ -310,3 +310,17 @@ role changes, retained fields, invalid indexes, and key collisions. This is a
 storage layer: callers must validate the full AgentCard schema and authorize
 the operation. Candidate names still need the discovery liveness filter and
 stale-record cleanup; no public discovery endpoint uses this layer yet.
+
+Registry `scan` now separates live storage candidates from stale evidence using
+naive UTC heartbeat age. It retains Python's strict `age > limit` cutoff,
+future-clock tolerance, disabled filtering for nonpositive limits, and inclusion
+of missing, invalid, or offset-aware heartbeat values. Missing hashes are always
+stale. The returned candidates are not yet schema-validated discovery responses.
+`cleanup_stale` consumes opaque evidence and compares every observed hash field
+before removing registry/role memberships and recording `status=stale` and
+`stale_at`. A newer heartbeat or registration prevents cleanup; no retry is made
+against a fresh record. Cleanup preserves card data. Tests cover microsecond
+cutoffs, calendar boundaries, both kinds of concurrent update, missing hashes,
+and index-type failures before mutation. Scanning is not a transaction across
+all agents; full AgentCard validation and the enriched discovery response are
+still pending.

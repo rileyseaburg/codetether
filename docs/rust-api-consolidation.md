@@ -283,3 +283,12 @@ persistence, events, role movement, retained extension fields, and failure befor
 partial index mutation. Full AgentCard validation, discovery age filtering,
 race-safe stale cleanup, and authenticated route integration remain outstanding.
 The Python registry remains in service until those contracts are implemented.
+
+Discovery's storage-level heartbeat filtering and stale cleanup are now ported.
+The strict age boundary, future-clock tolerance, nonpositive age-limit behavior,
+and legacy inclusion of invalid/missing heartbeats are preserved. Cleanup now
+compares the entire observed record, avoiding removal after a newer heartbeat or
+registration. Tests exercise those interleavings, missing-hash registration,
+index corruption, and calendar/microsecond boundaries. Full AgentCard validation,
+enriched discovery responses, and authenticated endpoints are still incomplete;
+the Python discovery API remains active.
