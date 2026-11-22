@@ -222,3 +222,12 @@ use. These are policy helpers only: JWT parsing, signature verification, key
 transport/rotation, and an authenticated identity adapter remain incomplete.
 The stricter realm-name and date-type acceptance rules are documented in the
 Rust README and require deployment compatibility checks before cutover.
+
+Bounded RS256 compact-JWT parsing and trusted-JWKS key selection are implemented.
+The parser preserves exact signing bytes and rejects ambiguous encodings,
+duplicate fields, unsupported algorithms/critical extensions, and token-supplied
+key sources. Key selection validates unique IDs, RSA size, and signing purpose.
+An independently OpenSSL-verified synthetic fixture covers a normal RS256 token;
+negative tests cover algorithm and key-selection confusion. The resulting type
+is explicitly unverified. Signature verification, trusted JWKS retrieval, and
+construction of an authenticated identity remain outstanding.

@@ -200,6 +200,22 @@ key transport, and production integration are still pending. Realm names outside
 ASCII letters, digits, `.`, `_`, and `-` are currently rejected; deployment realm
 inventory must be checked before rollout.
 
+`UnverifiedToken` now parses bounded RS256 compact JWTs while retaining the exact
+original signing bytes. It rejects other algorithms, duplicate JSON fields,
+noncanonical base64url, critical-header extensions, and embedded keys or key URLs.
+Its name and accessors explicitly mark decoded claims as unverified, and it has
+no Debug formatter. Trusted-JWKS selection rejects duplicate key IDs, conflicting
+key purpose/algorithm, private key fields, and RSA sizes outside 2048–8192 bits.
+This supports the [JWS compact format](https://www.rfc-editor.org/rfc/rfc7515.html)
+and [RSA key parameters](https://www.rfc-editor.org/rfc/rfc7518.html); it is not a
+general JOSE implementation. Bounds are 64 KiB per token, 8 KiB decoded header,
+32 KiB decoded claims, and 64 keys in a 256 KiB JWKS document.
+
+Tests use a synthetic RS256 token generated and verified with OpenSSL before
+capture; its private key was discarded. Running the tests needs no OpenSSL.
+Parsing and selecting a key do not verify the signature. No signature verifier,
+trusted JWKS transport, or authenticated identity is provided by this component.
+
 The HTTP client supports bounded Content-Length, chunked, and connection-close
 responses with a total request deadline. It does not use proxies, follow redirects,
 retry requests, or connect beyond loopback. TLS and remote service support remain

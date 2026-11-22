@@ -82,3 +82,9 @@ stored access and refresh tokens.
 `allowed_audiences`/`audience_allowed` cases. Environment values were supplied
 explicitly during capture. Claims use synthetic, correctly typed audiences;
 malformed-value rejection is covered separately as a stricter native behavior.
+
+`rs256.json` contains a synthetic compact JWT, its exact signing input, decoded
+claims, and public JWKS. A temporary 2048-bit RSA key was generated with OpenSSL;
+the token was signed and independently verified with `openssl dgst -sha256`
+before capture. The private key was discarded and is not in the fixture. These
+tests verify parsing and key selection only, not a native signature verifier.
