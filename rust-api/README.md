@@ -745,3 +745,10 @@ COMMITTED, and returns up to two rows so legacy duplicates cannot be silently
 accepted. Replays preserve the historical usage ID and charge amount but report
 the current balance and limit status, since the ledger does not store the
 original post-charge balance. Production transaction execution remains pending.
+
+`billing::usage::sql` now connects the recording protocol to those statements
+on a dedicated connection. It binds message-level usage to the existing charge
+function, rolls back pre-commit failures, and discards uncertain commit sessions.
+The connection trait still requires a production PostgreSQL transport; tests
+currently verify command order and binding through a controlled connection.
+User/task-level charging is outside this message-specific adapter.

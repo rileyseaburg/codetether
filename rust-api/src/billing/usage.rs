@@ -2,6 +2,7 @@
 //! charge the same tenant must adopt this protocol before runtime cutover.
 use super::TokenCounts;
 use crate::json::{Object, Value};
+pub mod sql;
 pub const LOCK_SQL: &str = include_str!("../../sql/lock_usage_owner.sql");
 pub const FIND_SQL: &str = include_str!("../../sql/find_usage.sql");
 

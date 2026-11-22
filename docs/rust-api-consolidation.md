@@ -792,3 +792,12 @@ and limit status because historical post-charge balances are not stored.
 Isolated PostgreSQL checks cover valid/foreign ownership, missing usage, actual
 recorded token counts, and duplicate detection. These statements do not replace
 the still-required production transaction adapter or prove concurrent cutover.
+
+The message-usage SQL adapter now implements transaction sequencing against a
+dedicated connection interface: begin READ COMMITTED, bind and check ownership,
+look up prior usage, optionally call the charge function, then commit. It rolls
+back pre-commit failures and discards the connection on completion. Commit errors
+are reported as uncertain without sending more SQL. Controlled-connection tests
+check ordering, bound values, replay without charging, invalid inputs, and all
+failure stages. The actual PostgreSQL connection implementation remains pending;
+this adapter covers message-level usage, not user/task-level billing.
