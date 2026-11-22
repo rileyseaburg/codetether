@@ -879,3 +879,22 @@ After the credential change, the full library suite and focused PostgreSQL/OPA
 conversation integration passed. The latter verifies a missing credential stops
 resume and both actual loopback init/message requests carry the configured bearer
 header. Existing commit ordering, tenant and worker-notification checks passed.
+
+`conversations::agent_process` adds a native owner for a local agent child process.
+It requires a writable authorized workspace binding and explicit executable,
+port, environment, credential and startup timeout. The command uses the verified
+current CLI (`serve --hostname 127.0.0.1 --port ...`) without shell expansion;
+it clears inherited environment, then supplies the configured environment,
+CODETETHER_AUTH_TOKEN and NO_COLOR. It rejects a busy port before launch, checks
+child exit while waiting for HTTP health, and kills/reaps the direct child on
+failed startup or owner drop. It never adopts another process or retries a launch.
+
+Validation: the PostgreSQL/OPA integration test compiled and launched a disposable
+std-only Rust fixture, verifying exact CLI arguments, working directory, explicit
+credential/environment, read-only binding rejection, occupied port, successful
+health readiness and stop, early exit, timeout and invalid-credential rejection.
+All-target Clippy passed. This is a process primitive, not a complete lifecycle
+manager: the caller must serialize starts across API instances and publish the
+resulting state to PostgreSQL. The port preflight is not atomic socket transfer,
+and /health establishes readiness rather than cryptographic process identity.
+Only the direct child is owned; descendant supervision remains separate work.

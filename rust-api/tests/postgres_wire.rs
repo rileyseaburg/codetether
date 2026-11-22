@@ -719,6 +719,21 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
     let writable =
         access::authorize_workspace("w1", &identity, &store, &opa, &RoleConfig::default()).unwrap();
     let now = Timestamp::from_value(&Value::String("2026-01-03T00:00:00Z".into())).unwrap();
+    setup
+        .query(
+            "UPDATE workspaces SET path=$1 WHERE id='w1'",
+            &[Some(db.dir.to_str().unwrap())],
+        )
+        .unwrap();
+    let launch_workspace =
+        access::authorize_workspace("w1", &identity, &store, &opa, &RoleConfig::default()).unwrap();
+    let read_workspace =
+        access::authorize_history_workspace("w1", &identity, &store, &opa, &RoleConfig::default())
+            .unwrap();
+    exercise_agent_process(&launch_workspace, &read_workspace, &db.dir);
+    setup
+        .query("UPDATE workspaces SET path='/one' WHERE id='w1'", &[])
+        .unwrap();
     let created = Object::from([
         ("id".into(), Value::String("native-session".into())),
         ("title".into(), Value::String("Native session".into())),
@@ -1341,4 +1356,63 @@ fn native_local_resume_agent(mut probe: Session) -> (u16, std::thread::JoinHandl
         }
     });
     (port, server)
+}
+
+fn exercise_agent_process(
+    workspace: &codetether_api::conversations::access::WorkspaceBinding,
+    read_only: &codetether_api::conversations::access::WorkspaceBinding,
+    directory: &std::path::Path,
+) {
+    use codetether_api::conversations::agent_process::{Config, Error};
+    use std::{collections::BTreeMap, net::TcpListener};
+    let binary = directory.join("agent-fixture");
+    let output = Command::new("rustc")
+        .args(["--edition=2024", "-o"])
+        .arg(&binary)
+        .arg(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/local_agent_process.rs"),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let reservation = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = reservation.local_addr().unwrap().port();
+    let mut config = Config {
+        executable: binary,
+        port,
+        bearer: "synthetic-process-token".into(),
+        startup_timeout: Duration::from_secs(3),
+        environment: BTreeMap::from([
+            (
+                "EXPECTED_DIRECTORY".into(),
+                directory.to_str().unwrap().into(),
+            ),
+            ("FIXTURE_MODE".into(), "serve".into()),
+        ]),
+    };
+    assert!(matches!(config.start(read_only), Err(Error::Forbidden)));
+    assert!(matches!(config.start(workspace), Err(Error::PortBusy)));
+    drop(reservation);
+    let mut running = config.start(workspace).unwrap();
+    assert_eq!(running.port(), port);
+    assert!(running.status().unwrap().is_none());
+    running.stop().unwrap();
+    assert!(running.status().unwrap().is_some());
+    drop(running);
+    assert!(TcpListener::bind(("127.0.0.1", port)).is_ok());
+    config
+        .environment
+        .insert("FIXTURE_MODE".into(), "exit".into());
+    assert!(matches!(config.start(workspace), Err(Error::Exited)));
+    config
+        .environment
+        .insert("FIXTURE_MODE".into(), "timeout".into());
+    config.startup_timeout = Duration::from_millis(100);
+    assert!(matches!(config.start(workspace), Err(Error::Timeout)));
+    config.bearer = "bad\r\nheader".into();
+    assert!(matches!(config.start(workspace), Err(Error::InvalidConfig)));
 }
