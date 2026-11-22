@@ -930,3 +930,20 @@ child released its listening port, and the database retained no agent port.
 All-target Clippy passed. Keeping the returned owner alive, clearing state on
 normal shutdown, and reconciling uncertain/crashed startup are still lifecycle
 manager responsibilities to wire before enabling automatic HTTP startup.
+
+Migration 039 adds a nullable UUID agent_generation to workspace records. Native
+startup publishes a fresh generation with the running port. Reserved launch now
+returns a Managed owner, which stops/reaps the direct child and transactionally
+clears port/generation/status only when workspace, tenant, path, port, generation,
+and local ownership still match. A stale owner returns without overwriting a
+newer record. Cleanup errors, including uncertain commits, are reported and are
+not automatically retried by Drop. Dropping a live owner attempts this same cleanup;
+callers needing error reporting must stop explicitly.
+
+Validation: the native PostgreSQL/OPA integration applied migration 039, launched
+the fixture, verified explicit stop clears its generation and port, verified
+idempotent repeated stop, and verified owner drop cleanup. Replacing the stored
+generation before stopping the old owner left the newer running record intact.
+Existing launch failure/commit failure and conversation tests also passed.
+All-target Clippy passed. Host/API crash recovery and automatic startup route
+integration remain outstanding; no PID-only process adoption was introduced.

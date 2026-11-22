@@ -1530,7 +1530,36 @@ fn exercise_agent_process(
             .rows,
         vec![vec![Some(port.to_string()), Some("running".into())]]
     );
-    launched.stop().unwrap();
+    assert!(launched.stop().unwrap());
+    assert_eq!(probe.query("SELECT agent_port::text, agent_generation::text, status FROM workspaces WHERE id=$1", &[Some(workspace.id())]).unwrap().rows, vec![vec![None, None, Some("stopped".into())]]);
+    assert!(!launched.stop().unwrap());
+    let dropped = connect()
+        .reserve(workspace, port)
+        .unwrap()
+        .launch(workspace, &config)
+        .unwrap();
+    drop(dropped);
+    assert_eq!(
+        probe
+            .query(
+                "SELECT agent_port::text FROM workspaces WHERE id=$1",
+                &[Some(workspace.id())]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![None]]
+    );
+    let mut replaced = connect()
+        .reserve(workspace, port)
+        .unwrap()
+        .launch(workspace, &config)
+        .unwrap();
+    probe.query("UPDATE workspaces SET agent_generation='11111111-1111-4111-8111-111111111111'::uuid WHERE id=$1", &[Some(workspace.id())]).unwrap();
+    assert!(
+        !replaced.stop().unwrap(),
+        "a stale owner must not clear a newer generation"
+    );
+    assert_eq!(probe.query("SELECT agent_port::text, agent_generation::text, status FROM workspaces WHERE id=$1", &[Some(workspace.id())]).unwrap().rows, vec![vec![Some(port.to_string()), Some("11111111-1111-4111-8111-111111111111".into()), Some("running".into())]]);
     probe
         .query(
             "UPDATE workspaces SET agent_port=NULL, status='active' WHERE id=$1",

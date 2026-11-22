@@ -28,6 +28,40 @@ pub struct Reservation {
     tenant: String,
     path: String,
     port: u16,
+    generation: String,
+}
+pub struct Managed {
+    process: crate::conversations::agent_process::Running,
+    owner: Option<Reservation>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopError {
+    Process(crate::conversations::agent_process::Error),
+    Persistence(Error),
+}
+impl Managed {
+    pub fn port(&self) -> u16 {
+        self.process.port()
+    }
+    pub fn status(
+        &mut self,
+    ) -> Result<Option<std::process::ExitStatus>, crate::conversations::agent_process::Error> {
+        self.process.status()
+    }
+    /// Stop/reap before clearing state. A failed database cleanup is reported,
+    /// never silently retried by Drop after an uncertain commit.
+    pub fn stop(&mut self) -> Result<bool, StopError> {
+        self.process.stop().map_err(StopError::Process)?;
+        match self.owner.take() {
+            Some(owner) => owner.clear().map_err(StopError::Persistence),
+            None => Ok(false),
+        }
+    }
+}
+impl Drop for Managed {
+    fn drop(&mut self) {
+        let _ = self.stop();
+    }
 }
 impl Database {
     pub fn connect(
@@ -108,19 +142,22 @@ impl Database {
             tenant: workspace.tenant_id().into(),
             path: workspace.path().into(),
             port,
+            generation: crate::ids::Uuid::generate()
+                .map_err(|_| Error::Unavailable)?
+                .hyphenated(),
         })
     }
 }
 impl Reservation {
     /// Keep both database locks across child startup. A failed publication drops
     /// and stops the new child; uncertain commits remain explicit to the caller.
-    /// The returned owner must be retained and its eventual exit reconciled with
-    /// the workspace row before permitting another start.
+    /// Retain the returned owner while serving. Stop/drop clears only its own
+    /// startup generation; callers should also stop it after observing an exit.
     pub fn launch(
-        self,
+        mut self,
         workspace: &WorkspaceBinding,
         config: &crate::conversations::agent_process::Config,
-    ) -> Result<crate::conversations::agent_process::Running, LaunchError> {
+    ) -> Result<Managed, LaunchError> {
         if config.port != self.port
             || workspace.id() != self.workspace
             || workspace.tenant_id() != self.tenant
@@ -134,8 +171,12 @@ impl Reservation {
                 crate::conversations::agent_process::Error::Exited,
             ));
         }
-        self.publish().map_err(LaunchError::Persistence)?;
-        Ok(running)
+        self.commit_publication()
+            .map_err(LaunchError::Persistence)?;
+        Ok(Managed {
+            process: running,
+            owner: Some(self),
+        })
     }
     pub fn port(&self) -> u16 {
         self.port
@@ -144,11 +185,14 @@ impl Reservation {
     /// call rolls back and releases locks. An uncertain commit must be reconciled,
     /// never retried by starting another process.
     pub fn publish(mut self) -> Result<(), Error> {
+        self.commit_publication()
+    }
+    fn commit_publication(&mut self) -> Result<(), Error> {
         let port = self.port.to_string();
-        let result = self.connection.query("UPDATE workspaces SET agent_port=$1::integer, status='running', updated_at=NOW() WHERE id=$2 AND tenant_id=$3 AND path=$4 AND worker_id IS NULL AND (agent_port IS NULL OR agent_port=0) RETURNING id", &[Some(&port), Some(&self.workspace), Some(&self.tenant), Some(&self.path)]).map_err(|_| Error::Unavailable)?;
+        let result = self.connection.query("UPDATE workspaces SET agent_port=$1::integer, status='running', agent_generation=$5::uuid, updated_at=NOW() WHERE id=$2 AND tenant_id=$3 AND path=$4 AND worker_id IS NULL AND (agent_port IS NULL OR agent_port=0) RETURNING id", &[Some(&port), Some(&self.workspace), Some(&self.tenant), Some(&self.path), Some(&self.generation)]).map_err(|_| Error::Unavailable)?;
         if result.transaction != Transaction::InTransaction
             || result.command != "UPDATE 1"
-            || result.rows != vec![vec![Some(self.workspace)]]
+            || result.rows != vec![vec![Some(self.workspace.clone())]]
         {
             return Err(Error::InvalidResult);
         }
@@ -160,5 +204,36 @@ impl Reservation {
             return Err(Error::OutcomeUnknown);
         }
         Ok(())
+    }
+    fn clear(mut self) -> Result<bool, Error> {
+        let begin = self
+            .connection
+            .query("BEGIN", &[])
+            .map_err(|_| Error::Unavailable)?;
+        if begin.command != "BEGIN" || begin.transaction != Transaction::InTransaction {
+            return Err(Error::InvalidResult);
+        }
+        let port = self.port.to_string();
+        let result = self.connection.query("UPDATE workspaces SET agent_port=NULL, agent_generation=NULL, status='stopped', updated_at=NOW() WHERE id=$1 AND tenant_id=$2 AND path=$3 AND agent_port=$4::integer AND agent_generation=$5::uuid AND worker_id IS NULL RETURNING id", &[Some(&self.workspace), Some(&self.tenant), Some(&self.path), Some(&port), Some(&self.generation)]).map_err(|_| Error::Unavailable)?;
+        if result.transaction != Transaction::InTransaction {
+            return Err(Error::InvalidResult);
+        }
+        let cleared = if result.command == "UPDATE 0" && result.rows.is_empty() {
+            false
+        } else if result.command == "UPDATE 1"
+            && result.rows == vec![vec![Some(self.workspace.clone())]]
+        {
+            true
+        } else {
+            return Err(Error::InvalidResult);
+        };
+        let commit = self
+            .connection
+            .query("COMMIT", &[])
+            .map_err(|_| Error::OutcomeUnknown)?;
+        if commit.command != "COMMIT" || commit.transaction != Transaction::Idle {
+            return Err(Error::OutcomeUnknown);
+        }
+        Ok(cleared)
     }
 }
