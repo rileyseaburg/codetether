@@ -254,3 +254,19 @@ tasks, completion before stream setup, history suppression and subscription
 cleanup. Submission and identity fixtures are explicit test dependencies;
 production execution, verified identity and application registration are still
 required before replacing Python's live endpoint.
+
+An owned `StreamPolicy` now supports authorization beyond the HTTP request's
+lifetime. Construct it before submission/subscription using server-owned
+credential, resource, OPA and role adapters. It authorizes the initiating
+streaming method and binds the verified caller, tenant, authentication source
+and supplied identity-provider/workload provenance. Each read revalidates
+credentials and authoritative resource policy; roles and scopes remain live.
+It never grants write/execute access and does not infer read permission from
+permission to submit a task. The borrowed `RequestPolicy` remains suitable for
+unary request checks.
+
+The real OPA suite passes with checks for cross-thread ownership, missing read
+scope, scope revocation, changed resource tenant, invalid credentials and
+principal/provenance switching before resource lookup. Library Clippy passes.
+These verifiers are test fixtures, not cryptographic implementations: production
+credential verification and endpoint composition are still outstanding.

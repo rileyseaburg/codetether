@@ -53,7 +53,7 @@ fn actual_repository_policies_enforce_roles_tenants_scopes_and_ownership() {
             .spawn()
             .expect("opa must be on PATH"),
     );
-    let opa = Opa::new(address).unwrap();
+    let opa = std::sync::Arc::new(Opa::new(address).unwrap());
     let viewer = input("viewer", "tasks:read", "t1", "keycloak", &[]);
     let mut ready = false;
     for _ in 0..200 {
@@ -70,6 +70,7 @@ fn actual_repository_policies_enforce_roles_tenants_scopes_and_ownership() {
     assert!(ready, "isolated OPA failed to become ready");
     exercise_request_access(&opa);
     exercise_current_a2a_policy(&opa);
+    exercise_stream_policy(opa.clone());
     exercise_workspace_access(&opa);
     assert_eq!(opa.evaluate(Rule::Authorization, &viewer), Ok(true));
     assert_eq!(opa.evaluate(Rule::Access, &viewer), Ok(true));
@@ -3314,4 +3315,52 @@ fn exercise_current_a2a_policy(opa: &Opa) {
             "cancelled"
         );
     }
+}
+
+fn exercise_stream_policy(opa: std::sync::Arc<Opa>) {
+    use codetether_api::{
+        policy::{access::{IdentityVerifier, ResourceResolver, ResourceScope, TaskResource}, input::RoleConfig},
+        protocol::{rpc::tasks::{AccessError, TaskAccess}, v1::{stream_access::StreamPolicy, dispatch::Error}},
+    };
+    use std::sync::{Arc, Mutex, atomic::{AtomicBool, AtomicUsize, Ordering}};
+    struct Identity(Mutex<Result<Object, AccessError>>);
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> { self.0.lock().unwrap().clone() }
+    }
+    struct Resources { foreign: AtomicBool, calls: AtomicUsize }
+    impl ResourceResolver for Resources {
+        fn resolve(&self, id: &str) -> Result<TaskResource, AccessError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(TaskResource { id: id.into(), scope: ResourceScope::Tenant(if self.foreign.load(Ordering::SeqCst) { "t2" } else { "t1" }.into()), owner_id: Some("synthetic-user".into()) })
+        }
+    }
+    let Value::Object(user) = json::parse(r#"{"user_id":"synthetic-user","tenant_id":"t1","auth_source":"api_key","roles":["editor"],"scopes":["tasks:execute"]}"#).unwrap() else { panic!() };
+    let identity = Arc::new(Identity(Mutex::new(Ok(user.clone()))));
+    let resources = Arc::new(Resources { foreign: AtomicBool::new(false), calls: AtomicUsize::new(0) });
+    let roles = Arc::new(RoleConfig::default());
+    let policy = Arc::new(StreamPolicy::authorize(identity.clone(), resources.clone(), opa.clone(), roles.clone(), "SendStreamingMessage", Some("t1")).unwrap());
+    assert_eq!(policy.check("tasks:read", "own"), Err(AccessError::Forbidden), "execution scope alone never permits streamed reads");
+    assert_eq!(policy.check("tasks:write", "own"), Err(AccessError::Forbidden));
+    let mut readable = user.clone();
+    readable.insert("scopes".into(), json::parse(r#"["tasks:execute","tasks:read"]"#).unwrap());
+    *identity.0.lock().unwrap() = Ok(readable.clone());
+    let owned = policy.clone();
+    assert_eq!(std::thread::spawn(move || owned.check("tasks:read", "own")).join().unwrap(), Ok(()));
+    resources.foreign.store(true, Ordering::SeqCst);
+    assert_eq!(policy.check("tasks:read", "own"), Err(AccessError::Forbidden));
+    resources.foreign.store(false, Ordering::SeqCst);
+    for field in ["user_id", "tenant_id", "auth_source", "spiffe_id"] {
+        let mut switched = readable.clone();
+        switched.insert(field.into(), Value::String("different".into()));
+        *identity.0.lock().unwrap() = Ok(switched);
+        let before = resources.calls.load(Ordering::SeqCst);
+        assert_eq!(policy.check("tasks:read", "own"), Err(AccessError::Unauthenticated));
+        assert_eq!(resources.calls.load(Ordering::SeqCst), before);
+    }
+    *identity.0.lock().unwrap() = Err(AccessError::Unauthenticated);
+    assert_eq!(policy.check("tasks:read", "own"), Err(AccessError::Unauthenticated));
+    *identity.0.lock().unwrap() = Ok(user);
+    assert_eq!(policy.check("tasks:read", "own"), Err(AccessError::Forbidden), "scope revocation is live");
+    assert!(matches!(StreamPolicy::authorize(identity.clone(), resources.clone(), opa.clone(), roles.clone(), "SendStreamingMessage", Some("t2")), Err(Error::Forbidden)));
+    assert!(matches!(StreamPolicy::authorize(identity, resources, opa, roles, "GetTask", Some("t1")), Err(Error::InvalidParams)));
 }

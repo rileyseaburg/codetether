@@ -115,4 +115,5 @@ pub use list::{ListTasksRequest, ListTasksResponse};
 pub mod http_dispatch;
 mod list_page;
 mod rpc_call;
+pub mod stream_access;
 pub mod subscription;
