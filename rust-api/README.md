@@ -784,3 +784,10 @@ without requiring a pre-existing session. Its session preparation normalizes
 worker timestamp aliases and selects SQL that rechecks the worker assignment
 and worker tenant. Session-list batch commit, cache publication, and the live
 endpoint remain pending.
+
+`session_sync::run` now commits a validated session-list batch and publishes the
+legacy Redis workspace-session snapshot only after all writes succeed. Partial
+or unknown commit failures report the confirmed prefix and leave the cache
+untouched. Redis errors remain separate from durable success. Empty snapshots
+do not delete durable sessions. The in-memory session-list cache and HTTP route
+are still pending.

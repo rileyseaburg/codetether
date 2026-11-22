@@ -244,6 +244,9 @@ pub struct WorkspacePermit<'a> {
     worker: String,
 }
 impl WorkspacePermit<'_> {
+    pub fn workspace_id(&self) -> &str {
+        self.workspace.id()
+    }
     pub fn worker_id(&self) -> &str {
         &self.worker
     }

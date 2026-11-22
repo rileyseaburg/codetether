@@ -18,7 +18,28 @@ pub struct Write {
     parameters: Vec<Value>,
     sql: &'static str,
 }
+pub trait Database {
+    /// Return IDs only after commit is confirmed. Report an uncertain commit
+    /// explicitly and never retry the write inside this adapter.
+    fn commit_session(
+        &mut self,
+        sql: &str,
+        parameters: &[Value],
+    ) -> Result<Vec<String>, super::message_write::CommitError>;
+}
 impl Write {
+    pub fn commit(
+        self,
+        database: &mut impl Database,
+    ) -> Result<(), super::message_write::CommitError> {
+        use super::message_write::CommitError;
+        let rows = database.commit_session(self.sql, &self.parameters)?;
+        match rows.as_slice() {
+            [] => Err(CommitError::Denied),
+            [id] if self.parameters.first() == Some(&Value::String(id.clone())) => Ok(()),
+            _ => Err(CommitError::InvalidResult),
+        }
+    }
     pub fn sql(&self) -> &'static str {
         self.sql
     }

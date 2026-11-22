@@ -852,3 +852,12 @@ and locks current worker assignment and tenancy. OPA-backed tests cover a new
 session and conflicting payload scope; PostgreSQL tests cover the assigned
 worker, another worker, and stale assignment. Session-list batching, commits,
 cache publication, and HTTP wiring remain unfinished.
+
+Session-list sync now validates the complete bounded snapshot before persistence,
+checks each committed session ID, and publishes the legacy Redis workspace
+snapshot only after all writes commit. It stops without retry on partial or
+uncertain persistence failure, reports the confirmed prefix, and retains the
+old cache. Empty lists replace the cache without deleting durable sessions.
+OPA/Redis integration checks cover invalid trailing sessions, partial writes,
+successful publication, worker attribution, TTL clearing, and empty batches.
+In-memory session-list caching, production storage, and HTTP wiring remain.

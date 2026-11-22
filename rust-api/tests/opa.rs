@@ -948,6 +948,7 @@ fn exercise_worker_sync(
     let new_session = workspace_permit
         .prepare_session(&worker_session, &clock)
         .unwrap();
+    exercise_session_list_sync(&workspace_permit, client, &clock);
     assert_eq!(
         new_session.sql(),
         codetether_api::conversations::session_write::WORKER_SQL
@@ -1574,4 +1575,88 @@ fn exercise_write_only_binding(
     assert!(
         matches!(sources.read(session,10,|_,_|panic!("denied read reached database")),Err(errors) if errors==[Source::Authorization])
     );
+}
+
+fn exercise_session_list_sync(
+    permit: &codetether_api::conversations::worker_sync::WorkspacePermit<'_>,
+    client: &codetether_api::redis::Client,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{
+        conversations::{message_write::CommitError, session_sync, session_write},
+        redis::Reply,
+    };
+    struct Store {
+        calls: usize,
+        fail: Option<usize>,
+    }
+    impl session_write::Database for Store {
+        fn commit_session(
+            &mut self,
+            sql: &str,
+            parameters: &[Value],
+        ) -> Result<Vec<String>, CommitError> {
+            assert_eq!(sql, session_write::WORKER_SQL);
+            assert_eq!(parameters[10], Value::String("worker".into()));
+            let index = self.calls;
+            self.calls += 1;
+            if self.fail == Some(index) {
+                return Err(CommitError::OutcomeUnknown);
+            }
+            let Value::String(id) = &parameters[0] else {
+                panic!()
+            };
+            Ok(vec![id.clone()])
+        }
+    }
+    let sessions = vec![
+        Object::from([("id".into(), Value::String("first".into()))]),
+        Object::from([("id".into(), Value::String("second".into()))]),
+    ];
+    let key = b"a2a:agent:workspaces:workspace:sessions";
+    client
+        .command(&[b"SET", key, b"old", b"EX", b"60"])
+        .unwrap();
+    let mut failed = Store {
+        calls: 0,
+        fail: Some(1),
+    };
+    assert!(matches!(
+        session_sync::run(permit, &sessions, now, &mut failed, Some(client)),
+        Err(session_sync::Error::Persistence {
+            committed: 1,
+            error: CommitError::OutcomeUnknown
+        })
+    ));
+    assert_eq!(failed.calls, 2);
+    assert!(client.command(&[b"GET", key]).unwrap() == Reply::Bulk(Some(b"old".to_vec())));
+    let mut store = Store {
+        calls: 0,
+        fail: None,
+    };
+    let mut invalid = sessions.clone();
+    invalid.push(Object::new());
+    assert!(matches!(
+        session_sync::run(permit, &invalid, now, &mut store, Some(client)),
+        Err(session_sync::Error::InvalidSession(_))
+    ));
+    assert_eq!(store.calls, 0);
+    let result = session_sync::run(permit, &sessions, now, &mut store, Some(client)).unwrap();
+    assert_eq!(result.committed, 2);
+    assert_eq!(result.cache, Some(Ok(())));
+    assert!(client.command(&[b"TTL", key]).unwrap() == Reply::Integer(-1));
+    let Reply::Bulk(Some(raw)) = client.command(&[b"GET", key]).unwrap() else {
+        panic!()
+    };
+    let Value::Object(payload) = json::parse(std::str::from_utf8(&raw).unwrap()).unwrap() else {
+        panic!()
+    };
+    assert_eq!(
+        payload["sessions"],
+        Value::Array(sessions.into_iter().map(Value::Object).collect())
+    );
+    assert_eq!(payload["worker_id"], Value::String("worker".into()));
+    let empty = session_sync::run(permit, &[], now, &mut store, Some(client)).unwrap();
+    assert_eq!(empty.committed, 0);
+    assert_eq!(store.calls, 2);
 }
