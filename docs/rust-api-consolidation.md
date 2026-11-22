@@ -231,3 +231,12 @@ An independently OpenSSL-verified synthetic fixture covers a normal RS256 token;
 negative tests cover algorithm and key-selection confusion. The resulting type
 is explicitly unverified. Signature verification, trusted JWKS retrieval, and
 construction of an authenticated identity remain outstanding.
+
+The native HTTP transport now emits SSE with bounded subscriber queues, per-frame
+write deadlines, heartbeats, final-event closure, and subscription cleanup.
+Overflow terminates a subscriber instead of silently losing events while keeping
+the connection open. Tests exercise real sockets and a Redis-backed task
+cancellation delivered through the stream. Streams still share the bounded HTTP
+worker pool; production worker isolation, replay/reconnection, and authenticated
+route integration remain incomplete. Existing Python streaming routes are not
+removed or replaced yet.

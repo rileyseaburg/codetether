@@ -29,7 +29,7 @@ The initial transport supports HTTP/1.0 and HTTP/1.1 origin-form requests,
 Content-Length and chunked request bodies, separate trailers, and HEAD responses.
 It closes each connection after one response. It is not a general-purpose HTTP
 server or a complete replacement for the current streaming API yet: TLS,
-WebSocket upgrades, response streaming, persistent connections, and compressed
+WebSocket upgrades, general response streaming, persistent connections, and compressed
 transfer codings remain unimplemented. `Expect` requests return 417.
 
 Resource limits are 8 KiB per line, 32 KiB per header section, 100 fields, and
@@ -215,6 +215,23 @@ Tests use a synthetic RS256 token generated and verified with OpenSSL before
 capture; its private key was discarded. Running the tests needs no OpenSSL.
 Parsing and selecting a key do not verify the signature. No signature verifier,
 trusted JWKS transport, or authenticated identity is provided by this component.
+
+The HTTP transport now supports bounded server-sent events through
+`Outgoing::Events`, alongside buffered responses. JSON event frames follow the
+[SSE format](https://html.spec.whatwg.org/multipage/server-sent-events.html), with
+validated event/ID fields and a 64 KiB JSON payload limit. Each stream has an
+explicit queue capacity (1–1024 events); publishers never wait on network writes.
+Overflow disconnects the stream instead of silently continuing after lost events.
+Idle streams send heartbeat comments every 15 seconds. Write deadlines apply per
+frame, shutdown interrupts idle streams, and a final event can close the stream.
+An attached subscription guard is dropped on completion or disconnect.
+
+Real-socket tests cover immediate delivery, final-event closure, overflow, HEAD,
+and shutdown. A Redis-backed task cancellation is also delivered through the
+native SSE transport in an integration test. Streams currently occupy workers in
+the same bounded HTTP pool; worker isolation, replay/reconnection semantics, and
+authenticated streaming routes remain required before production cutover. The
+candidate binary still exposes no task or streaming endpoint.
 
 The HTTP client supports bounded Content-Length, chunked, and connection-close
 responses with a total request deadline. It does not use proxies, follow redirects,

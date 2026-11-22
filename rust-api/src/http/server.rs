@@ -1,4 +1,4 @@
-use super::{Request, Response, read_request, write_response};
+use super::{Outgoing, Request, Response, read_request, write_response};
 use std::{
     io::{self, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
@@ -30,14 +30,15 @@ impl Default for ServerConfig {
 
 /// Serve until shutdown is requested, then drain the bounded queue and join workers.
 /// The listener must be bound by the caller; public deployment policy is separate.
-pub fn serve<F>(
+pub fn serve<F, R>(
     listener: TcpListener,
     config: ServerConfig,
     shutdown: Arc<AtomicBool>,
     handler: F,
 ) -> io::Result<()>
 where
-    F: Fn(Request) -> Response + Send + Sync + 'static,
+    F: Fn(Request) -> R + Send + Sync + 'static,
+    R: Into<Outgoing>,
 {
     if config.workers == 0
         || config.workers > 256
@@ -54,6 +55,7 @@ where
     for _ in 0..config.workers {
         let receiver = receiver.clone();
         let handler = handler.clone();
+        let shutdown = shutdown.clone();
         workers.push(thread::spawn(move || {
             loop {
                 let stream = match receiver.lock() {
@@ -63,7 +65,7 @@ where
                 let Ok(stream) = stream else {
                     return;
                 };
-                connection(stream, config.timeout, handler.as_ref());
+                connection(stream, config.timeout, handler.as_ref(), &shutdown);
             }
         }));
     }
@@ -96,7 +98,11 @@ where
     result
 }
 
-fn connection<F: Fn(Request) -> Response>(stream: TcpStream, timeout: Duration, handler: &F) {
+fn connection<F, R>(stream: TcpStream, timeout: Duration, handler: &F, shutdown: &AtomicBool)
+where
+    F: Fn(Request) -> R,
+    R: Into<Outgoing>,
+{
     let mut reader = BufReader::new(Deadline {
         stream,
         until: Instant::now() + timeout,
@@ -105,14 +111,27 @@ fn connection<F: Fn(Request) -> Response>(stream: TcpStream, timeout: Duration, 
         Ok(request) => {
             let head = request.method == "HEAD";
             let response =
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(request)))
-                    .unwrap_or_else(|_| Response::failure(500));
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(request).into()))
+                    .unwrap_or_else(|_| Outgoing::Buffered(Response::failure(500)));
             (response, head)
         }
-        Err(error) => (Response::failure(error.status()), false),
+        Err(error) => (Outgoing::Buffered(Response::failure(error.status())), false),
     };
     reader.get_mut().until = Instant::now() + timeout;
-    let _ = write_response(reader.get_mut(), &response, head);
+    match response {
+        Outgoing::Buffered(response) => {
+            let _ = write_response(reader.get_mut(), &response, head);
+        }
+        Outgoing::Events(events) => {
+            let writer = reader.get_mut();
+            if writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nX-Accel-Buffering: no\r\nConnection: close\r\n\r\n").is_err() || head { return; }
+            let _ = events.drive(shutdown, |bytes| {
+                writer.until = Instant::now() + timeout;
+                writer.write_all(bytes)?;
+                writer.flush()
+            });
+        }
+    }
 }
 
 struct Deadline {

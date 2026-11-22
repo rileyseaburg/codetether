@@ -2,6 +2,7 @@
 //! Each connection serves one request and explicitly closes afterwards.
 mod chunked;
 pub mod client;
+pub mod events;
 mod fields;
 mod request;
 mod response;
@@ -9,6 +10,16 @@ mod server;
 pub use request::{Header, Request, read_request};
 pub use response::{Response, write_response};
 pub use server::{ServerConfig, serve};
+/// Buffered HTTP or connection-close framed SSE. Neither implies authorization.
+pub enum Outgoing {
+    Buffered(Response),
+    Events(events::EventStream),
+}
+impl From<Response> for Outgoing {
+    fn from(response: Response) -> Self {
+        Self::Buffered(response)
+    }
+}
 use std::io;
 
 pub(super) const MAX_LINE: usize = 8192;
