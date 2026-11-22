@@ -5,6 +5,7 @@
 mod id;
 mod request;
 mod response;
+pub mod tasks;
 pub use id::RequestId;
 pub use request::{Request, RequestError};
 pub use response::Response;

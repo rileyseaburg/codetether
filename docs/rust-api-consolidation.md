@@ -143,3 +143,13 @@ cleanup through dropped handles. Integration tests verify post-commit visibility
 task-scoped delivery, failed-update suppression, and subscriber panic isolation.
 This is a synchronous callback adapter, not yet the async/SSE or cross-process
 notification replacement; creation ID generation and HTTP wiring remain pending.
+
+`tasks/get` and `tasks/cancel` now have a transport-independent Rust dispatcher
+using the lifecycle service. It requires an explicit request-scoped access check
+before storage access. Identity verification and OPA/tenant adapters still need
+implementation before this can be wired into HTTP. The task response shape is
+covered by 58 Python model-dump fixtures, including nested snake_case fields and
+explicit nulls. Integration tests exercise reads, cancellation, denied mutation,
+and invalid history parameters. Error text is deliberately redacted instead of
+returning validation or storage exception details. This does not establish full
+endpoint or security parity.

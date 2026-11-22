@@ -102,5 +102,17 @@ The repository and lifecycle service are not connected to HTTP handlers yet.
 PostgreSQL persistence and dispatch remain to be migrated; the candidate API
 still reports unavailable readiness.
 
+The transport-independent task dispatcher now implements `tasks/get` and
+`tasks/cancel` against the durable lifecycle service. Every supported operation
+requires a request-scoped `TaskAccess` check before storage access; no default
+allow implementation is provided. A production adapter must verify identity,
+OPA permission, and resource tenancy. This boundary is not itself authentication
+or authorization verification and is not connected to the public listener.
+Results preserve the Python handlers' snake_case fields and explicit nulls,
+checked against 58 captured outputs. The optional history limit is validated but
+does not truncate history, matching current Python behavior. Invalid parameters
+and storage failures use redacted error text rather than Python exception dumps.
+Other RPC methods, production security adapters, and HTTP wiring remain pending.
+
 See [migration scope](../docs/rust-api-consolidation.md) for the remaining work
 and unresolved system-library/service boundary.

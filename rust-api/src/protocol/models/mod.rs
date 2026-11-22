@@ -1,5 +1,6 @@
 //! Typed wire models matching the Python A2A model serializers.
 mod artifact;
+mod dump;
 mod fields;
 mod legacy;
 mod legacy_printable;

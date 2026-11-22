@@ -60,3 +60,9 @@ latter. The fixtures also preserve the reference implementation's different
 handling of numeric-float and decimal-string negative epochs. Coverage includes
 calendar boundaries, 120 seeded random epoch values, and oversized values.
 No Python interpreter is needed to run any Rust fixture tests.
+
+`task_rpc_dump.json` captures 58 accepted cases from `tasks.json` using
+`Task.model_dump(mode='json')`, the default serializer used by the Python
+`tasks/get` and `tasks/cancel` response models. Missing creation/update timestamps
+were explicitly set to `2026-11-22T12:00:00.123456`. These outputs retain nulls
+and use field names rather than aliases, unlike the existing wire fixtures.
