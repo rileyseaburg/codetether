@@ -74,7 +74,26 @@ impl AgentTask {
             }
             _ => return Err(Error::InvalidRecord),
         };
-        let mut row = arguments.clone();
+        // Creation accepts submission fields only. Hydrating arbitrary fields
+        // here would let a caller inject ownership or a terminal task state.
+        let mut row = Object::new();
+        for key in ["title", "prompt", "agent_type", "priority", "metadata"] {
+            if let Some(value) = arguments.get(key) {
+                row.insert(key.into(), value.clone());
+            }
+        }
+        let mut metadata = match row.remove("metadata") {
+            Some(Value::Object(metadata)) => metadata,
+            _ => Object::new(),
+        };
+        for key in ["model", "model_ref"] {
+            if !metadata.contains_key(key)
+                && let Some(value) = arguments.get(key).filter(|v| truthy(v))
+            {
+                metadata.insert(key.into(), value.clone());
+            }
+        }
+        row.insert("metadata".into(), Value::Object(metadata));
         row.insert("id".into(), Value::String(id.into()));
         row.insert("created_at".into(), Value::String(now.isoformat()));
         let mut task = Self::from_row(&row, now)?;

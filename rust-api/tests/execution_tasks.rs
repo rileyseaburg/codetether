@@ -152,3 +152,76 @@ fn scheduled_preparation_builds_execution_record_and_notification_without_persis
         );
     }
 }
+
+#[test]
+fn new_tasks_cannot_inherit_caller_supplied_execution_state() {
+    use codetether_api::{
+        dispatch::{self, Job},
+        routing::Config,
+    };
+    let template = json::parse(r#"{"prompt":"work"}"#).unwrap();
+    let mut prepared = dispatch::prepare(
+        &Config::default(),
+        Job {
+            id: "job",
+            run_id: "run",
+            name: "Test",
+            template: &template,
+            tenant_id: Some("tenant"),
+            user_id: None,
+            trigger_mode: "cron",
+        },
+    )
+    .unwrap();
+    for key in [
+        "id",
+        "status",
+        "worker_id",
+        "session_id",
+        "result",
+        "error",
+        "created_at",
+        "started_at",
+        "completed_at",
+        "workspace_id",
+    ] {
+        prepared
+            .arguments
+            .insert(key.into(), Value::String("injected".into()));
+    }
+    prepared
+        .arguments
+        .insert("metadata".into(), Value::Object(Object::new()));
+    prepared
+        .arguments
+        .insert("model".into(), Value::String("p/model".into()));
+    prepared
+        .arguments
+        .insert("model_ref".into(), Value::String("p:model".into()));
+    let task = AgentTask::from_prepared(&prepared, "trusted-id", &now(), |_| panic!()).unwrap();
+    let value = task.to_value();
+    let fields = obj(&value);
+    assert_eq!(task.id(), "trusted-id");
+    assert_eq!(task.status(), Status::Pending);
+    assert_eq!(fields["created_at"], Value::String(now().isoformat()));
+    assert_eq!(fields["codebase_id"], Value::Null);
+    for key in [
+        "worker_id",
+        "session_id",
+        "result",
+        "error",
+        "started_at",
+        "completed_at",
+        "model_used",
+    ] {
+        assert_eq!(fields[key], Value::Null, "{key}");
+    }
+    assert_eq!(
+        obj(&fields["metadata"])["model"],
+        Value::String("p/model".into())
+    );
+    assert_eq!(
+        obj(&fields["metadata"])["model_ref"],
+        Value::String("p:model".into())
+    );
+}

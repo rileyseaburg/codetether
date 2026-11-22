@@ -414,3 +414,11 @@ metadata cannot influence delivery and that cross-tenant targeting/removal is
 rejected. This closes an integration gap before endpoint exposure. Verified
 identity-to-tenant mapping, tenantless system-worker policy, and production route
 integration remain unfinished; no live Python path was changed.
+
+The complete Rust test suite passed after integration of tenant-bound worker
+streams and execution records. A subsequent creation-path review separated
+submission fields from database hydration: new records cannot inherit supplied
+status, ownership, results, or execution timestamps. Creation also fills absent
+model metadata as the Python bridge does. The four execution-record tests pass,
+including a regression with injected stored-state fields. These factories still
+perform no persistence and do not establish production endpoint parity.
