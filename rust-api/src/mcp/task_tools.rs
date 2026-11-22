@@ -1,18 +1,15 @@
-//! Durable MCP task tools. Compose behind Endpoint's MCP permission check with
+//! Agent-execution MCP tools. Compose behind Endpoint's MCP permission check with
 //! a TaskAccess bound to the SAME verified caller and authoritative resource data.
 use super::{Request, dispatch::HandlerError};
 use crate::{
+    execution::repository::{self, Repository},
     json::{self, Object, Value},
-    protocol::{
-        models::WireModel,
-        rpc::tasks::{AccessError, TaskAccess},
-    },
-    tasks::{self, Repository, TaskService},
+    protocol::rpc::tasks::{AccessError, TaskAccess},
     timestamp::Timestamp,
 };
 
 pub struct TaskTools<'a, R: Repository, A: TaskAccess> {
-    pub tasks: &'a TaskService<R>,
+    pub tasks: &'a R,
     pub access: &'a A,
     pub now: &'a Timestamp,
 }
@@ -27,7 +24,10 @@ impl<R: Repository, A: TaskAccess> TaskTools<'_, R, A> {
                 (
                     "tools".into(),
                     Value::Array(vec![
-                        definition("cancel_task", "Cancel a nonterminal task by ID."),
+                        definition(
+                            "cancel_task",
+                            "Cancel a pending or assigned execution by ID.",
+                        ),
                         definition("get_task", "Read the current stored task details by ID."),
                     ]),
                 ),
@@ -68,9 +68,16 @@ impl<R: Repository, A: TaskAccess> TaskTools<'_, R, A> {
         let result = if name == "get_task" {
             self.tasks.get(id)
         } else {
-            self.tasks.cancel(id, self.now)
+            self.tasks.cancel_pending(id, self.now)
         };
         match result {
+            Ok(Some(task))
+                if task.id() != id
+                    || (name == "cancel_task"
+                        && task.status() != crate::execution::Status::Cancelled) =>
+            {
+                Err(HandlerError::Unavailable)
+            }
             Ok(Some(task)) => Ok(output(
                 false,
                 Object::from([("task".into(), task.to_value())]),
@@ -79,7 +86,7 @@ impl<R: Repository, A: TaskAccess> TaskTools<'_, R, A> {
                 true,
                 Object::from([("error".into(), Value::String("Task not found".into()))]),
             )),
-            Err(tasks::Error::NotCancelable) => Ok(output(
+            Err(repository::Error::NotCancelable) => Ok(output(
                 true,
                 Object::from([(
                     "error".into(),

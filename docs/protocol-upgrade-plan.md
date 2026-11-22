@@ -497,13 +497,16 @@ for viewer read/write distinctions, API-key scope restrictions, verified
 context propagation, unknown methods, invalid identities and transport-first
 rejection. Library Clippy passes with warnings denied.
 
-Rust now implements MCP `get_task` and `cancel_task` on the durable TaskService.
+Rust MCP `get_task` and `cancel_task` now target the agent-execution repository
+contract, matching Python's AgentBridge storage domain. They must not use the
+Redis A2A conversation-task store. A production execution repository adapter
+is still required; there is no fallback or in-memory production implementation.
 Each call checks `tasks:read` or `tasks:write` against the requested resource
 before accessing task storage; callers must bind this access checker to the
 same verified identity used by the MCP endpoint. Permission failures remain
-HTTP authorization failures. Missing tasks and terminal-state cancellation
+HTTP authorization failures. Missing tasks and disallowed cancellation
 produce tool error results instead of false success. Successful responses
-preserve the complete stored operational task in structured content and its
+preserve the complete execution record in structured content and its
 matching JSON text representation.
 
 The deterministic tools/list catalog advertises only these two implemented
@@ -512,7 +515,13 @@ fields and malformed IDs before resource access. These use the current
 [MCP tool result format](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
 The broader Python tool catalog remains until its handlers are replaced, and
 the Rust tools are not yet mounted in the production runtime.
-Validation: three Redis-backed task-tool tests pass, covering durable reads and
-cancellation, repeat cancellation without mutation, missing tasks, denied
-access, argument rejection and deterministic discovery. Library Clippy passes
-with warnings denied.
+Cancellation must atomically verify pending/assigned state, commit the execution
+record, and only then publish an update. Running, queued and terminal executions
+are not cancellable under the existing bridge contract. Repository results must
+match the requested ID; a successful cancellation must report cancelled state.
+The task listing implementation remains pending the execution-store adapter.
+Validation: four execution-model tests and four MCP execution-contract tests
+pass, including all seven execution statuses, preserved workspace/prompt/
+priority fields, authorization before repository access, and mismatched result
+IDs. These use an explicit repository test double and do not establish durable
+PostgreSQL integration. Library Clippy passes with warnings denied.
