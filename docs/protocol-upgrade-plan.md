@@ -977,3 +977,20 @@ the monitor, without manual reaping, clear the recorded agent port. Cleanup
 reported one reaped child and zero failures. All-target Clippy passed. The
 monitor is ready for runtime composition; automatic HTTP startup and API-crash
 reconciliation remain outstanding.
+
+`postgres::agent_runtime::Runtime` now composes explicit executable/environment,
+service credential, bounded port range, native database reservations, retained
+process owners and background cleanup. Only pre-launch port contention permits
+trying another configured port; failed launches or uncertain writes are not
+retried. `ResumeEndpoint` can use this runtime for Start targets, then execute the
+existing local resume sequence. Existing local targets use the same runtime
+credential. Missing runtime configuration remains an explicit unavailable result;
+uncertain startup publication has a distinct HTTP error code.
+
+Validation: the PostgreSQL/OPA integration issued HTTP resume against a workspace
+without an agent, launched the disposable Rust process, persisted its port and
+session, and completed the request. A second request preserved the same launch
+generation, proving reuse rather than restart. Runtime stop cleared the port.
+The broader conversation/lifecycle integration and all-target Clippy passed.
+This is test-verified runtime composition; the binary still needs cryptographic
+identity wiring and deployment configuration before exposing application routes.

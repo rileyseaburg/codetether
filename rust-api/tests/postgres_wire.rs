@@ -806,6 +806,75 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
             .unwrap();
     }
     exercise_agent_process(&launch_workspace, &read_workspace, &db.dir);
+    {
+        use codetether_api::{
+            http::Request,
+            postgres::{agent_runtime, conversation_http::ResumeEndpoint},
+            routing::Config,
+            workers::ConnectedRegistry,
+        };
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let runtime = agent_runtime::Runtime::new(agent_runtime::Config {
+            executable: db.dir.join("agent-fixture"),
+            environment: std::collections::BTreeMap::from([
+                ("EXPECTED_DIRECTORY".into(), db.dir.to_str().unwrap().into()),
+                ("FIXTURE_MODE".into(), "serve".into()),
+            ]),
+            bearer: "synthetic-process-token".into(),
+            first_port: port,
+            last_port: port,
+            database_socket: db.dir.join(".s.PGSQL.5432"),
+            database_user: "postgres".into(),
+            database_name: "postgres".into(),
+            startup_timeout: Duration::from_secs(3),
+        })
+        .unwrap();
+        let reads = Conversations::connect(
+            &db.dir.join(".s.PGSQL.5432"),
+            "postgres",
+            "postgres",
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        let workers = ConnectedRegistry::new(1, 1).unwrap();
+        let roles = RoleConfig::default();
+        let routing = Config::default();
+        let mut endpoint = ResumeEndpoint {
+            identity: &identity,
+            opa: &opa,
+            roles: &roles,
+            reads: &reads,
+            writes: &mut store,
+            workers: &workers,
+            routing: &routing,
+            local_bearer: None,
+            local_runtime: Some(&runtime),
+        };
+        let request = Request {
+            method: "POST".into(),
+            target: "/v1/agent/workspaces/w1/sessions/s1/resume".into(),
+            headers: vec![],
+            trailers: vec![],
+            body: br#"{"prompt":"Autostart and continue"}"#.to_vec(),
+        };
+        assert_eq!(endpoint.handle(&request, &now).unwrap().status, 200);
+        let before = setup.query("SELECT agent_port::text, agent_generation::text, session_id FROM workspaces WHERE id='w1'", &[]).unwrap().rows;
+        assert_eq!(before[0][0], Some(port.to_string()));
+        assert!(before[0][1].is_some());
+        assert_eq!(before[0][2].as_deref(), Some("s1"));
+        assert_eq!(endpoint.handle(&request, &now).unwrap().status, 200);
+        assert_eq!(setup.query("SELECT agent_port::text, agent_generation::text, session_id FROM workspaces WHERE id='w1'", &[]).unwrap().rows, before, "existing agent must not be relaunched");
+        assert_eq!(runtime.stop(&launch_workspace).unwrap(), Some(true));
+        assert_eq!(
+            setup
+                .query("SELECT agent_port::text FROM workspaces WHERE id='w1'", &[])
+                .unwrap()
+                .rows,
+            vec![vec![None]]
+        );
+    }
     setup
         .query("UPDATE workspaces SET path='/one' WHERE id='w1'", &[])
         .unwrap();
@@ -996,6 +1065,7 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
             workers: &registry,
             routing: &routing,
             local_bearer: Some("synthetic-agent-credential"),
+            local_runtime: None,
         };
         request.method = "GET".into();
         assert_eq!(endpoint.handle(&request, &now).unwrap().status, 405);

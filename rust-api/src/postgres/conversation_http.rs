@@ -142,6 +142,7 @@ pub struct ResumeEndpoint<'a, I> {
     pub routing: &'a crate::routing::Config,
     /// Credential for the local agent service, not the inbound user's token.
     pub local_bearer: Option<&'a str>,
+    pub local_runtime: Option<&'a super::agent_runtime::Runtime>,
 }
 impl<I: IdentityVerifier> ResumeEndpoint<'_, I> {
     pub fn handle(
@@ -181,12 +182,17 @@ impl<I: IdentityVerifier> ResumeEndpoint<'_, I> {
                     local_agent::LocalAgent, resume_local, resume_local_http,
                 };
                 let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-                let Some(token) = self.local_bearer else {
+                if self.local_bearer.is_none() && self.local_runtime.is_none() {
                     return Some(detail(503, "local_agent_credentials_unavailable"));
+                }
+                let selected = if let Some(runtime) = self.local_runtime {
+                    runtime.agent(port).map_err(|_| ())
+                } else {
+                    LocalAgent::new(address, std::time::Duration::from_secs(30))
+                        .and_then(|agent| agent.with_bearer(self.local_bearer.unwrap()))
+                        .map_err(|_| ())
                 };
-                let agent = match LocalAgent::new(address, std::time::Duration::from_secs(30))
-                    .and_then(|agent| agent.with_bearer(token))
-                {
+                let agent = match selected {
                     Ok(agent) => agent,
                     Err(_) => return Some(detail(503, "local_agent_unavailable")),
                 };
@@ -204,7 +210,33 @@ impl<I: IdentityVerifier> ResumeEndpoint<'_, I> {
                 )));
             }
             Ok(resume_target::Target::Start) => {
-                return Some(detail(503, "local_agent_start_unavailable"));
+                use crate::conversations::{resume_local, resume_local_http};
+                let Some(runtime) = self.local_runtime else {
+                    return Some(detail(503, "local_agent_start_unavailable"));
+                };
+                let agent = match runtime.start(&workspace) {
+                    Ok(agent) => agent,
+                    Err(super::agent_runtime::Error::Registry(
+                        super::agent_registry::Error::Launch(
+                            super::agent_start::LaunchError::Persistence(
+                                super::agent_start::Error::OutcomeUnknown,
+                            ),
+                        ),
+                    )) => return Some(detail(503, "local_agent_start_outcome_unknown")),
+                    Err(_) => return Some(detail(503, "local_agent_start_failed")),
+                };
+                return Some(no_store(resume_local_http::handle(
+                    request,
+                    &session,
+                    self.routing,
+                    now,
+                    resume_local::Services {
+                        agent: &agent,
+                        database: self.writes,
+                        memory: None,
+                        redis: None,
+                    },
+                )));
             }
             Err(resume_target::Error::NotFound) => return Some(detail(404, "not_found")),
             Err(resume_target::Error::Forbidden | resume_target::Error::WrongScope) => {
