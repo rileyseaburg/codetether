@@ -4,6 +4,7 @@ use codetether_api::{
     http::{self, ServerConfig},
 };
 use std::{
+    collections::BTreeMap,
     net::{SocketAddr, TcpListener},
     process::ExitCode,
     sync::{Arc, atomic::AtomicBool},
@@ -21,11 +22,14 @@ fn main() -> ExitCode {
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let mut address: SocketAddr = "127.0.0.1:8003".parse().expect("default address");
+    let mut settings = BTreeMap::new();
+    let mut probe_only = false;
+    let mut migrate_only = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Usage: codetether-api [--listen IP:PORT]\n\nNative migration runtime (loopback only).\n/health/live is liveness; /health and /health/ready remain 503 until services are wired."
+                    "Usage: codetether-api [--listen IP:PORT] --postgres-socket PATH --postgres-user USER --postgres-database DB --migrations DIR [--migrate-only]\n       codetether-api --probe-only [--listen IP:PORT]\n\nApplies missing migrations before opening the loopback listener. PostgreSQL uses local peer/trust authentication. --migrate-only exits after migrations. --probe-only skips database setup for transport diagnostics.\n/health/live is liveness; /health and /health/ready remain 503 until services are wired."
                 );
                 return Ok(());
             }
@@ -36,6 +40,17 @@ fn run() -> Result<(), String> {
                     .parse()
                     .map_err(|_| "invalid listen address")?
             }
+            "--probe-only" if !probe_only => probe_only = true,
+            "--migrate-only" if !migrate_only => migrate_only = true,
+            "--postgres-socket" | "--postgres-user" | "--postgres-database" | "--migrations" => {
+                let value = args.next().ok_or("database option requires a value")?;
+                if value.is_empty()
+                    || value.starts_with("--")
+                    || settings.insert(arg, value).is_some()
+                {
+                    return Err("invalid or duplicate database option".into());
+                }
+            }
             _ => return Err("unknown argument; use --help".into()),
         }
     }
@@ -44,6 +59,18 @@ fn run() -> Result<(), String> {
             "only loopback listeners are enabled until identity and deployment security are wired"
                 .into(),
         );
+    }
+    if probe_only {
+        if migrate_only || !settings.is_empty() {
+            return Err(
+                "--probe-only cannot be combined with database options or --migrate-only".into(),
+            );
+        }
+    } else {
+        migrate(&settings)?;
+        if migrate_only {
+            return Ok(());
+        }
     }
     let listener = TcpListener::bind(address).map_err(|e| format!("bind failed: {e}"))?;
     let bound = listener
@@ -57,4 +84,42 @@ fn run() -> Result<(), String> {
         app::handle,
     )
     .map_err(|e| format!("server stopped: {e}"))
+}
+
+#[cfg(unix)]
+fn migrate(settings: &BTreeMap<String, String>) -> Result<(), String> {
+    use codetether_api::{migrations, postgres};
+    use std::{path::Path, time::Duration};
+    let get = |key: &str| {
+        settings.get(key).map(String::as_str).ok_or_else(|| {
+            format!("{key} is required (or use --probe-only for transport diagnostics)")
+        })
+    };
+    let socket = get("--postgres-socket")?;
+    let user = get("--postgres-user")?;
+    let database = get("--postgres-database")?;
+    let directory = get("--migrations")?;
+    // Validate and load the entire plan before connecting or mutating the database.
+    let plan = migrations::discover(Path::new(directory))
+        .map_err(|error| format!("migration discovery failed: {error:?}"))?;
+    let connection = postgres::migrations::Database::connect(
+        Path::new(socket),
+        user,
+        database,
+        Duration::from_secs(60),
+    )
+    .map_err(|error| format!("migration connection failed: {error:?}"))?;
+    let report = migrations::run(connection, &plan)
+        .map_err(|error| format!("database migration failed: {error:?}"))?;
+    eprintln!(
+        "Database migrations complete: {} applied, {} skipped",
+        report.applied.len(),
+        report.skipped.len()
+    );
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn migrate(_: &BTreeMap<String, String>) -> Result<(), String> {
+    Err("native database startup currently requires Unix sockets".into())
 }

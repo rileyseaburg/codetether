@@ -707,3 +707,19 @@ within batches, and a quoted migration name stored through a bind parameter.
 The three default wire tests and library Clippy passed. This supplies the local
 migration adapter; startup wiring and production authenticated transports still
 remain. The Python startup path is not removed until its replacement is wired.
+
+The Rust executable now invokes the native migration adapter before binding its
+HTTP listener. Normal startup requires explicit socket, role, database, and
+migration-directory arguments. It discovers the plan before connecting and
+exits unsuccessfully on discovery, connection, or migration failure. The
+`--migrate-only` mode applies the same setup and exits; explicit `--probe-only`
+is reserved for HTTP transport diagnostics and rejects database options.
+No database URL, credentials, or server-provided error text are logged.
+
+Validation: the executable integration test passed against isolated PostgreSQL.
+It observed the migration-complete message before the listener announcement,
+verified committed data through an independent connection, checked repeat-run
+skipping via `--migrate-only`, and confirmed that a failing migration rolls back
+its write and prevents the listener from opening. Both binary CLI/probe tests
+and binary Clippy passed. Readiness remains 503 pending authenticated dispatch
+and the remaining persistent services; this is not the API cutover yet.

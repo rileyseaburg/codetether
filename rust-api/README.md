@@ -12,13 +12,28 @@ cargo test --manifest-path rust-api/Cargo.toml
 cargo clippy --manifest-path rust-api/Cargo.toml --all-targets -- -D warnings
 ```
 
-Run the native candidate on loopback (no Python process is involved):
+Run the native candidate on loopback with an existing PostgreSQL Unix socket
+(replace the database role/name and socket path for your local peer/trust setup;
+no Python process is involved):
 
 ```sh
-cargo run --manifest-path rust-api/Cargo.toml -- --listen 127.0.0.1:8003
+cargo run --manifest-path rust-api/Cargo.toml -- \
+  --listen 127.0.0.1:8003 \
+  --postgres-socket /var/run/postgresql/.s.PGSQL.5432 \
+  --postgres-user codetether --postgres-database codetether \
+  --migrations a2a_server/migrations
 curl http://127.0.0.1:8003/health/live
 curl -i http://127.0.0.1:8003/health/ready
 ```
+
+Startup initializes the base schema and applies missing numbered migrations
+under an advisory lock before opening the listener. A migration failure exits
+with a nonzero status. Add `--migrate-only` to exit after database setup without
+serving HTTP. Database settings are explicit; the binary does not read
+`DATABASE_URL`, start PostgreSQL, or support password/TLS authentication yet.
+For transport diagnostics without any database, use
+`cargo run --manifest-path rust-api/Cargo.toml -- --probe-only`.
+Probe mode rejects database options and cannot perform migrations.
 
 `/health/live` returns 200. `/health` and `/health/ready` deliberately return 503
 until identity, persistence, and dispatch are connected. The root A2A endpoints
@@ -548,9 +563,16 @@ identity adapter is wired yet. Tenantless system-worker policy remains explicit
 future work rather than an implicit all-tenant fallback.
 
 `migrations` provides numbered SQL discovery and startup sequencing behind a
-`Session` adapter contract. It is not yet wired to PostgreSQL or application
-startup. Fake-session tests verify ordering, failure handling, and connection
-cleanup; actual transactional behavior still requires database integration tests.
+`Session` adapter contract. `postgres::migrations::Database` implements it through
+native PostgreSQL wire messages on a dedicated Unix socket connection. The binary
+runs it before listening. Database integration tests verify fresh initialization,
+repeat-run skipping, atomic rollback, lock release, and startup failure behavior.
+
+Run the native transport and binary integration tests with:
+
+```sh
+cargo test --manifest-path rust-api/Cargo.toml --test postgres_wire -- --ignored
+```
 
 Run the real PostgreSQL schema integration test with:
 

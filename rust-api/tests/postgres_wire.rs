@@ -428,3 +428,100 @@ fn native_migrations_initialize_skip_and_rollback_failed_batches() {
         vec![vec![Some(quoted.name)]]
     );
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated Unix socket database"]
+fn executable_migrates_before_listening_and_aborts_on_migration_failure() {
+    use std::{
+        io::{BufRead, BufReader},
+        net::TcpStream,
+        process::Child,
+    };
+    struct Process(Child);
+    impl Drop for Process {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let db = Database::start();
+    let scripts = db.dir.join("migrations");
+    fs::create_dir(&scripts).unwrap();
+    fs::write(
+        scripts.join("001_native.sql"),
+        "CREATE TABLE binary_migration(id integer); INSERT INTO binary_migration VALUES (1);",
+    )
+    .unwrap();
+    let command = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_codetether-api"));
+        command
+            .arg("--postgres-socket")
+            .arg(db.dir.join(".s.PGSQL.5432"))
+            .args([
+                "--postgres-user",
+                "postgres",
+                "--postgres-database",
+                "postgres",
+                "--migrations",
+            ])
+            .arg(&scripts)
+            .args(["--listen", "127.0.0.1:0"]);
+        command
+    };
+    let mut child = Process(command().stderr(Stdio::piped()).spawn().unwrap());
+    let mut log = BufReader::new(child.0.stderr.take().unwrap());
+    let mut line = String::new();
+    log.read_line(&mut line).unwrap();
+    assert_eq!(
+        line.trim(),
+        "Database migrations complete: 1 applied, 0 skipped"
+    );
+    line.clear();
+    log.read_line(&mut line).unwrap();
+    let address = line
+        .strip_prefix("Rust API listening on http://")
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let mut client = TcpStream::connect(address).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    client
+        .write_all(b"GET /health/ready HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+    let mut response = String::new();
+    client.read_to_string(&mut response).unwrap();
+    assert!(response.starts_with("HTTP/1.1 503 "));
+    assert_eq!(
+        db.connect()
+            .query("SELECT count(*)::text FROM binary_migration", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some("1".into())]]
+    );
+    drop(child);
+    let repeated = command().arg("--migrate-only").output().unwrap();
+    assert!(repeated.status.success());
+    let repeated_log = String::from_utf8(repeated.stderr).unwrap();
+    assert!(repeated_log.contains("0 applied, 1 skipped"));
+    assert!(!repeated_log.contains("listening"));
+    fs::write(
+        scripts.join("002_failing.sql"),
+        "INSERT INTO binary_migration VALUES (2); SELECT 1/0;",
+    )
+    .unwrap();
+    let failed = command().output().unwrap();
+    assert!(!failed.status.success());
+    let failed_log = String::from_utf8(failed.stderr).unwrap();
+    assert!(failed_log.contains("database migration failed: MigrationFailed"));
+    assert!(!failed_log.contains("listening"));
+    assert_eq!(
+        db.connect()
+            .query("SELECT count(*)::text FROM binary_migration", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some("1".into())]]
+    );
+}

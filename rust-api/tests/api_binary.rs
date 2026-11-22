@@ -16,7 +16,7 @@ impl Drop for Process {
 fn executable_serves_real_http_on_an_ephemeral_loopback_port() {
     let mut child = Process(
         Command::new(env!("CARGO_BIN_EXE_codetether-api"))
-            .args(["--listen", "127.0.0.1:0"])
+            .args(["--probe-only", "--listen", "127.0.0.1:0"])
             .stderr(Stdio::piped())
             .spawn()
             .unwrap(),
@@ -49,6 +49,15 @@ fn executable_refuses_public_bind_and_does_not_print_unknown_arguments() {
         vec!["--listen", "0.0.0.0:8003"],
         vec!["--listen", "[::]:8003"],
         vec!["private-sentinel"],
+        vec![],
+        vec!["--probe-only", "--migrate-only"],
+        vec!["--probe-only", "--postgres-user", "private-sentinel"],
+        vec![
+            "--postgres-user",
+            "private-sentinel",
+            "--postgres-user",
+            "duplicate",
+        ],
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_codetether-api"))
             .args(args)
