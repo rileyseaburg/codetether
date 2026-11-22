@@ -1102,10 +1102,11 @@ paths, and missing records; isolated PostgreSQL tests cover real target fields,
 legacy sessions, and denied scope. Production dispatch through this selector and
 the on-demand startup branch remain unfinished.
 
-The local agent adapter now implements session creation and initial prompt
-submission without additional dependencies. Socket tests verify encoded
-workspace/session paths, the existing provider/model payload, malformed creation
-responses, and no retries after ambiguous writes. OPA integration checks reject
-both operations for read-only bindings. Creation and prompting are separate so
-ownership can be persisted between them; process startup and that persistence
-sequence remain required before deleting the corresponding Python branch.
+## Protocol consolidation correction
+
+The later [agent protocol boundary](rust-agent-protocol-boundary.md) supersedes
+plans above to expand direct local session creation and prompting. The existing
+Rust worker already consumes resume metadata and owns session execution. The
+unused creation/prompt helpers have been removed; next integration work should
+connect the existing task/worker protocol and verify real session continuity.
+Existing local compatibility branches remain until their callers are cut over.

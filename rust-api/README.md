@@ -983,10 +983,7 @@ rejects malformed ports, and requires the path to match the authorized workspace
 binding. Missing storage rows and changed scope do not become implicit startup.
 The selector still requires a production database adapter and dispatcher wiring.
 
-The local agent HTTP adapter can now create a session and submit its first
-prompt as separate operations. Creation validates the returned session ID and
-workspace scope; prompting requires a resolved, writable session binding. This
-allows the startup coordinator to record ownership before submitting work.
-Transport failures remain uncertain outcomes and are not retried. The on-demand
-process coordinator and production route wiring still need implementation, so
-these operations do not yet replace the live Python startup branch.
+The unconnected creation/initial-prompt helpers have been removed. The existing
+Rust worker owns those operations through
+its task/session protocol. See [the protocol boundary](../docs/rust-agent-protocol-boundary.md)
+for verified contracts, migration direction, and the remaining cutover tests.
