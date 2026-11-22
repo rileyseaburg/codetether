@@ -1,7 +1,10 @@
 //! Request-scoped worker authorization for session synchronization. Production
 //! adapters must verify credentials and authoritative worker/workspace ownership.
 use super::{access::SessionBinding, message_write, worker_message};
-use crate::{json::Value, timestamp::Timestamp};
+use crate::{
+    json::{self, Value},
+    timestamp::Timestamp,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -9,6 +12,43 @@ pub enum Error {
     Forbidden,
     Unavailable,
     InvalidMessage(worker_message::Error),
+    BatchLimit,
+}
+pub struct Batch<'a> {
+    messages: &'a [Value],
+    writes: Vec<message_write::Write>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BatchFailure {
+    /// Number of writes with confirmed commits before this failure. The failed
+    /// write may also have committed when error is OutcomeUnknown.
+    pub committed: usize,
+    pub error: message_write::CommitError,
+}
+pub struct BatchCommitted<E> {
+    pub committed: usize,
+    pub publication: Result<(), E>,
+}
+impl Batch<'_> {
+    /// Writes run in input order without retries. Publish the complete worker
+    /// snapshot only after every write commits. A partial failure is not rollback
+    /// and must not be acknowledged as a successful sync or blindly replayed.
+    pub fn commit<E>(
+        self,
+        database: &mut impl message_write::Database,
+        publish: impl FnOnce(&[Value]) -> Result<(), E>,
+    ) -> Result<BatchCommitted<E>, BatchFailure> {
+        let count = self.writes.len();
+        for (committed, write) in self.writes.into_iter().enumerate() {
+            write
+                .commit(database, || Ok::<(), ()>(()))
+                .map_err(|error| BatchFailure { committed, error })?;
+        }
+        Ok(BatchCommitted {
+            committed: count,
+            publication: publish(self.messages),
+        })
+    }
 }
 pub struct WorkerIdentity {
     pub id: String,
@@ -35,6 +75,29 @@ pub struct Permit<'a, 'workspace> {
     worker: String,
 }
 impl Permit<'_, '_> {
+    /// Validate the full batch before any write. Bounds match the transport's
+    /// bounded JSON contract and cap per-message processing overhead.
+    pub fn prepare_batch<'a>(
+        &self,
+        messages: &'a [Value],
+        now: &Timestamp,
+    ) -> Result<Batch<'a>, Error> {
+        if messages.len() > 4096 {
+            return Err(Error::BatchLimit);
+        }
+        let mut bytes: usize = 2;
+        let mut writes = Vec::with_capacity(messages.len());
+        for message in messages {
+            bytes = bytes
+                .checked_add(json::encode(message).len() + 1)
+                .ok_or(Error::BatchLimit)?;
+            if bytes > 1024 * 1024 {
+                return Err(Error::BatchLimit);
+            }
+            writes.push(self.prepare(message, now)?);
+        }
+        Ok(Batch { messages, writes })
+    }
     pub fn worker_id(&self) -> &str {
         &self.worker
     }

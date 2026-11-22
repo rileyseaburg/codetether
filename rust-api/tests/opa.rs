@@ -922,6 +922,7 @@ fn exercise_worker_sync(session: &codetether_api::conversations::access::Session
     let write = permit.prepare(&message, &now).unwrap();
     assert_eq!(write.parameters().len(), 12);
     assert_eq!(write.parameters()[11], Value::String("worker".into()));
+    exercise_worker_batch(&permit, &now);
     let reassigned = Resolver {
         worker: "different",
         calls: std::cell::Cell::new(0),
@@ -930,6 +931,116 @@ fn exercise_worker_sync(session: &codetether_api::conversations::access::Session
         worker_sync::authorize(session, "worker", &Identity("worker", "t1"), &reassigned),
         Err(Error::Forbidden)
     ));
+}
+
+fn exercise_worker_batch(
+    permit: &codetether_api::conversations::worker_sync::Permit<'_, '_>,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::conversations::{
+        message_write::{CommitError, Database, WORKER_UPSERT_SQL},
+        worker_sync::Error,
+    };
+    struct Store {
+        calls: usize,
+        fail: Option<(usize, CommitError)>,
+    }
+    impl Database for Store {
+        fn commit_message(
+            &mut self,
+            sql: &str,
+            parameters: &[Value],
+        ) -> Result<Vec<String>, CommitError> {
+            assert_eq!(sql, WORKER_UPSERT_SQL);
+            assert_eq!(parameters[11], Value::String("worker".into()));
+            let index = self.calls;
+            self.calls += 1;
+            if let Some((at, error)) = self.fail
+                && index == at
+            {
+                return Err(error);
+            }
+            let Value::String(id) = &parameters[0] else {
+                panic!()
+            };
+            Ok(vec![id.clone()])
+        }
+    }
+    let messages: Vec<_> = (0..3)
+        .map(|i| {
+            json::parse(&format!(
+                r#"{{"id":"message{i}","sessionID":"session","content":"hello"}}"#
+            ))
+            .unwrap()
+        })
+        .collect();
+    for error in [
+        CommitError::Unavailable,
+        CommitError::OutcomeUnknown,
+        CommitError::Denied,
+        CommitError::InvalidResult,
+    ] {
+        for at in 0..3 {
+            let mut store = Store {
+                calls: 0,
+                fail: Some((at, error)),
+            };
+            let result = permit
+                .prepare_batch(&messages, now)
+                .unwrap()
+                .commit(&mut store, |_| -> Result<(), ()> {
+                    panic!("partial batch published")
+                });
+            assert!(
+                matches!(result, Err(failure) if failure.committed == at && failure.error == error)
+            );
+            assert_eq!(store.calls, at + 1);
+        }
+    }
+    for publication in [Ok(()), Err("cache failed")] {
+        let mut store = Store {
+            calls: 0,
+            fail: None,
+        };
+        let published = std::cell::Cell::new(0);
+        let result = permit
+            .prepare_batch(&messages, now)
+            .unwrap()
+            .commit(&mut store, |snapshot| {
+                assert_eq!(snapshot, messages);
+                published.set(published.get() + 1);
+                publication
+            })
+            .unwrap();
+        assert_eq!(result.committed, 3);
+        assert_eq!(result.publication, publication);
+        assert_eq!(published.get(), 1);
+        assert_eq!(store.calls, 3);
+    }
+    let mut invalid = messages.clone();
+    invalid.push(json::parse(r#"{"id":"foreign","sessionID":"other"}"#).unwrap());
+    assert!(matches!(
+        permit.prepare_batch(&invalid, now),
+        Err(Error::InvalidMessage(_))
+    ));
+    assert!(matches!(
+        permit.prepare_batch(&vec![messages[0].clone(); 4097], now),
+        Err(Error::BatchLimit)
+    ));
+    let mut store = Store {
+        calls: 0,
+        fail: None,
+    };
+    let empty = permit
+        .prepare_batch(&[], now)
+        .unwrap()
+        .commit(&mut store, |snapshot| {
+            assert!(snapshot.is_empty());
+            Ok::<(), ()>(())
+        })
+        .unwrap();
+    assert_eq!(empty.committed, 0);
+    assert_eq!(store.calls, 0);
 }
 
 #[cfg(unix)]

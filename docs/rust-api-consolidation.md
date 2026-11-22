@@ -695,3 +695,13 @@ prevents a stale permit from writing after workspace reassignment or worker tena
 changes. The verifier and assignment resolver remain adapter contracts; they are
 not yet wired to production credentials or PostgreSQL. Existing generic message
 writes remain available for user-initiated resume operations.
+
+Worker sync batch preparation now validates every message and enforces count and
+serialized-size limits before writing. Commit orchestration preserves ordering,
+never retries, and stops on the first failure while reporting the confirmed
+prefix length. Complete snapshot publication happens only after all writes
+commit, including the legacy empty-snapshot case. This deliberately replaces the
+Python handler's in-memory publication before best-effort persistence; it is not
+a multi-message database transaction. OPA-backed tests exercise failures at each
+position, uncertain outcomes, full success, publication failure, invalid trailing
+messages, count limits, and empty batches. Endpoint and cache-adapter wiring remain.

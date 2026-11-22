@@ -697,3 +697,10 @@ assignment. Its prepared write uses SQL that rechecks and locks session, workspa
 and worker ownership, including the current worker assignment and worker tenant.
 Production credential verification and assignment lookup adapters are still
 required; the connected-worker cache is not an ownership authority.
+
+Worker sync permits can prepare bounded batches before performing any I/O.
+Batch commits preserve input order, stop on the first failed or uncertain write,
+and publish the complete snapshot only when every write is confirmed. Failure
+reports the confirmed prefix length; this is not an atomic transaction and must
+not be reported as rollback or blindly retried. Cache publication failures remain
+distinct from durable success. Empty batches can publish an empty snapshot.
