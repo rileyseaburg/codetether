@@ -4,6 +4,7 @@ use crate::json::{self, Object, Value};
 pub mod http;
 pub mod task_tools;
 pub mod dispatch;
+mod execution_endpoint;
 
 pub const VERSION: &str = "2026-07-28";
 pub const PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";

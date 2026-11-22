@@ -541,3 +541,18 @@ Validation: all six MCP execution-tool contract tests pass, including listing
 filters/order, forbidden records, authorization failures, invalid filters before
 storage, and the 1001-record truncation boundary. Library Clippy passes with
 warnings denied. This remains contract validation, not PostgreSQL integration.
+
+`Endpoint::handle_execution` now composes the authenticated MCP dispatcher,
+execution tools and OPA resource checks. It creates a private request-scoped
+identity snapshot from the already verified user context, so resource checks
+cannot silently switch credentials or use clientInfo as identity. The credential
+verifier is called once per request; each resource decision uses OPA with that
+same identity. This entry point accepts an execution repository and an
+execution ownership resolver, which must address the same authoritative store.
+It does not supply the pending production credential or database adapters.
+Validation: the real-OPA integration suite passes with the composed MCP path.
+Cases cover independent MCP/resource scopes, foreign-tenant read/cancel denial,
+no repository calls after denied single-task access, authorized cancellation,
+and exclusion of foreign records from listings. Each case asserts a single
+credential-verification call. Execution storage is a contract test double;
+this does not prove PostgreSQL persistence. Library Clippy passes.

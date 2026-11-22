@@ -71,6 +71,7 @@ fn actual_repository_policies_enforce_roles_tenants_scopes_and_ownership() {
     exercise_request_access(&opa);
     exercise_current_a2a_policy(&opa);
     exercise_mcp_dispatch(&opa);
+    exercise_mcp_execution_endpoint(&opa);
     exercise_stream_policy(opa.clone());
     exercise_workspace_access(&opa);
     assert_eq!(opa.evaluate(Rule::Authorization, &viewer), Ok(true));
@@ -3435,5 +3436,88 @@ fn exercise_mcp_dispatch(opa: &Opa) {
         malformed.headers.retain(|h| h.name != "Mcp-Method");
         assert_eq!(endpoint.handle(&malformed, |_, _| panic!("invalid transport reached handler")).status, 400);
         assert_eq!(identity.1.get(), 1, "invalid transport must not invoke verifier");
+    }
+}
+
+fn exercise_mcp_execution_endpoint(opa: &Opa) {
+    use codetether_api::{
+        execution::{AgentTask, repository::{Repository, Error}},
+        http::{Header, Request},
+        mcp::{Discovery, dispatch::Endpoint},
+        policy::{access::{IdentityVerifier, ResourceResolver, ResourceScope, TaskResource}, input::RoleConfig},
+        protocol::rpc::tasks::AccessError,
+        timestamp::Timestamp,
+    };
+    use std::cell::{Cell, RefCell};
+    struct Identity { user: Object, calls: Cell<usize> }
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> {
+            self.calls.set(self.calls.get() + 1);
+            assert_eq!(self.calls.get(), 1, "one credential verification per HTTP request");
+            Ok(self.user.clone())
+        }
+    }
+    struct Store { tasks: RefCell<Vec<AgentTask>>, reads: Cell<usize>, writes: Cell<usize>, resolutions: Cell<usize> }
+    impl Repository for Store {
+        fn get(&self, id: &str) -> Result<Option<AgentTask>, Error> {
+            self.reads.set(self.reads.get() + 1);
+            Ok(self.tasks.borrow().iter().find(|t| t.id() == id).cloned())
+        }
+        fn list(&self) -> Result<Vec<AgentTask>, Error> { self.reads.set(self.reads.get() + 1); Ok(self.tasks.borrow().clone()) }
+        fn cancel_pending(&self, id: &str, now: &Timestamp) -> Result<Option<AgentTask>, Error> {
+            self.writes.set(self.writes.get() + 1);
+            let mut tasks = self.tasks.borrow_mut();
+            let Some(task) = tasks.iter_mut().find(|t| t.id() == id) else { return Ok(None) };
+            if !task.cancel_pending(now) { return Err(Error::NotCancelable); }
+            Ok(Some(task.clone()))
+        }
+    }
+    impl ResourceResolver for Store {
+        fn resolve(&self, id: &str) -> Result<TaskResource, AccessError> {
+            self.resolutions.set(self.resolutions.get() + 1);
+            Ok(TaskResource { id: id.into(), scope: ResourceScope::Tenant(if id == "foreign" { "t2" } else { "t1" }.into()), owner_id: Some("user".into()) })
+        }
+    }
+    let now = Timestamp::from_value(&Value::String("2026-11-22T12:00:00".into())).unwrap();
+    let discovery = Discovery { name: "CodeTether".into(), version: "test".into(), capabilities: Object::from([("tools".into(), Value::Object(Object::new()))]), instructions: None };
+    let roles = RoleConfig::default();
+    for (name, id, scopes, status, reads, writes) in [
+        ("get_task", "own", vec!["mcp:write", "tasks:read"], 200, 1, 0),
+        ("get_task", "foreign", vec!["mcp:write", "tasks:read"], 403, 0, 0),
+        ("get_task", "own", vec!["mcp:write"], 403, 0, 0),
+        ("get_task", "own", vec!["tasks:read"], 403, 0, 0),
+        ("cancel_task", "own", vec!["mcp:write", "tasks:write"], 200, 0, 1),
+        ("cancel_task", "foreign", vec!["mcp:write", "tasks:write"], 403, 0, 0),
+        ("cancel_task", "own", vec!["mcp:write", "tasks:read"], 403, 0, 0),
+        ("list_tasks", "", vec!["mcp:write", "tasks:read"], 200, 1, 0),
+    ] {
+        let records = ["own", "foreign"].into_iter().map(|id| AgentTask::from_row(&Object::from([("id".into(), Value::String(id.into()))]), &now).unwrap()).collect();
+        let storage = Store { tasks: RefCell::new(records), reads: Cell::new(0), writes: Cell::new(0), resolutions: Cell::new(0) };
+        let identity = Identity { user: Object::from([
+            ("user_id".into(), Value::String("user".into())),
+            ("tenant_id".into(), Value::String("t1".into())),
+            ("auth_source".into(), Value::String("api_key".into())),
+            ("roles".into(), json::parse(r#"["editor"]"#).unwrap()),
+            ("scopes".into(), Value::Array(scopes.iter().map(|s| Value::String((*s).into())).collect())),
+        ]), calls: Cell::new(0) };
+        let args = if id.is_empty() { "{}".into() } else { format!(r#"{{"task_id":"{id}"}}"#) };
+        let body = format!(r#"{{"jsonrpc":"2.0","id":42,"method":"tools/call","params":{{"name":"{name}","arguments":{args},"_meta":{{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{{}},"io.modelcontextprotocol/clientInfo":{{"name":"admin","version":"1","tenant_id":"t2"}}}}}}}}"#);
+        let request = Request { method: "POST".into(), target: "/mcp".into(), trailers: vec![], body: body.into_bytes(), headers: vec![
+            Header { name: "Content-Type".into(), value: b"application/json".to_vec() },
+            Header { name: "Accept".into(), value: b"application/json, text/event-stream".to_vec() },
+            Header { name: "MCP-Protocol-Version".into(), value: b"2026-07-28".to_vec() },
+            Header { name: "Mcp-Method".into(), value: b"tools/call".to_vec() },
+            Header { name: "Mcp-Name".into(), value: name.as_bytes().to_vec() },
+        ] };
+        let endpoint = Endpoint { identity: &identity, opa, roles: &roles, discovery: &discovery, allowed_origins: &[] };
+        let response = endpoint.handle_execution(&request, &storage, &storage, &now);
+        assert_eq!(response.status, status, "{name} {id} {scopes:?}");
+        assert_eq!(storage.reads.get(), reads); assert_eq!(storage.writes.get(), writes);
+        assert_eq!(identity.calls.get(), 1);
+        let text = String::from_utf8(response.body).unwrap();
+        assert!(!text.contains("foreign"), "foreign execution must not be disclosed");
+        if name == "list_tasks" { assert!(text.contains("own")); assert!(text.contains("\"count\":1")); }
+        if writes == 1 { assert!(text.contains("cancelled")); }
+        if !scopes.contains(&"mcp:write") { assert_eq!(storage.resolutions.get(), 0); }
     }
 }
