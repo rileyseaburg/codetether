@@ -401,6 +401,76 @@ fn exercise_workspace_access(opa: &Opa) {
             assert_eq!(resolver.calls.get(), 0);
         }
     }
+    {
+        use codetether_api::conversations::{
+            access::{SessionResolver, SessionResource},
+            memory::{Error as MemoryError, MemoryHistory},
+        };
+        struct Sessions;
+        impl SessionResolver for Sessions {
+            fn resolve_session(
+                &self,
+                tenant: &str,
+                workspace: &str,
+                session: &str,
+            ) -> Result<Option<SessionResource>, Error> {
+                Ok(Some(SessionResource {
+                    id: session.into(),
+                    workspace_id: workspace.into(),
+                    tenant_id: Some(tenant.into()),
+                }))
+            }
+        }
+        let context = input("editor", "sessions:write", "t1", "keycloak", &[]);
+        let Value::Object(user) = &context["user"] else {
+            panic!()
+        };
+        let identity = Identity(user.clone());
+        let resolver = Resolver {
+            tenant: Some("t1"),
+            path: Some("/workspace"),
+            missing: false,
+            calls: Cell::new(0),
+        };
+        let bindings: Vec<_> = ["one", "two", "three"]
+            .iter()
+            .map(|id| {
+                access::authorize_workspace(id, &identity, &resolver, opa, &RoleConfig::default())
+                    .unwrap()
+            })
+            .collect();
+        let sessions: Vec<_> = bindings
+            .iter()
+            .map(|b| b.bind_session("shared-id", &Sessions).unwrap())
+            .collect();
+        let memory = MemoryHistory::new(2, 1024).unwrap();
+        let message = |text: &str| {
+            Value::Object(Object::from([(
+                "content".into(),
+                Value::String(text.into()),
+            )]))
+        };
+        memory.append(&sessions[0], message("one")).unwrap();
+        memory.append(&sessions[1], message("two")).unwrap();
+        assert_eq!(
+            memory.snapshot(&sessions[0]).unwrap(),
+            Some(vec![message("one")])
+        );
+        assert_eq!(
+            memory.snapshot(&sessions[1]).unwrap(),
+            Some(vec![message("two")])
+        );
+        assert_eq!(
+            memory.append(&sessions[2], message("three")),
+            Err(MemoryError::Capacity)
+        );
+        memory.remove(&sessions[0]).unwrap();
+        memory.append(&sessions[2], message("three")).unwrap();
+        assert_eq!(
+            memory.snapshot(&sessions[1]).unwrap(),
+            Some(vec![message("two")])
+        );
+    }
     // Read-only callers can retrieve history, but cannot reuse the binding to
     // mutate the cache or initialize/send to a local agent.
     for source in ["keycloak", "api_key"] {
@@ -450,6 +520,16 @@ fn exercise_workspace_access(opa: &Opa) {
         .unwrap();
         let session = workspace.bind_session("session", &Session).unwrap();
         assert!(!session.may_write());
+        let memory = codetether_api::conversations::memory::MemoryHistory::new(1, 1024).unwrap();
+        assert_eq!(
+            memory.replace(&session, vec![]),
+            Err(codetether_api::conversations::memory::Error::Forbidden)
+        );
+        assert_eq!(
+            memory.remove(&session),
+            Err(codetether_api::conversations::memory::Error::Forbidden)
+        );
+
         let message = json::parse(r#"{"id":"readable","sessionID":"session"}"#).unwrap();
         let memory = vec![message.clone()];
         let reader = Inputs {
@@ -538,6 +618,7 @@ fn exercise_session_binding(binding: &codetether_api::conversations::access::Wor
             )
             .unwrap();
         exercise_bound_history(&session);
+        exercise_memory_history(&session);
     }
     struct Missing(bool);
     impl SessionResolver for Missing {
@@ -801,4 +882,42 @@ fn exercise_history_fallback(
         loaded.response,
         json::parse(r#"{"messages":[],"session_id":"session","source":"local_state"}"#).unwrap()
     );
+}
+
+fn exercise_memory_history(session: &codetether_api::conversations::access::SessionBinding<'_>) {
+    use codetether_api::conversations::memory::{Error, MemoryHistory};
+    let memory = MemoryHistory::new(2, 4096).unwrap();
+    assert!(memory.snapshot(session).unwrap().is_none());
+    let message = |id: &str| {
+        Value::Object(Object::from([
+            ("id".into(), Value::String(id.into())),
+            ("sessionID".into(), Value::String(session.id().into())),
+        ]))
+    };
+    memory.append(session, message("initial")).unwrap();
+    std::thread::scope(|scope| {
+        for i in 0..8 {
+            let memory = &memory;
+            let message = message(&format!("thread-{i}"));
+            scope.spawn(move || memory.append(session, message).unwrap());
+        }
+    });
+    let snapshot = memory.snapshot(session).unwrap().unwrap();
+    assert_eq!(snapshot.len(), 9);
+    let foreign = json::parse(r#"{"sessionID":"foreign"}"#).unwrap();
+    assert_eq!(
+        memory.replace(session, vec![foreign]),
+        Err(Error::InvalidHistory)
+    );
+    assert_eq!(memory.snapshot(session).unwrap().unwrap(), snapshot);
+    let huge = Value::Object(Object::from([(
+        "content".into(),
+        Value::String("x".repeat(5000)),
+    )]));
+    assert_eq!(memory.append(session, huge), Err(Error::Capacity));
+    assert_eq!(memory.snapshot(session).unwrap().unwrap(), snapshot);
+    memory.replace(session, vec![message("replaced")]).unwrap();
+    assert_eq!(memory.snapshot(session).unwrap().unwrap().len(), 1);
+    memory.remove(session).unwrap();
+    assert!(memory.snapshot(session).unwrap().is_none());
 }

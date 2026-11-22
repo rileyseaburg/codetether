@@ -644,3 +644,9 @@ History callers can use `authorize_history_workspace` with `sessions:read`;
 the resulting session binding is read-only. Cache append and local-agent resume
 check mutation permission before any I/O. `authorize_workspace` retains the
 `sessions:write` recovery behavior. Both paths enforce recorded tenant ownership.
+
+`conversations::memory::MemoryHistory` provides the process-local history cache
+with verified tenant/workspace/session keys, read-only snapshots, and authorized
+replace/append/remove operations. Session count and serialized-message bytes are
+bounded; rejected updates preserve prior state. Snapshots can feed the history
+reader's memory input. The serialized-byte limit is not an exact heap-use limit.

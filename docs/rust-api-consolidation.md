@@ -621,3 +621,13 @@ read-only bindings before I/O. Actual OPA policy tests verify successful history
 access and denied mutation for both identity types, alongside the existing
 write-path cases. Tests and strict library Clippy pass. Production route and
 identity/storage adapters remain required before exposing these paths.
+
+The process-local conversation cache now has a native implementation keyed by
+verified tenant, workspace, and session IDs. Mutation requires a writable
+binding; snapshots support read-only history access. Limits cover session count,
+aggregate serialized-message bytes, and per-document parsing bounds, with
+incremental size accounting and no state change after rejected updates. Actual
+OPA-backed tests pass for simultaneous appends, same session ID across different
+workspaces, capacity recovery after removal, malformed/foreign data, and read-only
+mutation denial. Strict library Clippy is clean. Coordinating this cache with
+authoritative message commits and wiring worker-sync endpoints remain pending.

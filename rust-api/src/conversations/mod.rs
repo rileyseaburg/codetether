@@ -4,6 +4,7 @@ pub mod history;
 pub mod history_reader;
 pub mod local_agent;
 pub mod local_files;
+pub mod memory;
 pub mod records;
 pub mod transcript;
 use crate::{
