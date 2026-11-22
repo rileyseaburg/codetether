@@ -1,5 +1,12 @@
 # Python compatibility fixtures
 
+`token_counts.json` contains 11 cases captured by extracting and executing the
+`TokenCounts` dataclass from `a2a_server/token_billing.py` on 2026-11-22. Expected
+fields, totals, and recordability come from that class and the service's existing
+eligibility condition. No database or payment service was called. These fixtures
+cover valid nonnegative integer inputs; Rust's stricter rejection of malformed
+counts is tested separately.
+
 `worker_message_content.json` contains 17 synthetic cases captured on 2026-11-22
 by extracting and executing `_extract_message_content` from the AST of
 `monitor_api.py::sync_session_messages`, with Python's standard `json` module.

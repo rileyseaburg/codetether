@@ -717,3 +717,9 @@ all writes commit, returning each cache result separately from the committed
 message count. A cache error does not authorize retrying the database writes.
 Transport authentication, the production database adapter, and billing remain
 unwired; this operation is not yet a live replacement for the Python endpoint.
+
+`billing::TokenCounts` normalizes legacy token aliases and nested cache counts,
+with nonnegative PostgreSQL INTEGER bounds and a wide aggregate total.
+`worker_message::usage` selects assistant usage and splits provider/model names
+using the existing sync rules. Neither component charges balances or reports to
+Stripe; authoritative, idempotent usage persistence remains to be implemented.

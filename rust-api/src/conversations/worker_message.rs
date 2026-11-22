@@ -1,6 +1,35 @@
 //! Legacy worker message field projection and preparation of authorized writes.
 //! This module does not authenticate workers or execute database writes.
 use super::{access::SessionBinding, history, message_write};
+pub struct Usage {
+    pub provider: String,
+    pub model: String,
+    pub counts: crate::billing::TokenCounts,
+}
+/// Select the usage submitted by the Python sync handler. Tenant, session and
+/// message IDs must be bound independently before recording or charging usage.
+pub fn usage(message: &Object) -> Result<Option<Usage>, crate::billing::InvalidCount> {
+    let normalized = record(message, "");
+    if normalized.get("role") != Some(&Value::String("assistant".into())) {
+        return Ok(None);
+    }
+    let Some(Value::String(model)) = normalized.get("model") else {
+        return Ok(None);
+    };
+    let Some(Value::Object(tokens)) = message.get("tokens") else {
+        return Ok(None);
+    };
+    let counts = crate::billing::TokenCounts::from_object(tokens)?;
+    if !counts.recordable() {
+        return Ok(None);
+    }
+    let (provider, model) = model.split_once('/').unwrap_or(("unknown", model));
+    Ok(Some(Usage {
+        provider: provider.into(),
+        model: model.into(),
+        counts,
+    }))
+}
 use crate::json::{self, Object, Value};
 use crate::{protocol::models::python_text, timestamp::Timestamp};
 

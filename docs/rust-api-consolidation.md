@@ -752,3 +752,12 @@ database adapter. They verify successful dual publication, no cache mutation on
 an unknown database outcome, independent cache failures, and clearing both caches
 with an empty snapshot. Production authentication/database adapters and endpoint
 and billing wiring remain incomplete; these tests do not establish route parity.
+
+Token-count normalization and worker-message usage selection are now implemented
+in Rust. Eleven Python-captured cases cover alias precedence, nested cache
+counts, null/default handling, maximum integer counts, and the existing exclusion
+of cache-write-only usage. Additional tests reject negative, malformed, and
+out-of-range counts, and verify assistant/model eligibility and provider splitting.
+The parser intentionally rejects values the permissive Python dataclass accepts
+but cannot safely send as nonnegative PostgreSQL INTEGER usage. No balances are
+charged and no Stripe reports are sent; durable idempotent recording is pending.
