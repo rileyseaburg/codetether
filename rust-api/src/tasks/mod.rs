@@ -3,6 +3,7 @@ mod change;
 mod codec;
 mod redis_store;
 mod service;
+pub mod update_worker;
 pub mod updates;
 use crate::{
     protocol::models::{OperationalStatus, Task},

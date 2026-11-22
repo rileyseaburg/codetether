@@ -86,7 +86,7 @@ impl Redis {
         self.stop();
         self.launch();
     }
-    fn stop(&mut self) {
+    pub fn stop(&mut self) {
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();

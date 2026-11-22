@@ -323,3 +323,23 @@ Clippy. Recovery tests cover a cancellation missed while disconnected, multiple
 listeners on one task, notifications emitted during reconciliation, missing
 records, dropped listeners and failure on a corrupt watched record. An unrelated
 corrupt record does not prevent recovery.
+
+`UpdateWorker` now owns a task-update receive thread. Startup requires a confirmed
+broker subscription and successful reconciliation. Transport/storage failures
+mark it reconnecting; reconnects back off from 100 ms to 5 seconds and reload
+active tasks before reporting connected. Malformed notifications are counted
+and rejected without unnecessarily dropping a healthy Redis connection.
+
+Every 30 seconds, it also refreshes active tasks to recover latest state after a
+writer commits but fails to publish. Shutdown wakes retry waits, stops the loop,
+joins its thread and drops the Redis subscription; in-flight repository/policy
+operations and reconciliation must finish before the join returns. The worker
+exposes connected/reconnecting/stopped state for future runtime readiness wiring.
+It is not yet started by the production application, and publishing plus deletion
+signalling remain unfinished.
+
+Validation: 13 broker, HTTP stream and receive-worker integration tests pass,
+plus library Clippy. Tests stop/restart the isolated Redis process, recover an
+unpublished cancellation, reject malformed notifications, verify startup
+failure and idempotent shutdown, and exercise the actual 30-second periodic
+reconciliation interval without a broker publication.
