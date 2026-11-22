@@ -219,5 +219,23 @@ session into the task workspace. Foreign, missing, or reassigned sessions are
 rejected. A prior session with a transcript stays in `session_id`, while the
 reported session is stored as `worker_session_id`; retry planning uses this
 metadata to preserve continuity. Session metadata changes commit or roll back
-with the release. Diagnostics processing and terminal integration hooks remain
-unconnected.
+with the release. Diagnostics remain uninterpreted, matching the Python endpoint. External
+notification and workflow hooks remain unconnected.
+
+### Loop completion feedback
+
+Native HTTP completion and release now apply completed/failed task results to
+linked perpetual-loop iterations after the task transaction commits. Pending
+retries do not finish an iteration. The hook rechecks durable task/loop linkage
+and tenant ownership; iteration completion and next-state changes commit in one
+transaction. Repeated delivery skips completed iterations, and a late older
+iteration cannot replace a newer iteration's state. Task-result parsing supports
+JSON, fenced JSON, and a 500-character plain-text summary, matching the existing
+Python flow.
+
+A hook failure does not undo the task outcome or suppress the normal publisher.
+HTTP reports `X-CodeTether-Loop-Feedback-Errors: 1` separately. The record operation
+is callable again for reconciliation, including after an uncertain feedback
+commit. Automatic feedback reconciliation, timeout-path wiring, and the full
+Rust loop scheduler remain unfinished. Billing remains responsible for cost
+accounting; this hook does not invent a task cost.

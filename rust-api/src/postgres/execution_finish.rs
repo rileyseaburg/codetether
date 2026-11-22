@@ -34,6 +34,7 @@ pub fn finish(
 pub struct Published<E> {
     pub receipt: Object,
     pub publication: Result<(), E>,
+    pub loop_feedback_failed: bool,
 }
 
 /// Publishes the exact committed task snapshot. Never re-read after commit:
@@ -46,9 +47,12 @@ pub fn finish_and_publish<P: Publisher>(
     publisher: &P,
 ) -> Result<Published<P::Error>, Error> {
     let (receipt, task) = finish_committed(config, worker, completion, now, None, None)?;
+    let loop_feedback_failed =
+        super::loop_completion::record(config, &worker.tenant, &task, now).is_err();
     Ok(Published {
         receipt,
         publication: publisher.publish(&task),
+        loop_feedback_failed,
     })
 }
 
@@ -63,9 +67,12 @@ pub fn release_and_publish<P: Publisher>(
     publisher: &P,
 ) -> Result<Published<P::Error>, Error> {
     let (receipt, task) = finish_committed(config, worker, completion, now, Some(policy), session)?;
+    let loop_feedback_failed =
+        super::loop_completion::record(config, &worker.tenant, &task, now).is_err();
     Ok(Published {
         receipt,
         publication: publisher.publish(&task),
+        loop_feedback_failed,
     })
 }
 

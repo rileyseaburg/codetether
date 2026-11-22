@@ -102,6 +102,9 @@ pub fn handle<P: crate::execution::store::Publisher>(
     Some(match result {
         Ok(outcome) => {
             let mut response = no_store(Response::json(200, &Value::Object(outcome.receipt)));
+            if outcome.loop_feedback_failed {
+                response.headers.push(("X-CodeTether-Loop-Feedback-Errors".into(), "1".into()));
+            }
             if outcome.publication.is_err() {
                 response
                     .headers

@@ -329,3 +329,5 @@ pub mod worker_runs;
 pub mod worker_input;
 
 mod release_session;
+
+pub mod loop_completion;

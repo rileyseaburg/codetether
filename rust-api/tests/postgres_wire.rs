@@ -2586,6 +2586,7 @@ fn exercise_conversation_runtime(
     exercise_worker_event_revocation(db, &connected_now);
     exercise_pending_queue(db, &connected_now);
     exercise_transient_release(db, &connected_now);
+    exercise_loop_feedback(db, &connected_now);
     let event_path = codetether_api::postgres::worker_events::PATH;
     assert_eq!(anonymous.get_json(event_path).unwrap().status, 401);
     assert_eq!(client.post_json(event_path, b"{}").unwrap().status, 405);
@@ -4073,4 +4074,32 @@ fn exercise_transient_release(db: &Database, now: &codetether_api::timestamp::Ti
     let done=release_and_publish(&config,&worker,&next,&available,&Policy::from_setting(Some("1")),Some("release-new"),&publish).unwrap();
     assert_eq!(done.receipt["requeued"],Value::Bool(false));
     assert_eq!(probe.query("SELECT status,metadata->>'transient_retry_attempts' FROM tasks WHERE id='release-task'", &[]).unwrap().rows, vec![vec![Some("failed".into()),Some("1".into())]]);
+}
+
+fn exercise_loop_feedback(db: &Database, now: &codetether_api::timestamp::Timestamp) {
+    use codetether_api::{conversations::worker_sync::WorkerIdentity, execution::AgentTask, json::Value, postgres::{usage, execution_claim, execution_finish::{finish_and_publish, Completion}, loop_completion}};
+    let config=usage::Config { socket:db.dir.join(".s.PGSQL.5432"),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5) };
+    let worker=WorkerIdentity { id:"worker-two".into(),tenant:"t1".into() };
+    let mut probe=db.connect();
+    probe.batch(r#"INSERT INTO perpetual_loops(id,tenant_id,persona_slug,state) VALUES ('feedback-loop','t1','test','{}'); INSERT INTO tasks(id,title,prompt,status,tenant_id,metadata) VALUES ('feedback-task','Feedback','Prompt','pending','t1','{"perpetual_loop_id":"feedback-loop"}'); INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,task_id) VALUES ('feedback-iteration','feedback-loop',1,'feedback-task');"#).unwrap();
+    let claim=execution_claim::claim(&config,&worker,"feedback-task",60,now).unwrap();
+    let Value::String(run)=&claim["run_id"] else { panic!("run") };
+    let completion=Completion { task:"feedback-task",run,status:"completed",result:Some(r#"{"next_state":{"count":1}}"#),error:None };
+    let snapshot=std::cell::RefCell::new(None);
+    let publisher=|task:&AgentTask| { snapshot.replace(Some(task.clone())); Ok::<(),()>(()) };
+    probe.batch("CREATE FUNCTION reject_feedback() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='feedback-loop' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_feedback AFTER UPDATE ON perpetual_loops DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_feedback();").unwrap();
+    let result=finish_and_publish(&config,&worker,&completion,now,&publisher).unwrap();
+    assert!(result.loop_feedback_failed);
+    assert!(result.publication.is_ok());
+    assert_eq!(probe.query("SELECT status FROM tasks WHERE id='feedback-task'", &[]).unwrap().rows,vec![vec![Some("completed".into())]]);
+    assert_eq!(probe.query("SELECT completed_at::text FROM perpetual_loop_iterations WHERE id='feedback-iteration'", &[]).unwrap().rows,vec![vec![None]]);
+    probe.batch("DROP TRIGGER reject_feedback ON perpetual_loops; DROP FUNCTION reject_feedback();").unwrap();
+    let snapshot=snapshot.into_inner().unwrap();
+    assert!(!loop_completion::record(&config,"t2",&snapshot,now).unwrap());
+    assert!(loop_completion::record(&config,"t1",&snapshot,now).unwrap());
+    assert!(!loop_completion::record(&config,"t1",&snapshot,now).unwrap());
+    assert_eq!(probe.query("SELECT state->>'count' FROM perpetual_loops WHERE id='feedback-loop'", &[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    probe.batch(r#"UPDATE perpetual_loop_iterations SET completed_at=NULL WHERE id='feedback-iteration'; INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,task_id,completed_at) VALUES ('feedback-newer','feedback-loop',2,'other',NOW()); UPDATE perpetual_loops SET state='{"count":2}' WHERE id='feedback-loop';"#).unwrap();
+    assert!(loop_completion::record(&config,"t1",&snapshot,now).unwrap());
+    assert_eq!(probe.query("SELECT state->>'count' FROM perpetual_loops WHERE id='feedback-loop'", &[]).unwrap().rows,vec![vec![Some("2".into())]]);
 }
