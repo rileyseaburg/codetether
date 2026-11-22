@@ -173,6 +173,15 @@ missing user identity. The new `access.rego` entrypoint combines base permission
 tenant, and API-key checks in one policy snapshot. The repository Rego suite and
 isolated OPA integration tests cover its allow/deny outcomes. Credential
 verification, production role-configuration loading, resource resolution, and
-request wiring still remain. Deployment policy-bundle packaging must also include
-the new entrypoint before cutover; the current Helm bundle is a separate copy and
-has pre-existing policy drift to resolve during deployment migration.
+request wiring still remain.
+
+The Helm policy bundle now matches the canonical `policies/` directory, including
+the combined access rule, current role data, and provenance enforcement. The
+ConfigMap includes runtime Rego files while excluding test modules. All server
+deployment variants share an OPA sidecar definition and mount the entire policy
+directory. A policy checksum triggers pod rollout on chart upgrades when policy
+content changes. This also fixes the previously missing sidecar in the legacy
+deployment during blue/green operation. Rust deployment tests detect source-copy
+drift and validate rendered content and sidecars with OPA enabled and disabled.
+The bundled policies pass all 60 Rego tests. No deployment has been performed;
+the chart still starts the Python server pending Rust runtime parity.

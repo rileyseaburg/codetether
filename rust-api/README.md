@@ -133,6 +133,13 @@ loading and authenticated request integration remain outstanding. The new Rego
 file must be included in the policy bundle before using `Rule::Access`; an old
 bundle without it returns an undefined decision and does not grant access.
 
+The Helm chart now packages this entrypoint and the current canonical policies.
+`policy_bundle` tests require `helm` on PATH and verify that the chart's policy
+copies match `policies/`, that rendered policy content is complete, and that each
+enabled server deployment includes the OPA sidecar and policy checksum. When
+editing a canonical policy, update its copy in `chart/a2a-server/policies/` too.
+These deployment checks do not deploy the chart or switch its Python entrypoint.
+
 The HTTP client supports bounded Content-Length, chunked, and connection-close
 responses with a total request deadline. It does not use proxies, follow redirects,
 retry requests, or connect beyond loopback. TLS and remote service support remain

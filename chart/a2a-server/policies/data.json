@@ -6,6 +6,7 @@
                 "admin:access",
                 "admin:manage_users",
                 "admin:manage_tenants",
+                "admin:manage_policies",
                 "admin:view_dashboard",
                 "tasks:read",
                 "tasks:write",
@@ -83,6 +84,22 @@
                 "mcp:write"
             ]
         },
+        "executive-vp": {
+            "description": "Executive coordination without platform administration",
+            "inherits": "operator"
+        },
+        "engineering-manager": {
+            "description": "Engineering line management and delivery coordination",
+            "inherits": "editor"
+        },
+        "ops-manager": {
+            "description": "Operations line management and deployment coordination",
+            "inherits": "operator"
+        },
+        "line-manager": {
+            "description": "Team task and review coordination",
+            "inherits": "editor"
+        },
         "a2a-user": {
             "description": "Standard user role (Keycloak realm role)",
             "inherits": "editor"
@@ -116,6 +133,7 @@
                 "queue:write",
                 "voice:read",
                 "voice:write",
+                "voice:delete",
                 "ralph:read",
                 "ralph:write",
                 "proactive:read",
@@ -148,6 +166,7 @@
                 "queue:read",
                 "voice:read",
                 "voice:write",
+                "voice:delete",
                 "ralph:read",
                 "ralph:write",
                 "proactive:read",
