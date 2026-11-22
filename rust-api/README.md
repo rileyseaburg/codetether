@@ -626,3 +626,9 @@ The local-agent client also reads message history through bounded GET requests.
 It uses the verified session/workspace association, checks returned session IDs,
 and keeps transport/status/invalid-history errors distinct from an empty list.
 No session initialization or prompt submission occurs during history retrieval.
+
+`conversations::local_files` reads the legacy `.codetether/state/session` fallback
+using a verified session binding. Linux x86-64/AArch64 use held directory file
+descriptors through `/proc/self/fd`, with no-follow opens for each state component,
+regular-file checks, bounded reads, and session-ID validation. Other platforms
+currently return `UnsupportedPlatform`; portable equivalents remain to be added.

@@ -591,3 +591,13 @@ malformed/mixed-session data, and error propagation. All six local-agent tests,
 three HTTP transport tests, and two OPA integration tests pass; library Clippy is
 clean. Full history fallback orchestration, endpoint selection from authoritative
 workspace state, and API wiring remain outstanding.
+
+Local-file conversation history now has a native read path for Linux x86-64 and
+AArch64. It reads the existing session JSON layout through a verified binding,
+rejects traversal IDs, opens each state component relative to held descriptors
+without following symlinks, requires regular files, and bounds reads to one MiB.
+Document/message session IDs must agree. Missing/empty history is distinct from
+corrupt, inaccessible, or oversized state. Real filesystem tests pass for normal
+reads, absence, corruption, foreign IDs, limits, traversal, and leaf/ancestor
+symlinks; strict Clippy is clean. Other platforms explicitly return unsupported;
+portable filesystem equivalents and full history fallback wiring remain pending.

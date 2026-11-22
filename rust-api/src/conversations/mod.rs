@@ -2,6 +2,7 @@
 pub mod access;
 pub mod history;
 pub mod local_agent;
+pub mod local_files;
 pub mod records;
 pub mod transcript;
 use crate::{
