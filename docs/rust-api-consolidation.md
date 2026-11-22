@@ -442,3 +442,12 @@ to commit together and the connection to close on drop. Four tests cover the
 repository scripts and orchestration failure paths using a fake session. A real
 PostgreSQL adapter, base-schema port, transaction integration tests, and startup
 wiring remain required; no live database was touched and Python remains active.
+
+The Rust migration module now embeds `rust-api/sql/base_schema.sql`, extracted
+from all 69 base-initialization statements plus the migration tracking table.
+The runner passes this SQL explicitly to its session adapter under the startup
+lock. Legacy renames check source-column presence instead of hiding every SQL
+error. Five tests pass, including statement order/fidelity against an offline
+capture of the current Python initializer. PostgreSQL execution and upgrade
+parity remain unverified; the local environment has a client but no initdb or
+pg_ctl at the PostgreSQL 16 installation path. No live database was contacted.

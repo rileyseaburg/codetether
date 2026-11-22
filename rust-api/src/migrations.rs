@@ -2,6 +2,9 @@
 //! still required; this module never claims readiness without a successful run.
 use std::{collections::BTreeSet, fs, io::Read, path::Path};
 
+/// Embedded schema removes any need to import Python during initialization.
+pub const BASE_SCHEMA: &str = include_str!("../sql/base_schema.sql");
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Migration {
     pub name: String,
@@ -85,7 +88,7 @@ pub trait Session {
     /// Acquire pg_advisory_lock(1129268293, 1) before any schema access.
     fn lock(&mut self) -> Result<(), Error>;
     /// Initialize the legacy base schema and schema_migrations table under lock.
-    fn initialize(&mut self) -> Result<(), Error>;
+    fn initialize(&mut self, base_schema: &str) -> Result<(), Error>;
     fn applied_names(&mut self) -> Result<BTreeSet<String>, Error>;
     /// Execute SQL and INSERT its name into schema_migrations in ONE transaction.
     /// Roll back on known failure; return CommitUnknown if commit is uncertain.
@@ -104,7 +107,7 @@ pub fn run(mut session: impl Session, migrations: &[Migration]) -> Result<Report
         return Err(Error::InvalidFile);
     }
     session.lock()?;
-    session.initialize()?;
+    session.initialize(BASE_SCHEMA)?;
     let applied = session.applied_names()?;
     let mut report = Report::default();
     for migration in migrations {

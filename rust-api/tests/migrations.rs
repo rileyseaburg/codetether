@@ -17,7 +17,8 @@ impl Session for Database {
         self.events.lock().unwrap().push("lock".into());
         Ok(())
     }
-    fn initialize(&mut self) -> Result<(), Error> {
+    fn initialize(&mut self, base_schema: &str) -> Result<(), Error> {
+        assert_eq!(base_schema, migrations::BASE_SCHEMA);
         self.events.lock().unwrap().push("initialize".into());
         Ok(())
     }
@@ -132,4 +133,34 @@ fn repository_discovery_excludes_administrative_scripts() {
         migrations::discover(&directory.join("missing-directory")),
         Err(Error::FilesUnavailable)
     );
+}
+
+#[test]
+fn embedded_schema_retains_all_captured_python_statements_in_order() {
+    use codetether_api::json::{self, Value};
+    let Value::Array(queries) = json::parse(include_str!("fixtures/base_schema.json")).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(queries.len(), 69);
+    let mut remainder = migrations::BASE_SCHEMA;
+    for query in queries {
+        let Value::String(query) = query else {
+            panic!()
+        };
+        let start = remainder
+            .find(&query)
+            .expect("missing or reordered Python SQL");
+        remainder = &remainder[start + query.len()..];
+    }
+    // Renames must tolerate missing legacy columns, without suppressing real
+    // conflicts, permission failures, or unavailable database connections.
+    assert_eq!(migrations::BASE_SCHEMA.matches("RENAME COLUMN").count(), 8);
+    assert_eq!(
+        migrations::BASE_SCHEMA
+            .matches("IF EXISTS (SELECT 1 FROM pg_attribute")
+            .count(),
+        8
+    );
+    assert!(!migrations::BASE_SCHEMA.contains("WHEN OTHERS"));
 }

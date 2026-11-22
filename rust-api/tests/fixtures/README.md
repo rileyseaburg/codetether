@@ -220,3 +220,13 @@ at `2026-11-22T12:00:00`, and replaced database writes/notifications with local
 recorders. Tests explicitly adjust the expected `worker_id`: Python's row
 converter drops it, while Rust retains the authoritative row value. All other
 captured fields are compared unchanged. No production task was touched.
+
+`base_schema.json` captures all 69 calls to `conn.execute` from
+`a2a_server.database._init_schema`, executing only its AST with a recording
+connection, fake pool, and logger. No database or application imports were used.
+Source SHA-256: `10c8c0db3ba24e0b7dc2051d21e5f92d36a8895a142473ae60625d99d7c1163a`.
+The Rust SQL artifact retains statement order and text after dedent/trim, wraps
+eight legacy renames in column-presence checks, and appends the tracking table
+from `db_run_migrations`. Unlike Python's blanket exception suppression, a
+rename conflict or other SQL failure must propagate. Fixture comparison verifies
+extraction fidelity, not execution against PostgreSQL.
