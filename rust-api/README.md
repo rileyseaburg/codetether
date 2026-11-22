@@ -75,6 +75,14 @@ pairs in a trusted tenant, with a limit of 1–100 tasks. It skips locked tasks 
 ambiguous multiple-active-run records, and publishes snapshots only after commit.
 Production scheduling and stopping remote execution remain to be integrated.
 
+`postgres::timeout_worker::Worker` owns periodic timeout sweeps for one explicitly
+configured tenant. It sweeps immediately, then waits for the configured interval,
+and exposes sweep/expiration/failure/publication counters. Unknown commit outcomes
+halt the worker for reconciliation; ordinary dependency failures are observed and
+retried on a later tick. Shutdown interrupts the interval wait and joins any
+in-flight sweep and publication callback. The production executable does not yet
+create these workers; remote process stopping also remains unconnected.
+
 ```sh
 cargo test --manifest-path rust-api/Cargo.toml
 cargo clippy --manifest-path rust-api/Cargo.toml --all-targets -- -D warnings

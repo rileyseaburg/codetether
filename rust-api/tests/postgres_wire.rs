@@ -1115,6 +1115,7 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
     exercise_worker_registration(&db, &now);
     exercise_worker_unregistration(&db, &now);
     exercise_native_claim(&db, &now);
+    exercise_timeout_worker(&db);
     {
         use codetether_api::{
             http::Request,
@@ -3622,4 +3623,59 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
     assert_eq!(sweep(&config, "t1", &boundary, 10, &publish).unwrap(), Report { expired: 0, publication_failed: 0 });
     assert_eq!(probe.query("SELECT status,last_error,lease_expires_at::text FROM task_runs WHERE id='run-short'", &[]).unwrap().rows, vec![vec![Some("failed".into()),Some("Execution deadline exceeded".into()),None]]);
     assert_eq!(probe.query("SELECT status FROM tasks WHERE id IN ('timeout-foreign','timeout-ambiguous') ORDER BY id", &[]).unwrap().rows, vec![vec![Some("running".into())],vec![Some("running".into())]]);
+}
+
+fn exercise_timeout_worker(db: &Database) {
+    use codetether_api::postgres::{timeout_worker::{Error, Worker}, usage::Config};
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}, mpsc};
+    let config = || Config { socket: db.dir.join(".s.PGSQL.5432"), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
+    let mut probe = db.connect();
+    probe.batch("INSERT INTO tenants(id,realm_name) VALUES ('timeout-service','timeout-service'); INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('service-expired-one','timeout-service','Expired','Prompt','running'),('service-future','timeout-service','Future','Prompt','running'); INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('service-run-one','service-expired-one','timeout-service','running','2000-01-01',60),('service-run-future','service-future','timeout-service','running','2099-01-01',60);").unwrap();
+    assert!(matches!(Worker::start(config(), "timeout-service".into(), Duration::ZERO, 1, |_: &codetether_api::execution::AgentTask| Ok::<(), ()>(())), Err(Error::InvalidConfig)));
+    let (sent, received) = mpsc::channel();
+    let mut worker = Worker::start(config(), "timeout-service".into(), Duration::from_millis(20), 1, move |task: &codetether_api::execution::AgentTask| {
+        sent.send(task.id().to_owned()).unwrap();
+        if task.id() == "service-expired-one" { Err(()) } else { Ok(()) }
+    }).unwrap();
+    assert_eq!(received.recv_timeout(Duration::from_secs(10)).unwrap(), "service-expired-one");
+    probe.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('service-expired-two','timeout-service','Expired','Prompt','running'); INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('service-run-two','service-expired-two','timeout-service','running','2000-01-01',60);").unwrap();
+    assert_eq!(received.recv_timeout(Duration::from_secs(10)).unwrap(), "service-expired-two");
+    worker.shutdown().unwrap();
+    worker.shutdown().unwrap();
+    assert!(worker.is_finished());
+    let status = worker.status().unwrap();
+    assert_eq!(status.expired, 2);
+    assert_eq!(status.failures, 0);
+    assert_eq!(status.publication_failed, 1);
+    assert!(!status.halted_unknown_commit);
+    assert_eq!(probe.query("SELECT status FROM tasks WHERE id='service-future'", &[]).unwrap().rows, vec![vec![Some("running".into())]]);
+    // A long sleep is interruptible, while a completed poll remains observable.
+    let mut idle = Worker::start(config(), "timeout-service".into(), Duration::from_secs(3600), 1, |_: &codetether_api::execution::AgentTask| Ok::<(), ()>(())).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while idle.status().unwrap().sweeps == 0 {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let started = std::time::Instant::now();
+    idle.shutdown().unwrap();
+    assert!(started.elapsed() < Duration::from_secs(2));
+    // Do not automatically retry an unconfirmed commit, even on a later tick.
+    probe.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('service-uncertain','timeout-service','Uncertain','Prompt','running'); INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('service-run-uncertain','service-uncertain','timeout-service','running','2000-01-01',60); CREATE FUNCTION reject_service_timeout() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='service-uncertain' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_service_timeout AFTER UPDATE ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_service_timeout();").unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let published = calls.clone();
+    let mut uncertain = Worker::start(config(), "timeout-service".into(), Duration::from_millis(20), 1, move |_: &codetether_api::execution::AgentTask| { published.fetch_add(1, Ordering::SeqCst); Ok::<(), ()>(()) }).unwrap();
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !uncertain.is_finished() {
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    uncertain.shutdown().unwrap();
+    let status = uncertain.status().unwrap();
+    assert!(status.halted_unknown_commit);
+    assert_eq!(status.sweeps, 1);
+    assert_eq!(status.failures, 1);
+    assert_eq!(status.expired, 0);
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(probe.query("SELECT status FROM tasks WHERE id='service-uncertain'", &[]).unwrap().rows, vec![vec![Some("running".into())]]);
+    probe.batch("DROP TRIGGER reject_service_timeout ON tasks; DROP FUNCTION reject_service_timeout();").unwrap();
 }

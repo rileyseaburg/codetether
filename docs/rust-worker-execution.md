@@ -47,8 +47,11 @@ The internal `postgres::execution_timeout::sweep` operation finalizes expired
 tasks and runs as failed in one transaction, scoped to a trusted scheduler tenant
 and bounded to 1–100 tasks per call. It skips locked tasks and ambiguous records
 with multiple active runs. Only confirmed commits publish terminal snapshots;
-publication errors are counted separately. Production scheduling and worker
-process stopping remain separate integration work; the sweep does not stop a
+publication errors are counted separately. `postgres::timeout_worker::Worker`
+owns periodic sweeps for one configured tenant, records outcome counters, and
+supports interruptible shutdown. An unknown commit halts that worker instead of
+retrying automatically. Starting these services in the production executable
+and stopping remote execution remain integration work; a sweep does not stop a
 remote process.
 
 Completion accepts `completed`, `failed`, or `cancelled`. The current worker

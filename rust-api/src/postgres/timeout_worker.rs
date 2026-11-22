@@ -1,0 +1,125 @@
+//! Owned per-tenant execution timeout service with interruptible interval waits.
+use super::{execution_claim, execution_timeout, usage::Config};
+use crate::{execution::store::Publisher, timestamp::Timestamp};
+use std::{
+    sync::{Arc, Mutex, mpsc},
+    thread::{self, JoinHandle},
+    time::Duration,
+};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Status {
+    pub sweeps: u64,
+    pub expired: u64,
+    pub failures: u64,
+    pub publication_failed: u64,
+    pub halted_unknown_commit: bool,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    InvalidConfig,
+    Unavailable,
+    Panicked,
+}
+pub struct Worker {
+    stop: Option<mpsc::Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+    status: Arc<Mutex<Status>>,
+}
+impl Worker {
+    /// Tenant comes from trusted runtime configuration, never request input.
+    /// Publisher must finish promptly; shutdown waits for its in-flight call.
+    pub fn start<P: Publisher + Send + 'static>(
+        config: Config,
+        tenant: String,
+        interval: Duration,
+        limit: u32,
+        publisher: P,
+    ) -> Result<Self, Error> {
+        if tenant.is_empty()
+            || tenant.len() > 1024
+            || tenant.contains('\0')
+            || interval < Duration::from_millis(10)
+            || interval > Duration::from_secs(3600)
+            || !(1..=100).contains(&limit)
+            || !config.socket.is_absolute()
+            || config.user.is_empty()
+            || config.database.is_empty()
+            || config.timeout.is_zero()
+            || config.timeout > Duration::from_secs(60)
+        {
+            return Err(Error::InvalidConfig);
+        }
+        let status = Arc::new(Mutex::new(Status::default()));
+        let shared = status.clone();
+        let (stop, receiver) = mpsc::channel();
+        let thread = thread::Builder::new()
+            .name("execution-timeouts".into())
+            .spawn(move || {
+                loop {
+                    match receiver.try_recv() {
+                        Ok(()) | Err(mpsc::TryRecvError::Disconnected) => return,
+                        Err(mpsc::TryRecvError::Empty) => (),
+                    }
+                    let result = Timestamp::now_naive_utc()
+                        .map_err(|_| execution_claim::Error::Unavailable)
+                        .and_then(|now| {
+                            execution_timeout::sweep(&config, &tenant, &now, limit, &publisher)
+                        });
+                    let Ok(mut status) = shared.lock() else {
+                        return;
+                    };
+                    status.sweeps = status.sweeps.saturating_add(1);
+                    match result {
+                        Ok(report) => {
+                            status.expired = status.expired.saturating_add(report.expired as u64);
+                            status.publication_failed = status
+                                .publication_failed
+                                .saturating_add(report.publication_failed as u64);
+                        }
+                        Err(error) => {
+                            status.failures = status.failures.saturating_add(1);
+                            if error == execution_claim::Error::OutcomeUnknown {
+                                status.halted_unknown_commit = true;
+                                return;
+                            }
+                        }
+                    }
+                    drop(status);
+                    match receiver.recv_timeout(interval) {
+                        Err(mpsc::RecvTimeoutError::Timeout) => (),
+                        _ => return,
+                    }
+                }
+            })
+            .map_err(|_| Error::Unavailable)?;
+        Ok(Self {
+            stop: Some(stop),
+            thread: Some(thread),
+            status,
+        })
+    }
+    pub fn status(&self) -> Result<Status, Error> {
+        self.status
+            .lock()
+            .map(|value| *value)
+            .map_err(|_| Error::Unavailable)
+    }
+    pub fn is_finished(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+    pub fn shutdown(&mut self) -> Result<(), Error> {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        if let Some(thread) = self.thread.take() {
+            thread.join().map_err(|_| Error::Panicked)?;
+        }
+        Ok(())
+    }
+}
+impl Drop for Worker {
+    fn drop(&mut self) {
+        let _ = self.shutdown();
+    }
+}
