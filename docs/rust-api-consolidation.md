@@ -956,4 +956,13 @@ and an uncertain second commit that preserves the old Redis snapshot. Failure
 responses expose confirmed session count and unknown outcome without implying
 rollback or retry. This deliberately replaces Python's best-effort success
 semantics at cutover; the live Python route remains until production adapters
-are connected. Process-memory session snapshots also remain outstanding.
+are connected. Process-memory session snapshots are connected in the following increment.
+
+The session-list pipeline now reads a concrete, bounded process-memory cache
+rather than an unscoped caller-provided slice. Worker session sync publishes
+validated snapshots to memory after confirmed persistence and reports memory
+and Redis outcomes separately. Tests exercise memory publication, preservation
+on uncertain commits, clearing on empty sync, capacity rejection without losing
+the prior entry, foreign-scope rejection, and continued Redis publication when
+memory is full. This completes the in-process cache branch; it does not resolve
+the pending production identity and database transport boundary.

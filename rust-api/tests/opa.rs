@@ -1644,6 +1644,9 @@ fn exercise_session_list_sync(
             Ok(vec![id.clone()])
         }
     }
+    use codetether_api::conversations::session_memory::{Error as MemoryError, MemorySessions};
+    let memory = MemorySessions::new(2, 4096).unwrap();
+    assert!(memory.snapshot(workspace).unwrap().is_none());
     let sessions = vec![
         Object::from([("id".into(), Value::String("first".into()))]),
         Object::from([("id".into(), Value::String("second".into()))]),
@@ -1667,13 +1670,23 @@ fn exercise_session_list_sync(
             calls: 0,
             fail: None,
         };
-        let response = session_sync_http::handle(&request, permit, &mut store, Some(client), now);
+        let response = session_sync_http::handle(
+            &request,
+            permit,
+            &mut store,
+            session_sync::Caches {
+                redis: Some(client),
+                memory: Some(&memory),
+            },
+            now,
+        );
         assert_eq!(response.status, 200);
         assert_eq!(
             json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap(),
             json::parse(r#"{"success":true,"sessions_count":2}"#).unwrap()
         );
         assert_eq!(store.calls, 2);
+        assert_eq!(memory.snapshot(workspace).unwrap(), Some(sessions.clone()));
         let snapshot_key = b"a2a:agent:workspaces:workspace:sessions";
         client
             .command(&[b"SET", snapshot_key, b"unchanged"])
@@ -1682,9 +1695,19 @@ fn exercise_session_list_sync(
             calls: 0,
             fail: Some(1),
         };
-        let response = session_sync_http::handle(&request, permit, &mut failed, Some(client), now);
+        let response = session_sync_http::handle(
+            &request,
+            permit,
+            &mut failed,
+            session_sync::Caches {
+                redis: Some(client),
+                memory: Some(&memory),
+            },
+            now,
+        );
         assert_eq!(response.status, 503);
         assert_eq!(failed.calls, 2);
+        assert_eq!(memory.snapshot(workspace).unwrap(), Some(sessions.clone()));
         let Value::Object(error) =
             json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
         else {
@@ -1745,8 +1768,17 @@ fn exercise_session_list_sync(
                 fail: None,
             };
             assert_eq!(
-                session_sync_http::handle(&request, permit, &mut untouched, Some(client), now)
-                    .status,
+                session_sync_http::handle(
+                    &request,
+                    permit,
+                    &mut untouched,
+                    session_sync::Caches {
+                        redis: Some(client),
+                        memory: Some(&memory)
+                    },
+                    now
+                )
+                .status,
                 expected
             );
             assert_eq!(untouched.calls, 0);
@@ -1761,7 +1793,16 @@ fn exercise_session_list_sync(
         fail: Some(1),
     };
     assert!(matches!(
-        session_sync::run(permit, &sessions, now, &mut failed, Some(client)),
+        session_sync::run(
+            permit,
+            &sessions,
+            now,
+            &mut failed,
+            session_sync::Caches {
+                redis: Some(client),
+                memory: Some(&memory)
+            }
+        ),
         Err(session_sync::Error::Persistence {
             committed: 1,
             error: CommitError::OutcomeUnknown
@@ -1776,11 +1817,30 @@ fn exercise_session_list_sync(
     let mut invalid = sessions.clone();
     invalid.push(Object::new());
     assert!(matches!(
-        session_sync::run(permit, &invalid, now, &mut store, Some(client)),
+        session_sync::run(
+            permit,
+            &invalid,
+            now,
+            &mut store,
+            session_sync::Caches {
+                redis: Some(client),
+                memory: Some(&memory)
+            }
+        ),
         Err(session_sync::Error::InvalidSession(_))
     ));
     assert_eq!(store.calls, 0);
-    let result = session_sync::run(permit, &sessions, now, &mut store, Some(client)).unwrap();
+    let result = session_sync::run(
+        permit,
+        &sessions,
+        now,
+        &mut store,
+        session_sync::Caches {
+            redis: Some(client),
+            memory: Some(&memory),
+        },
+    )
+    .unwrap();
     assert_eq!(result.committed, 2);
     assert_eq!(result.cache, Some(Ok(())));
     assert!(client.command(&[b"TTL", key]).unwrap() == Reply::Integer(-1));
@@ -1823,7 +1883,17 @@ fn exercise_session_list_sync(
         codetether_api::conversations::session_cache::read(client, workspace),
         Err(codetether_api::conversations::session_cache::Error::InvalidPayload)
     ));
-    let empty = session_sync::run(permit, &[], now, &mut store, Some(client)).unwrap();
+    let empty = session_sync::run(
+        permit,
+        &[],
+        now,
+        &mut store,
+        session_sync::Caches {
+            redis: Some(client),
+            memory: Some(&memory),
+        },
+    )
+    .unwrap();
     assert_eq!(empty.committed, 0);
     assert_eq!(store.calls, 2);
     assert!(
@@ -1831,6 +1901,40 @@ fn exercise_session_list_sync(
             .unwrap()
             .is_none()
     );
+    assert!(memory.snapshot(workspace).unwrap().is_none());
+    // Rejected replacements preserve previous snapshots and accounting.
+    let tiny = MemorySessions::new(1, 32).unwrap();
+    let original = vec![Object::from([("id".into(), Value::String("small".into()))])];
+    tiny.replace(workspace, &original).unwrap();
+    let large = vec![Object::from([("id".into(), Value::String("x".repeat(80)))])];
+    assert_eq!(tiny.replace(workspace, &large), Err(MemoryError::Capacity));
+    assert_eq!(tiny.snapshot(workspace).unwrap(), Some(original.clone()));
+    let foreign = vec![Object::from([
+        ("id".into(), Value::String("s".into())),
+        ("tenant_id".into(), Value::String("foreign".into())),
+    ])];
+    assert_eq!(
+        tiny.replace(workspace, &foreign),
+        Err(MemoryError::InvalidSession)
+    );
+    assert_eq!(tiny.snapshot(workspace).unwrap(), Some(original));
+    tiny.replace(workspace, &[]).unwrap();
+    assert!(tiny.snapshot(workspace).unwrap().is_none());
+    let result = session_sync::run(
+        permit,
+        &large,
+        now,
+        &mut store,
+        session_sync::Caches {
+            memory: Some(&tiny),
+            redis: Some(client),
+        },
+    )
+    .unwrap();
+    assert_eq!(result.committed, 1);
+    assert_eq!(result.memory, Some(Err(MemoryError::Capacity)));
+    assert_eq!(result.cache, Some(Ok(())));
+    assert!(tiny.snapshot(workspace).unwrap().is_none());
     exercise_session_listing(workspace, client);
 }
 
@@ -1952,10 +2056,17 @@ fn exercise_session_listing(
         Err(session_listing::Error::Database(_))
     ));
     client.command(&[b"SET", key, b"invalid"]).unwrap();
-    let memory = vec![Object::from([(
-        "id".into(),
-        Value::String("memory".into()),
-    )])];
+    let memory =
+        codetether_api::conversations::session_memory::MemorySessions::new(2, 4096).unwrap();
+    memory
+        .replace(
+            workspace,
+            &[Object::from([(
+                "id".into(),
+                Value::String("memory".into()),
+            )])],
+        )
+        .unwrap();
     let inputs = Inputs {
         memory: Some(&memory),
         ..inputs

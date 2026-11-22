@@ -855,3 +855,12 @@ commits and whether the next commit's outcome is unknown; it does not retry or
 publish an incomplete snapshot. Redis publication failures are reported through
 a cache-error count header after durable success. This handler still requires
 production authentication, assignment resolution, and database wiring.
+
+`session_memory::MemorySessions` supplies the process-local session snapshot
+fallback. It partitions entries by tenant and workspace and bounds workspace
+count, total bytes, per-snapshot bytes, and session count. Reads require read
+permission; replacements require write permission and validate embedded scope.
+The sync pipeline publishes to memory and Redis independently only after all
+session commits succeed. Empty snapshots remove memory entries and free
+capacity. A memory publication failure does not undo durable writes or prevent
+Redis publication; the HTTP cache-error header counts both cache outcomes.

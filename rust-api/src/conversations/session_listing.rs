@@ -28,7 +28,7 @@ pub trait Reader {
 }
 pub struct Inputs<'a> {
     pub redis: Option<&'a Client>,
-    pub memory: Option<&'a [Object]>,
+    pub memory: Option<&'a super::session_memory::MemorySessions>,
     pub agent: Option<&'a dyn Reader>,
     pub local: Option<&'a dyn Reader>,
 }
@@ -63,12 +63,14 @@ impl Inputs<'_> {
             }
         }
         if selected.is_none()
-            && let Some(memory) = self.memory.filter(|s| !s.is_empty())
+            && let Some(memory) = self.memory
         {
-            if valid(workspace, memory) {
-                selected = Some((memory.to_vec(), "worker_sync", Value::Null));
-            } else {
-                degraded.push(Source::Memory);
+            match memory.snapshot(workspace) {
+                Ok(Some(rows)) if !rows.is_empty() => {
+                    selected = Some((rows, "worker_sync", Value::Null))
+                }
+                Ok(_) => {}
+                Err(_) => degraded.push(Source::Memory),
             }
         }
         for (reader, source, label) in [

@@ -20,7 +20,12 @@ pub enum CacheError {
     Redis(redis::Error),
     InvalidReply,
 }
+pub struct Caches<'a> {
+    pub redis: Option<&'a Client>,
+    pub memory: Option<&'a super::session_memory::MemorySessions>,
+}
 pub struct Synced {
+    pub memory: Option<Result<(), super::session_memory::Error>>,
     pub committed: usize,
     pub cache: Option<Result<(), CacheError>>,
 }
@@ -29,7 +34,7 @@ pub fn run(
     sessions: &[Object],
     now: &Timestamp,
     database: &mut impl session_write::Database,
-    redis: Option<&Client>,
+    caches: Caches<'_>,
 ) -> Result<Synced, Error> {
     if sessions.len() > 4096 {
         return Err(Error::Limit);
@@ -57,7 +62,10 @@ pub fn run(
         plan.commit(database)
             .map_err(|error| Error::Persistence { committed, error })?;
     }
-    let cache = redis.map(|client| {
+    let memory = caches
+        .memory
+        .map(|memory| memory.replace(permit.workspace(), sessions));
+    let cache = caches.redis.map(|client| {
         let key = format!("a2a:agent:workspaces:{}:sessions", permit.workspace_id());
         match client
             .command(&[b"SET", key.as_bytes(), payload.as_bytes()])
@@ -68,6 +76,7 @@ pub fn run(
         }
     });
     Ok(Synced {
+        memory,
         committed: sessions.len(),
         cache,
     })

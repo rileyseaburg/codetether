@@ -7,7 +7,6 @@ use super::{
 use crate::{
     http::{Request, Response},
     json::{self, Object, Value},
-    redis::Client,
     timestamp::Timestamp,
 };
 
@@ -54,7 +53,7 @@ pub fn handle(
     request: &Request,
     permit: &WorkspacePermit<'_>,
     database: &mut impl session_write::Database,
-    redis: Option<&Client>,
+    caches: session_sync::Caches<'_>,
     now: &Timestamp,
 ) -> Response {
     let Some(workspace) = route(request.path()) else {
@@ -93,7 +92,7 @@ pub fn handle(
     if body.worker != permit.worker_id() {
         return failure(403, "worker_mismatch", 0, false);
     }
-    match session_sync::run(permit, &body.sessions, now, database, redis) {
+    match session_sync::run(permit, &body.sessions, now, database, caches) {
         Ok(result) => {
             let mut response = Response::json(
                 200,
@@ -105,10 +104,12 @@ pub fn handle(
                     ),
                 ])),
             );
-            if matches!(result.cache, Some(Err(_))) {
+            let errors = usize::from(matches!(result.cache, Some(Err(_))))
+                + usize::from(matches!(result.memory, Some(Err(_))));
+            if errors > 0 {
                 response
                     .headers
-                    .push(("X-CodeTether-Cache-Errors".into(), "1".into()));
+                    .push(("X-CodeTether-Cache-Errors".into(), errors.to_string()));
             }
             response
         }
