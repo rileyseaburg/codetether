@@ -164,3 +164,14 @@ settings were changed. Cases cover defaults, malformed values, Unicode decimal
 scores, map normalization, and normalized-key collisions. Additional native
 tests cover diagnostic redaction, large-score comparison behavior, and the
 intentional rejection of duplicate raw JSON keys.
+
+`worker_routing.json` records 182 notification decisions from
+`WorkerRegistry.get_available_workers` (`worker_sse.py`, blob
+`683738eb5c9366fd250cb87a6b291adacca87a81`), executed via AST extraction with
+synthetic connected workers and an explicit ownership lookup result. It covers
+busy/target filters, global and pending workspaces, clone bootstrap, registered
+workspaces, persistent-worker exceptions, and capability requirements. Twelve
+additional cases call `normalize_capabilities` from `worker_claim_routing.py`
+(blob `259d36a363c90016d7b9d0242d013aca7943105e`). Clone helpers come from
+`task_routing.py` (blob `efced68a1faef67bbaf1b02bd47b543b0829196e`). No workers
+were connected, no tasks claimed, and no database queried during capture.

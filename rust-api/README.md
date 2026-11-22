@@ -418,3 +418,17 @@ collisions still follow input order as Python does.
 Forty-nine captured Python snapshots and native edge tests pass, together with
 dispatch/routing regressions. The loader is ready for service startup integration;
 the candidate server still does not expose the task-dispatch path.
+
+`workers::notification_eligibility` implements notify-time routing over explicit
+worker/task snapshots. It preserves busy and target filters, workspace checks,
+clone bootstrap exceptions, persistent-worker exceptions, and literal required
+capability matching. If workspace ownership is needed but not supplied, it
+returns `NeedsOwnershipLookup`; callers must resolve that through authoritative
+storage. Claim-time capability normalization is a separate helper and expands
+persistent-workspace aliases while retaining first-occurrence order.
+
+Tests compare 182 Python notification decisions and 12 normalization cases,
+plus an explicit unknown-ownership check. This does not authenticate a worker,
+perform a durable claim, or deliver a notification. The connected-worker
+registry, ownership lookup, persona permission enrichment, and integration with
+the stream hub remain outstanding.

@@ -347,3 +347,11 @@ configuration snapshots, with explicit native tests for redacted diagnostics,
 duplicate JSON keys, and large thresholds. Decimal input parsing is shared with
 scheduled dispatch. Candidate-server startup and authenticated dispatch still
 need to consume this configuration; no production execution path has switched.
+
+Worker notification eligibility and claim-capability normalization are now
+ported, matching 194 Python reference cases. Unknown workspace ownership is an
+explicit unresolved result, never an implicit allow. Busy state, targets,
+workspace exceptions, and literal notification capability checks are preserved.
+The runtime connected-worker registry, authoritative ownership resolution,
+persona permission enrichment, durable claim enforcement, and stream-hub
+integration still need implementation. Python worker delivery remains active.

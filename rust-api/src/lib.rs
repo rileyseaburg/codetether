@@ -19,3 +19,4 @@ pub mod sessions;
 pub mod task_state;
 pub mod tasks;
 pub mod timestamp;
+pub mod workers;

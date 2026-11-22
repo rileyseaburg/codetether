@@ -1,0 +1,3321 @@
+{
+  "cases": [
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {},
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {},
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "global"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "global"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "__pending__"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "__pending__"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "clone_repo"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "clone_repo"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "CLONE_REPO"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "CLONE_REPO"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "target_agent_name": "other"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "target_agent_name": "other"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "target_worker_id": "other"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "target_worker_id": "other"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "target_worker_id": "worker-1",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "target_worker_id": "worker-1",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_worker_id": "worker-1",
+        "task_agent_type": "clone_repo",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_worker_id": "worker-1",
+        "task_agent_type": "clone_repo",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "",
+        "target_agent_name": ""
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "",
+        "target_agent_name": ""
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {},
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {},
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "global"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "global"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "__pending__"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "__pending__"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "clone_repo"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "clone_repo"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "CLONE_REPO"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "CLONE_REPO"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "target_agent_name": "other"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "target_agent_name": "other"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "target_worker_id": "other"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "target_worker_id": "other"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "target_worker_id": "worker-1",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "target_worker_id": "worker-1",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_worker_id": "worker-1",
+        "task_agent_type": "clone_repo",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_worker_id": "worker-1",
+        "task_agent_type": "clone_repo",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "",
+        "target_agent_name": ""
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": true,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "",
+        "target_agent_name": ""
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {},
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {},
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "global"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "global"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "__pending__"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "__pending__"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "clone_repo"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "clone_repo"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "CLONE_REPO"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "CLONE_REPO"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "target_agent_name": "other"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "target_agent_name": "other"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "target_worker_id": "other"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "target_worker_id": "other"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "target_worker_id": "worker-1",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "target_worker_id": "worker-1",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_worker_id": "worker-1",
+        "task_agent_type": "clone_repo",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_worker_id": "worker-1",
+        "task_agent_type": "clone_repo",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "",
+        "target_agent_name": ""
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": []
+      },
+      "task": {
+        "codebase_id": "",
+        "target_agent_name": ""
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {},
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {},
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "global"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "global"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "__pending__"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "__pending__"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "clone_repo"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "clone_repo"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "CLONE_REPO"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "CLONE_REPO"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent"
+        ]
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent"
+        ]
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "target_agent_name": "other"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "target_agent_name": "other"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "target_worker_id": "other"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "target_worker_id": "other"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "target_worker_id": "worker-1",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "target_worker_id": "worker-1",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_worker_id": "worker-1",
+        "task_agent_type": "clone_repo",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_worker_id": "worker-1",
+        "task_agent_type": "clone_repo",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "",
+        "target_agent_name": ""
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "",
+        "target_agent_name": ""
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {},
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {},
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "codebase_id": "project"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "codebase_id": "project"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "codebase_id": "global"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "codebase_id": "global"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "codebase_id": "__pending__"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "codebase_id": "__pending__"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "clone_repo"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "clone_repo"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "CLONE_REPO"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "CLONE_REPO"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "target_agent_name": "other"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "target_agent_name": "other"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "target_worker_id": "other"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "target_worker_id": "other"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "target_worker_id": "worker-1",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "target_worker_id": "worker-1",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_worker_id": "worker-1",
+        "task_agent_type": "clone_repo",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_worker_id": "worker-1",
+        "task_agent_type": "clone_repo",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "codebase_id": "",
+        "target_agent_name": ""
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "task": {
+        "codebase_id": "",
+        "target_agent_name": ""
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {},
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {},
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "global"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "global"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "__pending__"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "__pending__"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "clone_repo"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "clone_repo"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "CLONE_REPO"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "CLONE_REPO"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent"
+        ]
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent"
+        ]
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "target_agent_name": "other"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "target_agent_name": "other"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "target_worker_id": "other"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "target_worker_id": "other"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "target_worker_id": "worker-1",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "target_worker_id": "worker-1",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_worker_id": "worker-1",
+        "task_agent_type": "clone_repo",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_worker_id": "worker-1",
+        "task_agent_type": "clone_repo",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "",
+        "target_agent_name": ""
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [
+          "project"
+        ],
+        "capabilities": [
+          "gpu",
+          "persistent"
+        ]
+      },
+      "task": {
+        "codebase_id": "",
+        "target_agent_name": ""
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {},
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {},
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "codebase_id": "project"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "codebase_id": "project"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "codebase_id": "global"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "codebase_id": "global"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "codebase_id": "__pending__"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "codebase_id": "__pending__"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "clone_repo"
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "clone_repo"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "CLONE_REPO"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "task_agent_type": "CLONE_REPO"
+      },
+      "owns": true,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_agent_name": "agent-1",
+        "required_capabilities": [
+          "persistent-workspace"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "target_agent_name": "other"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "target_agent_name": "other"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "target_worker_id": "other"
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "target_worker_id": "other"
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "target_worker_id": "worker-1",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "target_worker_id": "worker-1",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_worker_id": "worker-1",
+        "task_agent_type": "clone_repo",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": false,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "codebase_id": "project",
+        "target_worker_id": "worker-1",
+        "task_agent_type": "clone_repo",
+        "required_capabilities": [
+          "gpu"
+        ]
+      },
+      "owns": true,
+      "expected": false
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "codebase_id": "",
+        "target_agent_name": ""
+      },
+      "owns": false,
+      "expected": true
+    },
+    {
+      "worker": {
+        "worker_id": "worker-1",
+        "agent_name": "agent-1",
+        "is_busy": false,
+        "codebases": [],
+        "capabilities": [
+          "knative"
+        ]
+      },
+      "task": {
+        "codebase_id": "",
+        "target_agent_name": ""
+      },
+      "owns": true,
+      "expected": true
+    }
+  ],
+  "normalized": [
+    {
+      "input": null,
+      "expected": []
+    },
+    {
+      "input": false,
+      "expected": []
+    },
+    {
+      "input": 0,
+      "expected": []
+    },
+    {
+      "input": "",
+      "expected": []
+    },
+    {
+      "input": " gpu ",
+      "expected": [
+        "gpu"
+      ]
+    },
+    {
+      "input": "persistent-workspace",
+      "expected": [
+        "persistent-workspace",
+        "persistent"
+      ]
+    },
+    {
+      "input": "harvester",
+      "expected": [
+        "harvester",
+        "persistent"
+      ]
+    },
+    {
+      "input": [],
+      "expected": []
+    },
+    {
+      "input": [
+        "persistent-workspace",
+        "gpu",
+        "persistent",
+        "gpu"
+      ],
+      "expected": [
+        "persistent-workspace",
+        "persistent",
+        "gpu"
+      ]
+    },
+    {
+      "input": [
+        null,
+        false,
+        0,
+        {
+          "x": 1
+        },
+        " ",
+        "persistent_workspace"
+      ],
+      "expected": [
+        "None",
+        "False",
+        "0",
+        "{'x': 1}",
+        "persistent_workspace",
+        "persistent"
+      ]
+    },
+    {
+      "input": {},
+      "expected": []
+    },
+    {
+      "input": [
+        "PERSISTENT",
+        "Persistent-workspace"
+      ],
+      "expected": [
+        "PERSISTENT",
+        "Persistent-workspace"
+      ]
+    }
+  ]
+}
