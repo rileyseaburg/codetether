@@ -936,6 +936,34 @@ fn exercise_worker_sync(
     let permit =
         worker_sync::authorize(session, "worker", &Identity("worker", "t1"), &resolver).unwrap();
     assert_eq!(permit.worker_id(), "worker");
+    let workspace_permit = worker_sync::authorize_workspace(
+        session.workspace(),
+        "worker",
+        &Identity("worker", "t1"),
+        &resolver,
+    )
+    .unwrap();
+    let Value::Object(worker_session) = json::parse(r#"{"id":"brand-new","title":"title","created_at":0,"created":1730000000123,"updated":1730000001000}"#).unwrap() else { panic!() };
+    let clock = codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
+    let new_session = workspace_permit
+        .prepare_session(&worker_session, &clock)
+        .unwrap();
+    assert_eq!(
+        new_session.sql(),
+        codetether_api::conversations::session_write::WORKER_SQL
+    );
+    assert_eq!(new_session.parameters()[10], Value::String("worker".into()));
+    assert_eq!(
+        new_session.parameters()[7],
+        Value::String("2024-10-27T03:33:20.123000+00:00".into())
+    );
+    let mut foreign_session = worker_session.clone();
+    foreign_session.insert("workspace_id".into(), Value::String("foreign".into()));
+    assert!(
+        workspace_permit
+            .prepare_session(&foreign_session, &clock)
+            .is_err()
+    );
     let message = json::parse(r#"{"id":"sync","sessionID":"session","content":"hello"}"#).unwrap();
     let now = codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
     let write = permit.prepare(&message, &now).unwrap();

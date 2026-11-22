@@ -5,6 +5,7 @@ use crate::{
     json::{self, Object, Value},
     timestamp::Timestamp,
 };
+pub const WORKER_SQL: &str = include_str!("../../sql/upsert_worker_session.sql");
 pub const SQL: &str = include_str!("../../sql/upsert_session.sql");
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -15,8 +16,17 @@ pub enum Error {
 }
 pub struct Write {
     parameters: Vec<Value>,
+    sql: &'static str,
 }
 impl Write {
+    pub fn sql(&self) -> &'static str {
+        self.sql
+    }
+    pub(super) fn for_worker(mut self, worker: &str) -> Self {
+        self.sql = WORKER_SQL;
+        self.parameters.push(Value::String(worker.into()));
+        self
+    }
     pub fn parameters(&self) -> &[Value] {
         &self.parameters
     }
@@ -54,6 +64,7 @@ pub fn prepare(
     };
     let field = |key| session.get(key).cloned().unwrap_or(Value::Null);
     Ok(Write {
+        sql: SQL,
         parameters: vec![
             Value::String(id.clone()),
             Value::String(workspace.id().into()),

@@ -104,7 +104,7 @@ pub fn record(message: &Object, session_id: &str) -> Object {
         ),
     ])
 }
-fn truthy(value: &Value) -> bool {
+pub(super) fn truthy(value: &Value) -> bool {
     match value {
         Value::Null => false,
         Value::Bool(b) => *b,
@@ -125,7 +125,7 @@ fn model(value: Option<&Value>) -> Option<String> {
     let model = m.get("modelID").filter(|v| truthy(v))?;
     Some(format!("{}/{}", python_text(provider), python_text(model)))
 }
-fn timestamp(value: Option<&Value>) -> Option<String> {
+pub(super) fn timestamp(value: Option<&Value>) -> Option<String> {
     let seconds = match value? {
         Value::String(s) => {
             return nonblank(value).map(|_| {

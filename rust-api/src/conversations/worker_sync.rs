@@ -232,27 +232,70 @@ pub fn authorize<'a, 'workspace>(
     identity: &impl IdentityVerifier,
     assignments: &impl AssignmentResolver,
 ) -> Result<Permit<'a, 'workspace>, Error> {
+    let worker = authorize_workspace(session.workspace(), claimed_worker, identity, assignments)?;
+    Ok(Permit {
+        session,
+        worker: worker.worker,
+    })
+}
+
+pub struct WorkspacePermit<'a> {
+    workspace: &'a super::access::WorkspaceBinding,
+    worker: String,
+}
+impl WorkspacePermit<'_> {
+    pub fn worker_id(&self) -> &str {
+        &self.worker
+    }
+    pub fn prepare_session(
+        &self,
+        session: &crate::json::Object,
+        now: &Timestamp,
+    ) -> Result<super::session_write::Write, super::session_write::Error> {
+        let mut normalized = session.clone();
+        for (primary, fallback) in [("created_at", "created"), ("updated_at", "updated")] {
+            let value = session
+                .get(primary)
+                .filter(|v| worker_message::truthy(v))
+                .or_else(|| session.get(fallback));
+            normalized.insert(
+                primary.into(),
+                worker_message::timestamp(value)
+                    .map(Value::String)
+                    .unwrap_or(Value::Null),
+            );
+        }
+        super::session_write::prepare(self.workspace, &normalized, now)
+            .map(|write| write.for_worker(&self.worker))
+    }
+}
+pub fn authorize_workspace<'a>(
+    workspace: &'a super::access::WorkspaceBinding,
+    claimed_worker: &str,
+    identity: &impl IdentityVerifier,
+    assignments: &impl AssignmentResolver,
+) -> Result<WorkspacePermit<'a>, Error> {
     let verified = identity.verify_worker()?;
     if verified.id.is_empty() || verified.tenant.is_empty() {
         return Err(Error::Unauthenticated);
     }
-    if !session.may_write()
+    if !workspace.may_write()
         || claimed_worker != verified.id
-        || verified.tenant != session.workspace().tenant_id()
+        || verified.tenant != workspace.tenant_id()
     {
         return Err(Error::Forbidden);
     }
     let assignment = assignments
-        .resolve(&verified.tenant, session.workspace().id())?
+        .resolve(&verified.tenant, workspace.id())?
         .ok_or(Error::Forbidden)?;
-    if assignment.workspace != session.workspace().id()
+    if assignment.workspace != workspace.id()
         || assignment.tenant != verified.tenant
         || assignment.worker != verified.id
     {
         return Err(Error::Forbidden);
     }
-    Ok(Permit {
-        session,
+    Ok(WorkspacePermit {
+        workspace,
         worker: verified.id,
     })
 }

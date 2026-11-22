@@ -778,3 +778,9 @@ ID collisions. Updates preserve the original directory/project/creation time,
 replace title/version/summary, and adopt legacy missing tenant IDs only inside
 the verified workspace. Worker assignment checks and session-list sync wiring
 remain required before this plan can handle worker uploads.
+
+`worker_sync::authorize_workspace` now creates a workspace-level worker permit
+without requiring a pre-existing session. Its session preparation normalizes
+worker timestamp aliases and selects SQL that rechecks the worker assignment
+and worker tenant. Session-list batch commit, cache publication, and the live
+endpoint remain pending.

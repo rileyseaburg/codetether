@@ -843,3 +843,12 @@ tenant can be adopted within its verified workspace. OPA-backed preparation and
 isolated PostgreSQL checks cover creation, updates, conflicting ownership, and
 legacy adoption. Worker-list normalization, worker assignment authorization,
 commit orchestration, and the session-list sync endpoint remain unfinished.
+
+Worker authorization now supports a workspace-level permit so uploads can create
+new sessions. Existing session-message authorization shares the same worker and
+assignment checks. Session preparation normalizes the worker `created`/`updated`
+aliases with the existing timestamp rules, then selects an upsert that rechecks
+and locks current worker assignment and tenancy. OPA-backed tests cover a new
+session and conflicting payload scope; PostgreSQL tests cover the assigned
+worker, another worker, and stale assignment. Session-list batching, commits,
+cache publication, and HTTP wiring remain unfinished.
