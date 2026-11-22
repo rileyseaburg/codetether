@@ -139,6 +139,54 @@ pub fn record(
     Ok(true)
 }
 
+#[derive(Default)]
+pub struct Recovery {
+    pub recorded: usize,
+    pub failed: usize,
+}
+/// Recover missed feedback from durable terminal tasks, never replay execution.
+pub fn reconcile(
+    config: &Config,
+    tenant: &str,
+    now: &Timestamp,
+    limit: u32,
+) -> Result<Recovery, Error> {
+    if tenant.is_empty()
+        || tenant.len() > 1024
+        || tenant.contains('\0')
+        || !(1..=100).contains(&limit)
+    {
+        return Err(Error::Invalid);
+    }
+    let mut connection = Session::connect(
+        &config.socket,
+        &config.user,
+        &config.database,
+        config.timeout,
+    )
+    .map_err(|_| Error::Unavailable)?;
+    command(&mut connection, "BEGIN", Transaction::InTransaction)?;
+    let candidates = rows(
+        &mut connection,
+        "SELECT to_jsonb(t) FROM tasks t WHERE t.tenant_id=$1 AND t.status IN ('completed','failed') AND EXISTS (SELECT 1 FROM perpetual_loops l JOIN perpetual_loop_iterations i ON i.loop_id=l.id WHERE l.tenant_id=$1 AND l.id=t.metadata->>'perpetual_loop_id' AND i.task_id=t.id AND i.completed_at IS NULL) ORDER BY t.id LIMIT $2::integer",
+        &[Some(tenant), Some(&limit.to_string())],
+    )?;
+    command(&mut connection, "ROLLBACK", Transaction::Idle)?;
+    drop(connection);
+    let mut result = Recovery::default();
+    for row in candidates {
+        let recorded = AgentTask::from_row(&row, now)
+            .map_err(|_| Error::Invalid)
+            .and_then(|task| record(config, tenant, &task, now));
+        match recorded {
+            Ok(true) => result.recorded += 1,
+            Ok(false) => (),
+            Err(_) => result.failed += 1,
+        }
+    }
+    Ok(result)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

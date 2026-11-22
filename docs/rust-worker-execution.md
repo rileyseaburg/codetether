@@ -236,6 +236,11 @@ Python flow.
 A hook failure does not undo the task outcome or suppress the normal publisher.
 HTTP reports `X-CodeTether-Loop-Feedback-Errors: 1` separately. The record operation
 is callable again for reconciliation, including after an uncertain feedback
-commit. Automatic feedback reconciliation, timeout-path wiring, and the full
-Rust loop scheduler remain unfinished. Billing remains responsible for cost
-accounting; this hook does not invent a task cost.
+commit. Timeout expiry also records feedback after its task transaction commits.
+The owned timeout worker reconciles a bounded batch of unfinished iterations
+from durable terminal tasks before each expiry sweep. This repairs missed
+feedback without replaying task execution, including after restart. Recovery
+failures do not prevent expiry; worker status reports feedback failures,
+recovered iterations, and recovery failures separately. The full Rust loop
+scheduler and standalone authenticated startup remain unfinished. Billing
+remains responsible for cost accounting; this hook does not invent a task cost.

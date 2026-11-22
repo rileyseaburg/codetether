@@ -13,6 +13,9 @@ pub struct Status {
     pub expired: u64,
     pub failures: u64,
     pub publication_failed: u64,
+    pub loop_feedback_failed: u64,
+    pub loop_recovered: u64,
+    pub loop_recovery_failed: u64,
     pub halted_unknown_commit: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,18 +64,40 @@ impl Worker {
                         Ok(()) | Err(mpsc::TryRecvError::Disconnected) => return,
                         Err(mpsc::TryRecvError::Empty) => (),
                     }
+                    let mut recovery = None;
                     let result = Timestamp::now_naive_utc()
                         .map_err(|_| execution_claim::Error::Unavailable)
                         .and_then(|now| {
+                            recovery = Some(super::loop_completion::reconcile(
+                                &config, &tenant, &now, limit,
+                            ));
                             execution_timeout::sweep(&config, &tenant, &now, limit, &publisher)
                         });
                     let Ok(mut status) = shared.lock() else {
                         return;
                     };
                     status.sweeps = status.sweeps.saturating_add(1);
+                    match recovery {
+                        Some(Ok(report)) => {
+                            status.loop_recovered =
+                                status.loop_recovered.saturating_add(report.recorded as u64);
+                            status.loop_recovery_failed = status
+                                .loop_recovery_failed
+                                .saturating_add(report.failed as u64);
+                        }
+                        Some(Err(_)) => {
+                            status.loop_recovery_failed =
+                                status.loop_recovery_failed.saturating_add(1)
+                        }
+                        None => (),
+                    }
+
                     match result {
                         Ok(report) => {
                             status.expired = status.expired.saturating_add(report.expired as u64);
+                            status.loop_feedback_failed = status
+                                .loop_feedback_failed
+                                .saturating_add(report.loop_feedback_failed as u64);
                             status.publication_failed = status
                                 .publication_failed
                                 .saturating_add(report.publication_failed as u64);

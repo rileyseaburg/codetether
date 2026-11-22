@@ -13,6 +13,7 @@ use crate::{
 pub struct Report {
     pub expired: usize,
     pub publication_failed: usize,
+    pub loop_feedback_failed: usize,
 }
 
 /// Caller supplies an authoritative tenant and server time, not HTTP input.
@@ -58,6 +59,10 @@ pub fn sweep<P: Publisher>(
     drop(connection);
     Ok(Report {
         expired: tasks.len(),
+        loop_feedback_failed: tasks
+            .iter()
+            .filter(|task| super::loop_completion::record(config, tenant, task, now).is_err())
+            .count(),
         publication_failed: tasks
             .iter()
             .filter(|task| publisher.publish(task).is_err())
