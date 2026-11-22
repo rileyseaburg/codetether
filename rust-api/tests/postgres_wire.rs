@@ -2670,7 +2670,7 @@ fn exercise_conversation_runtime(
     let newer = format!(r#"{{"run_id":"{run_id}","checkpoint_seq":2,"checkpoint":{{"cursor":9}}}}"#);
     assert_eq!(client.post_json(renew_path, newer.as_bytes()).unwrap().status, 200);
     assert_eq!(client.post_json(renew_path, renewal.as_bytes()).unwrap().status, 409);
-    assert_eq!(heartbeat_probe.query("SELECT (lease_expires_at-last_heartbeat_at = interval '3600 seconds')::text FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, vec![vec![Some("true".into())]]);
+    assert_eq!(heartbeat_probe.query("SELECT (lease_expires_at-last_heartbeat_at = interval '600 seconds')::text FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, vec![vec![Some("true".into())]]);
     let short_renewal = format!(r#"{{"run_id":"{run_id}","lease_seconds":1}}"#);
     assert_eq!(client.post_json(renew_path, short_renewal.as_bytes()).unwrap().status, 200);
     let observed = client.get_json(run_path).unwrap();
@@ -2679,7 +2679,7 @@ fn exercise_conversation_runtime(
     assert_eq!(observed["checkpoint_seq"], codetether_api::json::Value::from(2_u64));
     assert_eq!(observed["run_id"], codetether_api::json::Value::String(run_id.clone()));
     assert_eq!(heartbeat_probe.query("SELECT checkpoint_seq::text,checkpoint->>'cursor' FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, vec![vec![Some("2".into()),Some("9".into())]]);
-    assert_eq!(heartbeat_probe.query("SELECT (lease_expires_at-last_heartbeat_at = interval '3600 seconds')::text FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, vec![vec![Some("true".into())]]);
+    assert_eq!(heartbeat_probe.query("SELECT (lease_expires_at-last_heartbeat_at = interval '600 seconds')::text FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, vec![vec![Some("true".into())]]);
     assert_eq!(anonymous.post_json(finish_path, completion.as_bytes()).unwrap().status, 401);
     assert_eq!(client.get_json(finish_path).unwrap().status, 405);
     assert_eq!(client.post_json(finish_path, br#"{"worker_id":"worker-one"}"#).unwrap().status, 403);
@@ -3558,4 +3558,35 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
     completion.result = None;
     completion.error = Some("execution failed");
     assert_eq!(finish(&config, &b, &completion, now).unwrap()["status"], Value::String("failed".into()));
+    // Total execution deadlines cannot be extended by heartbeats or reclaims.
+    use codetether_api::{postgres::execution_renew::renew, timestamp::Timestamp};
+    let time = |raw: &str| Timestamp::from_value(&Value::String(raw.into())).unwrap();
+    probe.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('deadline-short','t1','Short','Prompt','pending'),('deadline-long','t1','Long','Prompt','pending'),('deadline-null','t1','Null','Prompt','pending'); INSERT INTO task_runs(id,task_id,tenant_id,status,task_timeout_seconds) VALUES ('run-short','deadline-short','t1','queued',60),('run-long','deadline-long','t1','queued',7200),('run-null','deadline-null','t1','queued',NULL);").unwrap();
+    let short = claim(&config, &a, "deadline-short", 3600, now).unwrap();
+    assert_eq!(short["lease_expires_at"], short["execution_deadline"]);
+    let before = time("2026-01-03T00:00:59Z");
+    let boundary = time("2026-01-03T00:01:00Z");
+    let renewed = renew(&config, &a, "deadline-short", "run-short", 3600, &before).unwrap();
+    assert_eq!(renewed["lease_expires_at"], short["execution_deadline"]);
+    assert_eq!(renew(&config, &a, "deadline-short", "run-short", 3600, &boundary), Err(Error::Conflict));
+    assert_eq!(claim(&config, &a, "deadline-short", 3600, &boundary), Err(Error::Conflict));
+    completion.task = "deadline-short";
+    completion.run = "run-short";
+    assert_eq!(finish(&config, &a, &completion, &boundary), Err(Error::Conflict));
+    // Even legacy rows whose lease exceeds the deadline cannot write afterward.
+    probe.query("UPDATE task_runs SET lease_expires_at='2099-01-01' WHERE id='run-short'", &[]).unwrap();
+    assert_eq!(renew(&config, &a, "deadline-short", "run-short", 3600, &boundary), Err(Error::Conflict));
+    assert_eq!(finish(&config, &a, &completion, &boundary), Err(Error::Conflict));
+    let defaulted = claim(&config, &a, "deadline-null", 3600, now).unwrap();
+    assert_eq!(defaulted["lease_expires_at"], defaulted["execution_deadline"]);
+    assert_eq!(probe.query("SELECT EXTRACT(EPOCH FROM (lease_expires_at-started_at))::integer::text FROM task_runs WHERE id='run-null'", &[]).unwrap().rows, vec![vec![Some("600".into())]]);
+    let long = claim(&config, &a, "deadline-long", 3600, now).unwrap();
+    assert_ne!(long["lease_expires_at"], long["execution_deadline"]);
+    let extended = renew(&config, &a, "deadline-long", "run-long", 3600, &time("2026-01-03T00:59:00Z")).unwrap();
+    assert_eq!(extended["execution_deadline"], long["execution_deadline"]);
+    assert_ne!(extended["lease_expires_at"], long["lease_expires_at"]);
+    probe.query("UPDATE task_runs SET lease_expires_at='2025-01-01' WHERE id='run-long'", &[]).unwrap();
+    let reclaimed = claim(&config, &b, "deadline-long", 3600, &time("2026-01-03T01:59:00Z")).unwrap();
+    assert_eq!(reclaimed["execution_deadline"], long["execution_deadline"]);
+    assert_eq!(reclaimed["lease_expires_at"], long["execution_deadline"]);
 }

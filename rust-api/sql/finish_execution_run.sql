@@ -5,5 +5,6 @@ WITH finished AS (
         lease_expires_at=NULL
     WHERE id=$1 AND task_id=$2 AND tenant_id=$3 AND lease_owner=$4
         AND status='running' AND lease_expires_at > $5::timestamptz
+        AND started_at+make_interval(secs=>COALESCE(task_timeout_seconds,600)) > $5::timestamptz
     RETURNING id AS run_id, task_id, tenant_id, status, completed_at, runtime_seconds
 ) SELECT to_jsonb(finished) FROM finished

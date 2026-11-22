@@ -30,11 +30,21 @@ same-worker claim may return the existing run; it is not evidence that a second
 executor should start. Worker-side duplicate-delivery handling remains required.
 
 Renewal requires the exact running run and current, unexpired lease. It cannot
-shorten the lease or resurrect an expired/completed run. A checkpoint is a JSON
+resurrect an expired/completed run. Within the execution deadline it preserves
+or extends the lease. A checkpoint is a JSON
 object bounded to 512 KiB when encoded, paired with a positive 32-bit integer
 sequence. Its sequence must strictly exceed the stored sequence. Duplicate or
 older checkpoint writes reject the entire renewal, leaving both lease and
 checkpoint unchanged. Renewal without checkpoint fields preserves saved progress.
+
+The execution deadline is the run's original `started_at` plus its stored
+`task_timeout_seconds` (600 seconds when null). Claim, renewal and run-read
+receipts expose `execution_deadline`. Claims and renewals cap lease expiry at
+this deadline; reclaiming a run never resets its start time. At or after the
+deadline, claims, renewals and completions conflict. Legacy leases extending
+beyond the deadline are capped on renewal and do not permit late writes.
+Automatic terminal-state cleanup and worker process stopping on timeout remain
+separate integration work; these database guards do not stop a remote process.
 
 Completion accepts `completed`, `failed`, or `cancelled`. The current worker
 must own both the running task and its unexpired run lease. Task and run terminal
@@ -61,8 +71,8 @@ both task ownership and run tenant/lease owner. Missing, foreign, or no-longer-o
 state returns 404; this is not proof that an earlier write rolled back. The read
 does not grant or renew a lease. Actual production worker reconciliation remains
 to be connected; do not infer a safe retry from an error response alone. These task
-operations do not yet enforce total execution timeouts, supply worker polling,
-or replace notification delivery and retry services.
+operations do not yet supply worker polling, automatically finalize timed-out
+tasks, or replace notification delivery and retry services.
 
 ## Verification
 

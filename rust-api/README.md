@@ -47,7 +47,7 @@ The shared runtime also exposes `POST /v1/agent/tasks/{id}/renew`. Supply the
 claimed `run_id` and optional `lease_seconds` (1–3600, default 600). Only the
 verified worker owning the running task and its unexpired run can renew. The
 transaction advances the heartbeat and expiry without shortening an existing
-lease; it never resurrects an expired or completed run. Failed commit confirmation
+lease within the execution deadline; it never resurrects an expired or completed run. Failed commit confirmation
 returns `renewal_outcome_unknown` with HTTP 503. Renewal does not publish task
 completion events. Production worker integration remains part of the cutover.
 
@@ -65,6 +65,12 @@ lease expiry, result and error. Both task ownership and run tenant/lease owner
 are checked; unavailable ownership returns 404. The snapshot is read-only and
 does not authorize execution or prove rollback when missing. Production worker
 reconciliation still needs to consume this route.
+
+Claim, renewal and read receipts expose `execution_deadline`, calculated from the
+run's original start and stored timeout (600 seconds if null). Leases cannot
+extend past it, and claims, renewals and completions reject writes at or after
+it. Reclaiming preserves the original deadline. Timeout cleanup and stopping
+remote execution remain to be integrated.
 
 ```sh
 cargo test --manifest-path rust-api/Cargo.toml

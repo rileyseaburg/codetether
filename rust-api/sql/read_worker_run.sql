@@ -7,6 +7,7 @@ SELECT jsonb_build_object(
     'last_heartbeat_at', r.last_heartbeat_at, 'checkpoint', r.checkpoint,
     'checkpoint_seq', COALESCE(r.checkpoint_seq, 0), 'checkpoint_at', r.checkpoint_at,
     'started_at', r.started_at, 'completed_at', r.completed_at,
+    'execution_deadline', r.started_at+make_interval(secs=>COALESCE(r.task_timeout_seconds,600)),
     'resume_attempt', COALESCE(r.resume_attempt, 0)
 )
 FROM tasks t

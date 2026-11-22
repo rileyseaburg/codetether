@@ -183,7 +183,7 @@ pub fn claim(
             Some(&worker.tenant),
         ],
     )?
-    .ok_or(Error::Unavailable)?;
+    .ok_or(Error::Conflict)?;
     let updated=connection.query("UPDATE tasks SET status='running',worker_id=$2,started_at=COALESCE(started_at,$3::timestamptz),updated_at=$3::timestamptz WHERE id=$1 AND tenant_id=$4",&[Some(task_id),Some(&worker.id),Some(&now),Some(&worker.tenant)]).map_err(|_|Error::Unavailable)?;
     if updated.command != "UPDATE 1" || updated.transaction != Transaction::InTransaction {
         return Err(Error::Unavailable);
