@@ -81,13 +81,27 @@ impl<A: Authenticate> Runtime<A> {
             || session_listing_http::route(path).is_some();
         let tenant = path == "/v1/tenants/me";
         let workspaces = path == "/v1/agent/workspaces/list";
-        if !sync && !resume && !read && !tenant && !workspaces {
+        let workers = path == "/v1/agent/workers";
+        if !sync && !resume && !read && !tenant && !workspaces && !workers {
             return None;
         }
         let identity = match self.authentication.authenticate(request) {
             Ok(identity) => identity,
             Err(error) => return Some(failure(error)),
         };
+        if workers {
+            return super::worker_http::handle(
+                request,
+                &identity,
+                super::worker_http::Services {
+                    database: &self.database,
+                    opa: &self.opa,
+                    roles: &self.roles,
+                    workers: &self.workers,
+                },
+                now,
+            );
+        }
         if workspaces {
             return super::workspace_http::handle(
                 request,

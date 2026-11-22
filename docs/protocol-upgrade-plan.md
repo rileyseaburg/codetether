@@ -1138,3 +1138,19 @@ Real HTTP/PostgreSQL/OPA validation passed for tenant isolation despite shared
 paths, active-worker preference, duplicate metadata, raw listings, invalid query
 values and anonymous rejection. All-target Clippy passed. This endpoint is part
 of the native dispatcher, not yet enabled by the production CLI.
+
+### Native dashboard worker listing
+
+The shared runtime now serves `GET /v1/agent/workers` after verified identity and
+OPA `workers:read` authorization. PostgreSQL rows and connected-worker snapshots
+are scoped to the caller's tenant. Model substring search, online-only filtering,
+and the default 24-hour offline cutoff are supported; zero disables the offline
+cutoff. Connected workers bypass heartbeat-age filtering. Responses retain the
+durable worker fields and runtime labels without exposing arbitrary new columns.
+Invalid/duplicate filter values are rejected and results are non-cacheable.
+
+The real HTTP/PostgreSQL/OPA integration test passed for tenant isolation, offline
+cutoff/override, case-insensitive encoded model search, connected stale-heartbeat
+workers, malformed filters and anonymous requests. All-target Clippy passed.
+As with the other migrated routes, production CLI exposure awaits credential
+verification and deployment configuration.

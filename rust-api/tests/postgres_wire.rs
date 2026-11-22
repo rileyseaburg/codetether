@@ -2116,6 +2116,7 @@ fn exercise_conversation_runtime(
         local_bearer: None,
         local_runtime: None,
     };
+    let worker_connections = runtime.workers.clone();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let stop = Arc::new(AtomicBool::new(false));
@@ -2384,6 +2385,80 @@ fn exercise_conversation_runtime(
             .unwrap()
             .status,
         401
+    );
+    db.connect().batch("UPDATE workers SET models='[\"Alpha Model\"]'::jsonb WHERE worker_id='listing-fresh'; INSERT INTO workers(worker_id,name,tenant_id,last_seen) VALUES ('listing-foreign','Foreign','t2','2026-01-03T00:00:00Z');").unwrap();
+    let workers = client.get_json("/v1/agent/workers").unwrap();
+    assert_eq!(workers.status, 200);
+    let workers = String::from_utf8(workers.body).unwrap();
+    assert!(workers.contains("listing-fresh"));
+    assert!(!workers.contains("listing-stale"));
+    assert!(!workers.contains("listing-foreign"));
+    let all = client
+        .get_json("/v1/agent/workers?exclude_offline_hours=0")
+        .unwrap();
+    assert_eq!(all.status, 200);
+    assert!(
+        String::from_utf8(all.body)
+            .unwrap()
+            .contains("listing-stale")
+    );
+    let search = client
+        .get_json("/v1/agent/workers?search=ALPHA%20MODEL&online_only=true")
+        .unwrap();
+    assert_eq!(search.status, 200);
+    let codetether_api::json::Value::Array(found) =
+        codetether_api::json::parse(std::str::from_utf8(&search.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(found.len(), 1);
+    let connected_now = codetether_api::timestamp::Timestamp::from_value(
+        &codetether_api::json::Value::String("2026-01-03T00:00:00Z".into()),
+    )
+    .unwrap();
+    let (_, _connected_stream) = worker_connections
+        .connect(
+            codetether_api::workers::Registration {
+                tenant: "t1".into(),
+                id: "listing-stale".into(),
+                agent_name: "codetether-agent".into(),
+                codebases: vec![],
+                capabilities: vec![],
+            },
+            &connected_now,
+            None,
+        )
+        .unwrap();
+    let online = client
+        .get_json("/v1/agent/workers?online_only=true")
+        .unwrap();
+    assert_eq!(online.status, 200);
+    assert!(
+        String::from_utf8(online.body)
+            .unwrap()
+            .contains("listing-stale")
+    );
+    assert_eq!(anonymous.get_json("/v1/agent/workers").unwrap().status, 401);
+    assert_eq!(
+        client
+            .get_json("/v1/agent/workers?online_only=invalid")
+            .unwrap()
+            .status,
+        422
+    );
+    assert_eq!(
+        client
+            .get_json("/v1/agent/workers?exclude_offline_hours=-1")
+            .unwrap()
+            .status,
+        422
+    );
+    assert_eq!(
+        client
+            .get_json("/v1/agent/workers?search=alpha&search=beta")
+            .unwrap()
+            .status,
+        422
     );
 }
 
