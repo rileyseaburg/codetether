@@ -994,3 +994,19 @@ generation, proving reuse rather than restart. Runtime stop cleared the port.
 The broader conversation/lifecycle integration and all-target Clippy passed.
 This is test-verified runtime composition; the binary still needs cryptographic
 identity wiring and deployment configuration before exposing application routes.
+
+`postgres::usage::Connection` now implements the usage SQL transaction adapter
+with the native PostgreSQL transport. Only the established lock, lookup and
+charge statements are accepted; values remain bound parameters. Typed database
+rows are decoded through JSON, transactions require the expected server state,
+and failed sessions are discarded without reconnecting. The existing usage
+orchestrator retains READ COMMITTED locking, duplicate/conflict checks and
+explicit uncertain-commit handling.
+
+Validation: a separate isolated PostgreSQL integration test applied the full
+migration plan, then verified an initial prepaid charge, exact replay reuse,
+conflicting-count rejection and foreign-session rejection. Two concurrent
+connections submitted the same new usage key and produced one charge with a
+shared receipt ID. A deferred trigger failed at COMMIT; neither its usage row
+nor its balance deduction remained. All-target Clippy passed. Worker HTTP usage
+composition and the remaining billing service endpoints still require wiring.

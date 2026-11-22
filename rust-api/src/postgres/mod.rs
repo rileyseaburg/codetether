@@ -7,6 +7,7 @@ pub mod agent_registry;
 pub mod agent_runtime;
 pub mod agent_monitor;
 pub mod migrations;
+pub mod usage;
 pub mod execution;
 pub mod conversations;
 pub mod conversation_http;

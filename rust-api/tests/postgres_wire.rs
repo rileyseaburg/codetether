@@ -1754,3 +1754,121 @@ fn exercise_agent_process(
     );
     assert!(TcpListener::bind(("127.0.0.1", port)).is_ok());
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated Unix socket database"]
+fn native_usage_transactions_charge_once_and_rollback_commit_failure() {
+    use codetether_api::{
+        billing::{
+            TokenCounts,
+            usage::{self, sql},
+        },
+        postgres::usage::Connection,
+    };
+    let db = Database::start();
+    let plan = codetether_api::migrations::discover(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../a2a_server/migrations"),
+    )
+    .unwrap();
+    codetether_api::migrations::run(
+        codetether_api::postgres::migrations::Database::connect(
+            &db.dir.join(".s.PGSQL.5432"),
+            "postgres",
+            "postgres",
+            Duration::from_secs(30),
+        )
+        .unwrap(),
+        &plan,
+    )
+    .unwrap();
+    let mut probe = db.connect();
+    probe.batch("INSERT INTO tenants(id,realm_name,billing_model,token_balance_micro_cents,token_markup_percent) VALUES ('usage-one','usage-one','prepaid',1000000,0),('usage-two','usage-two','prepaid',1000000,0);
+        INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('usage-w1','one','/one','usage-one'),('usage-w2','two','/two','usage-two');
+        INSERT INTO sessions(id,workspace_id,tenant_id) VALUES ('usage-s1','usage-w1','usage-one'),('usage-s2','usage-w2','usage-two');
+        INSERT INTO session_messages(id,session_id) VALUES ('usage-m1','usage-s1'),('usage-m2','usage-s1'),('usage-failed','usage-s1'),('usage-foreign','usage-s2');
+        INSERT INTO model_pricing(provider,model,input_cost_per_m,output_cost_per_m) VALUES ('fixture','fixture-model',10,20);").unwrap();
+    let socket = db.dir.join(".s.PGSQL.5432");
+    let connect =
+        || Connection::connect(&socket, "postgres", "postgres", Duration::from_secs(5)).unwrap();
+    let request = usage::Request {
+        tenant: "usage-one".into(),
+        session: "usage-s1".into(),
+        message: "usage-m1".into(),
+        provider: "fixture".into(),
+        model: "fixture-model".into(),
+        counts: TokenCounts {
+            input_tokens: 100,
+            output_tokens: 50,
+            ..TokenCounts::default()
+        },
+    };
+    let first = sql::record(connect(), &request).unwrap();
+    assert!(!first.reused);
+    assert_eq!(first.receipt.cost_micro_cents, 2000);
+    assert_eq!(first.receipt.remaining_balance_micro_cents, 998000);
+    let repeated = sql::record(connect(), &request).unwrap();
+    assert!(repeated.reused);
+    assert_eq!(repeated.receipt.usage_id, first.receipt.usage_id);
+    let mut changed = request.clone();
+    changed.counts.input_tokens += 1;
+    assert_eq!(
+        sql::record(connect(), &changed),
+        Err(usage::Error::Conflict)
+    );
+    changed = request.clone();
+    changed.session = "usage-s2".into();
+    changed.message = "usage-foreign".into();
+    assert_eq!(
+        sql::record(connect(), &changed),
+        Err(usage::Error::Forbidden)
+    );
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let handles: Vec<_> = (0..2)
+        .map(|_| {
+            let barrier = barrier.clone();
+            let socket = socket.clone();
+            let mut request = request.clone();
+            request.message = "usage-m2".into();
+            std::thread::spawn(move || {
+                let connection =
+                    Connection::connect(&socket, "postgres", "postgres", Duration::from_secs(5))
+                        .unwrap();
+                barrier.wait();
+                sql::record(connection, &request).unwrap()
+            })
+        })
+        .collect();
+    let results: Vec<_> = handles
+        .into_iter()
+        .map(|handle| handle.join().unwrap())
+        .collect();
+    assert_eq!(results[0].receipt.usage_id, results[1].receipt.usage_id);
+    assert_ne!(results[0].reused, results[1].reused);
+    probe.batch("CREATE FUNCTION reject_usage_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.message_id='usage-failed' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_usage_commit AFTER INSERT ON token_usage DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_usage_commit();").unwrap();
+    let mut failed = request.clone();
+    failed.message = "usage-failed".into();
+    assert_eq!(
+        sql::record(connect(), &failed),
+        Err(usage::Error::OutcomeUnknown)
+    );
+    assert_eq!(
+        probe
+            .query(
+                "SELECT count(*)::text FROM token_usage WHERE tenant_id='usage-one'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("2".into())]]
+    );
+    assert_eq!(
+        probe
+            .query(
+                "SELECT token_balance_micro_cents::text FROM tenants WHERE id='usage-one'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("996000".into())]]
+    );
+}
