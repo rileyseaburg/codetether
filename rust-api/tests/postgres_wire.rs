@@ -1106,6 +1106,7 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
     exercise_native_tenant_lookup(&db, &identity.0);
     exercise_worker_registration(&db, &now);
     exercise_worker_unregistration(&db, &now);
+    exercise_native_claim(&db, &now);
     {
         use codetether_api::{
             http::Request,
@@ -3246,4 +3247,141 @@ fn exercise_worker_unregistration(db: &Database, now: &codetether_api::timestamp
             .rows,
         vec![vec![Some("t2".into())]]
     );
+}
+
+fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timestamp) {
+    use codetether_api::{
+        conversations::worker_sync::WorkerIdentity,
+        json::Value,
+        postgres::{
+            execution_claim::{Error, claim},
+            usage,
+        },
+    };
+    let config = usage::Config {
+        socket: db.dir.join(".s.PGSQL.5432"),
+        user: "postgres".into(),
+        database: "postgres".into(),
+        timeout: Duration::from_secs(5),
+    };
+    let a = WorkerIdentity {
+        id: "claim-a".into(),
+        tenant: "t1".into(),
+    };
+    let b = WorkerIdentity {
+        id: "claim-b".into(),
+        tenant: "t1".into(),
+    };
+    let mut probe = db.connect();
+    probe.batch("INSERT INTO workers(worker_id,name,tenant_id,capabilities) VALUES ('claim-a','runner','t1','[\"build\"]'),('claim-b','runner','t1','[\"build\"]');
+        INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES
+        ('claim-first','t1','Claim','Prompt','pending','{}'),('claim-race','t1','Race','Prompt','pending','{}'),
+        ('claim-checkpoint','t1','Checkpoint','Prompt','pending','{}'),('claim-rollback','t1','Rollback','Prompt','pending','{}'),
+        ('claim-pinned','t1','Pinned','Prompt','pending','{\"target_worker_id\":\"claim-b\"}'),
+        ('claim-caps','t1','GPU','Prompt','pending','{\"required_capabilities\":[\"gpu\"]}'),
+        ('claim-foreign','t2','Foreign','Prompt','pending','{}');
+        INSERT INTO task_runs(id,task_id,tenant_id,status,checkpoint,checkpoint_seq) VALUES ('claim-checkpoint-run','claim-checkpoint',NULL,'queued','{\"cursor\":7}',3);").unwrap();
+    probe.batch("INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('claim-owned','Owned','/claim-owned','t1','claim-a'),('claim-other','Other','/claim-other','t1','claim-b'),('claim-foreign-workspace','Foreign','/claim-foreign','t2',NULL);
+        INSERT INTO tasks(id,tenant_id,title,prompt,status,workspace_id) VALUES ('claim-owned-task','t1','Owned','Prompt','pending','claim-owned'),('claim-other-task','t1','Other','Prompt','pending','claim-other'),('claim-foreign-workspace-task','t1','Foreign','Prompt','pending','claim-foreign-workspace');").unwrap();
+    assert!(claim(&config, &a, "claim-owned-task", 600, now).is_ok());
+    for id in ["claim-other-task", "claim-foreign-workspace-task"] {
+        assert_eq!(claim(&config, &a, id, 600, now), Err(Error::Forbidden));
+    }
+    for task in ["claim-pinned", "claim-caps", "claim-foreign"] {
+        assert_eq!(claim(&config, &a, task, 600, now), Err(Error::Forbidden));
+    }
+    let receipt = claim(&config, &a, "claim-first", 600, now).unwrap();
+    assert_eq!(receipt["lease_owner"], Value::String("claim-a".into()));
+    assert_eq!(
+        probe
+            .query(
+                "SELECT status,worker_id FROM tasks WHERE id='claim-first'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("running".into()), Some("claim-a".into())]]
+    );
+    assert_eq!(
+        claim(&config, &a, "claim-first", 600, now).unwrap()["run_id"],
+        receipt["run_id"]
+    );
+    assert_eq!(
+        claim(&config, &b, "claim-first", 600, now),
+        Err(Error::Conflict)
+    );
+    let checkpoint = claim(&config, &a, "claim-checkpoint", 600, now).unwrap();
+    assert_eq!(checkpoint["checkpoint_seq"], Value::from(3_u64));
+    assert_eq!(checkpoint["tenant_id"], Value::String("t1".into()));
+    assert!(
+        matches!(&checkpoint["checkpoint"],Value::Object(v) if v["cursor"]==Value::from(7_u64))
+    );
+    probe
+        .query(
+            "UPDATE task_runs SET lease_expires_at='2025-01-01' WHERE task_id='claim-checkpoint'",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(
+        claim(&config, &b, "claim-checkpoint", 600, now).unwrap()["run_id"],
+        checkpoint["run_id"]
+    );
+    let barrier = std::sync::Barrier::new(2);
+    let outcomes = std::thread::scope(|scope| {
+        let first = scope.spawn(|| {
+            barrier.wait();
+            claim(&config, &a, "claim-race", 600, now)
+        });
+        let second = scope.spawn(|| {
+            barrier.wait();
+            claim(&config, &b, "claim-race", 600, now)
+        });
+        [first.join().unwrap(), second.join().unwrap()]
+    });
+    assert_eq!(outcomes.iter().filter(|v| v.is_ok()).count(), 1);
+    assert_eq!(
+        outcomes
+            .iter()
+            .filter(|v| matches!(v, Err(Error::Conflict)))
+            .count(),
+        1
+    );
+    assert_eq!(
+        probe
+            .query(
+                "SELECT count(*)::text FROM task_runs WHERE task_id='claim-race'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("1".into())]]
+    );
+    probe.batch("CREATE FUNCTION reject_native_claim() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='claim-rollback' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_native_claim AFTER UPDATE ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_native_claim();").unwrap();
+    assert_eq!(
+        claim(&config, &a, "claim-rollback", 600, now),
+        Err(Error::OutcomeUnknown)
+    );
+    assert_eq!(
+        probe
+            .query(
+                "SELECT status,worker_id FROM tasks WHERE id='claim-rollback'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("pending".into()), None]]
+    );
+    assert_eq!(
+        probe
+            .query(
+                "SELECT count(*)::text FROM task_runs WHERE task_id='claim-rollback'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("0".into())]]
+    );
+    probe
+        .batch("DROP TRIGGER reject_native_claim ON tasks; DROP FUNCTION reject_native_claim();")
+        .unwrap();
 }

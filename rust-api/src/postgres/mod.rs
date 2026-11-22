@@ -11,6 +11,7 @@ pub mod usage;
 pub mod execution;
 pub mod execution_http;
 pub mod execution_rest;
+pub mod execution_claim;
 pub mod tenant_http;
 pub mod workspace_http;
 pub mod worker_http;

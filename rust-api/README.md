@@ -7,6 +7,16 @@ ready for cutover. The separate
 
 No third-party dependencies are used. `cargo tree` should show only this package.
 
+Native task claiming (`postgres::execution_claim`) now locks the registered
+worker, task, workspace, and active run before assigning a lease. It checks
+tenant ownership, worker targeting, capabilities, and workspace eligibility;
+concurrent workers cannot both claim the same task. Reclaims preserve checkpoints,
+and expired leases can transfer ownership. Legacy run rows with no tenant inherit
+the verified task tenant; conflicting tenants are rejected. Task and run updates
+commit together, and an unconfirmed commit returns an explicit unknown outcome.
+This persistence operation is tested against PostgreSQL but is not yet connected
+to an authenticated HTTP claim route.
+
 ```sh
 cargo test --manifest-path rust-api/Cargo.toml
 cargo clippy --manifest-path rust-api/Cargo.toml --all-targets -- -D warnings
