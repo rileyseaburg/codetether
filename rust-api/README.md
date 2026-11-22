@@ -835,3 +835,13 @@ or unknown commit failures report the confirmed prefix and leave the cache
 untouched. Redis errors remain separate from durable success. Empty snapshots
 do not delete durable sessions. The in-memory session-list cache and HTTP route
 are still pending.
+
+`session_listing_http::handle` connects an already-authorized workspace to the
+listing pipeline for `GET /v1/agent/workspaces/{id}/sessions` and its codebases
+alias. It checks the route against the binding before source access, decodes
+form query parameters, defaults to 50 rows, clamps limits to 1–200 and offsets
+to zero, and returns the existing pagination envelope. Query integer parsing
+currently accepts signed 64-bit integers. Responses disable caching and report
+degraded sources with a count header. The production router still needs the
+verified identity/workspace resolver and database transport before this replaces
+Python's live handler.

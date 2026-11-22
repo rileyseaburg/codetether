@@ -933,3 +933,15 @@ aggregate bytes. Tests cover legacy summaries, skipped files, scope-validation
 ordering, symlinks, and aggregate limits, alongside existing history tests.
 Sorting and pagination remain in the shared listing pipeline. Python's live
 `_read_local_sessions` stays until the production route switches to Rust.
+
+The Rust session-list HTTP handler now invokes the source-selection, merge,
+search, and pagination pipeline with an authorized workspace binding. It checks
+route scope before any source access and maps invalid queries, methods, denied
+storage access, and unavailable sources to explicit HTTP failures. Unit tests
+cover path decoding and query parsing; the real OPA test fixture exercises the
+handler's successful filtered response, degraded database fallback, denied
+storage, and rejected requests without database calls. This is an HTTP adapter,
+not yet a production route cutover: verified identity resolution and the live
+PostgreSQL transport remain outstanding. Python's live session-list handler is
+therefore still required. Integer query parameters currently use signed 64-bit
+validation rather than Python's arbitrary-precision integer range.

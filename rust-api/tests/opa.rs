@@ -1753,6 +1753,70 @@ fn exercise_session_listing(
     let database = || {
         json::parse(r#"{"authorized":true,"sessions":[{"id":"s","workspace_id":"workspace","tenant_id":"t1","project_id":null,"directory":null,"title":"database","version":null,"summary":{"durable":true},"created_at":null,"updated_at":null},{"id":"durable-only","workspace_id":"workspace","project_id":null,"directory":null,"title":"persisted","version":null,"summary":{},"created_at":null,"updated_at":null}]}"#).unwrap()
     };
+    {
+        use codetether_api::{conversations::session_listing_http, http::Request};
+        let mut request = Request {
+            method: "GET".into(),
+            target: "/v1/agent/workspaces/workspace/sessions?limit=1&q=worker".into(),
+            headers: vec![],
+            trailers: vec![],
+            body: vec![],
+        };
+        let sources = || Inputs {
+            redis: Some(client),
+            memory: None,
+            agent: None,
+            local: None,
+        };
+        let response =
+            session_listing_http::handle(&request, workspace, sources(), |binding, limit| {
+                assert_eq!(binding.id(), "workspace");
+                assert_eq!(limit, 500);
+                Ok(database())
+            });
+        assert_eq!(response.status, 200);
+        let Value::Object(body) =
+            json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(body["total"], Value::from(1_u64));
+        assert_eq!(body["limit"], Value::from(1_u64));
+        assert!(
+            response
+                .headers
+                .contains(&("Cache-Control".into(), "no-store".into()))
+        );
+        let response =
+            session_listing_http::handle(&request, workspace, sources(), |_, _| Err(Unavailable));
+        assert_eq!(response.status, 200);
+        assert!(
+            response
+                .headers
+                .contains(&("X-CodeTether-Source-Errors".into(), "1".into()))
+        );
+        let response = session_listing_http::handle(&request, workspace, sources(), |_, _| {
+            Ok(json::parse(r#"{"authorized":false,"sessions":[]}"#).unwrap())
+        });
+        assert_eq!(response.status, 403);
+        for (method, target, expected) in [
+            ("GET", "/v1/agent/workspaces/other/sessions", 403),
+            ("POST", "/v1/agent/workspaces/workspace/sessions", 405),
+            (
+                "GET",
+                "/v1/agent/workspaces/workspace/sessions?limit=bad",
+                422,
+            ),
+            ("GET", "/v1/agent/workspaces/workspace/unknown", 404),
+        ] {
+            request.method = method.into();
+            request.target = target.into();
+            let response = session_listing_http::handle(&request, workspace, sources(), |_, _| {
+                panic!("rejected requests must not query database")
+            });
+            assert_eq!(response.status, expected);
+        }
+    }
     let loaded = inputs
         .list(workspace, query(), |binding, limit| {
             assert_eq!(binding.id(), "workspace");

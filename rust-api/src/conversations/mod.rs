@@ -10,6 +10,7 @@ pub mod message_write;
 pub mod records;
 pub mod session_cache;
 pub mod session_listing;
+pub mod session_listing_http;
 pub mod session_merge;
 pub mod session_page;
 pub mod session_read;

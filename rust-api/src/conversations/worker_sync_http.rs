@@ -32,7 +32,7 @@ pub fn route(path: &str) -> Option<Route> {
         session: segment(parts[6])?,
     })
 }
-fn segment(raw: &str) -> Option<String> {
+pub(super) fn segment(raw: &str) -> Option<String> {
     let mut bytes = Vec::new();
     let mut input = raw.as_bytes().iter().copied();
     while let Some(b) = input.next() {
