@@ -1,9 +1,11 @@
 //! Kubernetes cron resource preparation. No cluster writes or identity decisions.
 mod name;
+mod runtime;
 use crate::{
     compat::parse_integer,
     json::{Object, Value},
 };
+pub use runtime::{Driver, Namespace, Runtime, RuntimeError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -25,7 +27,7 @@ impl Config {
     pub fn from_lookup(mut lookup: impl FnMut(&str) -> Option<String>) -> Result<Self, Error> {
         let mut get = |key, default: &str| {
             lookup(key)
-                .map(|s| s.trim().to_owned())
+                .map(|s| runtime::strip(&s).to_owned())
                 .unwrap_or(default.into())
         };
         let token = get("CRON_INTERNAL_TOKEN", "");

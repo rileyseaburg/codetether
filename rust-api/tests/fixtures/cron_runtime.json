@@ -1,0 +1,1254 @@
+{
+  "drivers": [
+    {
+      "configured": null,
+      "enabled": false,
+      "available": false,
+      "strict": false,
+      "expected": "app"
+    },
+    {
+      "configured": null,
+      "enabled": false,
+      "available": false,
+      "strict": true,
+      "expected": "app"
+    },
+    {
+      "configured": null,
+      "enabled": false,
+      "available": true,
+      "strict": false,
+      "expected": "app"
+    },
+    {
+      "configured": null,
+      "enabled": false,
+      "available": true,
+      "strict": true,
+      "expected": "app"
+    },
+    {
+      "configured": null,
+      "enabled": true,
+      "available": false,
+      "strict": false,
+      "expected": "knative"
+    },
+    {
+      "configured": null,
+      "enabled": true,
+      "available": false,
+      "strict": true,
+      "invalid": true
+    },
+    {
+      "configured": null,
+      "enabled": true,
+      "available": true,
+      "strict": false,
+      "expected": "knative"
+    },
+    {
+      "configured": null,
+      "enabled": true,
+      "available": true,
+      "strict": true,
+      "expected": "knative"
+    },
+    {
+      "configured": "auto",
+      "enabled": false,
+      "available": false,
+      "strict": false,
+      "expected": "app"
+    },
+    {
+      "configured": "auto",
+      "enabled": false,
+      "available": false,
+      "strict": true,
+      "expected": "app"
+    },
+    {
+      "configured": "auto",
+      "enabled": false,
+      "available": true,
+      "strict": false,
+      "expected": "app"
+    },
+    {
+      "configured": "auto",
+      "enabled": false,
+      "available": true,
+      "strict": true,
+      "expected": "app"
+    },
+    {
+      "configured": "auto",
+      "enabled": true,
+      "available": false,
+      "strict": false,
+      "expected": "knative"
+    },
+    {
+      "configured": "auto",
+      "enabled": true,
+      "available": false,
+      "strict": true,
+      "invalid": true
+    },
+    {
+      "configured": "auto",
+      "enabled": true,
+      "available": true,
+      "strict": false,
+      "expected": "knative"
+    },
+    {
+      "configured": "auto",
+      "enabled": true,
+      "available": true,
+      "strict": true,
+      "expected": "knative"
+    },
+    {
+      "configured": "app",
+      "enabled": false,
+      "available": false,
+      "strict": false,
+      "expected": "app"
+    },
+    {
+      "configured": "app",
+      "enabled": false,
+      "available": false,
+      "strict": true,
+      "expected": "app"
+    },
+    {
+      "configured": "app",
+      "enabled": false,
+      "available": true,
+      "strict": false,
+      "expected": "app"
+    },
+    {
+      "configured": "app",
+      "enabled": false,
+      "available": true,
+      "strict": true,
+      "expected": "app"
+    },
+    {
+      "configured": "app",
+      "enabled": true,
+      "available": false,
+      "strict": false,
+      "expected": "app"
+    },
+    {
+      "configured": "app",
+      "enabled": true,
+      "available": false,
+      "strict": true,
+      "expected": "app"
+    },
+    {
+      "configured": "app",
+      "enabled": true,
+      "available": true,
+      "strict": false,
+      "expected": "app"
+    },
+    {
+      "configured": "app",
+      "enabled": true,
+      "available": true,
+      "strict": true,
+      "expected": "app"
+    },
+    {
+      "configured": "knative",
+      "enabled": false,
+      "available": false,
+      "strict": false,
+      "expected": "knative"
+    },
+    {
+      "configured": "knative",
+      "enabled": false,
+      "available": false,
+      "strict": true,
+      "invalid": true
+    },
+    {
+      "configured": "knative",
+      "enabled": false,
+      "available": true,
+      "strict": false,
+      "expected": "knative"
+    },
+    {
+      "configured": "knative",
+      "enabled": false,
+      "available": true,
+      "strict": true,
+      "invalid": true
+    },
+    {
+      "configured": "knative",
+      "enabled": true,
+      "available": false,
+      "strict": false,
+      "expected": "knative"
+    },
+    {
+      "configured": "knative",
+      "enabled": true,
+      "available": false,
+      "strict": true,
+      "invalid": true
+    },
+    {
+      "configured": "knative",
+      "enabled": true,
+      "available": true,
+      "strict": false,
+      "expected": "knative"
+    },
+    {
+      "configured": "knative",
+      "enabled": true,
+      "available": true,
+      "strict": true,
+      "expected": "knative"
+    },
+    {
+      "configured": "disabled",
+      "enabled": false,
+      "available": false,
+      "strict": false,
+      "expected": "disabled"
+    },
+    {
+      "configured": "disabled",
+      "enabled": false,
+      "available": false,
+      "strict": true,
+      "invalid": true
+    },
+    {
+      "configured": "disabled",
+      "enabled": false,
+      "available": true,
+      "strict": false,
+      "expected": "disabled"
+    },
+    {
+      "configured": "disabled",
+      "enabled": false,
+      "available": true,
+      "strict": true,
+      "invalid": true
+    },
+    {
+      "configured": "disabled",
+      "enabled": true,
+      "available": false,
+      "strict": false,
+      "expected": "disabled"
+    },
+    {
+      "configured": "disabled",
+      "enabled": true,
+      "available": false,
+      "strict": true,
+      "invalid": true
+    },
+    {
+      "configured": "disabled",
+      "enabled": true,
+      "available": true,
+      "strict": false,
+      "expected": "disabled"
+    },
+    {
+      "configured": "disabled",
+      "enabled": true,
+      "available": true,
+      "strict": true,
+      "invalid": true
+    },
+    {
+      "configured": "invalid",
+      "enabled": false,
+      "available": false,
+      "strict": false,
+      "expected": "app"
+    },
+    {
+      "configured": "invalid",
+      "enabled": false,
+      "available": false,
+      "strict": true,
+      "expected": "app"
+    },
+    {
+      "configured": "invalid",
+      "enabled": false,
+      "available": true,
+      "strict": false,
+      "expected": "app"
+    },
+    {
+      "configured": "invalid",
+      "enabled": false,
+      "available": true,
+      "strict": true,
+      "expected": "app"
+    },
+    {
+      "configured": "invalid",
+      "enabled": true,
+      "available": false,
+      "strict": false,
+      "expected": "knative"
+    },
+    {
+      "configured": "invalid",
+      "enabled": true,
+      "available": false,
+      "strict": true,
+      "invalid": true
+    },
+    {
+      "configured": "invalid",
+      "enabled": true,
+      "available": true,
+      "strict": false,
+      "expected": "knative"
+    },
+    {
+      "configured": "invalid",
+      "enabled": true,
+      "available": true,
+      "strict": true,
+      "expected": "knative"
+    },
+    {
+      "configured": " KNATIVE ",
+      "enabled": false,
+      "available": false,
+      "strict": false,
+      "expected": "knative"
+    },
+    {
+      "configured": " KNATIVE ",
+      "enabled": false,
+      "available": false,
+      "strict": true,
+      "invalid": true
+    },
+    {
+      "configured": " KNATIVE ",
+      "enabled": false,
+      "available": true,
+      "strict": false,
+      "expected": "knative"
+    },
+    {
+      "configured": " KNATIVE ",
+      "enabled": false,
+      "available": true,
+      "strict": true,
+      "invalid": true
+    },
+    {
+      "configured": " KNATIVE ",
+      "enabled": true,
+      "available": false,
+      "strict": false,
+      "expected": "knative"
+    },
+    {
+      "configured": " KNATIVE ",
+      "enabled": true,
+      "available": false,
+      "strict": true,
+      "invalid": true
+    },
+    {
+      "configured": " KNATIVE ",
+      "enabled": true,
+      "available": true,
+      "strict": false,
+      "expected": "knative"
+    },
+    {
+      "configured": " KNATIVE ",
+      "enabled": true,
+      "available": true,
+      "strict": true,
+      "expected": "knative"
+    },
+    {
+      "configured": "\u001cAPP\u001f",
+      "enabled": false,
+      "available": false,
+      "strict": false,
+      "expected": "app"
+    },
+    {
+      "configured": "\u001cAPP\u001f",
+      "enabled": false,
+      "available": false,
+      "strict": true,
+      "expected": "app"
+    },
+    {
+      "configured": "\u001cAPP\u001f",
+      "enabled": false,
+      "available": true,
+      "strict": false,
+      "expected": "app"
+    },
+    {
+      "configured": "\u001cAPP\u001f",
+      "enabled": false,
+      "available": true,
+      "strict": true,
+      "expected": "app"
+    },
+    {
+      "configured": "\u001cAPP\u001f",
+      "enabled": true,
+      "available": false,
+      "strict": false,
+      "expected": "app"
+    },
+    {
+      "configured": "\u001cAPP\u001f",
+      "enabled": true,
+      "available": false,
+      "strict": true,
+      "expected": "app"
+    },
+    {
+      "configured": "\u001cAPP\u001f",
+      "enabled": true,
+      "available": true,
+      "strict": false,
+      "expected": "app"
+    },
+    {
+      "configured": "\u001cAPP\u001f",
+      "enabled": true,
+      "available": true,
+      "strict": true,
+      "expected": "app"
+    }
+  ],
+  "namespaces": [
+    {
+      "mode": "false",
+      "cross": "false",
+      "tenant": null,
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "false",
+      "tenant": null,
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "false",
+      "tenant": null,
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "false",
+      "tenant": null,
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "false",
+      "tenant": "",
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "false",
+      "tenant": "",
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "false",
+      "tenant": "",
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "false",
+      "tenant": "",
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "false",
+      "tenant": "tenant",
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "false",
+      "tenant": "tenant",
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "false",
+      "tenant": "tenant",
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "false",
+      "tenant": "tenant",
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "true",
+      "tenant": null,
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "true",
+      "tenant": null,
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "true",
+      "tenant": null,
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "true",
+      "tenant": null,
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "true",
+      "tenant": "",
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "true",
+      "tenant": "",
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "true",
+      "tenant": "",
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "true",
+      "tenant": "",
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "true",
+      "tenant": "tenant",
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "true",
+      "tenant": "tenant",
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "true",
+      "tenant": "tenant",
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "false",
+      "cross": "true",
+      "tenant": "tenant",
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "true",
+      "cross": "false",
+      "tenant": null,
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "true",
+      "cross": "false",
+      "tenant": null,
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "true",
+      "cross": "false",
+      "tenant": null,
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "true",
+      "cross": "false",
+      "tenant": null,
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "true",
+      "cross": "false",
+      "tenant": "",
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "true",
+      "cross": "false",
+      "tenant": "",
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "true",
+      "cross": "false",
+      "tenant": "",
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "true",
+      "cross": "false",
+      "tenant": "",
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "true",
+      "cross": "false",
+      "tenant": "tenant",
+      "namespace": null,
+      "expected": "default",
+      "calls": [
+        "tenant"
+      ]
+    },
+    {
+      "mode": "true",
+      "cross": "false",
+      "tenant": "tenant",
+      "namespace": "",
+      "expected": "default",
+      "calls": [
+        "tenant"
+      ]
+    },
+    {
+      "mode": "true",
+      "cross": "false",
+      "tenant": "tenant",
+      "namespace": "default",
+      "expected": "default",
+      "calls": [
+        "tenant"
+      ]
+    },
+    {
+      "mode": "true",
+      "cross": "false",
+      "tenant": "tenant",
+      "namespace": "private",
+      "expected": "default",
+      "calls": [
+        "tenant"
+      ]
+    },
+    {
+      "mode": "true",
+      "cross": "true",
+      "tenant": null,
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "true",
+      "cross": "true",
+      "tenant": null,
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "true",
+      "cross": "true",
+      "tenant": null,
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "true",
+      "cross": "true",
+      "tenant": null,
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "true",
+      "cross": "true",
+      "tenant": "",
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "true",
+      "cross": "true",
+      "tenant": "",
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "true",
+      "cross": "true",
+      "tenant": "",
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "true",
+      "cross": "true",
+      "tenant": "",
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "true",
+      "cross": "true",
+      "tenant": "tenant",
+      "namespace": null,
+      "expected": "default",
+      "calls": [
+        "tenant"
+      ]
+    },
+    {
+      "mode": "true",
+      "cross": "true",
+      "tenant": "tenant",
+      "namespace": "",
+      "expected": "default",
+      "calls": [
+        "tenant"
+      ]
+    },
+    {
+      "mode": "true",
+      "cross": "true",
+      "tenant": "tenant",
+      "namespace": "default",
+      "expected": "default",
+      "calls": [
+        "tenant"
+      ]
+    },
+    {
+      "mode": "true",
+      "cross": "true",
+      "tenant": "tenant",
+      "namespace": "private",
+      "expected": "private",
+      "calls": [
+        "tenant"
+      ]
+    },
+    {
+      "mode": " YES ",
+      "cross": "false",
+      "tenant": null,
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": " YES ",
+      "cross": "false",
+      "tenant": null,
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": " YES ",
+      "cross": "false",
+      "tenant": null,
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": " YES ",
+      "cross": "false",
+      "tenant": null,
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": " YES ",
+      "cross": "false",
+      "tenant": "",
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": " YES ",
+      "cross": "false",
+      "tenant": "",
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": " YES ",
+      "cross": "false",
+      "tenant": "",
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": " YES ",
+      "cross": "false",
+      "tenant": "",
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": " YES ",
+      "cross": "false",
+      "tenant": "tenant",
+      "namespace": null,
+      "expected": "default",
+      "calls": [
+        "tenant"
+      ]
+    },
+    {
+      "mode": " YES ",
+      "cross": "false",
+      "tenant": "tenant",
+      "namespace": "",
+      "expected": "default",
+      "calls": [
+        "tenant"
+      ]
+    },
+    {
+      "mode": " YES ",
+      "cross": "false",
+      "tenant": "tenant",
+      "namespace": "default",
+      "expected": "default",
+      "calls": [
+        "tenant"
+      ]
+    },
+    {
+      "mode": " YES ",
+      "cross": "false",
+      "tenant": "tenant",
+      "namespace": "private",
+      "expected": "default",
+      "calls": [
+        "tenant"
+      ]
+    },
+    {
+      "mode": " YES ",
+      "cross": "true",
+      "tenant": null,
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": " YES ",
+      "cross": "true",
+      "tenant": null,
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": " YES ",
+      "cross": "true",
+      "tenant": null,
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": " YES ",
+      "cross": "true",
+      "tenant": null,
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": " YES ",
+      "cross": "true",
+      "tenant": "",
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": " YES ",
+      "cross": "true",
+      "tenant": "",
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": " YES ",
+      "cross": "true",
+      "tenant": "",
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": " YES ",
+      "cross": "true",
+      "tenant": "",
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": " YES ",
+      "cross": "true",
+      "tenant": "tenant",
+      "namespace": null,
+      "expected": "default",
+      "calls": [
+        "tenant"
+      ]
+    },
+    {
+      "mode": " YES ",
+      "cross": "true",
+      "tenant": "tenant",
+      "namespace": "",
+      "expected": "default",
+      "calls": [
+        "tenant"
+      ]
+    },
+    {
+      "mode": " YES ",
+      "cross": "true",
+      "tenant": "tenant",
+      "namespace": "default",
+      "expected": "default",
+      "calls": [
+        "tenant"
+      ]
+    },
+    {
+      "mode": " YES ",
+      "cross": "true",
+      "tenant": "tenant",
+      "namespace": "private",
+      "expected": "private",
+      "calls": [
+        "tenant"
+      ]
+    },
+    {
+      "mode": "garbage",
+      "cross": "false",
+      "tenant": null,
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "false",
+      "tenant": null,
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "false",
+      "tenant": null,
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "false",
+      "tenant": null,
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "false",
+      "tenant": "",
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "false",
+      "tenant": "",
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "false",
+      "tenant": "",
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "false",
+      "tenant": "",
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "false",
+      "tenant": "tenant",
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "false",
+      "tenant": "tenant",
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "false",
+      "tenant": "tenant",
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "false",
+      "tenant": "tenant",
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "true",
+      "tenant": null,
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "true",
+      "tenant": null,
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "true",
+      "tenant": null,
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "true",
+      "tenant": null,
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "true",
+      "tenant": "",
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "true",
+      "tenant": "",
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "true",
+      "tenant": "",
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "true",
+      "tenant": "",
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "true",
+      "tenant": "tenant",
+      "namespace": null,
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "true",
+      "tenant": "tenant",
+      "namespace": "",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "true",
+      "tenant": "tenant",
+      "namespace": "default",
+      "expected": "default",
+      "calls": []
+    },
+    {
+      "mode": "garbage",
+      "cross": "true",
+      "tenant": "tenant",
+      "namespace": "private",
+      "expected": "default",
+      "calls": []
+    }
+  ]
+}

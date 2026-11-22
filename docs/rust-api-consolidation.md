@@ -472,3 +472,13 @@ labels, suspension, timezone, history limits, deadline, and TTL. Tests pass for
 No resources were applied. This migrates resource preparation, not the scheduler:
 namespace lookup/authorization, cluster API reconciliation, authenticated trigger
 execution, and the in-process cron/calendar path remain outstanding.
+
+Cron runtime selection and tenant namespace resolution now match 160 captured
+Python cases. Strict selection refuses disabled scheduling and unavailable
+Knative execution; non-strict inspection retains the configured driver. Tenant
+namespace lookups occur only in tenant mode with a nonempty tenant ID. Disallowed
+cross-namespace overrides retain the default and expose a warning indicator;
+lookup errors propagate. The resource builder also shares Python-compatible
+whitespace trimming with runtime configuration. Both cron test suites pass.
+Authenticated tenant lookup, initialized cluster transport, and integration into
+running scheduler loops remain outstanding.

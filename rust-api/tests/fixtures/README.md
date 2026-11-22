@@ -239,3 +239,13 @@ synthetic environment and fake token. No Kubernetes/database imports or network
 calls occurred. Cases cover 29 configurations and 16 resource names, including
 Unicode input and SHA-1 block-padding boundaries. The private SHA-1 implementation
 exists only to preserve existing object names and is not used for authentication.
+
+`cron_runtime.json` captures 64 backend-selection and 96 namespace-resolution
+cases using the original Python functions compiled from AST, a cleared synthetic
+environment, and a recording tenant lookup. The source Git blob hashes are
+`aa684a772a100fb65a6e90e3ca5efd1db1058e29` (`cronjobs_api.py`) and
+`cd8fa4cffb3b1277b17a3e770453e08d44f0d994` (`knative_cron.py`). No application imports,
+database calls, or cluster access occurred. Lookup-call observations are captured
+as well as results, so disabled tenant-namespace mode cannot accidentally perform
+an external lookup. The Rust lookup boundary takes an already-validated optional
+namespace string; validation of database row types remains with its adapter.
