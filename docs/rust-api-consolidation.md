@@ -1092,3 +1092,12 @@ error-count header. A unit test verifies uncertain task commits retain the task
 ID and confirmed prompt state. Local resume's socket tests continue to exercise
 the extracted common validator. Authoritative branch selection and production
 runtime wiring are still required before the Python route can be retired.
+
+Resume-target selection now has scoped SQL and a validated Rust decoder. The
+query binds session, workspace, and tenant, and returns the assigned worker's
+tenant alongside the local port. Selection preserves remote/local/startup
+precedence while rejecting foreign worker tenants and paths changed since
+workspace authorization. OPA fixtures cover precedence, invalid ports, changed
+paths, and missing records; isolated PostgreSQL tests cover real target fields,
+legacy sessions, and denied scope. Production dispatch through this selector and
+the on-demand startup branch remain unfinished.

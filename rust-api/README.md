@@ -975,3 +975,10 @@ queued response when notification fails, with an explicit notification-error
 header; an uncertain task commit returns its task ID and confirmed prompt state.
 The production router still must select the branch from authoritative workspace
 state and provide real identity, persistence, and worker registrations.
+
+`resume_target::resolve` now reads resume-target state from scoped workspace and
+session storage. It chooses remote worker before local agent port, then on-demand
+startup, matching the existing precedence. It verifies the worker's tenant,
+rejects malformed ports, and requires the path to match the authorized workspace
+binding. Missing storage rows and changed scope do not become implicit startup.
+The selector still requires a production database adapter and dispatcher wiring.

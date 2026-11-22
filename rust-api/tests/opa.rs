@@ -1586,6 +1586,7 @@ fn exercise_history_fallback(
     exercise_local_resume(session);
     exercise_resume_task(session);
     exercise_remote_resume(session);
+    exercise_resume_target(session);
     let key = b"a2a:agent:sessions:session:messages";
     let memory = codetether_api::conversations::memory::MemoryHistory::new(2, 4096).unwrap();
     memory
@@ -3084,4 +3085,74 @@ fn receive_resume_stream(stream: codetether_api::http::events::EventStream) -> S
     stop.store(true, Ordering::Release);
     server.join().unwrap();
     output
+}
+
+fn exercise_resume_target(session: &codetether_api::conversations::access::SessionBinding<'_>) {
+    use codetether_api::conversations::resume_target::{self, Database, Error, Target};
+    let mut row = Object::from([
+        (
+            "workspace_id".into(),
+            Value::String(session.workspace().id().into()),
+        ),
+        (
+            "tenant_id".into(),
+            Value::String(session.workspace().tenant_id().into()),
+        ),
+        (
+            "path".into(),
+            Value::String(session.workspace().path().into()),
+        ),
+        ("worker_id".into(), Value::Null),
+        ("agent_port".into(), Value::Null),
+    ]);
+    assert_eq!(resume_target::decode(session, &row), Ok(Target::Start));
+    row.insert("agent_port".into(), Value::from(4312_i64));
+    assert_eq!(
+        resume_target::decode(session, &row),
+        Ok(Target::Local { port: 4312 })
+    );
+    row.insert("worker_id".into(), Value::String("worker".into()));
+    row.insert("worker_tenant_id".into(), Value::String("t1".into()));
+    assert_eq!(
+        resume_target::decode(session, &row),
+        Ok(Target::Remote {
+            worker_id: "worker".into()
+        })
+    );
+    row.insert("worker_tenant_id".into(), Value::String("other".into()));
+    assert_eq!(resume_target::decode(session, &row), Err(Error::WrongScope));
+    row.insert("worker_id".into(), Value::Null);
+    row.insert("agent_port".into(), Value::from(65536_i64));
+    assert_eq!(
+        resume_target::decode(session, &row),
+        Err(Error::InvalidResponse)
+    );
+    row.insert("path".into(), Value::String("/changed".into()));
+    assert_eq!(
+        resume_target::decode(session, &row),
+        Err(Error::ChangedWorkspace)
+    );
+    struct Missing;
+    impl Database for Missing {
+        fn read_resume_target(
+            &self,
+            sql: &str,
+            parameters: &[Value],
+        ) -> Result<Vec<Object>, Error> {
+            assert_eq!(sql, resume_target::SQL);
+            assert_eq!(
+                parameters,
+                &[
+                    Value::String("session".into()),
+                    Value::String("workspace".into()),
+                    Value::String("t1".into())
+                ]
+            );
+            Ok(vec![])
+        }
+    }
+    assert_eq!(
+        resume_target::resolve(session, &Missing),
+        Err(Error::NotFound)
+    );
 }

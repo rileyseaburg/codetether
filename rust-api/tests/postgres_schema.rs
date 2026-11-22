@@ -377,6 +377,24 @@ fn message_upsert_checks_ownership_and_never_overwrites_another_session() {
             assert_eq!(create(id, session, workspace, tenant), "");
         }
     }
+    {
+        use codetether_api::{
+            conversations::resume_target::SQL,
+            json::{self, Value},
+        };
+        let target = |session: &str, workspace: &str, tenant: &str| {
+            // FOR SHARE belongs to the inner query; row_to_json exposes its fields.
+            db.sql(&format!("PREPARE resume_target(text,text,text) AS SELECT row_to_json(t) FROM ({SQL}) t; EXECUTE resume_target('{session}','{workspace}','{tenant}');"))
+        };
+        let Value::Object(row) = json::parse(&target("s1", "w1", "t1")).unwrap() else {
+            panic!()
+        };
+        assert_eq!(row["worker_id"], Value::String("worker1".into()));
+        assert_eq!(row["worker_tenant_id"], Value::String("t1".into()));
+        assert_eq!(target("s2", "w1", "t1"), "");
+        assert_eq!(target("s1", "w1", "t2"), "");
+        assert!(!target("legacy", "w1", "t1").is_empty());
+    }
     let worker_session = |worker: &str| {
         use codetether_api::conversations::session_write::WORKER_SQL;
         db.sql(&format!("PREPARE worker_session(text,text,text,text,text,text,text,timestamptz,timestamptz,text,text) AS {WORKER_SQL}; EXECUTE worker_session('worker-session','w1',NULL,NULL,'worker title','1','{{}}','2026-11-22T12:00:00Z','2026-11-22T12:00:00Z','t1','{worker}');"))
