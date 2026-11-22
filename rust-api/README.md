@@ -897,3 +897,11 @@ empty database result is distinct from a denied or unavailable database. The
 fallback preserves the source's public session object and records degraded
 sources without returning raw errors. It still needs HTTP registration and the
 production identity/database adapters.
+
+`session_details_http::handle` now connects that fallback to the exact workspace
+and codebase `GET /sessions/{session}` routes. Both route IDs must match the
+verified session binding before any source access. It returns the existing
+session object on success, 404 for missing data, 403 for denied ownership, and a
+redacted 503 for unavailable or malformed storage responses. Detail responses
+are marked `no-store`. This completes the HTTP adapter; registration with the
+production identity resolver and database connection remains pending.

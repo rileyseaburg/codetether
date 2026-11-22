@@ -1006,3 +1006,12 @@ tests cover the SQL against isolated PostgreSQL, including existing, legacy,
 missing, foreign-workspace, and denied-tenant cases; OPA fixtures exercise the
 verified-binding parameters and missing/denied/unavailable decode outcomes.
 This completes the read coordinator, not the live production route cutover.
+
+Session details now have an HTTP handler connected to the source coordinator.
+The handler checks both route IDs against the verified binding, accepts GET,
+and preserves successful session objects. Tests cover exact/encoded route
+matching, response parity with the coordinator, missing records, denied reads,
+unavailable or malformed storage, and rejection before database access.
+The adapter deliberately distinguishes missing data from service failure;
+Python's live route remains until production authentication and persistence
+connections can be wired and tested end to end.

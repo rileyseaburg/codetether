@@ -1487,6 +1487,86 @@ fn exercise_history_fallback(
             ),
             Err(detail::Error::Database(session_read::Error::Denied))
         ));
+        {
+            use codetether_api::{conversations::session_details_http as http, http::Request};
+            let mut request = Request {
+                method: "GET".into(),
+                target: "/v1/agent/workspaces/workspace/sessions/session".into(),
+                headers: vec![],
+                trailers: vec![],
+                body: vec![],
+            };
+            let sources = || detail::Inputs {
+                agent: None,
+                read_local_files: false,
+            };
+            let response = http::handle(&request, session, sources(), |_| Ok(row.clone()));
+            assert_eq!(response.status, 200);
+            assert_eq!(
+                json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap(),
+                result.response
+            );
+            assert!(
+                response
+                    .headers
+                    .contains(&("Cache-Control".into(), "no-store".into()))
+            );
+            assert_eq!(
+                http::handle(&request, session, sources(), |_| Ok(json::parse(
+                    r#"{"authorized":true,"sessions":[]}"#
+                )
+                .unwrap()))
+                .status,
+                404
+            );
+            assert_eq!(
+                http::handle(&request, session, sources(), |_| Ok(json::parse(
+                    r#"{"authorized":false,"sessions":[]}"#
+                )
+                .unwrap()))
+                .status,
+                403
+            );
+            assert_eq!(
+                http::handle(&request, session, sources(), |_| Err(
+                    detail::DatabaseUnavailable
+                ))
+                .status,
+                503
+            );
+            assert_eq!(
+                http::handle(&request, session, sources(), |_| Ok(Value::Null)).status,
+                503
+            );
+            for (method, path, status) in [
+                (
+                    "POST",
+                    "/v1/agent/workspaces/workspace/sessions/session",
+                    405,
+                ),
+                ("GET", "/v1/agent/workspaces/foreign/sessions/session", 403),
+                (
+                    "GET",
+                    "/v1/agent/workspaces/workspace/sessions/foreign",
+                    403,
+                ),
+                (
+                    "GET",
+                    "/v1/agent/workspaces/workspace/sessions/session/messages",
+                    404,
+                ),
+            ] {
+                request.method = method.into();
+                request.target = path.into();
+                assert_eq!(
+                    http::handle(&request, session, sources(), |_| panic!(
+                        "rejected request reached storage"
+                    ))
+                    .status,
+                    status
+                );
+            }
+        }
         let Value::Object(mut envelope) = row else {
             panic!()
         };
