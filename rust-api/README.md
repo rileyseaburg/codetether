@@ -656,3 +656,9 @@ upsert. The SQL rechecks and locks session/workspace ownership and refuses an
 ID conflict belonging to another session. Zero returned rows means no authorized
 write. A production adapter must bind parameters, check the result, commit, and
 only then update caches; that adapter remains unimplemented.
+
+`conversations::message_read` prepares a scoped PostgreSQL history query and
+decodes its result through the message-record codec. The query reports current
+authorization separately from the message array, preserving the distinction
+between empty history and revoked access. A production database executor is
+still required; the SQL is currently verified using isolated PostgreSQL tests.

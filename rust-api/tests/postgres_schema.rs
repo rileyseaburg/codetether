@@ -157,8 +157,39 @@ fn message_upsert_checks_ownership_and_never_overwrites_another_session() {
         "updated"
     );
     assert_eq!(db.sql("SELECT count(*) FROM session_messages;"), "2");
+    let read = |session: &str, workspace: &str, tenant: &str, limit: usize| {
+        use codetether_api::{conversations::message_read::READ_SQL, json};
+        let result=db.sql(&format!("PREPARE read_messages(text,text,text,bigint) AS {READ_SQL}; EXECUTE read_messages('{session}','{workspace}','{tenant}',{limit});"));
+        json::parse(&result).unwrap()
+    };
+    use codetether_api::json::{Object, Value};
+    let Value::Object(result) = read("s1", "w1", "t1", 10) else {
+        panic!()
+    };
+    assert_eq!(result["authorized"], Value::Bool(true));
+    let Value::Array(messages) = &result["messages"] else {
+        panic!()
+    };
+    assert_eq!(messages.len(), 1);
+    let Value::Object(message) = &messages[0] else {
+        panic!()
+    };
+    assert_eq!(message["content"], Value::String("updated".into()));
+    let denied = Value::Object(Object::from([
+        ("authorized".into(), Value::Bool(false)),
+        ("messages".into(), Value::Array(vec![])),
+    ]));
+    assert_eq!(read("s1", "w2", "t2", 10), denied);
+    assert_eq!(read("missing", "w1", "t1", 10), denied);
+    let empty = Value::Object(Object::from([
+        ("authorized".into(), Value::Bool(true)),
+        ("messages".into(), Value::Array(vec![])),
+    ]));
+    assert_eq!(read("s2", "w2", "t2", 10), empty);
+    assert_eq!(read("s1", "w1", "t1", 0), empty);
     db.sql("UPDATE workspaces SET tenant_id='t2' WHERE id='w1';");
     assert_eq!(write("m1", "s1", "w1", "t1", "stale-binding"), "");
+    assert_eq!(read("s1", "w1", "t1", 10), denied);
     assert_eq!(
         db.sql("SELECT content FROM session_messages WHERE id='m1';"),
         "updated"

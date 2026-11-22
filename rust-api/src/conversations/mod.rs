@@ -5,6 +5,7 @@ pub mod history_reader;
 pub mod local_agent;
 pub mod local_files;
 pub mod memory;
+pub mod message_read;
 pub mod message_write;
 pub mod records;
 pub mod transcript;

@@ -785,6 +785,59 @@ fn exercise_bound_history(session: &codetether_api::conversations::access::Sessi
     );
     assert_eq!(history::database(session, &[]), Ok(None));
     exercise_history_fallback(session, &client);
+    use codetether_api::conversations::message_read;
+    let response = Value::Object(Object::from([
+        ("authorized".into(), Value::Bool(true)),
+        ("messages".into(), Value::Array(vec![record.to_value()])),
+    ]));
+    assert_eq!(
+        message_read::decode(session, response).unwrap(),
+        vec![record.fields().clone()]
+    );
+    let mut foreign_record = record.fields().clone();
+    foreign_record.insert("session_id".into(), Value::String("foreign".into()));
+    let response = Value::Object(Object::from([
+        ("authorized".into(), Value::Bool(true)),
+        (
+            "messages".into(),
+            Value::Array(vec![Value::Object(foreign_record)]),
+        ),
+    ]));
+    assert_eq!(
+        message_read::decode(session, response),
+        Err(message_read::Error::WrongSession)
+    );
+
+    let args = message_read::parameters(session, 10).unwrap();
+    assert_eq!(
+        args,
+        vec![
+            Value::String("session".into()),
+            Value::String("workspace".into()),
+            Value::String("t1".into()),
+            Value::from(10_i64)
+        ]
+    );
+    assert_eq!(
+        message_read::decode(
+            session,
+            json::parse(r#"{"authorized":false,"messages":[]}"#).unwrap()
+        ),
+        Err(message_read::Error::Denied)
+    );
+    assert!(
+        message_read::decode(
+            session,
+            json::parse(r#"{"authorized":true,"messages":[]}"#).unwrap()
+        )
+        .unwrap()
+        .is_empty()
+    );
+    assert_eq!(
+        message_read::decode(session, json::parse(r#"{"messages":[]}"#).unwrap()),
+        Err(message_read::Error::InvalidResponse)
+    );
+
     let Value::Object(message) =
         json::parse(r#"{"id":"write","session_id":"session","role":"user","content":"hello"}"#)
             .unwrap()

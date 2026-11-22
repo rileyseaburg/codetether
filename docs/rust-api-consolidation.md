@@ -642,3 +642,12 @@ same-session update, foreign-ID collision, wrong tenant/workspace, legacy tenant
 absence, and stale ownership. OPA-backed preparation tests and strict Clippy pass.
 This verifies the statement through psql test infrastructure; the production
 Rust PostgreSQL transport/transaction adapter is still not implemented.
+
+The durable history read now has a parameterized SQL query and native result
+codec. It rechecks and locks session/workspace ownership, distinguishes denied
+access from empty authorized history, orders messages by creation time with an
+ID tie-breaker, and applies a bound limit. The codec refuses missing authorization
+results and foreign-session rows before UI projection. PostgreSQL tests with all
+current migrations pass for normal reads, limits, absent/foreign sessions, empty
+history, and ownership revocation. OPA-backed parameter/codec tests and strict
+Clippy pass. The production PostgreSQL executor remains unfinished.
