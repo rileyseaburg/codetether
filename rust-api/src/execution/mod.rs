@@ -1,5 +1,6 @@
 //! Agent-bridge execution records, distinct from A2A protocol Task objects.
 pub mod repository;
+pub mod cancel;
 use crate::{
     json::{Object, Value},
     timestamp::Timestamp,

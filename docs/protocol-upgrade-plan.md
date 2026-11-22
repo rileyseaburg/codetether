@@ -576,3 +576,20 @@ repeat cancellation, foreign/missing/empty-tenant rejection, retained task
 fields, transaction rollback, and a concurrent worker claim holding the row
 lock before cancellation. Cancellation observes the committed running state
 and leaves the worker claim intact. No application database was used.
+
+`execution::cancel::Write` now prepares bound cancellation parameters with an
+explicit UTC timestamp and consumes the write once through a commit-confirming
+database interface. It distinguishes unknown commit outcome, unavailable storage
+and invalid results. Before publication it checks the returned execution ID,
+tenant, cancelled state, creation timestamp, and cancellation/update timestamps.
+Missing/non-cancellable outcomes require a null task payload and do not publish.
+Publication errors accompany the committed task rather than trigger a write retry.
+A malformed result after commit also must not be treated as proof of rollback.
+
+Validation: four cancellation-adapter tests and one explicit PostgreSQL adapter
+test pass. The PostgreSQL test observes the committed state through a separate
+connection inside the publication callback and preserves that state when the
+callback reports a broker outage. Unknown outcomes, malformed rows and bound
+parameters are covered by contract tests. Clippy passes with warnings denied.
+The PostgreSQL transport in the integration test is test-only; production
+transport and repository wiring remain pending.

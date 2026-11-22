@@ -479,3 +479,37 @@ fn execution_cancellation_is_tenant_scoped_atomic_and_preserves_worker_claims() 
     });
     assert_eq!(db.sql("SELECT status || ':' || worker_id FROM tasks WHERE id='race';"), "running:worker");
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; creates disposable isolated database"]
+fn execution_cancel_adapter_publishes_only_after_visible_commit() {
+    use codetether_api::{
+        execution::cancel::{self, Outcome, Write},
+        json::{self, Value}, timestamp::Timestamp,
+    };
+    // Test-only psql transport: no application DATABASE_URL is consulted.
+    struct Adapter<'a>(&'a Database);
+    impl cancel::Database for Adapter<'_> {
+        fn commit_cancellation(&mut self, sql: &str, parameters: &[Value]) -> Result<Value, cancel::Error> {
+            let args: Vec<_> = parameters.iter().map(|value| {
+                let Value::String(value) = value else { panic!("expected string parameter") };
+                format!("'{}'", value.replace('\'', "''"))
+            }).collect();
+            let result = self.0.sql(&format!("BEGIN; PREPARE cancellation(text,text,timestamptz) AS {sql}; EXECUTE cancellation({}); COMMIT;", args.join(",")));
+            json::parse(&result).map_err(|_| cancel::Error::InvalidResult)
+        }
+    }
+    let db = Database::start();
+    db.sql(BASE_SCHEMA);
+    db.sql("INSERT INTO tenants(id,realm_name) VALUES ('tenant','realm'); INSERT INTO tasks(id,title,prompt,status,tenant_id) VALUES ('task','Task','Prompt','pending','tenant');");
+    let now = Timestamp::from_value(&Value::String("2026-11-22T12:00:00".into())).unwrap();
+    let result = Write::prepare("task", "tenant", &now).unwrap().commit(&mut Adapter(&db), |task| {
+        assert_eq!(task.id(), "task");
+        // This is a new database connection: the update must already be committed.
+        assert_eq!(db.sql("SELECT status FROM tasks WHERE id='task';"), "cancelled");
+        Err("synthetic broker outage")
+    }).unwrap();
+    assert!(matches!(result, Outcome::Cancelled { publication: Err("synthetic broker outage"), .. }));
+    let repeated = Write::prepare("task", "tenant", &now).unwrap().commit(&mut Adapter(&db), |_| -> Result<(), ()> { panic!("repeat cancellation published") }).unwrap();
+    assert!(matches!(repeated, Outcome::NotCancelable));
+}
