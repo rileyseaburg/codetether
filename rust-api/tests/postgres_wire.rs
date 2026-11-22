@@ -1102,6 +1102,7 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
         assert_eq!(setup.query("SELECT id FROM session_messages WHERE id IN ('native-http-message','forged-http-message')", &[]).unwrap().rows, vec![vec![Some("native-http-message".into())]]);
     }
     exercise_conversation_runtime(&db, identity.0.clone(), address, &now);
+    exercise_native_execution_http(&db, identity.0.clone(), address, &now);
     {
         use codetether_api::{
             http::Request,
@@ -2180,4 +2181,159 @@ fn exercise_conversation_runtime(
         403
     );
     assert_eq!(calls.load(Ordering::SeqCst), 7);
+}
+
+fn exercise_native_execution_http(
+    db: &Database,
+    user: codetether_api::json::Object,
+    opa: std::net::SocketAddr,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{
+        execution::AgentTask,
+        http::Request,
+        json::{self, Object, Value},
+        mcp::{Discovery, dispatch::Endpoint},
+        policy::{Opa, access::IdentityVerifier, input::RoleConfig},
+        postgres::{execution_http, usage},
+        protocol::rpc::tasks::AccessError,
+    };
+    use std::cell::Cell;
+    struct Identity(Object);
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> {
+            Ok(self.0.clone())
+        }
+    }
+    let identity = Identity(user);
+    let opa = Opa::new(opa).unwrap();
+    let roles = RoleConfig::default();
+    let discovery = Discovery {
+        name: "CodeTether".into(),
+        version: "test".into(),
+        capabilities: Object::new(),
+        instructions: None,
+    };
+    let endpoint = Endpoint {
+        identity: &identity,
+        opa: &opa,
+        roles: &roles,
+        discovery: &discovery,
+        allowed_origins: &[],
+    };
+    let config = usage::Config {
+        socket: db.dir.join(".s.PGSQL.5432"),
+        user: "postgres".into(),
+        database: "postgres".into(),
+        timeout: Duration::from_secs(5),
+    };
+    let mut probe = db.connect();
+    probe.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('native-mcp-own','t1','Native MCP','Persisted prompt','pending'),('native-mcp-foreign','t2','Foreign MCP','Secret prompt','pending');").unwrap();
+    let request = |name: &str, arguments: &str| {
+        Request {
+        method: "POST".into(), target: "/mcp".into(), trailers: vec![],
+        headers: [("content-type", "application/json"), ("mcp-protocol-version", "2026-07-28"), ("mcp-method", "tools/call"), ("mcp-name", name)].into_iter().map(|(name, value)| codetether_api::http::Header { name: name.into(), value: value.as_bytes().to_vec() }).collect(),
+        body: format!(r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{name}","arguments":{arguments},"_meta":{{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{{}}}}}}}}"#).into_bytes(),
+    }
+    };
+    let calls = Cell::new(0);
+    let publish = |task: &AgentTask| {
+        calls.set(calls.get() + 1);
+        // A separate connection observes the commit before notification.
+        assert_eq!(
+            db.connect()
+                .query("SELECT status FROM tasks WHERE id='native-mcp-own'", &[])
+                .unwrap()
+                .rows,
+            vec![vec![Some("cancelled".into())]]
+        );
+        assert!(json::encode(&task.to_value()).contains("native-mcp-own"));
+        Err::<(), ()>(())
+    };
+    let read = execution_http::handle(
+        &endpoint,
+        &request("get_task", r#"{"task_id":"native-mcp-own"}"#),
+        &config,
+        publish,
+        now,
+    );
+    assert_eq!(read.status, 200);
+    assert!(
+        String::from_utf8(read.body)
+            .unwrap()
+            .contains("Persisted prompt")
+    );
+    let foreign = execution_http::handle(
+        &endpoint,
+        &request("get_task", r#"{"task_id":"native-mcp-foreign"}"#),
+        &config,
+        publish,
+        now,
+    );
+    assert_eq!(foreign.status, 403);
+    let list = execution_http::handle(
+        &endpoint,
+        &request("list_tasks", "{}"),
+        &config,
+        publish,
+        now,
+    );
+    assert_eq!(list.status, 200);
+    assert!(
+        !String::from_utf8(list.body)
+            .unwrap()
+            .contains("Secret prompt")
+    );
+    let cancel = request("cancel_task", r#"{"task_id":"native-mcp-own"}"#);
+    let result = execution_http::handle(&endpoint, &cancel, &config, publish, now);
+    assert_eq!(result.status, 200);
+    assert!(
+        result
+            .headers
+            .contains(&("X-CodeTether-Publication-Errors".into(), "1".into()))
+    );
+    assert!(
+        result
+            .headers
+            .contains(&("Cache-Control".into(), "no-store".into()))
+    );
+    let repeated = execution_http::handle(&endpoint, &cancel, &config, publish, now);
+    assert_eq!(repeated.status, 200);
+    assert_eq!(calls.get(), 1);
+    let Value::Object(body) = json::parse(std::str::from_utf8(&repeated.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    let Value::Object(result) = &body["result"] else {
+        panic!()
+    };
+    assert_eq!(result["isError"], Value::Bool(true));
+    let unavailable = usage::Config {
+        socket: db.dir.join("missing-socket"),
+        user: "postgres".into(),
+        database: "postgres".into(),
+        timeout: Duration::from_secs(1),
+    };
+    let mut discover = request("get_task", "{}");
+    discover.headers.retain(|header| header.name != "mcp-name");
+    discover
+        .headers
+        .iter_mut()
+        .find(|header| header.name == "mcp-method")
+        .unwrap()
+        .value = b"server/discover".to_vec();
+    discover.body = br#"{"jsonrpc":"2.0","id":2,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}"#.to_vec();
+    assert_eq!(
+        execution_http::handle(&endpoint, &discover, &unavailable, publish, now).status,
+        200
+    );
+    let mut denied_origin = request("get_task", r#"{"task_id":"native-mcp-own"}"#);
+    denied_origin.headers.push(codetether_api::http::Header {
+        name: "origin".into(),
+        value: b"https://untrusted.example".to_vec(),
+    });
+    assert_eq!(
+        execution_http::handle(&endpoint, &denied_origin, &unavailable, publish, now).status,
+        403
+    );
 }

@@ -1070,3 +1070,21 @@ forged-worker denial, cross-tenant denial, and exactly one authentication call
 per handled request all passed. Test credentials are synthetic; this is not proof
 of production credential verification. All-target Clippy passed. The CLI still
 serves probes until the production authentication/deployment boundary is wired.
+
+### Native PostgreSQL MCP execution adapter
+
+`postgres::execution_http` connects the authenticated MCP endpoint to native
+PostgreSQL execution storage for `get_task`, `list_tasks` and `cancel_task`.
+Protocol/origin checks and MCP authorization precede connection creation. The
+verified tenant selects the store; resource authorization uses that same store.
+Discovery does not open PostgreSQL. Cancellation notifications run only after
+confirmed commit, with failures reported separately through
+`X-CodeTether-Publication-Errors` rather than retrying the write. Responses use
+`Cache-Control: no-store`.
+
+The PostgreSQL/OPA integration test verifies stored task reads, tenant filtering,
+foreign-task denial, cancellation visibility from a separate connection before
+notification, notification failure reporting, and no second notification on a
+repeat cancellation. It also exercises discovery and rejected origins with an
+unavailable database. This is an adapter for the eventual application dispatcher;
+production credential verification and CLI route exposure remain unfinished.
