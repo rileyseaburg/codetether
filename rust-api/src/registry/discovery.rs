@@ -76,7 +76,8 @@ impl Registry {
 }
 
 impl Registry {
-    /// Validated legacy discovery response. Invalid cards are omitted, as in Python.
+    /// Current cards with registry routing metadata. Older or invalid cards are
+    /// retained in storage but not advertised as current protocol agents.
     /// Cleanup errors are surfaced rather than silently discarded.
     pub fn discover(
         &self,
@@ -86,7 +87,7 @@ impl Registry {
     ) -> Result<Vec<Value>, Error> {
         use crate::{
             json::{self, Object},
-            protocol::models::{AgentCard, WireModel},
+            protocol::v1::{AgentCard, WireModel},
         };
         let snapshot = self.scan(max_age_seconds, now)?;
         let mut agents = vec![];
@@ -96,21 +97,20 @@ impl Registry {
                 .get("card")
                 .and_then(|raw| json::parse(raw).ok())
                 .and_then(|raw| AgentCard::from_value(&raw).ok())
+                .filter(|card| card.name() == name)
             else {
                 continue;
             };
-            // Preserve the legacy conditional-expression precedence: names
-            // without a colon use the name itself, even with a stored role.
-            let role = match name.split_once(':') {
-                Some((prefix, _)) => record
-                    .fields
-                    .get("role")
-                    .filter(|role| !role.is_empty())
-                    .map(String::as_str)
-                    .unwrap_or(prefix),
-                None => &name,
-            }
-            .to_owned();
+            let role = record
+                .fields
+                .get("role")
+                .filter(|role| !role.is_empty())
+                .map(String::as_str)
+                .unwrap_or_else(|| {
+                    name.split_once(':')
+                        .map_or(name.as_str(), |(prefix, _)| prefix)
+                })
+                .to_owned();
             let last_seen = record
                 .fields
                 .get("last_seen")
@@ -127,12 +127,7 @@ impl Registry {
                         .map(Value::String)
                         .unwrap_or(Value::Null),
                 ),
-                (
-                    "description".into(),
-                    Value::String(card.description().into()),
-                ),
-                ("url".into(), Value::String(card.url().into())),
-                ("capabilities".into(), card.capabilities()),
+                ("card".into(), card.to_value()),
                 (
                     "models_supported".into(),
                     record
@@ -162,13 +157,10 @@ impl Registry {
             matches!(agent, Value::Object(object) if object.get("role") == Some(&Value::String(role.into())))
         }).collect())
     }
-    pub fn get_card(
-        &self,
-        name: &str,
-    ) -> Result<Option<crate::protocol::models::AgentCard>, Error> {
+    pub fn get_card(&self, name: &str) -> Result<Option<crate::protocol::v1::AgentCard>, Error> {
         use crate::{
             json,
-            protocol::models::{AgentCard, WireModel},
+            protocol::v1::{AgentCard, WireModel},
         };
         Ok(self.get(name)?.and_then(|record| {
             record
@@ -176,16 +168,18 @@ impl Registry {
                 .get("card")
                 .and_then(|raw| json::parse(raw).ok())
                 .and_then(|raw| AgentCard::from_value(&raw).ok())
+                .filter(|card| card.name() == name)
         }))
     }
     pub fn register_card(
         &self,
-        card: &crate::protocol::models::AgentCard,
+        card: &crate::protocol::v1::AgentCard,
         role: Option<&str>,
         instance: Option<&str>,
         models: &[String],
         now: &Timestamp,
     ) -> Result<(), Error> {
-        self.register(&card.stored_value(), role, instance, models, now)
+        use crate::protocol::v1::WireModel;
+        self.register(&card.to_value(), role, instance, models, now)
     }
 }

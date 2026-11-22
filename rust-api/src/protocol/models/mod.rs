@@ -1,6 +1,5 @@
 //! Typed wire models matching the Python A2A model serializers.
 mod artifact;
-mod card;
 mod dump;
 mod fields;
 mod legacy;
@@ -12,7 +11,6 @@ mod status;
 mod task;
 use crate::json::Value;
 pub use artifact::Artifact;
-pub use card::AgentCard;
 pub(crate) use legacy::text as python_text;
 pub use message::{Message, Role};
 pub use part::{FileContent, Part};

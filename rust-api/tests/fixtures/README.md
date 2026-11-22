@@ -145,8 +145,9 @@ field types, boolean coercion, aliases, nested interfaces/skills/signatures,
 legacy authentication, security-scheme selection, and all four OAuth flow
 schemas. Only Pydantic ValidationError is classified as invalid input. Capture
 used the local Python environment offline, with no services or real credentials.
-These fixtures verify advertised metadata serialization, not signature or token
-verification.
+These fixtures are historical evidence for the retired card codec, not current
+acceptance criteria. A2A 1.0 card and registry tests now exercise the replacement
+format. Neither fixture set establishes signature or token verification.
 
 `broker_events.json` contains 60 outputs captured by calling the actual
 `MessageBroker.publish_message` and `publish_task_update` methods with an

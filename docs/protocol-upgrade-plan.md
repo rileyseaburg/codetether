@@ -421,3 +421,21 @@ Validation: 29 current-protocol unit tests and library Clippy pass. Card cases
 cover ordered interfaces, field aliases, OIDC/mTLS/API-key/HTTP/OAuth metadata,
 PKCE and device flow fields, signature encoding, undefined skill requirements,
 retired fields and conflicting security/flow variants.
+
+Typed registry registration, direct lookup and discovery now consume the current
+Agent Card. Discovery returns the complete card alongside routing/liveness
+metadata, retaining all ordered interfaces and security requirements rather
+than flattening them into one URL. Explicit stored roles take precedence over
+names, fixing the old plain-name role-selection behavior. A card whose name
+does not match its registry key is not advertised.
+
+Older and malformed stored cards remain intact but are excluded from current
+discovery. The superseded Rust card normalizer and legacy wire acceptance test
+have been removed; historical JSON fixtures remain as evidence. Raw registry
+storage, heartbeat and stale-record cleanup continue to operate independently
+of the advertised card format. Public route authorization and UI adaptation
+remain part of the pending production cutover.
+
+Registry cutover validation: 29 current-protocol unit tests and 11 registry
+integration tests pass, including exclusion without rewriting of legacy and
+misnamed cards. Library Clippy passes with warnings denied.

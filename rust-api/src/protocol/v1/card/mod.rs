@@ -8,6 +8,12 @@ pub struct AgentCard {
     wire: Object,
 }
 impl AgentCard {
+    pub fn name(&self) -> &str {
+        let Value::String(name) = &self.wire["name"] else {
+            unreachable!()
+        };
+        name
+    }
     pub fn fields(&self) -> &Object {
         &self.wire
     }

@@ -15,6 +15,11 @@ fn now() -> Timestamp {
 fn card() -> Value {
     json::parse(r#"{"name":"reviewer:machine:1","description":"Review code","url":"https://example.test","capabilities":{"streaming":true},"extension":{"retain":true}}"#).unwrap()
 }
+fn current_card(name: &str) -> Value {
+    let Value::Object(mut card) = json::parse(r#"{"description":"Review code","version":"2.0","supportedInterfaces":[{"url":"https://example.test/a2a","protocolBinding":"JSONRPC","protocolVersion":"1.0","tenant":"tenant"}],"capabilities":{"streaming":true},"defaultInputModes":["text/plain"],"defaultOutputModes":["text/plain"],"skills":[]}"#).unwrap() else { panic!() };
+    card.insert("name".into(), Value::String(name.into()));
+    Value::Object(card)
+}
 #[test]
 fn registration_retains_cards_and_publishes_after_index_updates() {
     let mut redis = support::Redis::start(None);
@@ -242,15 +247,17 @@ fn naive_elapsed_time_handles_calendar_boundaries_exactly() {
 
 #[test]
 fn validated_discovery_enriches_cards_filters_roles_and_cleans_stale_records() {
-    use codetether_api::protocol::models::{AgentCard, WireModel};
+    use codetether_api::protocol::v1::{AgentCard, WireModel};
     let redis = support::Redis::start(None);
     let registry = Registry::new(redis.client());
-    let card = AgentCard::from_value(&card()).unwrap();
+    let card = AgentCard::from_value(&current_card("reviewer:machine:1")).unwrap();
     registry
         .register_card(&card, None, None, &["provider:model".into()], &now())
         .unwrap();
     assert_eq!(registry.get_card(card.name()).unwrap().unwrap(), card);
-    let expected = json::parse(r#"{"name":"reviewer:machine:1","role":"reviewer","instance_id":"machine:1","description":"Review code","url":"https://example.test","capabilities":{"streaming":true,"push_notifications":false,"state_transition_history":false,"extensions":[],"media":null},"models_supported":["provider:model"],"last_seen":"2026-11-22T12:00:00"}"#).unwrap();
+    let Value::Object(mut expected) = json::parse(r#"{"name":"reviewer:machine:1","role":"reviewer","instance_id":"machine:1","models_supported":["provider:model"],"last_seen":"2026-11-22T12:00:00"}"#).unwrap() else { panic!() };
+    expected.insert("card".into(), card.to_value());
+    let expected = Value::Object(expected);
     assert_eq!(
         registry.discover(120, false, &now()).unwrap(),
         std::slice::from_ref(&expected)
@@ -282,12 +289,12 @@ fn validated_discovery_enriches_cards_filters_roles_and_cleans_stale_records() {
 }
 
 #[test]
-fn discovery_retains_legacy_plain_name_role_and_null_metadata() {
-    use codetether_api::protocol::models::{AgentCard, WireModel};
+fn discovery_honors_explicit_plain_name_role_and_null_metadata() {
+    use codetether_api::protocol::v1::{AgentCard, WireModel};
     let redis = support::Redis::start(None);
     let registry = Registry::new(redis.client());
     let card = AgentCard::from_value(
-        &json::parse(r#"{"name":"plain","description":"test","url":"x"}"#).unwrap(),
+        &current_card("plain"),
     )
     .unwrap();
     registry
@@ -308,13 +315,24 @@ fn discovery_retains_legacy_plain_name_role_and_null_metadata() {
     let Value::Object(agent) = &result[0] else {
         panic!()
     };
-    assert_eq!(agent["role"], Value::String("plain".into()));
+    assert_eq!(agent["role"], Value::String("explicit".into()));
     assert_eq!(agent["last_seen"], Value::Null);
     assert_eq!(agent["models_supported"], Value::Null);
-    assert!(
-        registry
-            .discover_by_role("explicit", &now())
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(registry.discover_by_role("explicit", &now()).unwrap().len(), 1);
+}
+
+#[test]
+fn discovery_does_not_advertise_legacy_or_misnamed_cards_as_current() {
+    let redis = support::Redis::start(None);
+    let registry = Registry::new(redis.client());
+    let legacy = card();
+    registry.register(&legacy, None, None, &[], &now()).unwrap();
+    assert!(registry.discover(120, false, &now()).unwrap().is_empty());
+    assert!(registry.get_card("reviewer:machine:1").unwrap().is_none());
+    let stored = registry.get("reviewer:machine:1").unwrap().unwrap();
+    assert_eq!(json::parse(&stored.fields["card"]).unwrap(), legacy);
+    let wrong = json::encode(&current_card("different"));
+    redis.client().command(&[b"HSET", b"agents:reviewer:machine:1", b"card", wrong.as_bytes()]).unwrap();
+    assert!(registry.discover(120, false, &now()).unwrap().is_empty());
+    assert!(registry.get_card("reviewer:machine:1").unwrap().is_none());
 }
