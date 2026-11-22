@@ -5,6 +5,14 @@ use std::{
     time::Duration,
 };
 fn main() {
+    if let Some(path) = std::env::var_os("EXIT_FILE") {
+        std::thread::spawn(move || {
+            while !std::path::Path::new(&path).exists() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::process::exit(0);
+        });
+    }
     let args: Vec<_> = std::env::args().skip(1).collect();
     assert_eq!(args.len(), 5);
     assert_eq!(&args[..4], ["serve", "--hostname", "127.0.0.1", "--port"]);

@@ -947,3 +947,18 @@ generation before stopping the old owner left the newer running record intact.
 Existing launch failure/commit failure and conversation tests also passed.
 All-target Clippy passed. Host/API crash recovery and automatic startup route
 integration remain outstanding; no PID-only process adoption was introduced.
+
+`postgres::agent_registry::Registry` retains managed child owners across requests.
+It serializes local start/stop operations, delegates cross-instance exclusion to
+PostgreSQL reservations, rejects duplicate live starts, and supports explicit
+stop plus polling for exited children. Cleanup retains generation checks and
+returns process/database failures. Dropping the registry stops its remaining
+owned children. No database PID is adopted or used as a kill target.
+
+Validation: the PostgreSQL/OPA integration verified retained startup, duplicate
+start rejection, read-only stop rejection, explicit stop and missing-owner
+results. A controlled fixture exit was detected and cleaned up by reap_exited;
+repeated polling was empty. Dropping a registry with a live fixture cleared the
+port/status and released its listener. All-target Clippy passed. Background
+polling, HTTP on-demand startup composition and recovery after the API itself
+crashes still remain to be wired.

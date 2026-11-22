@@ -1610,4 +1610,48 @@ fn exercise_agent_process(
         vec![vec![None]]
     );
     probe.batch("DROP TRIGGER reject_agent_publication ON workspaces; DROP FUNCTION reject_agent_publication();").unwrap();
+    use codetether_api::postgres::agent_registry::{Error as RegistryError, Registry};
+    let registry = Registry::default();
+    assert_eq!(registry.start(connect(), workspace, &config).unwrap(), port);
+    assert_eq!(
+        registry.start(connect(), workspace, &config),
+        Err(RegistryError::AlreadyRunning)
+    );
+    assert_eq!(registry.stop(read_only), Err(RegistryError::Forbidden));
+    assert_eq!(registry.stop(workspace).unwrap(), Some(true));
+    assert_eq!(registry.stop(workspace).unwrap(), None);
+    let exit_file = directory.join("exit-agent");
+    config
+        .environment
+        .insert("EXIT_FILE".into(), exit_file.to_str().unwrap().into());
+    registry.start(connect(), workspace, &config).unwrap();
+    fs::write(&exit_file, b"exit").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let reaped = registry.reap_exited().unwrap();
+        if !reaped.is_empty() {
+            assert_eq!(reaped.len(), 1);
+            assert_eq!(reaped[0].tenant, workspace.tenant_id());
+            assert_eq!(reaped[0].workspace, workspace.id());
+            assert_eq!(reaped[0].result, Ok(true));
+            break;
+        }
+        assert!(Instant::now() < deadline, "exited agent was not reaped");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(registry.reap_exited().unwrap().is_empty());
+    config.environment.remove("EXIT_FILE");
+    registry.start(connect(), workspace, &config).unwrap();
+    drop(registry);
+    assert_eq!(
+        probe
+            .query(
+                "SELECT agent_port::text, status FROM workspaces WHERE id=$1",
+                &[Some(workspace.id())]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![None, Some("stopped".into())]]
+    );
+    assert!(TcpListener::bind(("127.0.0.1", port)).is_ok());
 }
