@@ -1,6 +1,7 @@
 //! Task lifecycle operations with explicit durable repository ownership.
 mod change;
 mod codec;
+pub mod publishing;
 mod redis_store;
 mod service;
 pub mod update_worker;

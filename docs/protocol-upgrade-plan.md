@@ -343,3 +343,24 @@ plus library Clippy. Tests stop/restart the isolated Redis process, recover an
 unpublished cancellation, reject malformed notifications, verify startup
 failure and idempotent shutdown, and exercise the actual 30-second periodic
 reconciliation interval without a broker publication.
+
+`PublishingRepository` now wraps committed task inserts and changes with the
+existing `task.updated` broker publication. A failed or absent storage mutation
+publishes nothing. Notification failure after a confirmed commit leaves the
+mutation successful, avoiding a false failure response that could cause a caller
+to repeat work. A separately owned monitor exposes publication attempt/failure
+counts and the latest redacted broker error, including after the repository is
+moved into a task service. No automatic mutation or notification retry occurs.
+
+Publication is synchronous and bounded by the broker client's I/O timeout. It is
+not an atomic storage/outbox transaction: the update worker's periodic snapshots
+repair latest state after missed publication, without replaying every transition.
+Deletion notifications and production repository/startup composition remain open.
+
+Validation: 20 broker, Redis lifecycle and publication integration tests pass,
+plus library Clippy. A publishing repository and managed receiver deliver a
+committed cancellation between separate task services without manual test
+publication. With the notification Redis stopped while storage remains healthy,
+commits still succeed, failure counters advance, rejected mutations do not
+publish, and later successful publication clears only the current error while
+retaining historical failure counts.
