@@ -141,6 +141,36 @@ fn message_upsert_checks_ownership_and_never_overwrites_another_session() {
     db.sql("INSERT INTO tenants(id,realm_name) VALUES ('t1','r1'),('t2','r2');
         INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('w1','one','/one','t1'),('w2','two','/two','t2');
         INSERT INTO sessions(id,workspace_id,tenant_id) VALUES ('s1','w1','t1'),('s2','w2','t2'),('legacy','w1',NULL);");
+    {
+        use codetether_api::{
+            conversations::session_details::SQL,
+            json::{self, Value},
+        };
+        let details = |workspace: &str, tenant: &str, session: &str| {
+            let raw = db.sql(&format!("PREPARE session_detail(text,text,text) AS {SQL}; EXECUTE session_detail('{workspace}','{tenant}','{session}');"));
+            let Value::Object(row) = json::parse(&raw).unwrap() else {
+                panic!()
+            };
+            row
+        };
+        for id in ["s1", "legacy"] {
+            let result = details("w1", "t1", id);
+            assert_eq!(result["authorized"], Value::Bool(true));
+            let Value::Array(rows) = &result["sessions"] else {
+                panic!()
+            };
+            assert_eq!(rows.len(), 1);
+            assert!(
+                matches!(&rows[0], Value::Object(row) if row["id"] == Value::String(id.into()))
+            );
+        }
+        for id in ["s2", "missing"] {
+            assert_eq!(details("w1", "t1", id)["sessions"], Value::Array(vec![]));
+        }
+        let denied = details("w1", "t2", "s1");
+        assert_eq!(denied["authorized"], Value::Bool(false));
+        assert_eq!(denied["sessions"], Value::Array(vec![]));
+    }
     let budget = |tenant: &str| {
         use codetether_api::{
             billing::budget::Decision,

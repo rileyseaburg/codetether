@@ -889,3 +889,11 @@ Legacy files may omit their ID, in which case the authorized filename identifies
 them without altering the returned object. Both reject foreign embedded
 messages. Local history now uses the same scope-checked file reader. The
 session-details fallback coordinator and production endpoint are not yet wired.
+
+`session_details` now joins the agent and local-file readers to a scoped durable
+fallback. Its SQL selects one verified session within its workspace and tenant;
+the decoder rejects mismatched IDs, scope, and multiple rows. A successful
+empty database result is distinct from a denied or unavailable database. The
+fallback preserves the source's public session object and records degraded
+sources without returning raw errors. It still needs HTTP registration and the
+production identity/database adapters.

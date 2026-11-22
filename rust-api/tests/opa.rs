@@ -1444,6 +1444,65 @@ fn exercise_history_fallback(
     client: &codetether_api::redis::Client,
 ) {
     use codetether_api::conversations::history_reader::{DatabaseUnavailable, Inputs, Source};
+    {
+        use codetether_api::conversations::{session_details as detail, session_read};
+        let row = json::parse(r#"{"authorized":true,"sessions":[{"id":"session","workspace_id":"workspace","tenant_id":"t1","summary":{},"project_id":null,"directory":null,"title":"persisted","version":null,"created_at":null,"updated_at":null}]}"#).unwrap();
+        let sources = detail::Inputs {
+            agent: None,
+            read_local_files: false,
+        };
+        let result = sources
+            .read(session, |binding| {
+                assert_eq!(
+                    detail::parameters(binding).unwrap(),
+                    vec![
+                        Value::String("workspace".into()),
+                        Value::String("t1".into()),
+                        Value::String("session".into())
+                    ]
+                );
+                Ok(row.clone())
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(result.source, detail::Source::Database);
+        assert!(result.degraded.is_empty());
+        assert!(
+            sources
+                .read(session, |_| Ok(json::parse(
+                    r#"{"authorized":true,"sessions":[]}"#
+                )
+                .unwrap()))
+                .unwrap()
+                .is_none()
+        );
+        assert!(matches!(
+            sources.read(session, |_| Err(detail::DatabaseUnavailable)),
+            Err(detail::Error::Unavailable)
+        ));
+        assert!(matches!(
+            detail::decode(
+                session,
+                json::parse(r#"{"authorized":false,"sessions":[]}"#).unwrap()
+            ),
+            Err(detail::Error::Database(session_read::Error::Denied))
+        ));
+        let Value::Object(mut envelope) = row else {
+            panic!()
+        };
+        let Value::Array(mut rows) = envelope.remove("sessions").unwrap() else {
+            panic!()
+        };
+        let Value::Object(row) = &mut rows[0] else {
+            panic!()
+        };
+        row.insert("id".into(), Value::String("other".into()));
+        envelope.insert("sessions".into(), Value::Array(rows));
+        assert!(matches!(
+            detail::decode(session, Value::Object(envelope)),
+            Err(detail::Error::Database(session_read::Error::WrongScope))
+        ));
+    }
     let key = b"a2a:agent:sessions:session:messages";
     let memory = codetether_api::conversations::memory::MemoryHistory::new(2, 4096).unwrap();
     memory
@@ -1688,6 +1747,10 @@ fn exercise_write_only_binding(
     assert!(matches!(
         codetether_api::conversations::session_read::parameters(session.workspace(), 10),
         Err(codetether_api::conversations::session_read::Error::Forbidden)
+    ));
+    assert!(matches!(
+        codetether_api::conversations::session_details::parameters(session),
+        Err(codetether_api::conversations::session_details::Error::Forbidden)
     ));
     let client = Client::new(Endpoint::Tcp("127.0.0.1:1".parse().unwrap())).unwrap();
     assert_eq!(

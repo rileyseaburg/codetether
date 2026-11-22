@@ -996,3 +996,13 @@ fixture verifies that write-only session bindings cannot invoke either reader.
 Local history shares the scoped file-details read, so explicit foreign scope
 cannot bypass validation through the history path. These are source adapters;
 the details fallback coordinator and HTTP cutover remain to be completed.
+
+Session-details source selection is now connected in Rust: agent, local file,
+then durable storage. The new scoped SQL filters by verified workspace, tenant,
+and session, while allowing legacy null session tenant fields only inside the
+verified workspace. The decoder rechecks scope and the exact session ID, rejects
+multiple rows, and preserves the canonical public database record. Integration
+tests cover the SQL against isolated PostgreSQL, including existing, legacy,
+missing, foreign-workspace, and denied-tenant cases; OPA fixtures exercise the
+verified-binding parameters and missing/denied/unavailable decode outcomes.
+This completes the read coordinator, not the live production route cutover.
