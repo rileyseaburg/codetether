@@ -78,7 +78,20 @@ pub struct WorkerIdentity {
     pub id: String,
     pub tenant: String,
 }
+/// A credential-verified worker and the credential's actual expiry time.
+/// This deadline must come from verified token/certificate claims, never JSON
+/// request fields. Non-expiring credentials require an explicit session limit.
+pub struct StreamIdentity {
+    pub worker: WorkerIdentity,
+    pub expires_at: std::time::SystemTime,
+}
 pub trait IdentityVerifier {
+    /// Long-lived connections require an explicit verified expiry. Implementers
+    /// supporting only individual requests cannot silently grant a stream.
+    fn verify_worker_stream(&self) -> Result<StreamIdentity, Error> {
+        Err(Error::Unauthenticated)
+    }
+
     /// Verify the credential (including signature, expiry, audience and trust
     /// domain where applicable), then resolve its registered worker and tenant.
     /// Never derive this result from request-body IDs or unverified claims.

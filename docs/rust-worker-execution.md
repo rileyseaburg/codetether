@@ -134,5 +134,10 @@ hold a database connection or transaction between frames. Task notifications
 remain hints; claims and leases are authoritative.
 
 This endpoint is exercised through the shared runtime with a supplied test
-identity verifier. Production credential verification, credential-expiry-driven
-stream termination, and standalone binary activation remain unfinished.
+identity verifier. Production credential verification and standalone binary activation remain
+unfinished. Stream verifiers must now supply the verified credential expiry;
+request-only verifiers reject stream authorization by default. The transport
+closes at that deadline, checking both wall time and monotonic elapsed time,
+including while idle and after potentially slow authorization lookups. A
+reconnect requires newly verified credentials. This expiry bound does not
+implement upstream credential revocation or cryptographic verification.

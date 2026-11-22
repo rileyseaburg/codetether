@@ -222,3 +222,19 @@ fn saturated_stream_pool_keeps_normal_requests_available() {
     stop.store(true, Ordering::Release);
     thread.join().unwrap();
 }
+
+#[test]
+fn idle_credential_expiry_closes_socket_and_drops_subscription() {
+    let (_sender, stream) = EventStream::channel(1).unwrap();
+    let dropped = Arc::new(AtomicBool::new(false));
+    let stream = stream.with_guard(Guard(dropped.clone()))
+        .with_deadline(std::time::SystemTime::now() + Duration::from_millis(100)).unwrap();
+    let (address, stop, thread) = server(stream);
+    let mut reader = connect(address, "GET");
+    let mut body = String::new();
+    reader.read_to_string(&mut body).unwrap();
+    assert!(body.is_empty());
+    assert!(dropped.load(Ordering::Acquire));
+    stop.store(true, Ordering::Release);
+    thread.join().unwrap();
+}

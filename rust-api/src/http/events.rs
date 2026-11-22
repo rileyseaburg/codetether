@@ -7,7 +7,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, SyncSender},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EventError {
@@ -75,6 +75,7 @@ pub struct EventStream {
     // Holds a task subscription until transport completion/disconnect.
     guard: Option<Box<dyn Send>>,
     delivery_check: Option<Box<dyn Fn() -> bool + Send>>,
+    deadline: Option<Box<(SystemTime, Instant)>>,
 }
 impl EventStream {
     pub fn channel(capacity: usize) -> Result<(EventSender, Self), EventError> {
@@ -94,8 +95,35 @@ impl EventStream {
                 overflow,
                 guard: None,
                 delivery_check: None,
+                deadline: None,
             },
         ))
+    }
+    /// Bound a connection by both wall and monotonic time. Adding a later
+    /// deadline cannot extend an existing one; clock rollback cannot extend it.
+    pub fn with_deadline(mut self, expires_at: SystemTime) -> Result<Self, EventError> {
+        let remaining = expires_at
+            .duration_since(SystemTime::now())
+            .map_err(|_| EventError::Closed)?;
+        let monotonic = Instant::now()
+            .checked_add(remaining)
+            .ok_or(EventError::Closed)?;
+        self.deadline = Some(Box::new(match self.deadline.as_deref() {
+            Some(&(wall, instant)) => (wall.min(expires_at), instant.min(monotonic)),
+            None => (expires_at, monotonic),
+        }));
+        Ok(self)
+    }
+    fn check_deadline(&self) -> io::Result<()> {
+        if self
+            .deadline
+            .as_deref()
+            .is_some_and(|&(wall, instant)| SystemTime::now() >= wall || Instant::now() >= instant)
+        {
+            Err(io::ErrorKind::PermissionDenied.into())
+        } else {
+            Ok(())
+        }
     }
     pub fn with_guard(mut self, guard: impl Send + 'static) -> Self {
         self.guard = Some(Box::new((self.guard.take(), guard)));
@@ -112,8 +140,9 @@ impl EventStream {
         self
     }
     fn check_delivery(&self) -> io::Result<()> {
+        self.check_deadline()?;
         if self.delivery_check.as_ref().is_none_or(|check| check()) {
-            Ok(())
+            self.check_deadline()
         } else {
             Err(io::ErrorKind::PermissionDenied.into())
         }
@@ -153,6 +182,7 @@ impl EventStream {
         }
         let mut last_write = Instant::now();
         loop {
+            self.check_deadline()?;
             if shutdown.load(Ordering::Acquire) {
                 return Ok(());
             }
@@ -184,6 +214,56 @@ impl EventStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn deadlines_cannot_be_extended_or_bypassed_by_wall_clock_rollback() {
+        let (sender, stream) = EventStream::channel(1).unwrap();
+        let first = SystemTime::now() + Duration::from_secs(60);
+        let mut stream = stream.with_deadline(first).unwrap();
+        let deadline = *stream.deadline.as_deref().unwrap();
+        stream = stream
+            .with_deadline(first + Duration::from_secs(60))
+            .unwrap();
+        assert_eq!(stream.deadline.as_deref(), Some(&deadline));
+        // Simulate elapsed monotonic time while the wall clock is still earlier
+        // than the credential's expiration. Neither replay nor live may pass.
+        stream.deadline = Some(Box::new((first, Instant::now())));
+        sender
+            .send(Event::json(None, None, &Value::Null).unwrap())
+            .unwrap();
+        let stream = stream
+            .prepend_event(Event::json(None, None, &Value::Null).unwrap())
+            .unwrap();
+        assert_eq!(
+            stream
+                .drive(&AtomicBool::new(false), |_| panic!("expired payload"))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        let (_, stream) = EventStream::channel(1).unwrap();
+        assert!(stream.with_deadline(SystemTime::UNIX_EPOCH).is_err());
+    }
+    #[test]
+    fn expiration_during_access_lookup_prevents_frame_write() {
+        let (_sender, stream) = EventStream::channel(1).unwrap();
+        let stream = stream
+            .prepend_event(Event::json(None, None, &Value::Null).unwrap())
+            .unwrap()
+            .with_deadline(SystemTime::now() + Duration::from_millis(10))
+            .unwrap()
+            .with_delivery_check(|| {
+                std::thread::sleep(Duration::from_millis(20));
+                true
+            });
+        assert_eq!(
+            stream
+                .drive(&AtomicBool::new(false), |_| panic!("expired during lookup"))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::PermissionDenied
+        );
+    }
+
     #[test]
     fn delivery_checks_cover_replay_and_cannot_be_replaced() {
         let (_sender, stream) = EventStream::channel(1).unwrap();

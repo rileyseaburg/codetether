@@ -55,16 +55,19 @@ pub fn handle(
     registry: &ConnectedRegistry,
     now: &Timestamp,
 ) -> Outgoing {
-    let worker = match identity.verify_worker() {
-        Ok(worker)
+    let (worker, expires_at) = match identity.verify_worker_stream() {
+        Ok(crate::conversations::worker_sync::StreamIdentity { worker, expires_at })
             if !worker.id.is_empty() && worker.id.len() <= 512 && !worker.tenant.is_empty() =>
         {
-            worker
+            (worker, expires_at)
         }
         Ok(_) | Err(Error::Unauthenticated) => return failure(401, "invalid_worker_identity"),
         Err(Error::Forbidden) => return failure(403, "forbidden"),
         Err(_) => return failure(503, "identity_unavailable"),
     };
+    if expires_at <= std::time::SystemTime::now() {
+        return failure(401, "worker_credential_expired");
+    }
     if request.method != "GET" {
         let mut response = Response::json(405, &Value::Null);
         response.headers.push(("Allow".into(), "GET".into()));
@@ -97,6 +100,10 @@ pub fn handle(
     let (_, stream) = match registry.connect(registered, now, cursor) {
         Ok(value) => value,
         Err(_) => return failure(503, "subscription_unavailable"),
+    };
+    let stream = match stream.with_deadline(expires_at) {
+        Ok(stream) => stream,
+        Err(_) => return failure(401, "worker_credential_expired"),
     };
     let config = Config {
         socket: config.socket.clone(),
@@ -141,4 +148,59 @@ fn failure(status: u16, detail: &str) -> Outgoing {
         .headers
         .push(("Cache-Control".into(), "no-store".into()));
     response.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::conversations::worker_sync::StreamIdentity;
+    struct Identity;
+    impl IdentityVerifier for Identity {
+        fn verify_worker(&self) -> Result<WorkerIdentity, Error> {
+            panic!("request-only verification cannot authorize an unbounded stream")
+        }
+    }
+    struct Expired;
+    impl IdentityVerifier for Expired {
+        fn verify_worker(&self) -> Result<WorkerIdentity, Error> {
+            unreachable!()
+        }
+        fn verify_worker_stream(&self) -> Result<StreamIdentity, Error> {
+            Ok(StreamIdentity {
+                worker: WorkerIdentity {
+                    id: "worker".into(),
+                    tenant: "tenant".into(),
+                },
+                expires_at: std::time::SystemTime::UNIX_EPOCH,
+            })
+        }
+    }
+    #[test]
+    fn missing_or_expired_stream_authorization_fails_before_database_access() {
+        let request = Request {
+            method: "GET".into(),
+            target: PATH.into(),
+            headers: vec![],
+            trailers: vec![],
+            body: vec![],
+        };
+        let config = Config {
+            socket: "/nonexistent/stream-auth-test".into(),
+            user: "test".into(),
+            database: "test".into(),
+            timeout: std::time::Duration::from_millis(1),
+        };
+        let registry = ConnectedRegistry::new(1, 1).unwrap();
+        let now = Timestamp::now_naive_utc().unwrap();
+        for response in [
+            handle(&request, &Identity, &config, &registry, &now),
+            handle(&request, &Expired, &config, &registry, &now),
+        ] {
+            let Outgoing::Buffered(response) = response else {
+                panic!("unauthorized stream")
+            };
+            assert_eq!(response.status, 401);
+        }
+        assert!(registry.snapshot("tenant").unwrap().is_empty());
+    }
 }

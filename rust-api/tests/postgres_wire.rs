@@ -2100,6 +2100,10 @@ fn exercise_conversation_runtime(
         }
     }
     impl worker_sync::IdentityVerifier for Identity {
+        fn verify_worker_stream(&self) -> Result<worker_sync::StreamIdentity, worker_sync::Error> {
+            Ok(worker_sync::StreamIdentity { worker: self.verify_worker()?, expires_at: std::time::SystemTime::now() + Duration::from_secs(300) })
+        }
+
         fn verify_worker(&self) -> Result<worker_sync::WorkerIdentity, worker_sync::Error> {
             Ok(worker_sync::WorkerIdentity {
                 id: "worker-two".into(),
@@ -3856,6 +3860,10 @@ fn exercise_worker_event_revocation(db: &Database, now: &codetether_api::timesta
     use codetether_api::{conversations::worker_sync, http::{Outgoing, Request}, postgres::{usage, worker_events}, workers::ConnectedRegistry};
     struct Identity;
     impl worker_sync::IdentityVerifier for Identity {
+        fn verify_worker_stream(&self) -> Result<worker_sync::StreamIdentity, worker_sync::Error> {
+            Ok(worker_sync::StreamIdentity { worker: self.verify_worker()?, expires_at: std::time::SystemTime::now() + Duration::from_secs(300) })
+        }
+
         fn verify_worker(&self) -> Result<worker_sync::WorkerIdentity, worker_sync::Error> {
             Ok(worker_sync::WorkerIdentity { id: "event-worker".into(), tenant: "t1".into() })
         }
