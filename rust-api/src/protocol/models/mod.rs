@@ -6,11 +6,13 @@ mod legacy_printable;
 mod message;
 mod part;
 mod status;
+mod task;
 use crate::json::Value;
 pub use artifact::Artifact;
 pub use message::{Message, Role};
 pub use part::{FileContent, Part};
 pub use status::TaskStatusInfo;
+pub use task::{OperationalStatus, Progress, Task};
 
 /// A validation failure that never includes user content.
 #[derive(Clone, Debug, PartialEq, Eq)]

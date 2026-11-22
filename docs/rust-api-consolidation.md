@@ -111,9 +111,11 @@ exception adapters, HTTP dispatch, and security middleware remain outstanding.
 File content, parts, messages, artifacts, and structured task status are now
 implemented with 393 captured-Python acceptance/output cases. The JSON object
 representation retains insertion order because the legacy part converter makes
-that order visible when converting dictionary content to text. The full Task
-model and its operational fields/timestamps are still outstanding; these wire
-models have not replaced Python route handlers yet.
+that order visible when converting dictionary content to text. The operational
+Task model and both its operational and A2A projections are now implemented
+with 177 reference cases. Timestamp conversion has 288 reference cases,
+including calendar boundaries and overflow. These models have not replaced
+Python route handlers, persistence, lifecycle services, or dispatch yet.
 
 Validation commands are in `rust-api/README.md`. Passing these component tests
 does not establish runtime API, authentication, persistence, or worker parity.

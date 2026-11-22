@@ -1,0 +1,74 @@
+//! Microsecond timestamps matching the Python Task model's stored date forms.
+mod calendar;
+mod epoch;
+mod parse;
+use crate::json::Value;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// A validated wall-clock timestamp, retaining an optional explicit UTC offset.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Timestamp {
+    year: u32,
+    month: u32,
+    day: u32,
+    hour: u32,
+    minute: u32,
+    second: u32,
+    micros: u32,
+    offset_minutes: Option<i32>,
+}
+
+/// A date conversion failure without the source value or user content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TimestampError;
+
+impl Timestamp {
+    /// Decode an ISO date/time or the Python model's numeric epoch forms.
+    pub fn from_value(value: &Value) -> Result<Self, TimestampError> {
+        match value {
+            Value::String(value) => parse::parse(value),
+            Value::Number(value) => epoch::number(value.as_str()),
+            _ => Err(TimestampError),
+        }
+    }
+    /// Current UTC wall time, without an offset, matching datetime.utcnow().
+    pub fn now_naive_utc() -> Result<Self, TimestampError> {
+        let micros = match SystemTime::now().duration_since(UNIX_EPOCH) {
+            Ok(duration) => duration.as_micros() as i128,
+            Err(error) => -(error.duration().as_micros() as i128),
+        };
+        let mut time = calendar::from_epoch_micros(micros)?;
+        time.offset_minutes = None;
+        Ok(time)
+    }
+    /// Python datetime.isoformat(): UTC is written as +00:00, if present.
+    pub fn isoformat(&self) -> String {
+        self.format(false)
+    }
+    /// Python's JSON datetime representation: explicit UTC is written as Z.
+    pub fn json_string(&self) -> String {
+        self.format(true)
+    }
+    fn format(&self, json: bool) -> String {
+        let mut text = format!(
+            "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+            self.year, self.month, self.day, self.hour, self.minute, self.second
+        );
+        if self.micros != 0 {
+            text.push_str(&format!(".{:06}", self.micros));
+        }
+        if let Some(offset) = self.offset_minutes {
+            if json && offset == 0 {
+                text.push('Z');
+            } else {
+                text.push_str(&format!(
+                    "{}{:02}:{:02}",
+                    if offset < 0 { '-' } else { '+' },
+                    offset.abs() / 60,
+                    offset.abs() % 60
+                ));
+            }
+        }
+        text
+    }
+}

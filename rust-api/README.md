@@ -28,6 +28,12 @@ Implemented foundations:
   models, checked against 393 Python acceptance/output fixtures. Legacy parts,
   field aliases, null omission, Unicode representation, and numeric text
   conversion remain compatible with those reference cases.
+- The operational Task model and its A2A-only projection, checked against 177
+  Python fixtures, including internal fields, progress validation, defaults,
+  legacy pending status, and nested artifacts/messages.
+- Standard-library timestamp parsing and formatting, checked against 288
+  Python fixtures covering ISO forms, offsets, epoch conversions, leap years,
+  calendar limits, and overflow. Default task timestamps use the system clock.
 
 Python consumers have not been switched. These implementations do not yet prove
 end-to-end API parity. In particular, JSON duplicate-key rejection is deliberately
@@ -35,8 +41,8 @@ stricter than Python's default decoder and must be covered in API contract tests
 The error constructors that build domain-specific messages, exception conversion,
 and root request dispatch remain to be migrated. Problem timestamps are currently
 explicit formatter inputs; the production clock adapter remains to be wired.
-The full operational Task model, its timestamps, storage, and dispatch remain
-to be migrated. The structured status model is only one part of that work.
+Task storage, lifecycle services, and dispatch remain to be migrated. The Task
+model alone does not provide persistence or execute work.
 
 See [migration scope](../docs/rust-api-consolidation.md) for the remaining work
 and unresolved system-library/service boundary.

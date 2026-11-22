@@ -43,3 +43,20 @@ ranges for which Python's `chr(codepoint).isprintable()` is false across
 the original legacy string representation without a runtime Unicode library
 or Python process. These compatibility fixtures do not certify other Python
 model classes or the full operational Task model.
+
+`tasks.json` captures 177 cases from the operational `Task` model, including
+`model_dump(mode='json', by_alias=True, exclude_none=True)` and `a2a_dict()`.
+The created/updated default factories were fixed to naive UTC
+`2026-11-22T12:00:00.123456` for reproducible fixtures. Tests explicitly inject
+that clock value; production defaults use the system clock. The fixtures include
+the existing A2A projection's trailing `Z`, including when the stored timestamp
+already has an offset. They preserve current behavior rather than certifying
+that representation as a new timestamp format.
+
+`timestamps.json` captures 288 `TypeAdapter(datetime)` conversions using the
+same reference environment. Both `datetime.isoformat()` and the JSON serializer
+are recorded because explicit UTC uses `+00:00` in the former and `Z` in the
+latter. The fixtures also preserve the reference implementation's different
+handling of numeric-float and decimal-string negative epochs. Coverage includes
+calendar boundaries, 120 seeded random epoch values, and oversized values.
+No Python interpreter is needed to run any Rust fixture tests.
