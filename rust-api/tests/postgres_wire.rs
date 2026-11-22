@@ -1490,4 +1490,95 @@ fn exercise_agent_process(
     assert!(matches!(config.start(workspace), Err(Error::Timeout)));
     config.bearer = "bad\r\nheader".into();
     assert!(matches!(config.start(workspace), Err(Error::InvalidConfig)));
+    use codetether_api::postgres::agent_start::{
+        Database as Starter, Error as StartError, LaunchError,
+    };
+    let connect = || {
+        Starter::connect(
+            &directory.join(".s.PGSQL.5432"),
+            "postgres",
+            "postgres",
+            Duration::from_secs(5),
+        )
+        .unwrap()
+    };
+    let mut probe = Session::connect(
+        &directory.join(".s.PGSQL.5432"),
+        "postgres",
+        "postgres",
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    config.bearer = "synthetic-process-token".into();
+    config.startup_timeout = Duration::from_secs(3);
+    config
+        .environment
+        .insert("FIXTURE_MODE".into(), "serve".into());
+    let mut launched = connect()
+        .reserve(workspace, port)
+        .unwrap()
+        .launch(workspace, &config)
+        .unwrap();
+    assert!(launched.status().unwrap().is_none());
+    assert_eq!(
+        probe
+            .query(
+                "SELECT agent_port::text, status FROM workspaces WHERE id=$1",
+                &[Some(workspace.id())]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some(port.to_string()), Some("running".into())]]
+    );
+    launched.stop().unwrap();
+    probe
+        .query(
+            "UPDATE workspaces SET agent_port=NULL, status='active' WHERE id=$1",
+            &[Some(workspace.id())],
+        )
+        .unwrap();
+    config
+        .environment
+        .insert("FIXTURE_MODE".into(), "exit".into());
+    assert!(matches!(
+        connect()
+            .reserve(workspace, port)
+            .unwrap()
+            .launch(workspace, &config),
+        Err(LaunchError::Process(Error::Exited))
+    ));
+    assert_eq!(
+        probe
+            .query(
+                "SELECT agent_port::text FROM workspaces WHERE id=$1",
+                &[Some(workspace.id())]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![None]]
+    );
+    config
+        .environment
+        .insert("FIXTURE_MODE".into(), "serve".into());
+    probe.batch("CREATE FUNCTION reject_agent_publication() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.status = 'running' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_agent_publication AFTER UPDATE ON workspaces DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_agent_publication();").unwrap();
+    assert!(matches!(
+        connect()
+            .reserve(workspace, port)
+            .unwrap()
+            .launch(workspace, &config),
+        Err(LaunchError::Persistence(StartError::OutcomeUnknown))
+    ));
+    // The child was stopped on failed publication, and the failed commit left no port.
+    assert!(TcpListener::bind(("127.0.0.1", port)).is_ok());
+    assert_eq!(
+        probe
+            .query(
+                "SELECT agent_port::text FROM workspaces WHERE id=$1",
+                &[Some(workspace.id())]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![None]]
+    );
+    probe.batch("DROP TRIGGER reject_agent_publication ON workspaces; DROP FUNCTION reject_agent_publication();").unwrap();
 }

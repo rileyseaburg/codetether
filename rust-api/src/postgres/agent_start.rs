@@ -13,6 +13,12 @@ pub enum Error {
     InvalidResult,
     OutcomeUnknown,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LaunchError {
+    InvalidReservation,
+    Process(crate::conversations::agent_process::Error),
+    Persistence(Error),
+}
 pub struct Database {
     connection: Session,
 }
@@ -106,6 +112,31 @@ impl Database {
     }
 }
 impl Reservation {
+    /// Keep both database locks across child startup. A failed publication drops
+    /// and stops the new child; uncertain commits remain explicit to the caller.
+    /// The returned owner must be retained and its eventual exit reconciled with
+    /// the workspace row before permitting another start.
+    pub fn launch(
+        self,
+        workspace: &WorkspaceBinding,
+        config: &crate::conversations::agent_process::Config,
+    ) -> Result<crate::conversations::agent_process::Running, LaunchError> {
+        if config.port != self.port
+            || workspace.id() != self.workspace
+            || workspace.tenant_id() != self.tenant
+            || workspace.path() != self.path
+        {
+            return Err(LaunchError::InvalidReservation);
+        }
+        let mut running = config.start(workspace).map_err(LaunchError::Process)?;
+        if running.status().map_err(LaunchError::Process)?.is_some() {
+            return Err(LaunchError::Process(
+                crate::conversations::agent_process::Error::Exited,
+            ));
+        }
+        self.publish().map_err(LaunchError::Persistence)?;
+        Ok(running)
+    }
     pub fn port(&self) -> u16 {
         self.port
     }

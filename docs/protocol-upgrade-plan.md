@@ -914,3 +914,19 @@ an already-running workspace, and rejection of an already-published port. The
 existing process lifecycle, conversation and resume tests also passed. All-target
 Clippy passed. This coordinates participating API starters; integration with the
 owned process, shutdown state cleanup and crash reconciliation remain pending.
+
+Startup reservations now expose `launch`, connecting the native process owner to
+the database transaction. It checks that workspace, tenant, path and configured
+port match the reservation, keeps the row/port locks through readiness, verifies
+the child has not exited, and publishes running state before returning the owned
+child. Any startup or publication failure drops the owner and stops the child;
+COMMIT uncertainty remains an explicit persistence error without automatic retry.
+
+Validation: the PostgreSQL/OPA integration test launched the disposable Rust
+agent through a reservation and observed its committed port/running status from
+another connection. Early process exit rolled back without publishing a port.
+A deferred trigger raised during COMMIT; the call reported OutcomeUnknown, the
+child released its listening port, and the database retained no agent port.
+All-target Clippy passed. Keeping the returned owner alive, clearing state on
+normal shutdown, and reconciling uncertain/crashed startup are still lifecycle
+manager responsibilities to wire before enabling automatic HTTP startup.
