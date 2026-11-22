@@ -210,11 +210,15 @@ fn registry(value: &Value) -> bool {
         _ => false,
     }
 }
-// Match json.dumps(..., ensure_ascii=True) string escaping and separators.
-// Numeric tokens retain their input spelling rather than Python float rounding;
-// byte-for-byte numeric fallback-text parity remains to be implemented.
+// Match json.dumps(..., ensure_ascii=True) escaping, separators and numeric
+// normalization rather than preserving noncanonical input number spellings.
 fn python_json(value: &Value) -> String {
     match value {
+        Value::Number(_) => match python_text(value).as_str() {
+            "inf" => "Infinity".into(),
+            "-inf" => "-Infinity".into(),
+            text => text.into(),
+        },
         Value::Object(o) => format!(
             "{{{}}}",
             o.iter()

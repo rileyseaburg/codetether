@@ -825,3 +825,11 @@ the existing authorization permit. Tests cover malformed path components,
 legacy aliases, wrong scope/worker/method/media type with no writes, and successful
 dispatch with a controlled database. Production route registration remains
 disabled until identity, ownership lookup, and database adapters are supplied.
+
+The previously noted worker-content numeric spelling gap now uses the existing
+Python-compatible number formatter, with JSON's Infinity spelling for overflow.
+All 530 newly captured numeric cases pass, covering original input spellings,
+negative zero, arbitrary-precision integers, exponent boundaries, subnormals,
+overflow/underflow, and deterministic finite-float samples. Existing content and
+record fixtures also pass, and strict library Clippy is clean. These are
+serialization checks; production endpoint parity remains unestablished.

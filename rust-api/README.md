@@ -678,9 +678,10 @@ the write. The production database adapter and endpoint wiring remain pending.
 `conversations::worker_message::content` projects worker-sync message content:
 explicit text, concatenated parts, then `info.content`, while suppressing embedded
 worker registry data. Python-captured fixtures cover 17 cases. Structured fallback
-text uses ASCII escapes and Python-style separators, but numeric tokens retain
-their original spelling. Full worker-sync normalization, billing, and endpoint
-wiring remain pending.
+text uses ASCII escapes, Python-style separators, and normalized numeric text.
+An additional 530 Python-captured numeric cases cover exponent formatting,
+negative zero, large integers, subnormals, and overflow. Production worker-sync
+endpoint wiring remains pending.
 
 Worker message records now normalize role, model, timestamps, cost, tokens, and
 tool calls. `worker_message::prepare` checks a writable session binding and

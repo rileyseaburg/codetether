@@ -13,8 +13,15 @@ by extracting and executing `_extract_message_content` from the AST of
 It covers explicit-content precedence, text-part concatenation, alternate info
 content, Unicode and control whitespace, structured fallback JSON, malformed
 shapes, and both object and sampled-array worker-registry suppression. No server,
-database, or external service was used. Arbitrary floating-point fallback-text
-formatting is not covered; Rust currently retains original numeric token spelling.
+database, or external service was used. Numeric formatting is covered separately
+by `worker_numeric_content.json`.
+
+`worker_numeric_content.json` contains 530 raw JSON input strings with expected
+content from that same Python extractor. Inputs retain their original number
+spelling until Python parses them. Cases include negative zero, noncanonical
+exponents, arbitrary-precision integers, subnormals, overflow/underflow, and 512
+deterministically sampled finite IEEE-754 values (seed 234987). This checks Rust's
+normalized fallback text against Python's parsing and JSON serialization.
 
 `worker_message_records.json` contains 29 cases captured by extracting the same
 handler's nested field extractors plus `_normalize_model_value` and

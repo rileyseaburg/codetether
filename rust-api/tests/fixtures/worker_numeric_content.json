@@ -1,0 +1,2122 @@
+[
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-0}}}",
+    "expected": "{\"number\": 0}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":0}}}",
+    "expected": "{\"number\": 0}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-0.0}}}",
+    "expected": "{\"number\": -0.0}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.00}}}",
+    "expected": "{\"number\": 1.0}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1e0}}}",
+    "expected": "{\"number\": 1.0}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1E+003}}}",
+    "expected": "{\"number\": 1000.0}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1e400}}}",
+    "expected": "{\"number\": Infinity}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1e400}}}",
+    "expected": "{\"number\": -Infinity}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1e-400}}}",
+    "expected": "{\"number\": 0.0}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1e-400}}}",
+    "expected": "{\"number\": -0.0}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":9007199254740993}}}",
+    "expected": "{\"number\": 9007199254740993}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":123456789012345678901234567890}}}",
+    "expected": "{\"number\": 123456789012345678901234567890}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1e-4}}}",
+    "expected": "{\"number\": 0.0001}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1e-5}}}",
+    "expected": "{\"number\": 1e-05}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1e15}}}",
+    "expected": "{\"number\": 1000000000000000.0}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1e16}}}",
+    "expected": "{\"number\": 1e+16}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.2250738585072014e-308}}}",
+    "expected": "{\"number\": 2.2250738585072014e-308}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5e-324}}}",
+    "expected": "{\"number\": 5e-324}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.40537037938950068e+36}}}",
+    "expected": "{\"number\": 4.4053703793895007e+36}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.11631036638845173e+256}}}",
+    "expected": "{\"number\": -1.1163103663884517e+256}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.69466752273475905e-102}}}",
+    "expected": "{\"number\": 5.694667522734759e-102}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.77386702174395498e-212}}}",
+    "expected": "{\"number\": -1.773867021743955e-212}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":7.76662393775644088e+86}}}",
+    "expected": "{\"number\": 7.766623937756441e+86}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-9.42344895974210628e+110}}}",
+    "expected": "{\"number\": -9.423448959742106e+110}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.94794317694561671e-172}}}",
+    "expected": "{\"number\": 4.9479431769456167e-172}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.90218523324827941e+248}}}",
+    "expected": "{\"number\": -3.9021852332482794e+248}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.67583398986015932e+27}}}",
+    "expected": "{\"number\": -5.675833989860159e+27}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.62715390541056644e+158}}}",
+    "expected": "{\"number\": -6.627153905410566e+158}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.51605562878795523e-130}}}",
+    "expected": "{\"number\": 3.5160556287879552e-130}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.34487973379967375e+25}}}",
+    "expected": "{\"number\": -5.344879733799674e+25}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-7.42957112240788433e+191}}}",
+    "expected": "{\"number\": -7.429571122407884e+191}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.72318579227383610e-109}}}",
+    "expected": "{\"number\": 3.723185792273836e-109}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.58783301471292859e-208}}}",
+    "expected": "{\"number\": 2.5878330147129286e-208}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.82718099668010961e+286}}}",
+    "expected": "{\"number\": -1.8271809966801096e+286}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.79236975639592433e-271}}}",
+    "expected": "{\"number\": -1.7923697563959243e-271}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.85718827932377999e-167}}}",
+    "expected": "{\"number\": -4.85718827932378e-167}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.13800326755363000e+209}}}",
+    "expected": "{\"number\": -4.13800326755363e+209}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.34672847486877006e+293}}}",
+    "expected": "{\"number\": 1.34672847486877e+293}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.60278100398010171e-209}}}",
+    "expected": "{\"number\": 1.6027810039801017e-209}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.41822677853780840e+299}}}",
+    "expected": "{\"number\": 5.4182267785378084e+299}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.54237958381454022e-237}}}",
+    "expected": "{\"number\": -1.5423795838145402e-237}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.11886111703945257e+285}}}",
+    "expected": "{\"number\": -6.118861117039453e+285}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.17569618392639828e-114}}}",
+    "expected": "{\"number\": -1.1756961839263983e-114}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.42647326080580068e+233}}}",
+    "expected": "{\"number\": -3.4264732608058007e+233}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":7.85478432107021238e-143}}}",
+    "expected": "{\"number\": 7.854784321070212e-143}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.29419936918664413e+83}}}",
+    "expected": "{\"number\": -3.294199369186644e+83}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-7.22151731867247314e-296}}}",
+    "expected": "{\"number\": -7.221517318672473e-296}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.93383430263571467e+63}}}",
+    "expected": "{\"number\": 1.9338343026357147e+63}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.43953417144855621e-114}}}",
+    "expected": "{\"number\": -1.4395341714485562e-114}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.53559973731467791e+76}}}",
+    "expected": "{\"number\": 3.535599737314678e+76}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-9.30152565464049218e-188}}}",
+    "expected": "{\"number\": -9.301525654640492e-188}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.27216427811166440e+123}}}",
+    "expected": "{\"number\": -5.2721642781116644e+123}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":8.90010044550297407e-63}}}",
+    "expected": "{\"number\": 8.900100445502974e-63}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.14024342344436245e+158}}}",
+    "expected": "{\"number\": -3.1402434234443625e+158}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":9.21313208470027515e+194}}}",
+    "expected": "{\"number\": 9.213132084700275e+194}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.23781297694106333e-97}}}",
+    "expected": "{\"number\": -4.2378129769410633e-97}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.44291634914800420e-05}}}",
+    "expected": "{\"number\": -1.4429163491480042e-05}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.28932118436343290e-02}}}",
+    "expected": "{\"number\": -0.012893211843634329}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.48180192007031574e+158}}}",
+    "expected": "{\"number\": 1.4818019200703157e+158}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.14233451618206807e-203}}}",
+    "expected": "{\"number\": 1.1423345161820681e-203}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.42626166230860827e-192}}}",
+    "expected": "{\"number\": -1.4262616623086083e-192}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.32530317827071945e+287}}}",
+    "expected": "{\"number\": -1.3253031782707195e+287}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.65291681874806693e+258}}}",
+    "expected": "{\"number\": 3.652916818748067e+258}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.48332304997810769e-177}}}",
+    "expected": "{\"number\": 1.4833230499781077e-177}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":9.78340241772033588e-259}}}",
+    "expected": "{\"number\": 9.783402417720336e-259}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.84247274620406694e+166}}}",
+    "expected": "{\"number\": -2.842472746204067e+166}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":9.55822063883393990e+84}}}",
+    "expected": "{\"number\": 9.55822063883394e+84}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.92707680489796684e+57}}}",
+    "expected": "{\"number\": -4.927076804897967e+57}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-7.61489898989163074e-66}}}",
+    "expected": "{\"number\": -7.614898989891631e-66}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.45299084912106406e-50}}}",
+    "expected": "{\"number\": -6.452990849121064e-50}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.91599474034816457e+172}}}",
+    "expected": "{\"number\": 2.9159947403481646e+172}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":9.35186051294192616e+258}}}",
+    "expected": "{\"number\": 9.351860512941926e+258}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":6.68871087972081416e+94}}}",
+    "expected": "{\"number\": 6.688710879720814e+94}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.20059546312842241e+258}}}",
+    "expected": "{\"number\": 2.2005954631284224e+258}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.20494429094040786e+135}}}",
+    "expected": "{\"number\": 1.2049442909404079e+135}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":7.70367266485356400e+15}}}",
+    "expected": "{\"number\": 7703672664853564.0}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.09238952070283752e+59}}}",
+    "expected": "{\"number\": 2.0923895207028375e+59}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.26522893187965426e+05}}}",
+    "expected": "{\"number\": 126522.89318796543}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":8.27096403054358712e-185}}}",
+    "expected": "{\"number\": 8.270964030543587e-185}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.83774132024225024e+106}}}",
+    "expected": "{\"number\": -6.83774132024225e+106}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.52336574486624519e+147}}}",
+    "expected": "{\"number\": -3.523365744866245e+147}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.63672129052528686e+189}}}",
+    "expected": "{\"number\": -5.636721290525287e+189}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.61393338317524406e-268}}}",
+    "expected": "{\"number\": -6.613933383175244e-268}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.63475862248021682e-113}}}",
+    "expected": "{\"number\": 4.634758622480217e-113}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.31805227085421059e-169}}}",
+    "expected": "{\"number\": -1.3180522708542106e-169}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.80916447665835540e+100}}}",
+    "expected": "{\"number\": 1.8091644766583554e+100}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.74994638668743148e-305}}}",
+    "expected": "{\"number\": 1.7499463866874315e-305}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":7.08750780927708653e+22}}}",
+    "expected": "{\"number\": 7.0875078092770865e+22}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-7.64834588811619482e+132}}}",
+    "expected": "{\"number\": -7.648345888116195e+132}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.59459598364069593e-281}}}",
+    "expected": "{\"number\": 4.594595983640696e-281}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.47980084032273819e-138}}}",
+    "expected": "{\"number\": 1.4798008403227382e-138}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.82189277747524574e-241}}}",
+    "expected": "{\"number\": 4.821892777475246e-241}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.57126580975255144e+212}}}",
+    "expected": "{\"number\": 3.5712658097525514e+212}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":8.79529564569890229e-05}}}",
+    "expected": "{\"number\": 8.795295645698902e-05}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.46064785860363246e+261}}}",
+    "expected": "{\"number\": -1.4606478586036325e+261}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.87009858019300545e-10}}}",
+    "expected": "{\"number\": -1.8700985801930054e-10}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.56446125803055719e+155}}}",
+    "expected": "{\"number\": 1.5644612580305572e+155}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.41850928441651232e-34}}}",
+    "expected": "{\"number\": -2.4185092844165123e-34}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.57461286690067467e+62}}}",
+    "expected": "{\"number\": 5.574612866900675e+62}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.48212865174049052e-238}}}",
+    "expected": "{\"number\": 5.4821286517404905e-238}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":6.64130792347610970e-110}}}",
+    "expected": "{\"number\": 6.64130792347611e-110}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":7.94794082754725579e+55}}}",
+    "expected": "{\"number\": 7.947940827547256e+55}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.77477961985898258e+299}}}",
+    "expected": "{\"number\": -4.7747796198589826e+299}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.16073977044341064e+88}}}",
+    "expected": "{\"number\": -3.1607397704434106e+88}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.23533978916936705e+122}}}",
+    "expected": "{\"number\": 1.235339789169367e+122}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.10680712675684016e+189}}}",
+    "expected": "{\"number\": 1.1068071267568402e+189}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.96715045625938625e+290}}}",
+    "expected": "{\"number\": 1.9671504562593863e+290}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-7.70263614331478160e-03}}}",
+    "expected": "{\"number\": -0.007702636143314782}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.34056198220012761e-165}}}",
+    "expected": "{\"number\": 3.3405619822001276e-165}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.10240379318831601e+266}}}",
+    "expected": "{\"number\": -3.102403793188316e+266}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.02581583479931315e+149}}}",
+    "expected": "{\"number\": 2.0258158347993132e+149}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.15809829678547453e-239}}}",
+    "expected": "{\"number\": 5.1580982967854745e-239}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.43313447620458595e+206}}}",
+    "expected": "{\"number\": -5.433134476204586e+206}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.01603375428411667e+202}}}",
+    "expected": "{\"number\": -2.0160337542841167e+202}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.70232547471197704e+60}}}",
+    "expected": "{\"number\": -6.702325474711977e+60}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.41576982907403798e+241}}}",
+    "expected": "{\"number\": -3.415769829074038e+241}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.41688787653536608e-17}}}",
+    "expected": "{\"number\": -1.416887876535366e-17}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.12371225931690038e-280}}}",
+    "expected": "{\"number\": -3.1237122593169004e-280}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.69662734942898374e+26}}}",
+    "expected": "{\"number\": -3.696627349428984e+26}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.24785167251958132e-111}}}",
+    "expected": "{\"number\": 1.2478516725195813e-111}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.44806557862147498e-224}}}",
+    "expected": "{\"number\": 5.448065578621475e-224}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.27724056944767141e-131}}}",
+    "expected": "{\"number\": 1.2772405694476714e-131}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.56047397757430884e-128}}}",
+    "expected": "{\"number\": 1.5604739775743088e-128}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.27197950324923163e-273}}}",
+    "expected": "{\"number\": 5.271979503249232e-273}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.18708896469006057e+73}}}",
+    "expected": "{\"number\": 1.1870889646900606e+73}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.25661147586711407e-242}}}",
+    "expected": "{\"number\": 1.256611475867114e-242}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.38633046590048506e-14}}}",
+    "expected": "{\"number\": -3.386330465900485e-14}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.81649946055046305e-168}}}",
+    "expected": "{\"number\": -2.816499460550463e-168}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-8.67549834866606699e-153}}}",
+    "expected": "{\"number\": -8.675498348666067e-153}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.88287322563379063e-48}}}",
+    "expected": "{\"number\": 2.8828732256337906e-48}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.19234277623997035e+139}}}",
+    "expected": "{\"number\": -2.1923427762399703e+139}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.02203128558104956e+12}}}",
+    "expected": "{\"number\": 2022031285581.0496}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-7.48406676985926441e+282}}}",
+    "expected": "{\"number\": -7.484066769859264e+282}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-9.35236940290558824e-55}}}",
+    "expected": "{\"number\": -9.352369402905588e-55}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.91262875070741907e-248}}}",
+    "expected": "{\"number\": -2.912628750707419e-248}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.85890068983123114e+77}}}",
+    "expected": "{\"number\": -4.858900689831231e+77}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":7.17063353778437736e-246}}}",
+    "expected": "{\"number\": 7.170633537784377e-246}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.42571706694798659e+265}}}",
+    "expected": "{\"number\": -1.4257170669479866e+265}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.96604384888290609e-107}}}",
+    "expected": "{\"number\": -2.966043848882906e-107}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.75467584091038233e+42}}}",
+    "expected": "{\"number\": -2.7546758409103823e+42}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.27661475604260222e-237}}}",
+    "expected": "{\"number\": 1.2766147560426022e-237}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-9.26911210531863884e-107}}}",
+    "expected": "{\"number\": -9.269112105318639e-107}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.40850824188951776e+35}}}",
+    "expected": "{\"number\": -3.408508241889518e+35}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-7.78649910845615576e-25}}}",
+    "expected": "{\"number\": -7.786499108456156e-25}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.39875356908716795e-98}}}",
+    "expected": "{\"number\": 1.398753569087168e-98}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":6.75566841785560899e-112}}}",
+    "expected": "{\"number\": 6.755668417855609e-112}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.35975432176421981e-230}}}",
+    "expected": "{\"number\": -2.35975432176422e-230}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":8.02033409821985425e-102}}}",
+    "expected": "{\"number\": 8.020334098219854e-102}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-7.16296166252453579e-10}}}",
+    "expected": "{\"number\": -7.162961662524536e-10}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.87723809886400940e+232}}}",
+    "expected": "{\"number\": 3.8772380988640094e+232}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.19522041994288594e-208}}}",
+    "expected": "{\"number\": -4.195220419942886e-208}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-9.71831680008166311e+270}}}",
+    "expected": "{\"number\": -9.718316800081663e+270}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.43078674255066313e-275}}}",
+    "expected": "{\"number\": -1.4307867425506631e-275}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.96013951508507032e+239}}}",
+    "expected": "{\"number\": -6.96013951508507e+239}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.55464804303645563e-158}}}",
+    "expected": "{\"number\": -2.5546480430364556e-158}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.04087893347953114e+223}}}",
+    "expected": "{\"number\": 4.040878933479531e+223}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.44316351996939113e+225}}}",
+    "expected": "{\"number\": -1.4431635199693911e+225}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.71287507353159511e-37}}}",
+    "expected": "{\"number\": -3.712875073531595e-37}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.63314553640721030e-60}}}",
+    "expected": "{\"number\": 1.6331455364072103e-60}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.32067830518551753e-32}}}",
+    "expected": "{\"number\": 3.3206783051855175e-32}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.00317148025710676e-87}}}",
+    "expected": "{\"number\": 2.0031714802571068e-87}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-9.24451976897195225e+287}}}",
+    "expected": "{\"number\": -9.244519768971952e+287}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.19845811939036448e-284}}}",
+    "expected": "{\"number\": 5.1984581193903645e-284}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":6.72363406582781870e-296}}}",
+    "expected": "{\"number\": 6.723634065827819e-296}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.84296083435826633e-183}}}",
+    "expected": "{\"number\": 5.842960834358266e-183}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.34364129883547064e-32}}}",
+    "expected": "{\"number\": -3.3436412988354706e-32}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-7.21181854960211519e+255}}}",
+    "expected": "{\"number\": -7.211818549602115e+255}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":6.25217265497171205e+146}}}",
+    "expected": "{\"number\": 6.252172654971712e+146}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.00744748898709123e+210}}}",
+    "expected": "{\"number\": 2.0074474889870912e+210}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.31885948083700781e+100}}}",
+    "expected": "{\"number\": 1.3188594808370078e+100}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.92426877051582081e+129}}}",
+    "expected": "{\"number\": 4.924268770515821e+129}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.57837707807810020e+55}}}",
+    "expected": "{\"number\": 4.5783770780781e+55}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.09678009754956427e+230}}}",
+    "expected": "{\"number\": -3.0967800975495643e+230}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.35156315101292519e+80}}}",
+    "expected": "{\"number\": -1.3515631510129252e+80}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.90675484231398242e-164}}}",
+    "expected": "{\"number\": 1.9067548423139824e-164}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.02701944545887731e+05}}}",
+    "expected": "{\"number\": -102701.94454588773}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.32140203542061168e-157}}}",
+    "expected": "{\"number\": 5.3214020354206117e-157}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.06482369426852306e+78}}}",
+    "expected": "{\"number\": -3.064823694268523e+78}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.12969881185777754e-141}}}",
+    "expected": "{\"number\": 5.1296988118577775e-141}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.02348484232352266e-72}}}",
+    "expected": "{\"number\": -3.0234848423235227e-72}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.63344436923903146e+232}}}",
+    "expected": "{\"number\": 2.6334443692390315e+232}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":7.09135684179720453e-127}}}",
+    "expected": "{\"number\": 7.0913568417972045e-127}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.56154493001136593e-148}}}",
+    "expected": "{\"number\": -6.561544930011366e-148}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.38535892815709169e+108}}}",
+    "expected": "{\"number\": -2.3853589281570917e+108}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.12421854111576288e+123}}}",
+    "expected": "{\"number\": 4.124218541115763e+123}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.13859254642833985e+273}}}",
+    "expected": "{\"number\": 1.1385925464283398e+273}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.58349500249730187e-288}}}",
+    "expected": "{\"number\": 4.583495002497302e-288}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.08683447793895540e-40}}}",
+    "expected": "{\"number\": 3.0868344779389554e-40}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.11615233862068715e+154}}}",
+    "expected": "{\"number\": -5.116152338620687e+154}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":8.76877952539943262e+283}}}",
+    "expected": "{\"number\": 8.768779525399433e+283}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-9.81643373222055741e-207}}}",
+    "expected": "{\"number\": -9.816433732220557e-207}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.36322922243186389e-285}}}",
+    "expected": "{\"number\": -2.363229222431864e-285}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.81273594322326607e+233}}}",
+    "expected": "{\"number\": 1.812735943223266e+233}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.94250701536669718e-110}}}",
+    "expected": "{\"number\": 1.9425070153666972e-110}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.62947362511881437e+193}}}",
+    "expected": "{\"number\": -2.6294736251188144e+193}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.06693667487840201e+270}}}",
+    "expected": "{\"number\": -6.066936674878402e+270}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.16156622137990096e-41}}}",
+    "expected": "{\"number\": 4.161566221379901e-41}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.07381984889095468e-128}}}",
+    "expected": "{\"number\": 1.0738198488909547e-128}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.84416660381331499e-101}}}",
+    "expected": "{\"number\": -1.844166603813315e-101}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.18976486644647085e+82}}}",
+    "expected": "{\"number\": 1.1897648664464708e+82}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.45833277911887279e+62}}}",
+    "expected": "{\"number\": -2.458332779118873e+62}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":7.17834491020438010e+181}}}",
+    "expected": "{\"number\": 7.17834491020438e+181}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-9.91651750496163557e-245}}}",
+    "expected": "{\"number\": -9.916517504961636e-245}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-8.59529590523680252e+141}}}",
+    "expected": "{\"number\": -8.595295905236803e+141}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.27338440778587708e+167}}}",
+    "expected": "{\"number\": -3.273384407785877e+167}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.39665945935744884e-257}}}",
+    "expected": "{\"number\": 2.396659459357449e-257}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.33999716662888743e+279}}}",
+    "expected": "{\"number\": -1.3399971666288874e+279}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.37947487088657060e-114}}}",
+    "expected": "{\"number\": -3.3794748708865706e-114}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.71460780309469458e-130}}}",
+    "expected": "{\"number\": -5.7146078030946946e-130}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.93982804029433543e+211}}}",
+    "expected": "{\"number\": -1.9398280402943354e+211}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":8.38331387972283906e-09}}}",
+    "expected": "{\"number\": 8.383313879722839e-09}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.69956550500764655e+78}}}",
+    "expected": "{\"number\": 1.6995655050076465e+78}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.80613934465694769e+86}}}",
+    "expected": "{\"number\": -1.8061393446569477e+86}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.52643642605857871e+30}}}",
+    "expected": "{\"number\": -1.5264364260585787e+30}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":7.01575501043996882e-276}}}",
+    "expected": "{\"number\": 7.015755010439969e-276}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.55670160951358285e+167}}}",
+    "expected": "{\"number\": -1.5567016095135828e+167}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":6.36876881945934621e+230}}}",
+    "expected": "{\"number\": 6.368768819459346e+230}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.59017896575677086e+306}}}",
+    "expected": "{\"number\": 3.590178965756771e+306}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.98683936863824708e-63}}}",
+    "expected": "{\"number\": -1.986839368638247e-63}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":6.89017170993486983e-239}}}",
+    "expected": "{\"number\": 6.89017170993487e-239}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.91744145571877385e+70}}}",
+    "expected": "{\"number\": 1.9174414557187738e+70}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.15311625593024526e+148}}}",
+    "expected": "{\"number\": -4.153116255930245e+148}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.67364823592419216e-167}}}",
+    "expected": "{\"number\": -1.6736482359241922e-167}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.66035974549358895e+35}}}",
+    "expected": "{\"number\": 2.660359745493589e+35}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":6.05544561412979393e+274}}}",
+    "expected": "{\"number\": 6.055445614129794e+274}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.59449253619499981e-221}}}",
+    "expected": "{\"number\": 1.5944925361949998e-221}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":8.36201647351824472e+76}}}",
+    "expected": "{\"number\": 8.362016473518245e+76}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.66296495844783150e-266}}}",
+    "expected": "{\"number\": -2.6629649584478315e-266}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":7.19542445983035835e-303}}}",
+    "expected": "{\"number\": 7.195424459830358e-303}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":8.99444745501152112e+178}}}",
+    "expected": "{\"number\": 8.994447455011521e+178}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":9.01412259912199029e+157}}}",
+    "expected": "{\"number\": 9.01412259912199e+157}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":7.81093843534389368e+137}}}",
+    "expected": "{\"number\": 7.810938435343894e+137}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.85625546721445813e+262}}}",
+    "expected": "{\"number\": -4.856255467214458e+262}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.22814537690484644e+192}}}",
+    "expected": "{\"number\": 1.2281453769048464e+192}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.52249811645464502e-75}}}",
+    "expected": "{\"number\": -2.522498116454645e-75}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.23759874346762570e-206}}}",
+    "expected": "{\"number\": 1.2375987434676257e-206}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.96194718278005520e-211}}}",
+    "expected": "{\"number\": 5.961947182780055e-211}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":8.28924978223564762e-13}}}",
+    "expected": "{\"number\": 8.289249782235648e-13}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.29950625125620398e-11}}}",
+    "expected": "{\"number\": 1.299506251256204e-11}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.04707136486629451e-116}}}",
+    "expected": "{\"number\": -4.0470713648662945e-116}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.04346212490737886e+290}}}",
+    "expected": "{\"number\": -6.043462124907379e+290}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.51388976719984589e+147}}}",
+    "expected": "{\"number\": 3.513889767199846e+147}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.00440985155012358e+58}}}",
+    "expected": "{\"number\": -1.0044098515501236e+58}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.22661312245728270e-142}}}",
+    "expected": "{\"number\": 2.2266131224572827e-142}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.37433377467151638e+237}}}",
+    "expected": "{\"number\": 3.3743337746715164e+237}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-7.14103935363570178e+199}}}",
+    "expected": "{\"number\": -7.141039353635702e+199}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.71954702403521826e+109}}}",
+    "expected": "{\"number\": -1.7195470240352183e+109}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.71700640550085817e-293}}}",
+    "expected": "{\"number\": -1.7170064055008582e-293}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.83999595248407331e-252}}}",
+    "expected": "{\"number\": 1.8399959524840733e-252}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.46593623896908975e-147}}}",
+    "expected": "{\"number\": -5.46593623896909e-147}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.06935070635280316e-78}}}",
+    "expected": "{\"number\": -6.069350706352803e-78}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.07268859768426166e+245}}}",
+    "expected": "{\"number\": 4.0726885976842617e+245}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.74478690507031490e-184}}}",
+    "expected": "{\"number\": 2.744786905070315e-184}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.27333653258195120e+224}}}",
+    "expected": "{\"number\": 3.273336532581951e+224}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.17611509152793790e+77}}}",
+    "expected": "{\"number\": -3.176115091527938e+77}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":6.42685288128467555e+299}}}",
+    "expected": "{\"number\": 6.4268528812846755e+299}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-8.38336342993819299e-198}}}",
+    "expected": "{\"number\": -8.383363429938193e-198}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-9.72420842876997024e+191}}}",
+    "expected": "{\"number\": -9.72420842876997e+191}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.61931637009503809e+66}}}",
+    "expected": "{\"number\": -4.619316370095038e+66}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.20353266383355263e+62}}}",
+    "expected": "{\"number\": 1.2035326638335526e+62}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.23083518815907095e-26}}}",
+    "expected": "{\"number\": 1.230835188159071e-26}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":9.70886296678265516e-168}}}",
+    "expected": "{\"number\": 9.708862966782655e-168}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.53856603505556329e-179}}}",
+    "expected": "{\"number\": 4.538566035055563e-179}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-9.51655842914973044e+76}}}",
+    "expected": "{\"number\": -9.51655842914973e+76}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.61745161228306924e+67}}}",
+    "expected": "{\"number\": 1.6174516122830692e+67}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.68691513406631012e-227}}}",
+    "expected": "{\"number\": -3.68691513406631e-227}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.76297962464769342e+194}}}",
+    "expected": "{\"number\": 2.7629796246476934e+194}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.09741767158622468e-88}}}",
+    "expected": "{\"number\": 1.0974176715862247e-88}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.94533580242196337e-138}}}",
+    "expected": "{\"number\": -3.9453358024219634e-138}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.36714405752524393e-267}}}",
+    "expected": "{\"number\": 1.367144057525244e-267}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.65674082862480135e-147}}}",
+    "expected": "{\"number\": 5.656740828624801e-147}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.97095587875327009e-30}}}",
+    "expected": "{\"number\": -4.97095587875327e-30}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.17114768982586645e-145}}}",
+    "expected": "{\"number\": -1.1711476898258664e-145}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.30174744802796407e+173}}}",
+    "expected": "{\"number\": -1.301747448027964e+173}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.34743138470632666e+38}}}",
+    "expected": "{\"number\": 2.3474313847063267e+38}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.67500845427661936e-93}}}",
+    "expected": "{\"number\": -2.6750084542766194e-93}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-8.80206733676794337e+217}}}",
+    "expected": "{\"number\": -8.802067336767943e+217}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.48139934180341957e+47}}}",
+    "expected": "{\"number\": -1.4813993418034196e+47}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.54636763242718171e-104}}}",
+    "expected": "{\"number\": -6.546367632427182e-104}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.71138210840960463e-257}}}",
+    "expected": "{\"number\": 5.711382108409605e-257}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.45974005591693044e+228}}}",
+    "expected": "{\"number\": -3.4597400559169304e+228}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.51954407916865037e-24}}}",
+    "expected": "{\"number\": 1.5195440791686504e-24}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.23486729323559999e-296}}}",
+    "expected": "{\"number\": -3.2348672932356e-296}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.16812278700628553e+298}}}",
+    "expected": "{\"number\": 4.1681227870062855e+298}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-9.72712217920590791e-231}}}",
+    "expected": "{\"number\": -9.727122179205908e-231}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.42122251780044436e+07}}}",
+    "expected": "{\"number\": 44212225.17800444}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.31817371209977341e-55}}}",
+    "expected": "{\"number\": -1.3181737120997734e-55}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.60982614206880109e-239}}}",
+    "expected": "{\"number\": -1.609826142068801e-239}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.03482582716492384e-170}}}",
+    "expected": "{\"number\": -4.034825827164924e-170}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-9.89489006875113142e-250}}}",
+    "expected": "{\"number\": -9.894890068751131e-250}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.20267442474069528e-151}}}",
+    "expected": "{\"number\": 1.2026744247406953e-151}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.04986451847596662e+279}}}",
+    "expected": "{\"number\": 2.0498645184759666e+279}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.14245683234202988e-296}}}",
+    "expected": "{\"number\": 2.14245683234203e-296}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.55290086325792918e+150}}}",
+    "expected": "{\"number\": -3.552900863257929e+150}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":6.59220555583926873e-250}}}",
+    "expected": "{\"number\": 6.592205555839269e-250}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.68910335728262435e+167}}}",
+    "expected": "{\"number\": -4.6891033572826244e+167}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.29221762067134360e-183}}}",
+    "expected": "{\"number\": 2.2922176206713436e-183}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":7.82885426474008586e+137}}}",
+    "expected": "{\"number\": 7.828854264740086e+137}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.74639468668934975e+286}}}",
+    "expected": "{\"number\": -2.7463946866893497e+286}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.17763541355483272e+161}}}",
+    "expected": "{\"number\": 2.1776354135548327e+161}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.19505717571817797e-130}}}",
+    "expected": "{\"number\": -5.195057175718178e-130}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":6.99013508626343124e+40}}}",
+    "expected": "{\"number\": 6.990135086263431e+40}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.21521122323874834e+118}}}",
+    "expected": "{\"number\": 2.2152112232387483e+118}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":7.94726643989707025e+218}}}",
+    "expected": "{\"number\": 7.94726643989707e+218}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-7.75976858461012608e+50}}}",
+    "expected": "{\"number\": -7.759768584610126e+50}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.13570779232234170e-245}}}",
+    "expected": "{\"number\": 3.1357077923223417e-245}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.69351216967029428e-227}}}",
+    "expected": "{\"number\": -2.6935121696702943e-227}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.52918029283824411e+260}}}",
+    "expected": "{\"number\": -1.529180292838244e+260}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.40209566556274578e+253}}}",
+    "expected": "{\"number\": -1.4020956655627458e+253}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.79850115224785559e-101}}}",
+    "expected": "{\"number\": 3.7985011522478556e-101}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.14956676286556347e+233}}}",
+    "expected": "{\"number\": -5.1495667628655635e+233}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.27762098649016754e-270}}}",
+    "expected": "{\"number\": 1.2776209864901675e-270}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.11248143217457399e-116}}}",
+    "expected": "{\"number\": 1.112481432174574e-116}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-8.42698208078337948e-95}}}",
+    "expected": "{\"number\": -8.42698208078338e-95}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.02701298119884655e+168}}}",
+    "expected": "{\"number\": -1.0270129811988466e+168}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.99350751507986020e+278}}}",
+    "expected": "{\"number\": 3.99350751507986e+278}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.33082682901908366e+105}}}",
+    "expected": "{\"number\": 2.3308268290190837e+105}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.56152044401827685e-164}}}",
+    "expected": "{\"number\": -1.5615204440182769e-164}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.62018329320283832e+80}}}",
+    "expected": "{\"number\": -3.6201832932028383e+80}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.90591878249089047e-62}}}",
+    "expected": "{\"number\": 1.9059187824908905e-62}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.94228206804556617e+125}}}",
+    "expected": "{\"number\": -4.942282068045566e+125}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":8.09546457766032000e-243}}}",
+    "expected": "{\"number\": 8.09546457766032e-243}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.78741216555492959e-121}}}",
+    "expected": "{\"number\": -1.7874121655549296e-121}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.20351343719497814e+308}}}",
+    "expected": "{\"number\": -1.2035134371949781e+308}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-9.41272166593730213e-41}}}",
+    "expected": "{\"number\": -9.412721665937302e-41}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.79915455183072559e+20}}}",
+    "expected": "{\"number\": 1.7991545518307256e+20}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.21227140578415020e-224}}}",
+    "expected": "{\"number\": 1.2122714057841502e-224}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-7.88828289916159202e+113}}}",
+    "expected": "{\"number\": -7.888282899161592e+113}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.54690654121409887e-155}}}",
+    "expected": "{\"number\": -3.546906541214099e-155}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.98984021570490071e-147}}}",
+    "expected": "{\"number\": -3.9898402157049007e-147}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.50313934908424864e+196}}}",
+    "expected": "{\"number\": 5.503139349084249e+196}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.13688106889618072e-209}}}",
+    "expected": "{\"number\": -2.1368810688961807e-209}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.37997275786344709e-277}}}",
+    "expected": "{\"number\": 2.379972757863447e-277}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.54751215435555777e-53}}}",
+    "expected": "{\"number\": -6.547512154355558e-53}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.29565784915534346e+25}}}",
+    "expected": "{\"number\": 3.2956578491553435e+25}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":6.33490138929662837e+87}}}",
+    "expected": "{\"number\": 6.334901389296628e+87}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.21978775470314445e-283}}}",
+    "expected": "{\"number\": 3.2197877547031445e-283}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.21786183380388859e-148}}}",
+    "expected": "{\"number\": 2.2178618338038886e-148}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.59722877473159972e+262}}}",
+    "expected": "{\"number\": 1.5972287747315997e+262}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.89316012249482676e+248}}}",
+    "expected": "{\"number\": 5.893160122494827e+248}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-7.13638001864677662e-152}}}",
+    "expected": "{\"number\": -7.136380018646777e-152}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.09102390944189708e+68}}}",
+    "expected": "{\"number\": -2.091023909441897e+68}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.53891374333221581e+199}}}",
+    "expected": "{\"number\": 1.5389137433322158e+199}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":9.12096427532180780e-29}}}",
+    "expected": "{\"number\": 9.120964275321808e-29}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.27325912572049772e+40}}}",
+    "expected": "{\"number\": -4.2732591257204977e+40}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.71871149414478768e+158}}}",
+    "expected": "{\"number\": -5.718711494144788e+158}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.33125038718146425e-92}}}",
+    "expected": "{\"number\": -3.331250387181464e-92}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.88743725238183947e+199}}}",
+    "expected": "{\"number\": 2.8874372523818395e+199}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.56679564060165018e+80}}}",
+    "expected": "{\"number\": 2.56679564060165e+80}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.87231995820913365e+121}}}",
+    "expected": "{\"number\": -2.8723199582091336e+121}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-9.42365951216461483e-296}}}",
+    "expected": "{\"number\": -9.423659512164615e-296}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.01907266409394423e-173}}}",
+    "expected": "{\"number\": -6.019072664093944e-173}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.67693428310820585e-248}}}",
+    "expected": "{\"number\": -6.676934283108206e-248}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-8.19929223254057450e-288}}}",
+    "expected": "{\"number\": -8.199292232540574e-288}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.81585665653288155e-96}}}",
+    "expected": "{\"number\": -1.8158566565328815e-96}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.28530284858393157e+77}}}",
+    "expected": "{\"number\": 2.2853028485839316e+77}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.75110810116671748e+253}}}",
+    "expected": "{\"number\": 4.7511081011667175e+253}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.25811345268132448e-58}}}",
+    "expected": "{\"number\": -1.2581134526813245e-58}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.22663858791602355e-238}}}",
+    "expected": "{\"number\": 4.2266385879160235e-238}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.09522861234757354e+77}}}",
+    "expected": "{\"number\": -1.0952286123475735e+77}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.04145738575591669e-58}}}",
+    "expected": "{\"number\": -1.0414573857559167e-58}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.38660152115257905e-149}}}",
+    "expected": "{\"number\": 5.386601521152579e-149}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.23635969882818209e-76}}}",
+    "expected": "{\"number\": -6.236359698828182e-76}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.68404445203676021e-290}}}",
+    "expected": "{\"number\": 2.68404445203676e-290}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.16848684030702080e+263}}}",
+    "expected": "{\"number\": -2.1684868403070208e+263}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.48931189365646641e-173}}}",
+    "expected": "{\"number\": -1.4893118936564664e-173}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.34390981905518666e-223}}}",
+    "expected": "{\"number\": -2.3439098190551867e-223}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.42216311618679923e+160}}}",
+    "expected": "{\"number\": -4.422163116186799e+160}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.52494491404272019e+173}}}",
+    "expected": "{\"number\": -5.52494491404272e+173}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-8.95050751311868302e-247}}}",
+    "expected": "{\"number\": -8.950507513118683e-247}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.28193815551515641e-258}}}",
+    "expected": "{\"number\": -1.2819381555151564e-258}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.97644912059643740e-197}}}",
+    "expected": "{\"number\": 1.9764491205964374e-197}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.98265834322208009e-10}}}",
+    "expected": "{\"number\": -1.98265834322208e-10}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.92572117767724204e+122}}}",
+    "expected": "{\"number\": -5.925721177677242e+122}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":7.76085904962831486e+203}}}",
+    "expected": "{\"number\": 7.760859049628315e+203}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.21194229775258414e-114}}}",
+    "expected": "{\"number\": 1.2119422977525841e-114}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.40472862227410280e-11}}}",
+    "expected": "{\"number\": 2.4047286222741028e-11}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-9.26251626727206863e+201}}}",
+    "expected": "{\"number\": -9.262516267272069e+201}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.40497587529614918e-172}}}",
+    "expected": "{\"number\": -2.4049758752961492e-172}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.04782939038722225e+03}}}",
+    "expected": "{\"number\": -1047.8293903872222}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":8.44896423130830349e-51}}}",
+    "expected": "{\"number\": 8.448964231308303e-51}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.34587953180892461e-44}}}",
+    "expected": "{\"number\": 1.3458795318089246e-44}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":7.38653180388555555e+292}}}",
+    "expected": "{\"number\": 7.3865318038855556e+292}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.33946876051219137e+139}}}",
+    "expected": "{\"number\": -1.3394687605121914e+139}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.50359828623030412e-224}}}",
+    "expected": "{\"number\": -5.503598286230304e-224}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.60432746487778893e+33}}}",
+    "expected": "{\"number\": 2.604327464877789e+33}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.96409383080470941e-118}}}",
+    "expected": "{\"number\": 2.9640938308047094e-118}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.86978109570402125e+212}}}",
+    "expected": "{\"number\": 2.8697810957040213e+212}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.96177032357417254e+85}}}",
+    "expected": "{\"number\": 5.9617703235741725e+85}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.36839193672424847e-188}}}",
+    "expected": "{\"number\": -5.3683919367242485e-188}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.89080093118717420e-85}}}",
+    "expected": "{\"number\": 1.8908009311871742e-85}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.63265102387557419e+126}}}",
+    "expected": "{\"number\": -1.6326510238755742e+126}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.45624500460351725e-295}}}",
+    "expected": "{\"number\": 3.4562450046035173e-295}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.47185962391682137e+28}}}",
+    "expected": "{\"number\": 2.4718596239168214e+28}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.24174300327728774e+152}}}",
+    "expected": "{\"number\": 2.2417430032772877e+152}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.42669993369620316e-234}}}",
+    "expected": "{\"number\": 1.4266999336962032e-234}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.46023822093237141e+212}}}",
+    "expected": "{\"number\": 1.4602382209323714e+212}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":6.23596203316882138e+280}}}",
+    "expected": "{\"number\": 6.235962033168821e+280}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.39903384142042377e+167}}}",
+    "expected": "{\"number\": -1.3990338414204238e+167}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.68551436937385443e+123}}}",
+    "expected": "{\"number\": -1.6855143693738544e+123}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.27243218252692893e+303}}}",
+    "expected": "{\"number\": -2.272432182526929e+303}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.17103115623278790e-251}}}",
+    "expected": "{\"number\": 3.171031156232788e-251}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.96777263104953849e+55}}}",
+    "expected": "{\"number\": 1.9677726310495385e+55}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-7.28335333748211819e+44}}}",
+    "expected": "{\"number\": -7.283353337482118e+44}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.83556083827556962e-59}}}",
+    "expected": "{\"number\": -5.83556083827557e-59}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.74031901661109395e-21}}}",
+    "expected": "{\"number\": -2.740319016611094e-21}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.57532216658970841e+233}}}",
+    "expected": "{\"number\": 1.5753221665897084e+233}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-7.66925207284936064e-63}}}",
+    "expected": "{\"number\": -7.669252072849361e-63}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.24710161143131070e-153}}}",
+    "expected": "{\"number\": -1.2471016114313107e-153}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.27119840424056636e-53}}}",
+    "expected": "{\"number\": 1.2711984042405664e-53}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.32833498444808494e-226}}}",
+    "expected": "{\"number\": -4.328334984448085e-226}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.28389161183238508e-280}}}",
+    "expected": "{\"number\": 5.283891611832385e-280}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.31844957451935893e+157}}}",
+    "expected": "{\"number\": -3.318449574519359e+157}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-7.39957035772458707e+103}}}",
+    "expected": "{\"number\": -7.399570357724587e+103}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.44096289904493469e+128}}}",
+    "expected": "{\"number\": -5.440962899044935e+128}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.87951271617093688e+14}}}",
+    "expected": "{\"number\": 387951271617093.7}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.52388706751545260e+105}}}",
+    "expected": "{\"number\": 5.523887067515453e+105}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.05601970708880383e+259}}}",
+    "expected": "{\"number\": 1.0560197070888038e+259}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.66295703493346161e-179}}}",
+    "expected": "{\"number\": 3.6629570349334616e-179}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.31747987518587961e+273}}}",
+    "expected": "{\"number\": 2.3174798751858796e+273}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.18429762293662247e+207}}}",
+    "expected": "{\"number\": 3.1842976229366225e+207}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.90874224457787722e-56}}}",
+    "expected": "{\"number\": 3.908742244577877e-56}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.83767985952403791e+254}}}",
+    "expected": "{\"number\": 1.837679859524038e+254}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.25219112673872237e-195}}}",
+    "expected": "{\"number\": -1.2521911267387224e-195}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":6.18218547708843509e-84}}}",
+    "expected": "{\"number\": 6.182185477088435e-84}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.66026236751201076e+95}}}",
+    "expected": "{\"number\": -6.660262367512011e+95}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.13927692883724561e+157}}}",
+    "expected": "{\"number\": -1.1392769288372456e+157}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.54592304001279949e+223}}}",
+    "expected": "{\"number\": -1.5459230400127995e+223}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.91901837059671997e-144}}}",
+    "expected": "{\"number\": 4.91901837059672e-144}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.06959594447470959e-263}}}",
+    "expected": "{\"number\": 3.0695959444747096e-263}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.40786194164181077e+34}}}",
+    "expected": "{\"number\": -4.407861941641811e+34}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.67539176171819809e-259}}}",
+    "expected": "{\"number\": -1.675391761718198e-259}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.79329362700008001e+186}}}",
+    "expected": "{\"number\": -6.79329362700008e+186}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.50507723029780520e+121}}}",
+    "expected": "{\"number\": -3.505077230297805e+121}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.90618266327439519e-203}}}",
+    "expected": "{\"number\": 4.906182663274395e-203}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-9.62072360668923550e-252}}}",
+    "expected": "{\"number\": -9.620723606689235e-252}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-8.11658565928398878e-250}}}",
+    "expected": "{\"number\": -8.116585659283989e-250}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-8.42600857841147375e+197}}}",
+    "expected": "{\"number\": -8.426008578411474e+197}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.05551005560055193e-289}}}",
+    "expected": "{\"number\": -1.055510055600552e-289}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-9.84764643038105727e-245}}}",
+    "expected": "{\"number\": -9.847646430381057e-245}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.79473274278077676e-125}}}",
+    "expected": "{\"number\": 2.794732742780777e-125}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.48501817197529342e-46}}}",
+    "expected": "{\"number\": -5.4850181719752934e-46}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.91522454562579544e+43}}}",
+    "expected": "{\"number\": -1.9152245456257954e+43}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.80748828679442733e+104}}}",
+    "expected": "{\"number\": -3.8074882867944273e+104}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.62017443215324413e+95}}}",
+    "expected": "{\"number\": 2.620174432153244e+95}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.56191715671219243e+236}}}",
+    "expected": "{\"number\": 3.5619171567121924e+236}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-8.25888894081753622e+189}}}",
+    "expected": "{\"number\": -8.258888940817536e+189}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.92200260658774877e-06}}}",
+    "expected": "{\"number\": -3.922002606587749e-06}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.02927706309813373e-23}}}",
+    "expected": "{\"number\": -3.029277063098134e-23}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.33236524354570090e+111}}}",
+    "expected": "{\"number\": -4.332365243545701e+111}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.79715891043578440e-145}}}",
+    "expected": "{\"number\": -1.7971589104357844e-145}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.44291703056802472e-264}}}",
+    "expected": "{\"number\": 1.4429170305680247e-264}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.77787115132027986e+192}}}",
+    "expected": "{\"number\": -1.7778711513202799e+192}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":8.23118284853011234e+235}}}",
+    "expected": "{\"number\": 8.231182848530112e+235}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.56088643028386941e-145}}}",
+    "expected": "{\"number\": 5.5608864302838694e-145}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.10574342604996601e-20}}}",
+    "expected": "{\"number\": 3.105743426049966e-20}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-8.61910250780458114e-278}}}",
+    "expected": "{\"number\": -8.619102507804581e-278}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.80693373717889178e+300}}}",
+    "expected": "{\"number\": 2.806933737178892e+300}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.54150973760445986e-147}}}",
+    "expected": "{\"number\": -1.54150973760446e-147}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.27487052729318440e+81}}}",
+    "expected": "{\"number\": 5.274870527293184e+81}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.54712010823897010e+01}}}",
+    "expected": "{\"number\": 25.4712010823897}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.82556489308969227e+178}}}",
+    "expected": "{\"number\": -4.825564893089692e+178}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.22833696877728200e+15}}}",
+    "expected": "{\"number\": 2228336968777282.0}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.72860199144343204e-48}}}",
+    "expected": "{\"number\": 5.728601991443432e-48}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.47946864194507205e-14}}}",
+    "expected": "{\"number\": -3.479468641945072e-14}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.99291811618370039e-234}}}",
+    "expected": "{\"number\": -5.9929181161837e-234}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.75486549884596593e+03}}}",
+    "expected": "{\"number\": 1754.865498845966}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.76604656356356024e+65}}}",
+    "expected": "{\"number\": 3.7660465635635602e+65}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.72561687191802761e-11}}}",
+    "expected": "{\"number\": -2.7256168719180276e-11}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":9.44139310062720703e-154}}}",
+    "expected": "{\"number\": 9.441393100627207e-154}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-9.55167554060422422e+175}}}",
+    "expected": "{\"number\": -9.551675540604224e+175}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.14043729171399151e-297}}}",
+    "expected": "{\"number\": -1.1404372917139915e-297}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.16908584577413021e-206}}}",
+    "expected": "{\"number\": -1.1690858457741302e-206}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-8.25891156249594191e+267}}}",
+    "expected": "{\"number\": -8.258911562495942e+267}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.51194376408364906e+222}}}",
+    "expected": "{\"number\": -5.511943764083649e+222}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.51538277295683100e+247}}}",
+    "expected": "{\"number\": -1.515382772956831e+247}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.13268758558301053e+270}}}",
+    "expected": "{\"number\": -6.132687585583011e+270}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":8.67236505652194508e-240}}}",
+    "expected": "{\"number\": 8.672365056521945e-240}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-6.31677080078386502e-111}}}",
+    "expected": "{\"number\": -6.316770800783865e-111}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.30672316440883483e-117}}}",
+    "expected": "{\"number\": 1.3067231644088348e-117}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-5.84611734435235051e-07}}}",
+    "expected": "{\"number\": -5.84611734435235e-07}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.18018350480277103e+170}}}",
+    "expected": "{\"number\": 1.180183504802771e+170}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.02457991063797661e+40}}}",
+    "expected": "{\"number\": 3.0245799106379766e+40}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.16513375274266769e+176}}}",
+    "expected": "{\"number\": -1.1651337527426677e+176}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.88424011859071951e+124}}}",
+    "expected": "{\"number\": -1.8842401185907195e+124}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.28766814289998779e+289}}}",
+    "expected": "{\"number\": 5.287668142899988e+289}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.33594346641679627e+26}}}",
+    "expected": "{\"number\": -1.3359434664167963e+26}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.30004415295607946e-14}}}",
+    "expected": "{\"number\": -4.3000441529560795e-14}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.06612216495965602e+177}}}",
+    "expected": "{\"number\": -2.066122164959656e+177}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":9.40487738574475443e-57}}}",
+    "expected": "{\"number\": 9.404877385744754e-57}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-7.71706854504494927e-55}}}",
+    "expected": "{\"number\": -7.717068545044949e-55}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.02436998936494107e+296}}}",
+    "expected": "{\"number\": 1.024369989364941e+296}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.07817691721724469e-304}}}",
+    "expected": "{\"number\": 2.0781769172172447e-304}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.27608109650297947e+47}}}",
+    "expected": "{\"number\": 4.2760810965029795e+47}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.01824159981364449e-79}}}",
+    "expected": "{\"number\": -4.0182415998136445e-79}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.25655800883716927e-135}}}",
+    "expected": "{\"number\": -2.2565580088371693e-135}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":7.25557673625884570e+113}}}",
+    "expected": "{\"number\": 7.255576736258846e+113}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.00944972580238297e+229}}}",
+    "expected": "{\"number\": 3.009449725802383e+229}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.77196719148281416e-161}}}",
+    "expected": "{\"number\": 2.771967191482814e-161}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.44544242323195807e-37}}}",
+    "expected": "{\"number\": -4.445442423231958e-37}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.74411282620116965e-16}}}",
+    "expected": "{\"number\": 1.7441128262011696e-16}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.52209800543148120e+290}}}",
+    "expected": "{\"number\": -1.5220980054314812e+290}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.49685662270133795e+28}}}",
+    "expected": "{\"number\": 3.496856622701338e+28}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.33946295809201065e+69}}}",
+    "expected": "{\"number\": 1.3394629580920106e+69}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.73432869567476424e+188}}}",
+    "expected": "{\"number\": -1.7343286956747642e+188}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.80638010966298954e-158}}}",
+    "expected": "{\"number\": 4.8063801096629895e-158}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.45395785058364128e+51}}}",
+    "expected": "{\"number\": 5.453957850583641e+51}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.04125812894207590e-248}}}",
+    "expected": "{\"number\": -1.0412581289420759e-248}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.15955253833270587e-214}}}",
+    "expected": "{\"number\": 4.159552538332706e-214}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.67297290352720882e-232}}}",
+    "expected": "{\"number\": 2.6729729035272088e-232}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.23713669170842873e-40}}}",
+    "expected": "{\"number\": 2.2371366917084287e-40}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.61318875549789906e+132}}}",
+    "expected": "{\"number\": -2.613188755497899e+132}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.67922016939351336e+218}}}",
+    "expected": "{\"number\": -1.6792201693935134e+218}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.39101705613196656e-245}}}",
+    "expected": "{\"number\": -3.3910170561319666e-245}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.36901851572262760e-268}}}",
+    "expected": "{\"number\": -2.3690185157226276e-268}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.02255366029003046e+73}}}",
+    "expected": "{\"number\": -1.0225536602900305e+73}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.27504724820665981e-87}}}",
+    "expected": "{\"number\": 1.2750472482066598e-87}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":5.20713596073323957e+32}}}",
+    "expected": "{\"number\": 5.2071359607332396e+32}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.89534799072700056e-82}}}",
+    "expected": "{\"number\": -4.8953479907270006e-82}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.20073177907282387e+73}}}",
+    "expected": "{\"number\": 3.200731779072824e+73}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":3.33243531224630369e-211}}}",
+    "expected": "{\"number\": 3.3324353122463037e-211}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-4.11474018459120572e-168}}}",
+    "expected": "{\"number\": -4.1147401845912057e-168}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-7.86553610900819591e-84}}}",
+    "expected": "{\"number\": -7.865536109008196e-84}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-1.06234766559320883e-125}}}",
+    "expected": "{\"number\": -1.0623476655932088e-125}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-2.15898679077617122e+287}}}",
+    "expected": "{\"number\": -2.1589867907761712e+287}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":1.24868697833495025e+29}}}",
+    "expected": "{\"number\": 1.2486869783349502e+29}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-3.61450451392328316e-283}}}",
+    "expected": "{\"number\": -3.614504513923283e-283}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":-8.82540799311400295e-286}}}",
+    "expected": "{\"number\": -8.825407993114003e-286}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":2.52702527433289119e-158}}}",
+    "expected": "{\"number\": 2.527025274332891e-158}"
+  },
+  {
+    "input_json": "{\"info\":{\"content\":{\"number\":4.50082852403506955e-244}}}",
+    "expected": "{\"number\": 4.5008285240350696e-244}"
+  }
+]
