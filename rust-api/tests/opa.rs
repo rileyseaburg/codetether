@@ -1648,6 +1648,110 @@ fn exercise_session_list_sync(
         Object::from([("id".into(), Value::String("first".into()))]),
         Object::from([("id".into(), Value::String("second".into()))]),
     ];
+    {
+        use codetether_api::{
+            conversations::session_sync_http,
+            http::{Header, Request},
+        };
+        let mut request = Request {
+            method: "POST".into(),
+            target: "/v1/agent/workspaces/workspace/sessions/sync".into(),
+            headers: vec![Header {
+                name: "Content-Type".into(),
+                value: b"application/json".to_vec(),
+            }],
+            trailers: vec![],
+            body: br#"{"worker_id":"worker","sessions":[{"id":"first"},{"id":"second"}]}"#.to_vec(),
+        };
+        let mut store = Store {
+            calls: 0,
+            fail: None,
+        };
+        let response = session_sync_http::handle(&request, permit, &mut store, Some(client), now);
+        assert_eq!(response.status, 200);
+        assert_eq!(
+            json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap(),
+            json::parse(r#"{"success":true,"sessions_count":2}"#).unwrap()
+        );
+        assert_eq!(store.calls, 2);
+        let snapshot_key = b"a2a:agent:workspaces:workspace:sessions";
+        client
+            .command(&[b"SET", snapshot_key, b"unchanged"])
+            .unwrap();
+        let mut failed = Store {
+            calls: 0,
+            fail: Some(1),
+        };
+        let response = session_sync_http::handle(&request, permit, &mut failed, Some(client), now);
+        assert_eq!(response.status, 503);
+        assert_eq!(failed.calls, 2);
+        let Value::Object(error) =
+            json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(error["committed_sessions"], Value::from(1_u64));
+        assert_eq!(error["outcome_unknown"], Value::Bool(true));
+        assert!(
+            client.command(&[b"GET", snapshot_key]).unwrap()
+                == Reply::Bulk(Some(b"unchanged".to_vec()))
+        );
+        let good_body = request.body.clone();
+        for (method, workspace_id, body, media, expected) in [
+            (
+                "POST",
+                "foreign",
+                good_body.as_slice(),
+                "application/json",
+                403,
+            ),
+            (
+                "GET",
+                "workspace",
+                good_body.as_slice(),
+                "application/json",
+                405,
+            ),
+            ("POST", "workspace", good_body.as_slice(), "text/plain", 415),
+            (
+                "POST",
+                "workspace",
+                br#"{"worker_id":"foreign","sessions":[]}"#.as_slice(),
+                "application/json",
+                403,
+            ),
+            (
+                "POST",
+                "workspace",
+                br#"{"worker_id":"worker","sessions":[{"id":"s","tenant_id":"foreign"}]}"#
+                    .as_slice(),
+                "application/json",
+                403,
+            ),
+            (
+                "POST",
+                "workspace",
+                br#"{"worker_id":"worker","sessions":[{"id":"first"},{}]}"#.as_slice(),
+                "application/json",
+                422,
+            ),
+        ] {
+            request.method = method.into();
+            request.target = format!("/v1/agent/workspaces/{workspace_id}/sessions/sync");
+            request.body = body.to_vec();
+            request.headers[0].value = media.as_bytes().to_vec();
+            let mut untouched = Store {
+                calls: 0,
+                fail: None,
+            };
+            assert_eq!(
+                session_sync_http::handle(&request, permit, &mut untouched, Some(client), now)
+                    .status,
+                expected
+            );
+            assert_eq!(untouched.calls, 0);
+        }
+    }
     let key = b"a2a:agent:workspaces:workspace:sessions";
     client
         .command(&[b"SET", key, b"old", b"EX", b"60"])

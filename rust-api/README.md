@@ -845,3 +845,13 @@ currently accepts signed 64-bit integers. Responses disable caching and report
 degraded sources with a count header. The production router still needs the
 verified identity/workspace resolver and database transport before this replaces
 Python's live handler.
+
+`session_sync_http::handle` now connects worker session snapshots to the
+assignment-scoped persistence pipeline. It accepts the workspace and codebase
+`/sessions/sync` routes, requires the payload worker to match the verified
+permit, and bounds JSON requests and session counts before persistence.
+Success retains `{success, sessions_count}`. A partial failure reports confirmed
+commits and whether the next commit's outcome is unknown; it does not retry or
+publish an incomplete snapshot. Redis publication failures are reported through
+a cache-error count header after durable success. This handler still requires
+production authentication, assignment resolution, and database wiring.

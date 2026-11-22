@@ -15,6 +15,7 @@ pub mod session_merge;
 pub mod session_page;
 pub mod session_read;
 pub mod session_sync;
+pub mod session_sync_http;
 pub mod session_write;
 pub mod transcript;
 pub mod worker_message;

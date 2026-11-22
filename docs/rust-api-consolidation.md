@@ -945,3 +945,15 @@ not yet a production route cutover: verified identity resolution and the live
 PostgreSQL transport remain outstanding. Python's live session-list handler is
 therefore still required. Integer query parameters currently use signed 64-bit
 validation rather than Python's arbitrary-precision integer range.
+
+Worker session-list synchronization now has a Rust HTTP adapter connected to
+`session_sync::run`. Route scope and payload worker identity must match the
+verified assignment permit before storage access. It validates JSON media types,
+request size, and array shape; the persistence pipeline validates every session
+before the first write. The OPA/Redis integration fixture covers successful
+publication, wrong workspace/worker/tenant rejection, invalid trailing sessions,
+and an uncertain second commit that preserves the old Redis snapshot. Failure
+responses expose confirmed session count and unknown outcome without implying
+rollback or retry. This deliberately replaces Python's best-effort success
+semantics at cutover; the live Python route remains until production adapters
+are connected. Process-memory session snapshots also remain outstanding.
