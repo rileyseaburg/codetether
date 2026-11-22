@@ -439,3 +439,24 @@ remain part of the pending production cutover.
 Registry cutover validation: 29 current-protocol unit tests and 11 registry
 integration tests pass, including exclusion without rewriting of legacy and
 misnamed cards. Library Clippy passes with warnings denied.
+
+The Rust MCP foundation now targets revision `2026-07-28` directly. Its request
+parser requires protocol version and client capabilities in each request's
+`params._meta`; no initialization handshake or prior connection state supplies
+missing metadata. Unsupported versions return `-32022` with supported/requested
+versions. Legacy `initialize` receives an explicit upgrade diagnostic.
+`server/discover` returns `resultType: complete`, supported versions, explicitly
+configured capabilities and server identity metadata. No tools or extensions
+are advertised by default. Client identity metadata is self-reported and never
+an authorization credential.
+
+Sources: [MCP versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning),
+[base messages and metadata](https://modelcontextprotocol.io/specification/2026-07-28/basic/index),
+and [server discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover).
+This is a transport-independent request/discovery implementation, not a complete
+MCP server. HTTP header validation, notification handling, authorization, tool
+schemas/execution, subscriptions and multi-round-trip requests remain to wire
+or implement. The Python MCP runtime remains until those replacements work.
+Validation: six Rust MCP unit tests pass, covering discovery, independent
+request metadata, version diagnostics, malformed envelopes, exact integer IDs
+and rejected discovery parameters. Library Clippy passes with warnings denied.

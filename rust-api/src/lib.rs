@@ -14,6 +14,7 @@ pub mod http;
 pub mod identity;
 pub mod ids;
 pub mod json;
+pub mod mcp;
 pub mod migrations;
 pub mod policy;
 pub mod protocol;
