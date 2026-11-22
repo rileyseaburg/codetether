@@ -1,6 +1,10 @@
 //! A2A 1.0 wire models, kept distinct from the legacy Python-compatible models.
 //! These codecs do not advertise or install a live 1.0 endpoint.
+mod card;
 mod message;
+pub use card::AgentCard;
+#[cfg(test)]
+mod card_tests;
 mod part;
 pub use super::models::{ModelError, WireModel};
 use crate::json::{Object, Value};

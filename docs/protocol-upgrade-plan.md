@@ -401,3 +401,23 @@ The runtime integration test uses authenticated Redis on a nondefault database,
 exchanges create/cancel/delete notifications between two composed runtimes,
 checks publication health and confirms receiver ownership is released on
 shutdown. Unavailable storage prevents runtime startup.
+
+Current Agent Card parsing now follows the
+[A2A 1.0 schema](https://raw.githubusercontent.com/a2aproject/A2A/v1.0.0/specification/a2a.proto):
+ordered `supportedInterfaces` contain endpoint, binding, protocol version and
+optional tenant; capabilities include `extendedAgentCard`; security schemes and
+OAuth flows use their current one-of representations; requirements use named
+scheme/scope lists. Card and skill security references must resolve to defined
+schemes. The parser preserves provider, skills, extensions, signatures and
+optional metadata, normalizes field aliases, and rejects duplicate aliases,
+unknown fields and ambiguous variants.
+
+This is structural metadata parsing, not signature verification, URL trust or
+proof that an advertised feature is available. Existing stored-card codecs and
+registry methods remain pending their own cutover; no live discovery endpoint
+has been enabled by this change.
+
+Validation: 29 current-protocol unit tests and library Clippy pass. Card cases
+cover ordered interfaces, field aliases, OIDC/mTLS/API-key/HTTP/OAuth metadata,
+PKCE and device flow fields, signature encoding, undefined skill requirements,
+retired fields and conflicting security/flow variants.
