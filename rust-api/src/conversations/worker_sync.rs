@@ -42,6 +42,12 @@ pub struct Synced {
     pub committed: usize,
     pub caches: CacheResults,
 }
+pub struct SyncedWithUsage {
+    pub sync: Synced,
+    /// One result per input message. None means no billable usage. Errors do
+    /// not invalidate the durable sync and must not trigger message replay.
+    pub usage: Vec<Option<Result<crate::billing::usage::Recorded, crate::billing::usage::Error>>>,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SyncError {
     Preparation(Error),
@@ -93,6 +99,48 @@ pub struct Permit<'a, 'workspace> {
     worker: String,
 }
 impl Permit<'_, '_> {
+    /// Record usage only after message persistence succeeds. The supplied
+    /// recorder must implement the idempotent usage transaction protocol.
+    /// Request tenant/session IDs always come from this verified permit.
+    pub fn synchronize_with_usage(
+        &self,
+        messages: &[Value],
+        now: &Timestamp,
+        database: &mut impl message_write::Database,
+        caches: Caches<'_>,
+        mut record: impl FnMut(
+            &crate::billing::usage::Request,
+        )
+            -> Result<crate::billing::usage::Recorded, crate::billing::usage::Error>,
+    ) -> Result<SyncedWithUsage, SyncError> {
+        use crate::billing::usage::{Error as UsageError, Request};
+        let sync = self.synchronize(messages, now, database, caches)?;
+        let usage = messages
+            .iter()
+            .map(|message| {
+                let Value::Object(message) = message else {
+                    return Some(Err(UsageError::InvalidRequest));
+                };
+                let selected = match worker_message::usage(message) {
+                    Ok(Some(usage)) => usage,
+                    Ok(None) => return None,
+                    Err(_) => return Some(Err(UsageError::InvalidRequest)),
+                };
+                let Some(Value::String(id)) = message.get("id") else {
+                    return Some(Err(UsageError::InvalidRequest));
+                };
+                Some(record(&Request {
+                    tenant: self.session.workspace().tenant_id().into(),
+                    session: self.session.id().into(),
+                    message: id.clone(),
+                    provider: selected.provider,
+                    model: selected.model,
+                    counts: selected.counts,
+                }))
+            })
+            .collect();
+        Ok(SyncedWithUsage { sync, usage })
+    }
     /// Complete storage/cache operation for an already-authorized sync request.
     /// Both optional caches are attempted independently after all durable writes.
     /// Cache failures do not turn confirmed persistence into a retryable write.

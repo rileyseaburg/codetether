@@ -1008,6 +1008,54 @@ fn exercise_worker_synchronize(
         vec![json::parse(r#"{"id":"complete","sessionID":"session","content":"new"}"#).unwrap()];
     let memory = MemoryHistory::new(2, 1024).unwrap();
     let mut store = Store(false, 0);
+    let billable = vec![
+        json::parse(r#"{"id":"bill1","tenant_id":"forged","role":"assistant","model":"p/m","tokens":{"input":2}}"#).unwrap(),
+        json::parse(r#"{"id":"skip","role":"user","model":"p/m","tokens":{"input":2}}"#).unwrap(),
+        json::parse(r#"{"id":"bill2","role":"assistant","model":"local","tokens":{"cache":{"read":3}}}"#).unwrap(),
+        json::parse(r#"{"id":"invalid","role":"assistant","model":"p/m","tokens":{"input":-1}}"#).unwrap(),
+    ];
+    let mut recorded = vec![];
+    let billed = permit
+        .synchronize_with_usage(
+            &billable,
+            now,
+            &mut store,
+            Caches {
+                memory: None,
+                redis: None,
+            },
+            |request| {
+                assert_eq!(request.tenant, "t1");
+                assert_eq!(request.session, "session");
+                recorded.push(request.message.clone());
+                Err(codetether_api::billing::usage::Error::Unavailable)
+            },
+        )
+        .unwrap();
+    assert_eq!(billed.sync.committed, 4);
+    assert_eq!(recorded, vec!["bill1", "bill2"]);
+    assert!(billed.usage[0].as_ref().unwrap().is_err());
+    assert!(billed.usage[1].is_none());
+    assert!(billed.usage[2].as_ref().unwrap().is_err());
+    assert_eq!(
+        billed.usage[3],
+        Some(Err(codetether_api::billing::usage::Error::InvalidRequest))
+    );
+    let mut denied = Store(true, 0);
+    assert!(
+        permit
+            .synchronize_with_usage(
+                &billable,
+                now,
+                &mut denied,
+                Caches {
+                    memory: None,
+                    redis: None
+                },
+                |_| panic!("failed persistence reached billing")
+            )
+            .is_err()
+    );
     let result = permit
         .synchronize(
             &messages,

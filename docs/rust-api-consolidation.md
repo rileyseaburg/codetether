@@ -801,3 +801,12 @@ are reported as uncertain without sending more SQL. Controlled-connection tests
 check ordering, bound values, replay without charging, invalid inputs, and all
 failure stages. The actual PostgreSQL connection implementation remains pending;
 this adapter covers message-level usage, not user/task-level billing.
+
+The combined worker sync operation now invokes an idempotent usage recorder only
+after durable history succeeds. Tenant/session scope comes from the verified
+permit rather than message metadata, and each input gets a distinct skipped,
+recorded, or error result. Recording failures remain non-fatal to the completed
+sync, while database failure prevents billing entirely. OPA-backed tests cover
+forged tenant metadata, assistant/user selection, cache-read usage, invalid token
+counts, continued processing after recorder failure, and failed-write suppression.
+The actual recorder factory and HTTP endpoint remain unwired.

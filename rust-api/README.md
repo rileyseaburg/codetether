@@ -752,3 +752,9 @@ function, rolls back pre-commit failures, and discards uncertain commit sessions
 The connection trait still requires a production PostgreSQL transport; tests
 currently verify command order and binding through a controlled connection.
 User/task-level charging is outside this message-specific adapter.
+
+`Permit::synchronize_with_usage` connects successful worker sync to an idempotent
+usage recorder. It takes tenant/session IDs from the permit, skips non-billable
+messages, and returns a separate billing result for each input. Invalid counts
+or recording errors do not undo persisted history; a failed history write never
+invokes billing. The production recorder and endpoint still need wiring.
