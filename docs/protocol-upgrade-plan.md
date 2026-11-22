@@ -1216,3 +1216,25 @@ agent conflicts, duplicate definitions, and rollback of worker/agent changes whe
 a deferred trigger fails at COMMIT. All-target Clippy passed. The new migration
 was applied by the isolated database fixture. Production credential verification,
 CLI activation and replacement of the remaining Python paths remain pending.
+
+### Native worker unregistration and guarded connection cleanup
+
+The shared runtime now supports `POST /v1/agent/workers/{id}/unregister` for the
+verified worker identity. The native transaction locks its tenant-owned row and
+cascading dependants, rejects inconsistent foreign-tenant references, and deletes
+the worker only after those checks. Same-tenant agent definitions cascade away;
+workspace records remain with their worker assignment cleared. Missing or foreign
+registrations return 404. Unconfirmed commits return an error without retry.
+
+Live registry cleanup uses an opaque token captured before the database
+transaction. The registry retains the last connection generation through a
+normal disconnect, so a reconnect cannot be removed by an older cleanup token,
+even if that newer connection has already closed. Cleanup runs only after a
+confirmed database commit; superseded or failed cleanup is reported separately.
+
+Validation covers ten connected-worker tests, including reconnect and wrong-
+registry token rejection. The PostgreSQL integration test covers cross-tenant
+references, dependent cleanup, missing/foreign registrations and a deferred
+commit failure that preserves both database records and live connection state.
+HTTP checks cover method, anonymous and mismatched-worker rejection. All-target
+Clippy passed. Production identity and CLI activation remain outstanding.

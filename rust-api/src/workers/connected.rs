@@ -51,7 +51,15 @@ pub struct Connection {
     generation: u64,
     registry: Weak<Mutex<State>>,
 }
+/// Captures the exact registry generation to retire after a durable commit.
+pub struct Removal {
+    id: String,
+    tenant: String,
+    generation: Option<u64>,
+    registry: Weak<Mutex<State>>,
+}
 struct State {
+    generations: BTreeMap<String, u64>,
     workers: BTreeMap<String, ConnectedWorker>,
     next_generation: u64,
     tenant_bindings: BTreeMap<String, String>,
@@ -83,6 +91,7 @@ impl ConnectedRegistry {
         Ok(Self {
             state: Arc::new(Mutex::new(State {
                 workers: BTreeMap::new(),
+                generations: BTreeMap::new(),
                 next_generation: 0,
                 tenant_bindings: BTreeMap::new(),
             })),
@@ -136,6 +145,9 @@ impl ConnectedRegistry {
             .tenant_bindings
             .insert(registration.id.clone(), registration.tenant.clone());
         state.next_generation = generation;
+        state
+            .generations
+            .insert(registration.id.clone(), generation);
         state.workers.insert(
             registration.id.clone(),
             ConnectedWorker {
@@ -202,6 +214,44 @@ impl ConnectedRegistry {
         change(worker);
         Ok(())
     }
+    /// Capture before the database transaction; no live state changes yet.
+    pub fn prepare_removal(&self, tenant: &str, id: &str) -> Result<Removal, Error> {
+        let state = self.state.lock().map_err(|_| Error::Unavailable)?;
+        if state
+            .tenant_bindings
+            .get(id)
+            .is_some_and(|bound| bound != tenant)
+        {
+            return Err(Error::TenantMismatch);
+        }
+        Ok(Removal {
+            id: id.into(),
+            tenant: tenant.into(),
+            generation: state.generations.get(id).copied(),
+            registry: Arc::downgrade(&self.state),
+        })
+    }
+    /// A reconnect, including one that has already disconnected, invalidates
+    /// the ticket. Never remove a newer subscriber or its replay window.
+    pub fn remove_prepared(&self, removal: Removal) -> Result<bool, Error> {
+        if !removal.registry.ptr_eq(&Arc::downgrade(&self.state)) {
+            return Err(Error::StaleConnection);
+        }
+        let mut state = self.state.lock().map_err(|_| Error::Unavailable)?;
+        if state.generations.get(&removal.id).copied() != removal.generation
+            || state
+                .tenant_bindings
+                .get(&removal.id)
+                .is_some_and(|tenant| tenant != &removal.tenant)
+        {
+            return Ok(false);
+        }
+        self.streams.unregister(&removal.id)?;
+        state.workers.remove(&removal.id);
+        state.tenant_bindings.remove(&removal.id);
+        state.generations.remove(&removal.id);
+        Ok(true)
+    }
     /// Permanently forget the connection and its replay window.
     pub fn remove(&self, tenant: &str, id: &str) -> Result<(), Error> {
         let mut state = self.state.lock().map_err(|_| Error::Unavailable)?;
@@ -215,6 +265,7 @@ impl ConnectedRegistry {
         self.streams.unregister(id)?;
         state.workers.remove(id);
         state.tenant_bindings.remove(id);
+        state.generations.remove(id);
         Ok(())
     }
     /// Ownership callbacks run outside locks. Recheck generation and current

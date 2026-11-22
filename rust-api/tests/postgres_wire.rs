@@ -1105,6 +1105,7 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
     exercise_native_execution_http(&db, identity.0.clone(), address, &now);
     exercise_native_tenant_lookup(&db, &identity.0);
     exercise_worker_registration(&db, &now);
+    exercise_worker_unregistration(&db, &now);
     {
         use codetether_api::{
             http::Request,
@@ -2626,6 +2627,27 @@ fn exercise_conversation_runtime(
             .status,
         401
     );
+    assert_eq!(
+        client
+            .get_json("/v1/agent/workers/worker-two/unregister")
+            .unwrap()
+            .status,
+        405
+    );
+    assert_eq!(
+        anonymous
+            .post_json("/v1/agent/workers/worker-two/unregister", b"{}")
+            .unwrap()
+            .status,
+        401
+    );
+    assert_eq!(
+        client
+            .post_json("/v1/agent/workers/listing-stale/unregister", b"{}")
+            .unwrap()
+            .status,
+        403
+    );
 }
 
 fn exercise_native_execution_http(
@@ -3020,5 +3042,123 @@ fn exercise_worker_registration(db: &Database, now: &codetether_api::timestamp::
     assert_eq!(
         worker_registration::register(&config, &identity, &registration, now),
         Err(Error::Invalid)
+    );
+}
+
+fn exercise_worker_unregistration(db: &Database, now: &codetether_api::timestamp::Timestamp) {
+    use codetether_api::{
+        conversations::worker_sync,
+        http::Request,
+        postgres::{usage, worker_unregister},
+        workers::{ConnectedRegistry, Registration},
+    };
+    struct Identity;
+    impl worker_sync::IdentityVerifier for Identity {
+        fn verify_worker(&self) -> Result<worker_sync::WorkerIdentity, worker_sync::Error> {
+            Ok(worker_sync::WorkerIdentity {
+                id: "unregister-worker".into(),
+                tenant: "t1".into(),
+            })
+        }
+    }
+    let config = usage::Config {
+        socket: db.dir.join(".s.PGSQL.5432"),
+        user: "postgres".into(),
+        database: "postgres".into(),
+        timeout: Duration::from_secs(5),
+    };
+    let registry = ConnectedRegistry::new(2, 8).unwrap();
+    let (_, _stream) = registry
+        .connect(
+            Registration {
+                tenant: "t1".into(),
+                id: "unregister-worker".into(),
+                agent_name: "test".into(),
+                codebases: vec![],
+                capabilities: vec![],
+            },
+            now,
+            None,
+        )
+        .unwrap();
+    let request = Request {
+        method: "POST".into(),
+        target: "/v1/agent/workers/unregister-worker/unregister".into(),
+        headers: vec![],
+        trailers: vec![],
+        body: vec![],
+    };
+    let call = || worker_unregister::handle(&request, &Identity, &config, &registry).unwrap();
+    let mut probe = db.connect();
+    probe.batch("INSERT INTO workers(worker_id,name,tenant_id) VALUES ('unregister-worker','Removal test','t1'); INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('unregister-owned','Owned','/unregister-owned','t1','unregister-worker'),('unregister-foreign','Foreign','/unregister-foreign','t2','unregister-worker'); INSERT INTO agent_definitions(id,name,tenant_id,worker_id) VALUES ('unregister-agent','Removal agent','t1','unregister-worker');").unwrap();
+    assert_eq!(call().status, 409);
+    assert_eq!(registry.snapshot("t1").unwrap().len(), 1);
+    probe
+        .query("DELETE FROM workspaces WHERE id='unregister-foreign'", &[])
+        .unwrap();
+    probe.batch("CREATE FUNCTION reject_native_unregister() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.worker_id='unregister-worker' THEN RAISE EXCEPTION 'test'; END IF; RETURN OLD; END $$; CREATE CONSTRAINT TRIGGER reject_native_unregister AFTER DELETE ON workers DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_native_unregister();").unwrap();
+    let failed = call();
+    assert_eq!(failed.status, 503);
+    assert!(
+        String::from_utf8(failed.body)
+            .unwrap()
+            .contains("unregister_outcome_unknown")
+    );
+    assert_eq!(
+        probe
+            .query(
+                "SELECT worker_id FROM workspaces WHERE id='unregister-owned'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("unregister-worker".into())]]
+    );
+    assert_eq!(
+        probe
+            .query(
+                "SELECT id FROM agent_definitions WHERE id='unregister-agent'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("unregister-agent".into())]]
+    );
+    assert_eq!(registry.snapshot("t1").unwrap().len(), 1);
+    probe.batch("DROP TRIGGER reject_native_unregister ON workers; DROP FUNCTION reject_native_unregister();").unwrap();
+    assert_eq!(call().status, 200);
+    assert!(registry.snapshot("t1").unwrap().is_empty());
+    assert_eq!(
+        probe
+            .query(
+                "SELECT worker_id FROM workspaces WHERE id='unregister-owned'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![None]]
+    );
+    assert!(
+        probe
+            .query(
+                "SELECT id FROM agent_definitions WHERE id='unregister-agent'",
+                &[]
+            )
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+    assert_eq!(call().status, 404);
+    probe.query("INSERT INTO workers(worker_id,name,tenant_id) VALUES ('unregister-worker','Foreign owner','t2')",&[]).unwrap();
+    assert_eq!(call().status, 404);
+    assert_eq!(
+        probe
+            .query(
+                "SELECT tenant_id FROM workers WHERE worker_id='unregister-worker'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("t2".into())]]
     );
 }

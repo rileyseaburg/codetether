@@ -14,6 +14,7 @@ pub mod tenant_http;
 pub mod workspace_http;
 pub mod worker_http;
 pub mod worker_heartbeat;
+pub mod worker_unregister;
 pub mod worker_registration;
 pub mod worker_registration_http;
 pub mod conversations;

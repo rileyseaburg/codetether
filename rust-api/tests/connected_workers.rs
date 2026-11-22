@@ -344,3 +344,31 @@ fn reconnect_during_ownership_lookup_does_not_receive_stale_notification() {
     assert!(!output.contains("stale-work"));
     assert!(output.contains("fresh-work"));
 }
+
+#[test]
+fn prepared_removal_preserves_reconnections_and_rejects_other_registries() {
+    let registry = ConnectedRegistry::new(2, 8).unwrap();
+    let (_, first) = registry.connect(registration(), &now(), None).unwrap();
+    assert!(matches!(
+        registry.prepare_removal("foreign", "w"),
+        Err(Error::TenantMismatch)
+    ));
+    let stale = registry.prepare_removal("tenant", "w").unwrap();
+    let (current, second) = registry.connect(registration(), &now(), None).unwrap();
+    assert!(!registry.remove_prepared(stale).unwrap());
+    registry.heartbeat(&current, &now()).unwrap();
+    let stale = registry.prepare_removal("tenant", "w").unwrap();
+    let (_, third) = registry.connect(registration(), &now(), None).unwrap();
+    drop(third);
+    assert!(!registry.remove_prepared(stale).unwrap());
+    let ticket = registry.prepare_removal("tenant", "w").unwrap();
+    let other = ConnectedRegistry::new(1, 8).unwrap();
+    assert_eq!(other.remove_prepared(ticket), Err(Error::StaleConnection));
+    let ticket = registry.prepare_removal("tenant", "w").unwrap();
+    assert!(registry.remove_prepared(ticket).unwrap());
+    let mut foreign = registration();
+    foreign.tenant = "foreign".into();
+    let _new_owner = registry.connect(foreign, &now(), None).unwrap();
+    drop(first);
+    drop(second);
+}
