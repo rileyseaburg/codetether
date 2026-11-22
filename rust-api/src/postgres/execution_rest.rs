@@ -15,16 +15,19 @@ use crate::{
     protocol::rpc::tasks::{AccessError, TaskAccess},
     timestamp::Timestamp,
 };
-pub struct Route {
-    pub id: String,
-    pub cancel: bool,
+pub enum Route {
+    List,
+    Task { id: String, cancel: bool },
 }
 pub fn route(path: &str) -> Option<Route> {
+    if path == "/v1/agent/tasks" {
+        return Some(Route::List);
+    }
     let tail = path.strip_prefix("/v1/agent/tasks/")?;
     let (raw, cancel) = tail
         .strip_suffix("/cancel")
         .map_or((tail, false), |id| (id, true));
-    Some(Route {
+    Some(Route::Task {
         id: crate::conversations::worker_sync_http::segment(raw)?,
         cancel,
     })
@@ -48,6 +51,7 @@ pub fn handle<P: Publisher>(
     now: &Timestamp,
 ) -> Option<Response> {
     let route = route(request.path())?;
+    let cancel = matches!(route, Route::Task { cancel: true, .. });
     let user = match identity.verify() {
         Ok(user) => user,
         Err(error) => return Some(access_failure(error)),
@@ -58,11 +62,7 @@ pub fn handle<P: Publisher>(
     if tenant.is_empty() {
         return Some(failure(403, "tenant_required"));
     }
-    let permission = if route.cancel {
-        "tasks:write"
-    } else {
-        "tasks:read"
-    };
+    let permission = if cancel { "tasks:write" } else { "tasks:read" };
     let input = match build_input(
         &user,
         permission,
@@ -77,7 +77,7 @@ pub fn handle<P: Publisher>(
         Ok(false) => return Some(failure(403, "forbidden")),
         Err(_) => return Some(failure(503, "policy_unavailable")),
     }
-    let method = if route.cancel { "POST" } else { "GET" };
+    let method = if cancel { "POST" } else { "GET" };
     if request.method != method {
         let mut response = failure(405, "method_not_allowed");
         response.headers.push(("Allow".into(), method.into()));
@@ -104,16 +104,19 @@ pub fn handle<P: Publisher>(
         resources: &store,
         roles: services.roles,
     };
-    if let Err(error) = access.check(permission, &route.id) {
+    let Route::Task { id, .. } = route else {
+        return Some(super::execution_listing::handle(request, &store, &access));
+    };
+    if let Err(error) = access.check(permission, &id) {
         return Some(access_failure(error));
     }
-    let result = if route.cancel {
-        store.cancel_pending(&route.id, now)
+    let result = if cancel {
+        store.cancel_pending(&id, now)
     } else {
-        store.get(&route.id)
+        store.get(&id)
     };
     let mut response = match result {
-        Ok(Some(task)) if !route.cancel => no_store(Response::json(200, &task.to_value())),
+        Ok(Some(task)) if !cancel => no_store(Response::json(200, &task.to_value())),
         Ok(Some(_)) => no_store(Response::json(
             200,
             &Value::Object(Object::from([
@@ -135,14 +138,14 @@ pub fn handle<P: Publisher>(
     }
     Some(response)
 }
-fn access_failure(error: AccessError) -> Response {
+pub(super) fn access_failure(error: AccessError) -> Response {
     match error {
         AccessError::Unauthenticated => failure(401, "unauthenticated"),
         AccessError::Forbidden => failure(403, "forbidden"),
         AccessError::Unavailable => failure(503, "authorization_unavailable"),
     }
 }
-fn failure(status: u16, detail: &str) -> Response {
+pub(super) fn failure(status: u16, detail: &str) -> Response {
     no_store(Response::json(
         status,
         &Value::Object(Object::from([(
@@ -151,7 +154,7 @@ fn failure(status: u16, detail: &str) -> Response {
         )])),
     ))
 }
-fn no_store(mut response: Response) -> Response {
+pub(super) fn no_store(mut response: Response) -> Response {
     response
         .headers
         .push(("Cache-Control".into(), "no-store".into()));

@@ -2548,6 +2548,23 @@ fn exercise_conversation_runtime(
         422
     );
     let mut heartbeat_probe = db.connect();
+    heartbeat_probe.batch("INSERT INTO workers(worker_id,name,tenant_id) VALUES ('list-worker','List worker','t1'); INSERT INTO tasks(id,title,prompt,status,tenant_id,worker_id,priority) VALUES ('list-high','High','Prompt','pending','t1','list-worker',9),('list-low','Low','Prompt','pending','t1','list-worker',1),('list-private','Private','Secret','pending','t2','list-worker',99);").unwrap();
+    let task_list = "/v1/agent/tasks?worker_id=list-worker&status=pending";
+    let listed = client.get_json(task_list).unwrap();
+    assert_eq!(listed.status, 200);
+    let codetether_api::json::Value::Array(items) = codetether_api::json::parse(std::str::from_utf8(&listed.body).unwrap()).unwrap() else { panic!("task list"); };
+    assert_eq!(items.len(), 2);
+    let codetether_api::json::Value::Object(first) = &items[0] else { panic!("task item"); };
+    assert_eq!(first["id"], codetether_api::json::Value::String("list-high".into()));
+    assert!(!String::from_utf8(listed.body).unwrap().contains("list-private"));
+    let page = client.get_json(&format!("{task_list}&offset=1&limit=1")).unwrap();
+    assert_eq!(page.status, 200);
+    assert!(String::from_utf8(page.body).unwrap().contains("list-low"));
+    assert_eq!(anonymous.get_json(task_list).unwrap().status, 401);
+    assert_eq!(client.post_json("/v1/agent/tasks", b"{}").unwrap().status, 405);
+    for query in ["status=invalid", "limit=0", "offset=-1", "status=pending&status=running", "workspace_id=x&codebase_id=y", "worker_id=%ff", "tenant_id=t2"] {
+        assert_eq!(client.get_json(&format!("/v1/agent/tasks?{query}")).unwrap().status, 422);
+    }
     heartbeat_probe
         .query(
             "UPDATE workers SET last_seen='2020-01-01' WHERE worker_id='worker-two'",

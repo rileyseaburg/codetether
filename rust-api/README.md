@@ -7,6 +7,15 @@ ready for cutover. The separate
 
 No third-party dependencies are used. `cargo tree` should show only this package.
 
+The shared runtime supports user-authorized `GET /v1/agent/tasks`, returning a
+JSON array from the tenant-scoped execution repository. Filters are `status`,
+`workspace_id` (or `codebase_id`), and `worker_id`; `limit` defaults to 100
+(1–200), and `offset` defaults to 0 (maximum 4096). Results preserve repository
+priority order, omit tasks denied by resource policy, and paginate after access
+checks. Invalid/duplicate query fields return 422; policy/storage failure returns
+an error rather than partial results. Tenant listings above 4096 records are
+rejected pending database-level pagination. This is a UI listing, not worker polling.
+
 See the [native worker execution contract](../docs/rust-worker-execution.md) for
 implemented claim, renewal, checkpoint and completion behavior and cutover gaps.
 
