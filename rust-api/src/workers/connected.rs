@@ -20,6 +20,7 @@ pub enum Error {
     InvalidRegistration,
     StaleConnection,
     OwnershipUnavailable,
+    TenantMismatch,
 }
 impl From<worker_streams::Error> for Error {
     fn from(error: worker_streams::Error) -> Self {
@@ -28,6 +29,8 @@ impl From<worker_streams::Error> for Error {
 }
 #[derive(Clone)]
 pub struct Registration {
+    /// From authenticated registration context, never worker-provided metadata.
+    pub tenant: String,
     pub id: String,
     pub agent_name: String,
     pub codebases: Vec<String>,
@@ -50,6 +53,7 @@ pub struct Connection {
 struct State {
     workers: BTreeMap<String, ConnectedWorker>,
     next_generation: u64,
+    tenant_bindings: BTreeMap<String, String>,
 }
 #[derive(Clone)]
 pub struct ConnectedRegistry {
@@ -79,6 +83,7 @@ impl ConnectedRegistry {
             state: Arc::new(Mutex::new(State {
                 workers: BTreeMap::new(),
                 next_generation: 0,
+                tenant_bindings: BTreeMap::new(),
             })),
             streams: WorkerStreams::new(max_workers, 1, queue_capacity)?,
         })
@@ -90,7 +95,9 @@ impl ConnectedRegistry {
         now: &Timestamp,
         cursor: Option<&str>,
     ) -> Result<(Connection, EventStream), Error> {
-        if registration.id.is_empty()
+        if registration.tenant.is_empty()
+            || registration.tenant.len() > 512
+            || registration.id.is_empty()
             || registration.agent_name.is_empty()
             || registration.agent_name.len() > 512
             || registration.codebases.len() > 4096
@@ -104,6 +111,13 @@ impl ConnectedRegistry {
             return Err(Error::InvalidRegistration);
         }
         let mut state = self.state.lock().map_err(|_| Error::Unavailable)?;
+        if state
+            .tenant_bindings
+            .get(&registration.id)
+            .is_some_and(|tenant| tenant != &registration.tenant)
+        {
+            return Err(Error::TenantMismatch);
+        }
         let generation = state
             .next_generation
             .checked_add(1)
@@ -116,6 +130,9 @@ impl ConnectedRegistry {
             id: registration.id.clone(),
             generation,
         };
+        state
+            .tenant_bindings
+            .insert(registration.id.clone(), registration.tenant.clone());
         state.next_generation = generation;
         state.workers.insert(
             registration.id.clone(),
@@ -136,13 +153,14 @@ impl ConnectedRegistry {
             }),
         ))
     }
-    pub fn snapshot(&self) -> Result<Vec<ConnectedWorker>, Error> {
+    pub fn snapshot(&self, tenant: &str) -> Result<Vec<ConnectedWorker>, Error> {
         Ok(self
             .state
             .lock()
             .map_err(|_| Error::Unavailable)?
             .workers
             .values()
+            .filter(|worker| worker.registration.tenant == tenant)
             .cloned()
             .collect())
     }
@@ -182,10 +200,18 @@ impl ConnectedRegistry {
         Ok(())
     }
     /// Permanently forget the connection and its replay window.
-    pub fn remove(&self, id: &str) -> Result<(), Error> {
+    pub fn remove(&self, tenant: &str, id: &str) -> Result<(), Error> {
         let mut state = self.state.lock().map_err(|_| Error::Unavailable)?;
+        if state
+            .tenant_bindings
+            .get(id)
+            .is_some_and(|bound| bound != tenant)
+        {
+            return Err(Error::TenantMismatch);
+        }
         self.streams.unregister(id)?;
         state.workers.remove(id);
+        state.tenant_bindings.remove(id);
         Ok(())
     }
     /// Ownership callbacks run outside locks. Recheck generation and current
@@ -195,18 +221,25 @@ impl ConnectedRegistry {
         &self,
         task: &Task<'_>,
         payload: &ScopedTask,
-        owns: impl Fn(&str, &str) -> Result<bool, ()>,
+        owns: impl Fn(&str, &str, &str) -> Result<bool, ()>,
     ) -> Result<Vec<String>, Error> {
         let mut notified = vec![];
-        for snapshot in self.snapshot()? {
+        for snapshot in self.snapshot(payload.tenant())? {
+            if snapshot.registration.tenant != payload.tenant() {
+                continue;
+            }
             let initial = eligibility(&snapshot, task, None);
             if initial == Eligibility::Ineligible {
                 continue;
             }
             let ownership = if initial == Eligibility::NeedsOwnershipLookup {
                 Some(
-                    owns(&snapshot.registration.id, task.codebase_id.unwrap())
-                        .map_err(|_| Error::OwnershipUnavailable)?,
+                    owns(
+                        payload.tenant(),
+                        &snapshot.registration.id,
+                        task.codebase_id.unwrap(),
+                    )
+                    .map_err(|_| Error::OwnershipUnavailable)?,
                 )
             } else {
                 None
@@ -219,7 +252,8 @@ impl ConnectedRegistry {
             else {
                 continue;
             };
-            if eligibility(current, task, ownership) == Eligibility::Eligible
+            if current.registration.tenant == payload.tenant()
+                && eligibility(current, task, ownership) == Eligibility::Eligible
                 && self.streams.publish(
                     &current.registration.id,
                     "task_available",

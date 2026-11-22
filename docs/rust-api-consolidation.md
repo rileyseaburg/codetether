@@ -405,3 +405,12 @@ cover 148 captured bridge cases, explicitly accounting for that correction,
 and a scheduled-preparation-to-record path with workspace-existence checks.
 No database writes occur in this layer. Authorization, transactional creation
 and updates, and post-commit worker notification remain unfinished.
+
+The native worker integration now binds registrations, scoped task payloads,
+registry reads/removal, and notifications to explicit tenant context. Replay
+state retains that binding across disconnects, preventing another tenant from
+reusing a worker ID to access its history. Tests verify that forged payload
+metadata cannot influence delivery and that cross-tenant targeting/removal is
+rejected. This closes an integration gap before endpoint exposure. Verified
+identity-to-tenant mapping, tenantless system-worker policy, and production route
+integration remain unfinished; no live Python path was changed.

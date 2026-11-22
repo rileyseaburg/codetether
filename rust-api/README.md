@@ -532,3 +532,17 @@ capabilities. Tests compare 148 captured Python cases (with the documented
 ownership correction) and exercise preparation, workspace checks, notifications,
 and timestamp idempotency. Records and updates are not persisted by this module;
 authorized transactional storage and post-commit delivery remain necessary.
+
+Connected-worker registrations and `ScopedTask` values now carry an explicit
+tenant binding supplied from authenticated context. A binding is required even
+when no personality is requested. Notifications, ownership callbacks, registry
+snapshots, and permanent removal use that binding rather than any `tenant_id`
+in payload metadata. Global/pending workspaces do not bypass tenant isolation.
+Worker-ID tenant bindings survive disconnect for as long as the replay epoch is
+retained; attempting to reconnect that ID as another tenant fails. Permanent
+removal requires the bound tenant and discards both binding and replay state.
+Tests cover forged metadata, cross-tenant targets, tenant-scoped reads/removal,
+and replay reuse after disconnect. The registration caller must still verify
+worker identity and authority to use the supplied tenant/worker ID; no production
+identity adapter is wired yet. Tenantless system-worker policy remains explicit
+future work rather than an implicit all-tenant fallback.

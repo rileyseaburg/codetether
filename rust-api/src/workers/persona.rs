@@ -44,10 +44,16 @@ impl Profile {
 }
 /// Constructible only after persona lookup/validation (or no requested persona).
 /// This is not proof of user/workload authorization.
-pub struct ScopedTask(Value);
+pub struct ScopedTask {
+    value: Value,
+    tenant: String,
+}
 impl ScopedTask {
+    pub fn tenant(&self) -> &str {
+        &self.tenant
+    }
     pub fn value(&self) -> &Value {
-        &self.0
+        &self.value
     }
 }
 /// The caller supplies authenticated tenant context separately from metadata.
@@ -58,6 +64,9 @@ pub fn scope_task(
     tenant: &str,
     lookup: impl FnOnce(&str, &str) -> Result<Option<Profile>, ScopeError>,
 ) -> Result<ScopedTask, ScopeError> {
+    if tenant.is_empty() || tenant.len() > 512 {
+        return Err(ScopeError::MissingTenant);
+    }
     let Value::Object(task) = task else {
         return Err(ScopeError::InvalidTask);
     };
@@ -74,21 +83,27 @@ pub fn scope_task(
         _ => return Err(ScopeError::InvalidTask),
     };
     let Some(personality) = personality else {
-        return Ok(ScopedTask(Value::Object(task.clone())));
+        return Ok(ScopedTask {
+            value: Value::Object(task.clone()),
+            tenant: tenant.into(),
+        });
     };
-    if tenant.is_empty() {
-        return Err(ScopeError::MissingTenant);
-    }
     let profile = lookup(tenant, personality)?.ok_or(ScopeError::MissingProfile)?;
     let scoping = profile.scoping();
     if scoping.is_empty() {
-        return Ok(ScopedTask(Value::Object(task.clone())));
+        return Ok(ScopedTask {
+            value: Value::Object(task.clone()),
+            tenant: tenant.into(),
+        });
     }
     let mut task = task.clone();
     let mut metadata = metadata.clone();
     metadata.insert("persona_scoping".into(), Value::Object(scoping));
     task.insert("metadata".into(), Value::Object(metadata));
-    Ok(ScopedTask(Value::Object(task)))
+    Ok(ScopedTask {
+        value: Value::Object(task),
+        tenant: tenant.into(),
+    })
 }
 fn column(row: &Object, key: &str) -> Result<Option<Vec<String>>, ScopeError> {
     let raw = row.get(key).ok_or(ScopeError::InvalidProfile)?;

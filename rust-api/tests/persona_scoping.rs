@@ -59,7 +59,9 @@ fn missing_unavailable_or_malformed_profiles_never_produce_deliverable_tasks() {
 fn no_persona_does_not_require_lookup_but_bad_metadata_is_rejected() {
     let task = Value::Object(Object::new());
     assert_eq!(
-        scope_task(&task, "", |_, _| panic!()).unwrap().value(),
+        scope_task(&task, "tenant", |_, _| panic!())
+            .unwrap()
+            .value(),
         &task
     );
     for raw in [
@@ -71,4 +73,15 @@ fn no_persona_does_not_require_lookup_but_bad_metadata_is_rejected() {
             Err(ScopeError::InvalidTask)
         ));
     }
+}
+
+#[test]
+fn tenant_binding_is_required_even_without_persona() {
+    let task = Value::Object(Object::new());
+    assert!(matches!(
+        scope_task(&task, "", |_, _| panic!()),
+        Err(ScopeError::MissingTenant)
+    ));
+    let scoped = scope_task(&task, "trusted-tenant", |_, _| panic!()).unwrap();
+    assert_eq!(scoped.tenant(), "trusted-tenant");
 }
