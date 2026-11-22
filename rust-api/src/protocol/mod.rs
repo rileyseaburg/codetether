@@ -2,3 +2,4 @@
 pub mod errors;
 pub mod models;
 pub mod rpc;
+pub mod v1;

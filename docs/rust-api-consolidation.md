@@ -1110,3 +1110,13 @@ Rust worker already consumes resume metadata and owns session execution. The
 unused creation/prompt helpers have been removed; next integration work should
 connect the existing task/worker protocol and verify real session continuity.
 Existing local compatibility branches remain until their callers are cut over.
+
+## Clean cutover authorization (2026-11-22)
+
+The user confirmed there are no users requiring compatibility and authorized a
+complete lift-and-shift. This supersedes earlier plans for a long-lived legacy
+protocol path: target current A2A and MCP directly, update UI/worker callers, and
+remove obsolete Python and old wire models as those replacements land. Preserve
+stored data and verify authentication, authorization and execution rather than
+adding compatibility adapters. Initial A2A 1.0 message/part codecs are now in
+`protocol::v1`; endpoint and task lifecycle integration remains unfinished.

@@ -14,9 +14,9 @@ migration targets, not claims about current runtime compliance.
 Use the [released specification](https://a2a-protocol.org/v1.0.0/specification/),
 including its migration appendix. Implement current wire models and operations,
 version selection, discovery, error handling, task lifecycle and streaming as a
-coherent interface. Retain explicit legacy handling while existing clients need
-it; do not label a legacy payload as 1.0. Test both versions and unsupported
-version responses. The wire version uses major/minor, without the patch number.
+coherent interface. The user authorized a clean cutover on 2026-11-22: do not build or retain a
+legacy compatibility interface. Remove the old codecs and routes when current
+callers switch. Test current-version and unsupported-version responses. The wire version uses major/minor, without the patch number.
 
 A supplied context that cannot be accepted must be rejected rather than replaced.
 Map the standard context to authorized durable conversation ownership. Verify
@@ -31,7 +31,7 @@ and [versioning rules](https://modelcontextprotocol.io/specification/2026-07-28/
 Implement per-request protocol/capability metadata, matching HTTP version
 handling, discovery, and explicit unsupported-version responses. Current MCP
 removes the legacy initialization handshake and protocol session identifier;
-legacy support therefore needs a separate, tested compatibility path. Audit
+the clean cutover removes that older lifecycle instead of adding a compatibility path. Audit
 subscriptions, multi-round-trip requests, authorization, and supported tools
 against the current schemas. Advertise only implemented capabilities; protocol
 sessions must not stand in for CodeTether conversation ownership.
@@ -50,8 +50,17 @@ security guarantee. Do not advertise an extension before both ends implement it.
 ## Completion evidence
 
 - Current-version wire fixtures and negative conformance tests.
-- Explicit legacy-version tests with no accidental mixing of wire models.
+- Old protocol routes and models removed; unsupported versions rejected explicitly.
 - Interoperability through real agent and API processes, including tenant denial,
   missing context, cancellation, duplicate delivery and uncertain outcomes.
 - Discovery accurately describes deployed capabilities and versions.
 - Python protocol handlers removed after callers switch to verified Rust paths.
+
+## Implementation progress
+
+The new Rust message and content-part codecs implement A2A 1.0 roles, reference
+task IDs, flattened content variants, explicit structured null data, binary
+encoding, and ProtoJSON field aliases. Tests reject ambiguous content, malformed
+binary data, unknown fields and duplicate aliases. This is a codec increment;
+current-version task models, dispatch and production endpoint wiring are still
+required. It does not establish complete A2A conformance.
