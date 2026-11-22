@@ -92,3 +92,13 @@ and invoke this gate; these functions do not yet enforce a live endpoint.
 Decoded tenant and callback fields are untrusted input, not authorization or
 permission to contact a callback address. Authentication, scoped task services,
 and callback validation remain runtime responsibilities.
+
+A unary JSON-RPC dispatcher now connects the current codecs and version gate to
+service operations for `SendMessage`, `GetTask`, and `CancelTask`. It requires
+JSON POST requests, rejects old method names and unsupported versions, and calls
+authorization before task operations. It emits the current send-result wrapper,
+limits history to the requested newest entries, and rejects response task/context
+mismatches or unfinished results returned for blocking sends. Unit tests use
+recording services to verify ordering and failure behavior; they are not proof
+of live identity or persistence. Real service adapters and HTTP registration,
+streaming dispatch, listing and capability discovery still remain required.

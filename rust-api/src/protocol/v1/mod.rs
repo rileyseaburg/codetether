@@ -102,4 +102,7 @@ mod request;
 pub use request::{
     Authentication, GetTaskRequest, PushConfiguration, SendConfiguration, SendMessageRequest,
 };
+pub mod dispatch;
+#[cfg(test)]
+mod dispatch_tests;
 pub mod version;
