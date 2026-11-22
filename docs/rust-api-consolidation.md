@@ -492,3 +492,12 @@ failure at each stage, inactive backends, and deletion outcomes. The reconciler
 returns resource metadata, as Python does; it does not commit scheduler metadata.
 Cluster authentication/transport, authorized namespace resolution wiring, and
 scheduler database integration remain unfinished. No cluster requests occurred.
+
+Conversation resume preparation is now native: original session routing metadata,
+continuation defaults, Unicode-safe task titles, human-attributed message records
+for database and cache, and optional local-agent prompt payloads. Eight offline
+captures of the Python handler match the Rust outputs under deterministic routing,
+IDs, and timestamps. Tests also pass the result through the execution-record
+factory and verify the resumed session ID survives. No write, authorization, or
+agent HTTP request is implied; session history retrieval, atomic persistence,
+local initialization, and API route integration remain outstanding.

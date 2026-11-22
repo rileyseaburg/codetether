@@ -576,3 +576,9 @@ and idempotent deletion through a `Cluster` adapter. A missing object after a
 patch attempt triggers creation; other failures stop without retry. Tests use a
 recording adapter. The authenticated Kubernetes transport and scheduler database
 integration are still unimplemented, so this is not an active scheduler.
+
+`conversations::prepare_resume` prepares a routed continuation task and, when a
+prompt is supplied, matching database/cache user-message representations and a
+local-agent payload. The caller supplies message IDs and a timestamp. This is
+separate from OAuth sessions and performs no writes or agent requests; callers
+must authorize the workspace/session and commit the prepared data.

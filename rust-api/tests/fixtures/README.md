@@ -249,3 +249,12 @@ database calls, or cluster access occurred. Lookup-call observations are capture
 as well as results, so disabled tenant-namespace mode cannot accidentally perform
 an external lookup. The Rust lookup boundary takes an already-validated optional
 namespace string; validation of database row types remains with its adapter.
+
+`conversation_resume.json` captures eight executions of the original
+`monitor_api.resume_session` handler (Git blob
+`607d957e6a70ac4f0f4b91e22de7a88c2c894802`) compiled without its route decorator.
+The workspace/bridge, message database, worker cache, monitoring, UUIDs, clock,
+and routing call are replaced with deterministic offline fakes. Routing returns
+the input metadata and a fixed model reference; routing algorithm parity is
+covered separately. These captures verify task submission fields and generated
+user messages, not authentication, persistence, or live agent requests.
