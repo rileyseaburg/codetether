@@ -29,7 +29,13 @@ stores the task result/error and run summary/error, records completion time and
 runtime, and clears the lease expiry. Stale workers, expired leases, mismatched
 runs, and repeated completions cannot overwrite results. Unconfirmed commits
 return an unknown outcome and require reconciliation rather than blind replay.
-HTTP completion routing and post-commit notification hooks remain to be wired.
+The shared runtime exposes `POST /v1/agent/tasks/{id}/complete`. Its JSON body
+requires `run_id` and terminal `status` (`completed`, `failed`, or `cancelled`),
+with optional string/null `result` and `error`. A supplied `worker_id` must match
+the verified credential. It returns the committed run receipt; stale leases or
+repeated completion return 409. PostgreSQL-backed HTTP tests cover completion
+and commit failure. Post-commit notification hooks and production CLI activation
+remain to be wired.
 
 ```sh
 cargo test --manifest-path rust-api/Cargo.toml

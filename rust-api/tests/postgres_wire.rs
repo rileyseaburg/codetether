@@ -2607,6 +2607,28 @@ fn exercise_conversation_runtime(
     assert!(claimed.contains("http-claim"));
     assert_eq!(client.post_json(claim_path, b"{}").unwrap().status, 200);
     assert_eq!(heartbeat_probe.query("SELECT status,worker_id,tenant_id FROM tasks WHERE id='http-claim'", &[]).unwrap().rows, vec![vec![Some("running".into()),Some("worker-two".into()),Some("t1".into())]]);
+    let finish_path = "/v1/agent/tasks/http-claim/complete";
+    let run_id = heartbeat_probe.query("SELECT id FROM task_runs WHERE task_id='http-claim'", &[]).unwrap().rows[0][0].clone().unwrap();
+    let completion = format!(r#"{{"run_id":"{run_id}","status":"completed","result":"finished over HTTP","tenant_id":"t2"}}"#);
+    assert_eq!(anonymous.post_json(finish_path, completion.as_bytes()).unwrap().status, 401);
+    assert_eq!(client.get_json(finish_path).unwrap().status, 405);
+    assert_eq!(client.post_json(finish_path, br#"{"worker_id":"worker-one"}"#).unwrap().status, 403);
+    for invalid in [b"{}".as_slice(), b"[]", b"broken", br#"{"run_id":12,"status":"completed"}"#, br#"{"run_id":"wrong","status":"pending"}"#, br#"{"run_id":"wrong","status":"completed","result":{}}"#] {
+        assert_eq!(client.post_json(finish_path, invalid).unwrap().status, 422);
+    }
+    assert_eq!(client.post_json(finish_path, br#"{"run_id":"wrong","status":"completed"}"#).unwrap().status, 409);
+    assert_eq!(client.post_json("/v1/agent/tasks/http-claim-foreign/complete", completion.as_bytes()).unwrap().status, 403);
+    heartbeat_probe.batch("CREATE FUNCTION reject_http_finish() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='http-claim' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_http_finish AFTER UPDATE ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_http_finish();").unwrap();
+    let uncertain = client.post_json(finish_path, completion.as_bytes()).unwrap();
+    assert_eq!(uncertain.status, 503);
+    assert!(String::from_utf8(uncertain.body).unwrap().contains("completion_outcome_unknown"));
+    assert_eq!(heartbeat_probe.query("SELECT t.status,r.status FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='http-claim'", &[]).unwrap().rows, vec![vec![Some("running".into()),Some("running".into())]]);
+    heartbeat_probe.batch("DROP TRIGGER reject_http_finish ON tasks; DROP FUNCTION reject_http_finish();").unwrap();
+    let finished = client.post_json(finish_path, completion.as_bytes()).unwrap();
+    assert_eq!(finished.status, 200, "{}", String::from_utf8_lossy(&finished.body));
+    assert!(String::from_utf8(finished.body).unwrap().contains("completed"));
+    assert_eq!(heartbeat_probe.query("SELECT t.status,t.result,r.status,r.result_summary FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='http-claim'", &[]).unwrap().rows, vec![vec![Some("completed".into()),Some("finished over HTTP".into()),Some("completed".into()),Some("finished over HTTP".into())]]);
+    assert_eq!(client.post_json(finish_path, completion.as_bytes()).unwrap().status, 409);
     let registered = client.post_json("/v1/agent/workers/register", br#"{"worker_id":"worker-two","name":"Native HTTP worker","workspaces":["untrusted-advertisement"],"agents":[{"name":"http-builder","description":"HTTP registered agent"}],"tenant_id":"t2"}"#).unwrap();
     assert_eq!(registered.status, 200);
     assert_eq!(db.connect().query("SELECT tenant_id FROM agent_definitions WHERE worker_id='worker-two' AND name='http-builder'",&[]).unwrap().rows,vec![vec![Some("t1".into())]]);

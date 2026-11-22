@@ -86,6 +86,7 @@ impl<A: Authenticate> Runtime<A> {
         let unregister = super::worker_unregister::route(path).is_some();
         let execution = super::execution_rest::route(path).is_some();
         let claim = super::execution_claim_http::route(path).is_some();
+        let finish = super::execution_finish_http::route(path).is_some();
         if !sync
             && !resume
             && !read
@@ -96,6 +97,7 @@ impl<A: Authenticate> Runtime<A> {
             && !unregister
             && !execution
             && !claim
+            && !finish
         {
             return None;
         }
@@ -103,6 +105,9 @@ impl<A: Authenticate> Runtime<A> {
             Ok(identity) => identity,
             Err(error) => return Some(failure(error)),
         };
+        if finish {
+            return super::execution_finish_http::handle(request, &identity, &self.database, now);
+        }
         if claim {
             return super::execution_claim_http::handle(request, &identity, &self.database, now);
         }
