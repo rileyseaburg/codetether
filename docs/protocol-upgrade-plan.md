@@ -205,3 +205,16 @@ Retirement validation: 21 current protocol tests, 20 Redis/broker/access tests,
 and library Clippy pass. No remaining code references the removed root request,
 response or task-RPC projection. This removes redundant migration code; it does
 not claim that production Python has been replaced yet.
+
+Current cancellation requests now use a typed `CancelTaskRequest`, including the
+optional object-valued `metadata` defined by the
+[A2A 1.0 schema](https://raw.githubusercontent.com/a2aproject/A2A/v1.0.0/specification/a2a.proto).
+The dispatcher passes this context to the service after method/tenant
+authorization. The durable adapter does not merge caller context into stored
+task metadata or use it for permissions. Invalid metadata types fail before
+authorization or mutation; omitted and null metadata are accepted.
+
+Validation: 22 current-protocol unit tests and 17 OPA, Redis and HTTP event-stream
+integration tests pass, as does library Clippy. The Redis cancellation test
+includes forged tenant/role metadata and verifies denied requests leave the
+task pending and successful cancellation preserves stored metadata.

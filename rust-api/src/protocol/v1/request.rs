@@ -38,6 +38,29 @@ pub struct GetTaskRequest {
     pub id: String,
     pub history_length: Option<i32>,
 }
+#[derive(Clone, Debug, PartialEq)]
+pub struct CancelTaskRequest {
+    pub tenant: Option<String>,
+    pub id: String,
+    /// Caller-provided context, never an identity or permission source.
+    pub metadata: Option<Object>,
+}
+impl WireModel for CancelTaskRequest {
+    fn from_value(value: &Value) -> Result<Self, ModelError> {
+        let row = fields(value, "cancel", &["tenant", "id", "metadata"], &[])?;
+        Ok(Self {
+            tenant: optional_string(&row, "tenant")?,
+            id: identifier(&row, "id")?,
+            metadata: metadata(&row)?,
+        })
+    }
+    fn to_value(&self) -> Value {
+        let mut row = Object::from([("id".into(), Value::String(self.id.clone()))]);
+        put_string(&mut row, "tenant", &self.tenant);
+        put_metadata(&mut row, &self.metadata);
+        Value::Object(row)
+    }
+}
 impl WireModel for SendMessageRequest {
     fn from_value(value: &Value) -> Result<Self, ModelError> {
         let row = fields(

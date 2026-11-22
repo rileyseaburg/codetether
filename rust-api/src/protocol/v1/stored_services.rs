@@ -2,7 +2,7 @@
 //! existing resource policy. Request authentication and submission are explicit
 //! dependencies: this adapter does not invent either a default user or executor.
 use super::{
-    GetTaskRequest, SendMessageRequest, Task,
+    CancelTaskRequest, GetTaskRequest, SendMessageRequest, Task,
     dispatch::{Error, Sent, Services},
 };
 use crate::{
@@ -59,7 +59,10 @@ impl<R: Repository, A: TaskAccess> Services for StoredServices<'_, R, A> {
             .ok_or(Error::NotFound)?;
         Task::try_from(&task).map_err(|_| Error::InvalidResponse)
     }
-    fn cancel(&mut self, _: Option<&str>, id: &str) -> Result<Task, Error> {
+    fn cancel(&mut self, request: &CancelTaskRequest) -> Result<Task, Error> {
+        // Cancellation context must not overwrite durable task metadata or
+        // participate in resource authorization.
+        let id = &request.id;
         self.access.check("tasks:write", id).map_err(access_error)?;
         let task = self
             .tasks

@@ -1,8 +1,7 @@
 //! Unary A2A 1.0 JSON-RPC dispatch. Runtime services own verified identity,
 //! authoritative tenant/context lookup, persistence and execution.
 use super::{
-    GetTaskRequest, Message, Role, SendMessageRequest, Task, WireModel, fields, identifier,
-    optional_string,
+    CancelTaskRequest, GetTaskRequest, Message, Role, SendMessageRequest, Task, WireModel,
 };
 use crate::{
     http::{Request, Response},
@@ -55,7 +54,7 @@ pub trait Services {
     /// Preserve or reject supplied context; do not silently create a new one.
     fn send(&mut self, request: &SendMessageRequest) -> Result<Sent, Error>;
     fn get(&mut self, request: &GetTaskRequest) -> Result<Task, Error>;
-    fn cancel(&mut self, tenant: Option<&str>, id: &str) -> Result<Task, Error>;
+    fn cancel(&mut self, request: &CancelTaskRequest) -> Result<Task, Error>;
 }
 pub fn handle(request: &Request, services: &mut impl Services) -> Response {
     match super::rpc_call::Call::parse(request) {
@@ -151,12 +150,10 @@ fn get(request: &Request, params: &Value, services: &mut impl Services) -> Resul
     Ok(task.to_value())
 }
 fn cancel(request: &Request, params: &Value, services: &mut impl Services) -> Result<Value, Error> {
-    let row = fields(params, "cancel", &["id", "tenant"], &[]).map_err(|_| Error::InvalidParams)?;
-    let id = identifier(&row, "id").map_err(|_| Error::InvalidParams)?;
-    let tenant = optional_string(&row, "tenant").map_err(|_| Error::InvalidParams)?;
-    services.authorize(request, "CancelTask", tenant.as_deref())?;
-    let task = services.cancel(tenant.as_deref(), &id)?;
-    if task.id != id {
+    let input = CancelTaskRequest::from_value(params).map_err(|_| Error::InvalidParams)?;
+    services.authorize(request, "CancelTask", input.tenant.as_deref())?;
+    let task = services.cancel(&input)?;
+    if task.id != input.id {
         return Err(Error::InvalidResponse);
     }
     Ok(task.to_value())

@@ -475,12 +475,18 @@ fn current_a2a_dispatch_reads_and_cancels_real_redis_tasks_after_access_checks()
         submit: &mut submit,
     };
     let request = |method: &str, tenant: &str| {
+        let metadata = if method == "CancelTask" {
+            r#", "metadata":{"tenant_id":"foreign","role":"admin","reason":"stop"}"#
+        } else {
+            ""
+        };
         Request {
         method: "POST".into(), target: "/a2a/jsonrpc".into(),
         headers: vec![Header { name: "content-type".into(), value: b"application/json".to_vec() }, Header { name: "a2a-version".into(), value: b"1.0".to_vec() }],
-        trailers: vec![], body: format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{{"id":"current-rpc","tenant":"{tenant}"}}}}"#).into_bytes(),
+        trailers: vec![], body: format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{{"id":"current-rpc","tenant":"{tenant}"{metadata}}}}}"#).into_bytes(),
     }
     };
+    let original_metadata = tasks.get("current-rpc").unwrap().unwrap().metadata;
     assert_eq!(
         dispatch::handle(&request("CancelTask", "verified-tenant"), &mut services).status,
         403
@@ -512,6 +518,7 @@ fn current_a2a_dispatch_reads_and_cancels_real_redis_tasks_after_access_checks()
         v1::Task::from_value(&body["result"]).unwrap().status.state,
         v1::TaskState::Canceled
     );
+    assert_eq!(tasks.get("current-rpc").unwrap().unwrap().metadata, original_metadata);
     assert_eq!(
         tasks
             .get("current-rpc")

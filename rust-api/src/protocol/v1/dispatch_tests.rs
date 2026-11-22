@@ -8,6 +8,7 @@ struct Service {
     deny: bool,
     wrong_context: bool,
     working: bool,
+    cancellation: Option<CancelTaskRequest>,
 }
 impl Service {
     fn new() -> Self {
@@ -16,6 +17,7 @@ impl Service {
             deny: false,
             wrong_context: false,
             working: false,
+            cancellation: None,
         }
     }
     fn task(&self) -> Task {
@@ -61,8 +63,9 @@ impl Services for Service {
         self.calls.push("get".into());
         Ok(self.task())
     }
-    fn cancel(&mut self, _: Option<&str>, _: &str) -> Result<Task, Error> {
+    fn cancel(&mut self, request: &CancelTaskRequest) -> Result<Task, Error> {
         self.calls.push("cancel".into());
+        self.cancellation = Some(request.clone());
         Err(Error::NotCancelable)
     }
 }
@@ -91,6 +94,47 @@ fn body(response: &crate::http::Response) -> Object {
         panic!()
     };
     row
+}
+#[test]
+fn cancellation_metadata_reaches_service_without_changing_authorization_scope() {
+    let params = r#"{"id":"t","tenant":"tenant","metadata":{"tenant":"foreign","role":"admin","reason":"user request","context":{"attempt":2},"optional":null}}"#;
+    let expected = CancelTaskRequest::from_value(&json::parse(params).unwrap()).unwrap();
+    assert_eq!(expected.to_value(), json::parse(params).unwrap());
+    let mut service = Service::new();
+    let response = handle(&request("CancelTask", params), &mut service);
+    let Value::Object(error) = &body(&response)["error"] else {
+        panic!()
+    };
+    assert_eq!(error["code"], Value::from(-32002_i64));
+    assert_eq!(service.cancellation, Some(expected));
+    assert_eq!(service.calls, ["authorize:CancelTask:tenant", "cancel"]);
+
+    service = Service::new();
+    service.deny = true;
+    assert_eq!(
+        handle(&request("CancelTask", params), &mut service).status,
+        403
+    );
+    assert!(service.cancellation.is_none());
+
+    for metadata in ["true", "1", "[]", "\"reason\""] {
+        let mut service = Service::new();
+        let params = format!(r#"{{"id":"t","metadata":{metadata}}}"#);
+        let response = handle(&request("CancelTask", &params), &mut service);
+        let Value::Object(error) = &body(&response)["error"] else {
+            panic!()
+        };
+        assert_eq!(error["code"], Value::from(-32602_i64));
+        assert!(service.calls.is_empty());
+    }
+    for params in [r#"{"id":"t"}"#, r#"{"id":"t","metadata":null}"#] {
+        assert!(
+            CancelTaskRequest::from_value(&json::parse(params).unwrap())
+                .unwrap()
+                .metadata
+                .is_none()
+        );
+    }
 }
 #[test]
 fn version_and_parameters_fail_before_authorization_or_execution() {

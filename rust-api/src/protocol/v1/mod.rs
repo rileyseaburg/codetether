@@ -100,7 +100,8 @@ pub use stream::{ArtifactUpdate, StatusUpdate, StreamResponse};
 mod integer;
 mod request;
 pub use request::{
-    Authentication, GetTaskRequest, PushConfiguration, SendConfiguration, SendMessageRequest,
+    Authentication, CancelTaskRequest, GetTaskRequest, PushConfiguration, SendConfiguration,
+    SendMessageRequest,
 };
 pub mod access;
 pub mod dispatch;
