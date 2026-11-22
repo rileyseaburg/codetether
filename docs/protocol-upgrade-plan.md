@@ -218,3 +218,19 @@ Validation: 22 current-protocol unit tests and 17 OPA, Redis and HTTP event-stre
 integration tests pass, as does library Clippy. The Redis cancellation test
 includes forged tenant/role metadata and verifies denied requests leave the
 task pending and successful cancellation preserves stored metadata.
+
+The subscription now follows the task lifecycle event sequence in
+[A2A 1.0 section 3.1.2](https://a2a-protocol.org/v1.0.0/specification/#312-send-streaming-message):
+one initial task, followed by artifact/status updates rather than repeated full
+task snapshots. New or changed artifacts are complete replacements; unchanged
+artifacts are not repeated. Artifact events precede the terminal status event
+that closes the stream. Removed or duplicate artifact IDs fail the stream because
+the protocol cannot express a removal without leaving stale client state.
+Resource access is rechecked before the initial snapshot and every live update.
+
+Validation: 24 current-protocol unit tests and three real Redis/HTTP stream tests
+pass. The latter assert a single task snapshot, typed status updates, committed
+artifact delivery before terminal close, and withheld output after access
+revocation. Library Clippy passes. Notifications remain process-local and are
+triggered by task-service changes; cross-process artifact notifications and
+`SendStreamingMessage` submission wiring remain unfinished.

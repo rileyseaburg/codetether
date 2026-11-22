@@ -121,6 +121,11 @@ fn current_a2a_stream_sends_snapshot_and_closes_on_terminal_or_revoked_access() 
         if revoke {
             access.0.store(false, Ordering::Release);
         }
+        // Emulate an executor's committed output before its final status event.
+        redis.client().command(&[
+            b"HSET", b"task:current", b"artifacts",
+            br#"[{"artifactId":"result","parts":[{"text":"executor output"}]}]"#,
+        ]).unwrap();
         tasks.cancel("current", &now).unwrap();
         access.0.store(true, Ordering::Release);
         assert!(matches!(
@@ -152,11 +157,16 @@ fn current_a2a_stream_sends_snapshot_and_closes_on_terminal_or_revoked_access() 
         assert!(output.contains("TASK_STATE_SUBMITTED"));
         assert!(output.contains("\"contextId\":\"conversation\""));
         assert!(output.contains("\"jsonrpc\":\"2.0\""));
+        assert_eq!(output.matches("\"task\":").count(), 1);
         if revoke {
             assert!(output.contains("Task stream unavailable"));
             assert!(!output.contains("TASK_STATE_CANCELED"));
+            assert!(!output.contains("executor output"));
         } else {
             assert!(output.contains("TASK_STATE_CANCELED"));
+            assert_eq!(output.matches("\"statusUpdate\":").count(), 1);
+            assert_eq!(output.matches("\"artifactUpdate\":").count(), 1);
+            assert!(output.find("executor output").unwrap() < output.find("TASK_STATE_CANCELED").unwrap());
         }
         stop.store(true, Ordering::Release);
         thread.join().unwrap();
@@ -262,6 +272,8 @@ fn subscribe_jsonrpc_over_http_reaches_durable_task_stream() {
     assert!(output.contains("\"id\":\"stream-call\""));
     assert!(output.contains("TASK_STATE_SUBMITTED"));
     assert!(output.contains("TASK_STATE_CANCELED"));
+    assert_eq!(output.matches("\"task\":").count(), 1);
+    assert_eq!(output.matches("\"statusUpdate\":").count(), 1);
     stop.store(true, Ordering::Release);
     thread.join().unwrap();
 }

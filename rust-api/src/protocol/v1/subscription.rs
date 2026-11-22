@@ -1,5 +1,7 @@
 //! Current A2A subscription over committed task snapshots and bounded SSE.
-use super::{Task, WireModel, dispatch::Error};
+use super::{
+    Artifact, ArtifactUpdate, StatusUpdate, StreamResponse, Task, WireModel, dispatch::Error,
+};
 use crate::{
     http::events::{Event, EventStream},
     json::{Object, Value},
@@ -33,19 +35,20 @@ where
     // Callbacks acquire this gate before reading storage. Holding it during
     // subscription/snapshot setup prevents a queued older snapshot following
     // the initial prefix. TaskService invokes handlers outside its registry lock.
-    let gate = Arc::new(Mutex::new(()));
-    let setup = gate.lock().map_err(|_| Error::Unavailable)?;
+    let gate = Arc::new(Mutex::new(Vec::<Artifact>::new()));
+    let mut setup = gate.lock().map_err(|_| Error::Unavailable)?;
     let callback_gate = gate.clone();
     let weak_tasks = Arc::downgrade(&tasks);
     let task_id = id.to_owned();
     let expected_context = context.clone();
     let callback_rpc = rpc_id.clone();
+    let callback_access = access.clone();
     let subscription = tasks
         .subscribe(id.into(), move |_| {
-            let Ok(_guard) = callback_gate.lock() else {
+            let Ok(mut previous_artifacts) = callback_gate.lock() else {
                 return;
             };
-            let result = check(access.as_ref(), &task_id).and_then(|()| {
+            let result = check(callback_access.as_ref(), &task_id).and_then(|()| {
                 let tasks = weak_tasks.upgrade().ok_or(Error::Unavailable)?;
                 let task = load(&tasks, &task_id)?;
                 if task.context_id.as_deref() != Some(&expected_context) {
@@ -53,26 +56,100 @@ where
                 }
                 Ok(task)
             });
-            let event = match result {
-                Ok(task) => snapshot(&callback_rpc, &task).or_else(|_| failure(&callback_rpc)),
-                Err(_) => failure(&callback_rpc),
+            let events = match result {
+                Ok(task) => updates(&callback_rpc, &task, &previous_artifacts).inspect(|_| {
+                    *previous_artifacts = task.artifacts;
+                }),
+                Err(error) => Err(error),
             };
-            if let Ok(event) = event {
-                let _ = sender.send(event);
+            let events = events.or_else(|_| failure(&callback_rpc).map(|event| vec![event]));
+            if let Ok(events) = events {
+                for event in events {
+                    if sender.send(event).is_err() {
+                        break;
+                    }
+                }
             }
         })
         .map_err(|_| Error::Unavailable)?;
     let initial = load(&tasks, id)?;
+    check(access.as_ref(), id)?;
     if initial.context_id.as_deref() != Some(&context) {
         return Err(Error::InvalidResponse);
     }
     let initial_event = snapshot(&rpc_id, &initial).map_err(|_| Error::InvalidResponse)?;
+    *setup = initial.artifacts;
     let stream = stream
         .with_guard(subscription)
         .with_prefix(vec![initial_event])
         .map_err(|_| Error::Unavailable)?;
     drop(setup);
     Ok(stream)
+}
+/// Emit complete replacements for changed artifacts, then status. The terminal
+/// status closes the stream only after its artifacts have been delivered.
+fn updates(id: &Value, task: &Task, previous: &[Artifact]) -> Result<Vec<Event>, Error> {
+    let context_id = task.context_id.as_ref().ok_or(Error::InvalidResponse)?;
+    let mut ids = std::collections::BTreeSet::new();
+    if task
+        .artifacts
+        .iter()
+        .any(|artifact| !ids.insert(&artifact.artifact_id))
+        || previous
+            .iter()
+            .any(|artifact| !ids.contains(&artifact.artifact_id))
+    {
+        // A2A has no artifact-removal event. Do not silently retain stale output
+        // on the client when storage violates the append/replace contract.
+        return Err(Error::InvalidResponse);
+    }
+    let mut events = Vec::new();
+    for artifact in &task.artifacts {
+        if previous.iter().any(|old| old == artifact) {
+            continue;
+        }
+        events.push(
+            event(
+                id,
+                StreamResponse::ArtifactUpdate(ArtifactUpdate {
+                    task_id: task.id.clone(),
+                    context_id: context_id.clone(),
+                    artifact: artifact.clone(),
+                    append: false,
+                    last_chunk: true,
+                    metadata: None,
+                }),
+            )
+            .map_err(|_| Error::InvalidResponse)?,
+        );
+    }
+    let status = event(
+        id,
+        StreamResponse::StatusUpdate(StatusUpdate {
+            task_id: task.id.clone(),
+            context_id: context_id.clone(),
+            status: task.status.clone(),
+            metadata: None,
+        }),
+    )
+    .map_err(|_| Error::InvalidResponse)?;
+    events.push(if task.status.state.is_terminal() {
+        status.close_stream()
+    } else {
+        status
+    });
+    Ok(events)
+}
+fn event(id: &Value, result: StreamResponse) -> Result<Event, crate::http::events::EventError> {
+    Event::json(
+        None,
+        None,
+        &Value::Object(Object::from([
+            ("jsonrpc".into(), Value::String("2.0".into())),
+            ("id".into(), id.clone()),
+            ("result".into(), result.to_value()),
+        ])),
+    )
 }
 fn check(access: &impl TaskAccess, id: &str) -> Result<(), Error> {
     access.check("tasks:read", id).map_err(|error| match error {
@@ -130,4 +207,64 @@ fn failure(id: &Value) -> Result<Event, crate::http::events::EventError> {
         ])),
     )
     .map(Event::close_stream)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::json;
+    fn task() -> Task {
+        Task::from_value(&json::parse(r#"{"id":"task","contextId":"context","status":{"state":"TASK_STATE_COMPLETED"},"artifacts":[{"artifactId":"output","parts":[{"text":"result"}]}]}"#).unwrap()).unwrap()
+    }
+    fn result(event: &Event) -> StreamResponse {
+        let text = std::str::from_utf8(event.as_bytes()).unwrap();
+        let Value::Object(row) = json::parse(text.strip_prefix("data: ").unwrap().trim()).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(row["id"], Value::from(7_i64));
+        StreamResponse::from_value(&row["result"]).unwrap()
+    }
+    #[test]
+    fn artifact_replacements_precede_terminal_status_and_unchanged_artifacts_are_not_repeated() {
+        let task = task();
+        let events = updates(&Value::from(7_i64), &task, &[]).unwrap();
+        assert_eq!(events.len(), 2);
+        let StreamResponse::ArtifactUpdate(artifact) = result(&events[0]) else {
+            panic!()
+        };
+        assert_eq!(artifact.task_id, "task");
+        assert_eq!(artifact.context_id, "context");
+        assert!(!artifact.append);
+        assert!(artifact.last_chunk);
+        assert_eq!(artifact.artifact, task.artifacts[0]);
+        let StreamResponse::StatusUpdate(status) = result(&events[1]) else {
+            panic!()
+        };
+        assert_eq!(status.status, task.status);
+        let unchanged = updates(&Value::from(7_i64), &task, &task.artifacts).unwrap();
+        assert_eq!(unchanged.len(), 1);
+        assert!(matches!(
+            result(&unchanged[0]),
+            StreamResponse::StatusUpdate(_)
+        ));
+        let mut old = task.artifacts.clone();
+        old[0].name = Some("previous revision".into());
+        assert_eq!(updates(&Value::from(7_i64), &task, &old).unwrap().len(), 2);
+    }
+    #[test]
+    fn ambiguous_or_removed_artifacts_fail_instead_of_leaving_stale_client_output() {
+        let mut task = task();
+        let previous = task.artifacts.clone();
+        task.artifacts.clear();
+        assert!(matches!(
+            updates(&Value::Null, &task, &previous),
+            Err(Error::InvalidResponse)
+        ));
+        task.artifacts = vec![previous[0].clone(), previous[0].clone()];
+        assert!(matches!(
+            updates(&Value::Null, &task, &[]),
+            Err(Error::InvalidResponse)
+        ));
+    }
 }
