@@ -730,3 +730,11 @@ are denied; malformed results and database failures return errors rather than
 permission to spend. Callers must supply an authorized tenant and treat errors
 as unavailable. A successful check is not a reservation or charge. Production
 database execution and route integration remain pending.
+
+`billing::usage` sequences a tenant-locked transaction for message usage:
+authorize ownership, look up prior usage, charge only when absent, then confirm
+commit. Identical replays reuse the prior receipt; changed counts/model under
+the same key return a conflict. Unknown commit outcomes are explicit and never
+retried automatically. This is an adapter contract, not a production duplicate-
+charge guarantee: all charging paths must adopt the locking protocol, and legacy
+duplicate rows require reconciliation before cutover.

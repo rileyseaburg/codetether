@@ -770,3 +770,15 @@ tests cover malformed rows, missing tenants, unavailable storage, request bounds
 and values beyond JavaScript's exact integer range. The isolated PostgreSQL
 integration also decodes actual missing-tenant, prepaid-empty, and funded budget
 decisions. Production execution and authorized route wiring remain pending.
+
+Inspection found that the existing `record_token_usage` database function inserts
+and charges every invocation without deduplicating message IDs. The new Rust
+usage transaction protocol requires a tenant lock and ownership recheck, then a
+fresh lookup under READ COMMITTED before deciding whether to charge. Identical
+usage reuses the existing receipt; changed usage under the same message key is a
+conflict, and multiple legacy matches must also be rejected for reconciliation.
+Tests exercise new/replayed usage, conflicts, each failure stage, and uncertain
+commit outcomes without retries. The production transaction adapter and rollout
+across all charging paths remain unimplemented; Python's current charging path
+does not yet participate in this protocol. This does not establish production
+idempotency or a policy for incrementally updated token counts.
