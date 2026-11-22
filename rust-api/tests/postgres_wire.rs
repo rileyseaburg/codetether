@@ -1016,6 +1016,93 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
     exercise_native_resume(&created_binding, &mut store, &mut setup, &now);
     {
         use codetether_api::{
+            conversations::worker_sync,
+            http::Request,
+            postgres::{conversation_http::SyncEndpoint, usage},
+        };
+        struct Worker;
+        impl worker_sync::IdentityVerifier for Worker {
+            fn verify_worker(&self) -> Result<worker_sync::WorkerIdentity, worker_sync::Error> {
+                Ok(worker_sync::WorkerIdentity {
+                    id: "worker-two".into(),
+                    tenant: "t1".into(),
+                })
+            }
+        }
+        let reads = Conversations::connect(
+            &db.dir.join(".s.PGSQL.5432"),
+            "postgres",
+            "postgres",
+            Duration::from_secs(5),
+        )
+        .unwrap();
+        let usage = usage::Config {
+            socket: db.dir.join(".s.PGSQL.5432"),
+            user: "postgres".into(),
+            database: "postgres".into(),
+            timeout: Duration::from_secs(5),
+        };
+        let roles = RoleConfig::default();
+        let mut endpoint = SyncEndpoint {
+            identity: &identity,
+            worker_identity: &Worker,
+            opa: &opa,
+            roles: &roles,
+            reads: &reads,
+            writes: &mut store,
+            usage: &usage,
+        };
+        let mut request = Request { method: "POST".into(), target: "/v1/agent/workspaces/w1/sessions/sync".into(), headers: vec![], trailers: vec![], body: br#"{"worker_id":"worker-two","sessions":[{"id":"native-http-sync","title":"Worker snapshot"}]}"#.to_vec() };
+        let response = endpoint.handle(&request, &now).unwrap();
+        assert_eq!(
+            response.status,
+            200,
+            "{}",
+            String::from_utf8_lossy(&response.body)
+        );
+        assert!(
+            response
+                .headers
+                .contains(&("Cache-Control".into(), "no-store".into()))
+        );
+        request.target = "/v1/agent/workspaces/w1/sessions/native-http-sync/messages/sync".into();
+        request.body = br#"{"worker_id":"worker-two","messages":[{"id":"native-http-message","role":"user","content":"Synced over HTTP"}]}"#.to_vec();
+        assert_eq!(endpoint.handle(&request, &now).unwrap().status, 200);
+        let unavailable_usage = usage::Config {
+            socket: db.dir.join("missing-socket"),
+            user: "postgres".into(),
+            database: "postgres".into(),
+            timeout: Duration::from_secs(1),
+        };
+        endpoint.usage = &unavailable_usage;
+        request.body = br#"{"worker_id":"worker-two","messages":[{"id":"native-http-usage-failed","role":"assistant","content":"Saved despite billing outage","model":"test/model","tokens":{"input":10}}]}"#.to_vec();
+        let response = endpoint.handle(&request, &now).unwrap();
+        assert_eq!(response.status, 200);
+        assert!(
+            response
+                .headers
+                .contains(&("X-CodeTether-Usage-Errors".into(), "1".into()))
+        );
+        assert_eq!(setup.query("SELECT count(*)::text FROM session_messages WHERE id='native-http-usage-failed'", &[]).unwrap().rows, vec![vec![Some("1".into())]]);
+        request.body = br#"{"worker_id":"worker-one","messages":[{"id":"forged-http-message","role":"user","content":"denied"}]}"#.to_vec();
+        assert_eq!(endpoint.handle(&request, &now).unwrap().status, 403);
+        setup
+            .query(
+                "UPDATE workspaces SET worker_id='worker-one' WHERE id='w1'",
+                &[],
+            )
+            .unwrap();
+        assert_eq!(endpoint.handle(&request, &now).unwrap().status, 403);
+        setup
+            .query(
+                "UPDATE workspaces SET worker_id='worker-two' WHERE id='w1'",
+                &[],
+            )
+            .unwrap();
+        assert_eq!(setup.query("SELECT id FROM session_messages WHERE id IN ('native-http-message','forged-http-message')", &[]).unwrap().rows, vec![vec![Some("native-http-message".into())]]);
+    }
+    {
+        use codetether_api::{
             http::Request,
             postgres::conversation_http::ResumeEndpoint,
             routing::Config,

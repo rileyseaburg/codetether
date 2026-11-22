@@ -105,3 +105,20 @@ impl sql::Connection for Connection {
         self.session.take();
     }
 }
+
+/// Explicit connection settings; each usage transaction owns a fresh session.
+/// A failed or uncertain charge is returned without automatic retry.
+pub struct Config {
+    pub socket: std::path::PathBuf,
+    pub user: String,
+    pub database: String,
+    pub timeout: Duration,
+}
+impl Config {
+    pub fn record(&self, request: &usage::Request) -> Result<usage::Recorded, Error> {
+        sql::record(
+            Connection::connect(&self.socket, &self.user, &self.database, self.timeout)?,
+            request,
+        )
+    }
+}

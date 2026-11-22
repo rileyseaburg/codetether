@@ -1010,3 +1010,23 @@ connections submitted the same new usage key and produced one charge with a
 shared receipt ID. A deferred trigger failed at COMMIT; neither its usage row
 nor its balance deduction remained. All-target Clippy passed. Worker HTTP usage
 composition and the remaining billing service endpoints still require wiring.
+
+### Native worker synchronization composition
+
+`postgres::conversation_http::SyncEndpoint` connects session and message sync
+routes to native PostgreSQL writes. Each request requires a verified policy
+identity and worker identity, OPA workspace authorization, and the current
+registered worker assignment. Payload worker IDs must match that verified
+worker. Message sync additionally binds the existing session to its workspace.
+SQL writes recheck ownership; HTTP responses are not cacheable.
+
+Usage recording opens a dedicated native PostgreSQL connection for each
+idempotent charge. A usage failure is reported through the existing usage-error
+header after successful message persistence, without replaying messages. This
+composition does not yet expose these routes from the executable; production
+credential verification and complete API cutover remain outstanding.
+
+Validation covers real PostgreSQL and OPA session/message synchronization,
+forged worker IDs, changed assignments, and persistence during a usage database
+outage. Existing usage transaction tests cover replay, concurrent duplicate
+charges and uncertain commits.

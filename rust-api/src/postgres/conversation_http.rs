@@ -281,3 +281,109 @@ fn detail(status: u16, code: &str) -> Response {
         )])),
     ))
 }
+
+/// Native worker synchronization. Both verifiers must describe the credential
+/// on this request. OPA and authoritative assignment checks precede writes.
+/// Read, write and usage connections must address the same database.
+pub struct SyncEndpoint<'a, I, W> {
+    pub identity: &'a I,
+    pub worker_identity: &'a W,
+    pub opa: &'a Opa,
+    pub roles: &'a RoleConfig,
+    pub reads: &'a Database,
+    pub writes: &'a mut Database,
+    pub usage: &'a super::usage::Config,
+}
+impl<I: IdentityVerifier, W: crate::conversations::worker_sync::IdentityVerifier>
+    SyncEndpoint<'_, I, W>
+{
+    pub fn handle(
+        &mut self,
+        request: &Request,
+        now: &crate::timestamp::Timestamp,
+    ) -> Option<Response> {
+        use crate::conversations::{
+            session_sync, session_sync_http, worker_sync, worker_sync_http,
+        };
+        let message_route = worker_sync_http::route(request.path());
+        let workspace_id = match &message_route {
+            Some(route) => route.workspace.clone(),
+            None => session_sync_http::route(request.path())?,
+        };
+        let workspace = match access::authorize_workspace(
+            &workspace_id,
+            self.identity,
+            self.reads,
+            self.opa,
+            self.roles,
+        ) {
+            Ok(workspace) => workspace,
+            Err(error) => return Some(failure(error)),
+        };
+        // Freeze the verified worker for this request; payload IDs cannot select
+        // a different identity or cause a second credential resolution.
+        struct Verified(worker_sync::WorkerIdentity);
+        impl worker_sync::IdentityVerifier for Verified {
+            fn verify_worker(&self) -> Result<worker_sync::WorkerIdentity, worker_sync::Error> {
+                Ok(worker_sync::WorkerIdentity {
+                    id: self.0.id.clone(),
+                    tenant: self.0.tenant.clone(),
+                })
+            }
+        }
+        let worker = match self.worker_identity.verify_worker() {
+            Ok(worker) => Verified(worker),
+            Err(error) => return Some(sync_failure(error)),
+        };
+        let response = if let Some(route) = message_route {
+            let session = match workspace.bind_session(&route.session, self.reads) {
+                Ok(session) => session,
+                Err(error) => return Some(failure(error)),
+            };
+            let permit = match worker_sync::authorize(&session, &worker.0.id, &worker, self.reads) {
+                Ok(permit) => permit,
+                Err(error) => return Some(sync_failure(error)),
+            };
+            worker_sync_http::handle(
+                request,
+                &permit,
+                self.writes,
+                worker_sync::Caches {
+                    memory: None,
+                    redis: None,
+                },
+                now,
+                |request| self.usage.record(request),
+            )
+        } else {
+            let permit = match worker_sync::authorize_workspace(
+                &workspace,
+                &worker.0.id,
+                &worker,
+                self.reads,
+            ) {
+                Ok(permit) => permit,
+                Err(error) => return Some(sync_failure(error)),
+            };
+            session_sync_http::handle(
+                request,
+                &permit,
+                self.writes,
+                session_sync::Caches {
+                    memory: None,
+                    redis: None,
+                },
+                now,
+            )
+        };
+        Some(no_store(response))
+    }
+}
+fn sync_failure(error: crate::conversations::worker_sync::Error) -> Response {
+    use crate::conversations::worker_sync::Error;
+    failure(match error {
+        Error::Unauthenticated => access::Error::Unauthenticated,
+        Error::Forbidden => access::Error::Forbidden,
+        _ => access::Error::Unavailable,
+    })
+}
