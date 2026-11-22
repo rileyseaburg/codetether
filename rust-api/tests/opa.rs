@@ -623,4 +623,107 @@ fn exercise_bound_history(session: &codetether_api::conversations::access::Sessi
         Err(history::Error::WrongSession)
     );
     assert_eq!(history::database(session, &[]), Ok(None));
+    exercise_history_fallback(session, &client);
+}
+
+#[cfg(unix)]
+fn exercise_history_fallback(
+    session: &codetether_api::conversations::access::SessionBinding<'_>,
+    client: &codetether_api::redis::Client,
+) {
+    use codetether_api::conversations::history_reader::{DatabaseUnavailable, Inputs, Source};
+    let key = b"a2a:agent:sessions:session:messages";
+    let memory = vec![json::parse(r#"{"id":"memory","sessionID":"session"}"#).unwrap()];
+    let inputs = Inputs {
+        redis: Some(client),
+        memory: Some(&memory),
+        agent: None,
+        read_local_files: false,
+    };
+    client
+        .command(&[
+            b"SET",
+            key,
+            br#"{"messages":[{"id":"redis","sessionID":"session"}]}"#,
+        ])
+        .unwrap();
+    let loaded = inputs
+        .read(session, 1, |_, _| {
+            panic!("cache hit must not query database")
+        })
+        .unwrap();
+    assert!(loaded.degraded.is_empty());
+    assert!(json::encode(&loaded.response).contains("redis"));
+    client.command(&[b"SET", key, b"invalid"]).unwrap();
+    let loaded = inputs
+        .read(session, 1, |_, _| {
+            panic!("memory hit must not query database")
+        })
+        .unwrap();
+    assert_eq!(loaded.degraded, [Source::Redis]);
+    assert!(json::encode(&loaded.response).contains("memory"));
+    client.command(&[b"DEL", key]).unwrap();
+    let foreign = vec![json::parse(r#"{"sessionID":"foreign"}"#).unwrap()];
+    let inputs = Inputs {
+        memory: Some(&foreign),
+        ..inputs
+    };
+    let loaded = inputs
+        .read(session, 12, |binding, limit| {
+            assert_eq!(binding.id(), "session");
+            assert_eq!(limit, 12);
+            let Value::Object(row) =
+                json::parse(r#"{"id":"database","session_id":"session","content":"safe"}"#)
+                    .unwrap()
+            else {
+                panic!()
+            };
+            Ok(vec![row])
+        })
+        .unwrap();
+    assert_eq!(loaded.degraded, [Source::Memory]);
+    assert!(json::encode(&loaded.response).contains("database"));
+    assert!(!json::encode(&loaded.response).contains("foreign"));
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let agent = codetether_api::conversations::local_agent::LocalAgent::new(
+        listener.local_addr().unwrap(),
+        Duration::from_secs(2),
+    )
+    .unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let request =
+            codetether_api::http::read_request(&mut BufReader::new(socket.try_clone().unwrap()))
+                .unwrap();
+        assert_eq!(request.method, "GET");
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n[]")
+            .unwrap();
+    });
+    let live = Inputs {
+        redis: None,
+        memory: None,
+        agent: Some(&agent),
+        read_local_files: false,
+    };
+    let empty = live
+        .read(session, 1, |_, _| {
+            panic!("successful empty agent history must stop fallback")
+        })
+        .unwrap();
+    assert_eq!(
+        empty.response,
+        json::parse(r#"{"messages":[],"session_id":"session"}"#).unwrap()
+    );
+    server.join().unwrap();
+    let failure = inputs.read(session, 1, |_, _| Err(DatabaseUnavailable));
+    assert!(matches!(failure,Err(sources) if sources==[Source::Memory,Source::Database]));
+    let loaded = inputs.read(session, 1, |_, _| Ok(vec![])).unwrap();
+    assert_eq!(
+        loaded.response,
+        json::parse(r#"{"messages":[],"session_id":"session","source":"local_state"}"#).unwrap()
+    );
 }

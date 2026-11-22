@@ -632,3 +632,10 @@ using a verified session binding. Linux x86-64/AArch64 use held directory file
 descriptors through `/proc/self/fd`, with no-follow opens for each state component,
 regular-file checks, bounded reads, and session-ID validation. Other platforms
 currently return `UnsupportedPlatform`; portable equivalents remain to be added.
+
+`conversations::history_reader` combines the sources in legacy precedence order:
+Redis, process memory, running agent, local file, database. It requires a verified
+session binding and an explicit database callback. Successful empty agent reads
+stop fallback; cache/file misses continue. Source failures remain available as
+redacted diagnostics, and a failed final database read is not reported as empty
+history. The production database callback and route wiring are still pending.

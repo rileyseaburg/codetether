@@ -601,3 +601,14 @@ corrupt, inaccessible, or oversized state. Real filesystem tests pass for normal
 reads, absence, corruption, foreign IDs, limits, traversal, and leaf/ancestor
 symlinks; strict Clippy is clean. Other platforms explicitly return unsupported;
 portable filesystem equivalents and full history fallback wiring remain pending.
+
+Native history fallback now connects Redis, memory snapshots, local-agent HTTP,
+local-file reads, and the database projection through one verified session
+binding. Source precedence and the authoritative empty-agent behavior match the
+legacy handler. Diagnostics retain redacted source failures; unlike Python's
+silent empty fallback, a failed final database read returns an error. Integration
+tests with actual OPA/Redis and an ephemeral HTTP agent verify cache precedence,
+corrupt/foreign-source fallback, skipped database calls after hits, scoped
+callback parameters, database failure, and empty-agent termination. They pass.
+Production database callbacks, process cache lifecycle, and API route wiring
+remain unfinished; the local-file branch retains its documented platform limits.

@@ -109,6 +109,10 @@ impl WorkspaceBinding {
     pub fn path(&self) -> &str {
         &self.path
     }
+    /// Verified tenant context for scoped persistence adapters.
+    pub fn tenant_id(&self) -> &str {
+        &self.tenant
+    }
     pub fn to_value(&self) -> Value {
         Value::Object(Object::from([
             ("id".into(), Value::String(self.id.clone())),
