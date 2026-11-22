@@ -3,6 +3,14 @@ use super::{TimestampError, calendar, parse};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProtoTimestamp(String);
 impl ProtoTimestamp {
+    /// Existing naive database timestamps are UTC, as in elapsed_utc_micros.
+    pub fn from_stored(value: &super::Timestamp) -> Result<Self, TimestampError> {
+        let mut text = value.json_string();
+        if value.offset_minutes.is_none() {
+            text.push('Z');
+        }
+        Self::parse(&text)
+    }
     pub fn parse(text: &str) -> Result<Self, TimestampError> {
         if !text.is_ascii() || text.len() < 20 {
             return Err(TimestampError);

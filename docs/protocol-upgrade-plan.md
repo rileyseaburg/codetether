@@ -113,3 +113,20 @@ Real Redis tests cover every terminal state, concurrent cancellation/completion,
 missing tasks, and event publication; task-event and RPC regressions also pass.
 The current A2A service adapter still needs to map these repository results and
 stored task records to the new wire model.
+
+The unary dispatcher now has a `StoredServices` adapter for the existing durable
+`TaskService`: task reads and cancellation perform resource authorization,
+operate on storage, then convert to current A2A responses. Stored task/content
+projection preserves IDs, metadata, artifacts and history, normalizes timestamps,
+and rejects malformed or ambiguous stored content. It does not expose internal
+worker/routing fields or add a legacy wire endpoint. Authentication/tenant
+validation and submission remain explicit injected dependencies. The production
+identity adapter and route registration are still required; this does not make
+the migration runtime ready.
+
+Validation: 18 focused codec/dispatcher tests and Clippy pass. A real Redis
+integration test drives current-version JSON-RPC get/cancel requests through
+`StoredServices`, checks denied requests leave storage unchanged, and verifies
+the committed cancellation and repeated-cancellation error. Its request/resource
+access checkers are test doubles; production identity verification is not proven
+by this test.

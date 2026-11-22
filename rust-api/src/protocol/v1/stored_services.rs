@@ -1,0 +1,69 @@
+//! Compose the current dispatcher with durable task reads/cancellation and the
+//! existing resource policy. Request authentication and submission are explicit
+//! dependencies: this adapter does not invent either a default user or executor.
+use super::{
+    GetTaskRequest, SendMessageRequest, Task,
+    dispatch::{Error, Sent, Services},
+};
+use crate::{
+    http::Request,
+    protocol::rpc::tasks::{AccessError, TaskAccess},
+    tasks::{self, Repository, TaskService},
+    timestamp::Timestamp,
+};
+pub type RequestAuthorization<'a> =
+    dyn FnMut(&Request, &str, Option<&str>) -> Result<(), Error> + 'a;
+pub type Submission<'a> = dyn FnMut(&SendMessageRequest) -> Result<Sent, Error> + 'a;
+pub struct StoredServices<'a, R: Repository, A: TaskAccess> {
+    pub tasks: &'a TaskService<R>,
+    pub access: &'a A,
+    pub now: &'a Timestamp,
+    pub authorize_request: &'a mut RequestAuthorization<'a>,
+    pub submit: &'a mut Submission<'a>,
+}
+impl<R: Repository, A: TaskAccess> Services for StoredServices<'_, R, A> {
+    fn authorize(
+        &mut self,
+        request: &Request,
+        method: &str,
+        tenant: Option<&str>,
+    ) -> Result<(), Error> {
+        (self.authorize_request)(request, method, tenant)
+    }
+    fn send(&mut self, request: &SendMessageRequest) -> Result<Sent, Error> {
+        (self.submit)(request)
+    }
+    fn get(&mut self, request: &GetTaskRequest) -> Result<Task, Error> {
+        self.access
+            .check("tasks:read", &request.id)
+            .map_err(access_error)?;
+        let task = self
+            .tasks
+            .get(&request.id)
+            .map_err(storage_error)?
+            .ok_or(Error::NotFound)?;
+        Task::try_from(&task).map_err(|_| Error::InvalidResponse)
+    }
+    fn cancel(&mut self, _: Option<&str>, id: &str) -> Result<Task, Error> {
+        self.access.check("tasks:write", id).map_err(access_error)?;
+        let task = self
+            .tasks
+            .cancel(id, self.now)
+            .map_err(storage_error)?
+            .ok_or(Error::NotFound)?;
+        Task::try_from(&task).map_err(|_| Error::InvalidResponse)
+    }
+}
+fn access_error(error: AccessError) -> Error {
+    match error {
+        AccessError::Unauthenticated => Error::Unauthorized,
+        AccessError::Forbidden => Error::Forbidden,
+        AccessError::Unavailable => Error::Unavailable,
+    }
+}
+fn storage_error(error: tasks::Error) -> Error {
+    match error {
+        tasks::Error::NotCancelable => Error::NotCancelable,
+        _ => Error::Unavailable,
+    }
+}

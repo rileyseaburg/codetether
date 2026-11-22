@@ -492,3 +492,107 @@ fn completion_and_cancellation_cannot_overwrite_each_others_terminal_commit() {
         }
     }
 }
+
+#[test]
+fn current_a2a_dispatch_reads_and_cancels_real_redis_tasks_after_access_checks() {
+    use codetether_api::{
+        http::{Header, Request},
+        protocol::{
+            rpc::tasks::{AccessError, TaskAccess},
+            v1::{self, dispatch, stored_services::StoredServices},
+        },
+        tasks::TaskService,
+    };
+    use std::cell::Cell;
+    struct Access(Cell<bool>);
+    impl TaskAccess for Access {
+        fn check(&self, permission: &str, id: &str) -> Result<(), AccessError> {
+            assert!(matches!(permission, "tasks:read" | "tasks:write"));
+            assert_eq!(id, "current-rpc");
+            if self.0.get() {
+                Ok(())
+            } else {
+                Err(AccessError::Forbidden)
+            }
+        }
+    }
+    let server = support::Redis::start(None);
+    let store = RedisTaskStore::new(server.client());
+    store.insert(&task("current-rpc")).unwrap();
+    let tasks = TaskService::new(store);
+    let access = Access(Cell::new(false));
+    let now = now();
+    let mut authorize = |_: &Request, _: &str, tenant: Option<&str>| {
+        if tenant == Some("verified-tenant") {
+            Ok(())
+        } else {
+            Err(dispatch::Error::Forbidden)
+        }
+    };
+    let mut submit = |_: &v1::SendMessageRequest| -> Result<dispatch::Sent, dispatch::Error> {
+        panic!("not a submission")
+    };
+    let mut services = StoredServices {
+        tasks: &tasks,
+        access: &access,
+        now: &now,
+        authorize_request: &mut authorize,
+        submit: &mut submit,
+    };
+    let request = |method: &str, tenant: &str| {
+        Request {
+        method: "POST".into(), target: "/a2a/jsonrpc".into(),
+        headers: vec![Header { name: "content-type".into(), value: b"application/json".to_vec() }, Header { name: "a2a-version".into(), value: b"1.0".to_vec() }],
+        trailers: vec![], body: format!(r#"{{"jsonrpc":"2.0","id":1,"method":"{method}","params":{{"id":"current-rpc","tenant":"{tenant}"}}}}"#).into_bytes(),
+    }
+    };
+    assert_eq!(
+        dispatch::handle(&request("CancelTask", "verified-tenant"), &mut services).status,
+        403
+    );
+    assert_eq!(
+        tasks.get("current-rpc").unwrap().unwrap().status,
+        OperationalStatus::Pending
+    );
+    access.0.set(true);
+    assert_eq!(
+        dispatch::handle(&request("CancelTask", "foreign"), &mut services).status,
+        403
+    );
+    let response = dispatch::handle(&request("GetTask", "verified-tenant"), &mut services);
+    let Value::Object(body) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        v1::Task::from_value(&body["result"]).unwrap().status.state,
+        v1::TaskState::Submitted
+    );
+    let response = dispatch::handle(&request("CancelTask", "verified-tenant"), &mut services);
+    let Value::Object(body) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        v1::Task::from_value(&body["result"]).unwrap().status.state,
+        v1::TaskState::Canceled
+    );
+    assert_eq!(
+        tasks
+            .get("current-rpc")
+            .unwrap()
+            .unwrap()
+            .status
+            .canonical(),
+        TaskState::Cancelled
+    );
+    let response = dispatch::handle(&request("CancelTask", "verified-tenant"), &mut services);
+    let Value::Object(body) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    let Value::Object(error) = &body["error"] else {
+        panic!()
+    };
+    assert_eq!(error["code"], Value::from(-32002_i64));
+}

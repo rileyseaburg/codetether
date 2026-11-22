@@ -105,4 +105,6 @@ pub use request::{
 pub mod dispatch;
 #[cfg(test)]
 mod dispatch_tests;
+mod stored;
+pub mod stored_services;
 pub mod version;

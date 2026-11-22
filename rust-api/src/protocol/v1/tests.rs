@@ -264,3 +264,26 @@ fn current_interface_rejects_legacy_and_ambiguous_versions() {
     assert_eq!(require_current(&["1.0", "0.3"]), Err(VersionError::Invalid));
     assert_eq!(require_current(&["1.0,0.3"]), Err(VersionError::Invalid));
 }
+#[test]
+fn stored_projection_preserves_content_without_old_wire_fields() {
+    use crate::{protocol::models as stored, timestamp::Timestamp};
+    let now = Timestamp::from_value(&Value::String("2026-11-22T12:00:00".into())).unwrap();
+    let record = stored::Task::from_value_at(&value(r#"{"id":"t","contextId":"c","status":"pending","worker_id":"internal-worker","artifacts":[{"artifactId":"a","parts":[{"kind":"file","file":{"bytes":"aGk=","mimeType":"text/plain","name":"hello.txt"}}]}],"history":[{"messageId":"m","role":"user","parts":[{"kind":"text","text":"run"}]}]}"#), &now).unwrap();
+    let current = Task::try_from(&record).unwrap();
+    assert_eq!(current.status.state, TaskState::Submitted);
+    assert_eq!(
+        current.status.timestamp.unwrap().as_str(),
+        "2026-11-22T12:00:00Z"
+    );
+    let output = current.artifacts[0].parts[0].to_value();
+    assert_eq!(
+        output,
+        value(r#"{"raw":"aGk=","mediaType":"text/plain","filename":"hello.txt"}"#)
+    );
+    let mut bad = record.clone();
+    bad.history[0].message_id.clear();
+    assert!(Task::try_from(&bad).is_err());
+    let mut bad = record;
+    bad.artifacts[0].parts[0].file.as_mut().unwrap().uri = Some("https://example.test/file".into());
+    assert!(Task::try_from(&bad).is_err());
+}
