@@ -81,7 +81,7 @@ impl<A: Authenticate> Runtime<A> {
             || session_listing_http::route(path).is_some();
         let tenant = path == "/v1/tenants/me";
         let workspaces = path == "/v1/agent/workspaces/list";
-        let workers = path == "/v1/agent/workers";
+        let workers = super::worker_http::route(path).is_some();
         if !sync && !resume && !read && !tenant && !workspaces && !workers {
             return None;
         }

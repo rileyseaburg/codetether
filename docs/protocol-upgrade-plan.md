@@ -1154,3 +1154,14 @@ cutoff/override, case-insensitive encoded model search, connected stale-heartbea
 workers, malformed filters and anonymous requests. All-target Clippy passed.
 As with the other migrated routes, production CLI exposure awaits credential
 verification and deployment configuration.
+
+### Native individual worker lookup
+
+The worker adapter and shared runtime now support `GET /v1/agent/workers/{id}`.
+OPA receives the worker resource ID, and SQL binds both that ID and the verified
+tenant. Direct lookup bypasses collection age/search filters so offline workers
+remain inspectable. Missing and foreign workers both return 404; storage failures
+remain 503. Single-segment percent decoding rejects encoded slashes and traversal
+segments. HTTP/PostgreSQL/OPA tests passed for stale-worker retrieval, encoded
+identifiers, ignored caller tenant fields, foreign/missing workers, malformed
+paths, unsupported methods and anonymous access. All-target Clippy passed.

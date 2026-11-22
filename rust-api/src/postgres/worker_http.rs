@@ -20,15 +20,21 @@ pub struct Services<'a> {
     pub roles: &'a RoleConfig,
     pub workers: &'a ConnectedRegistry,
 }
+/// None means unrelated or malformed; Some(None) is the collection route.
+pub fn route(path: &str) -> Option<Option<String>> {
+    if path == "/v1/agent/workers" {
+        return Some(None);
+    }
+    let raw = path.strip_prefix("/v1/agent/workers/")?;
+    crate::conversations::worker_sync_http::segment(raw).map(Some)
+}
 pub fn handle(
     request: &Request,
     identity: &impl IdentityVerifier,
     services: Services<'_>,
     now: &Timestamp,
 ) -> Option<Response> {
-    if request.path() != "/v1/agent/workers" {
-        return None;
-    }
+    let worker_id = route(request.path())?;
     let user = match identity.verify() {
         Ok(user) => user,
         Err(error) => {
@@ -51,7 +57,14 @@ pub fn handle(
     let input = match build_input(
         &user,
         "workers:read",
-        &Object::from([("tenant_id".into(), Value::String(tenant.clone()))]),
+        &Object::from([
+            ("tenant_id".into(), Value::String(tenant.clone())),
+            ("type".into(), Value::String("worker".into())),
+            (
+                "id".into(),
+                worker_id.clone().map(Value::String).unwrap_or(Value::Null),
+            ),
+        ]),
         services.roles,
     ) {
         Ok(input) => input,
@@ -67,8 +80,19 @@ pub fn handle(
         response.headers.push(("Allow".into(), "GET".into()));
         return Some(response);
     }
-    let Ok(filter) = Filter::parse(&request.target) else {
-        return Some(failure(422, "invalid_worker_filter"));
+    let filter = if worker_id.is_some() {
+        // Direct lookup must also find stale/offline workers. Collection filters
+        // cannot change the identity of the requested worker.
+        Filter {
+            online: false,
+            hours: 0,
+            search: String::new(),
+        }
+    } else {
+        match Filter::parse(&request.target) {
+            Ok(filter) => filter,
+            Err(()) => return Some(failure(422, "invalid_worker_filter")),
+        }
     };
     let result = (|| {
         let connected: BTreeSet<_> = services
@@ -86,7 +110,7 @@ pub fn handle(
             config.timeout,
         )
         .map_err(|_| ())?;
-        let result = connection.query("SELECT to_jsonb(worker_view) FROM (SELECT worker_id, name, capabilities, hostname, models, global_workspace_id, registered_at, last_seen, status FROM workers WHERE tenant_id=$1 ORDER BY worker_id LIMIT 4097) AS worker_view", &[Some(tenant)]).map_err(|_| ())?;
+        let result = connection.query("SELECT to_jsonb(worker_view) FROM (SELECT worker_id, name, capabilities, hostname, models, global_workspace_id, registered_at, last_seen, status FROM workers WHERE tenant_id=$1 AND ($2::text IS NULL OR worker_id=$2) ORDER BY worker_id LIMIT 4097) AS worker_view", &[Some(tenant), worker_id.as_deref()]).map_err(|_| ())?;
         if result.transaction != Transaction::Idle
             || result.columns.len() != 1
             || !result.command.starts_with("SELECT ")
@@ -151,6 +175,11 @@ pub fn handle(
         Ok(rows)
     })();
     Some(match result {
+        Ok(mut rows) if worker_id.is_some() => match rows.len() {
+            0 => failure(404, "worker_not_found"),
+            1 => no_store(Response::json(200, &rows.remove(0))),
+            _ => failure(503, "worker_listing_unavailable"),
+        },
         Ok(rows) => no_store(Response::json(200, &Value::Array(rows))),
         Err(()) => failure(503, "worker_listing_unavailable"),
     })

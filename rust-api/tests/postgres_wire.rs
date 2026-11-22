@@ -2412,6 +2412,51 @@ fn exercise_conversation_runtime(
         panic!()
     };
     assert_eq!(found.len(), 1);
+    let stale = client
+        .get_json("/v1/agent/workers/listing%2Dstale?online_only=true&tenant_id=t2")
+        .unwrap();
+    assert_eq!(stale.status, 200);
+    let codetether_api::json::Value::Object(stale) =
+        codetether_api::json::parse(std::str::from_utf8(&stale.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        stale["worker_id"],
+        codetether_api::json::Value::String("listing-stale".into())
+    );
+    assert_eq!(
+        client
+            .get_json("/v1/agent/workers/listing-foreign")
+            .unwrap()
+            .status,
+        404
+    );
+    assert_eq!(
+        client.get_json("/v1/agent/workers/missing").unwrap().status,
+        404
+    );
+    assert_eq!(
+        client
+            .get_json("/v1/agent/workers/listing-stale%2Fextra")
+            .unwrap()
+            .status,
+        404
+    );
+    assert_eq!(
+        client
+            .post_json("/v1/agent/workers/listing-stale", b"{}")
+            .unwrap()
+            .status,
+        405
+    );
+    assert_eq!(
+        anonymous
+            .get_json("/v1/agent/workers/listing-stale")
+            .unwrap()
+            .status,
+        401
+    );
     let connected_now = codetether_api::timestamp::Timestamp::from_value(
         &codetether_api::json::Value::String("2026-01-03T00:00:00Z".into()),
     )
