@@ -191,7 +191,7 @@ pub fn claim(
     command(&mut connection, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(receipt)
 }
-fn command(connection: &mut Session, sql: &str, state: Transaction) -> Result<(), Error> {
+pub(super) fn command(connection: &mut Session, sql: &str, state: Transaction) -> Result<(), Error> {
     let result = connection.query(sql, &[]).map_err(|_| Error::Unavailable)?;
     if result.command != sql || result.transaction != state {
         return Err(Error::Unavailable);
@@ -222,7 +222,7 @@ fn rows(connection: &mut Session, sql: &str, args: &[Option<&str>]) -> Result<Ve
         })
         .collect()
 }
-fn one(
+pub(super) fn one(
     connection: &mut Session,
     sql: &str,
     args: &[Option<&str>],
@@ -233,7 +233,7 @@ fn one(
     }
     Ok(found.pop())
 }
-fn text<'a>(row: &'a Object, key: &str) -> Result<Option<&'a str>, Error> {
+pub(super) fn text<'a>(row: &'a Object, key: &str) -> Result<Option<&'a str>, Error> {
     match row.get(key) {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(v)) => Ok(Some(v)),

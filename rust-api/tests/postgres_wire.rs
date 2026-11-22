@@ -3400,4 +3400,33 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
     probe
         .batch("DROP TRIGGER reject_native_claim ON tasks; DROP FUNCTION reject_native_claim();")
         .unwrap();
+    use codetether_api::postgres::execution_finish::{Completion, finish};
+    let Value::String(run_id) = &receipt["run_id"] else { panic!("run id"); };
+    let mut completion = Completion { task: "claim-first", run: run_id, status: "completed", result: Some("done"), error: None };
+    assert_eq!(finish(&config, &b, &completion, now), Err(Error::Forbidden));
+    completion.run = "missing-run";
+    assert_eq!(finish(&config, &a, &completion, now), Err(Error::Conflict));
+    completion.run = run_id;
+    completion.status = "pending";
+    assert_eq!(finish(&config, &a, &completion, now), Err(Error::Invalid));
+    completion.status = "completed";
+    probe.batch("CREATE FUNCTION reject_native_finish() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='claim-first' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_native_finish AFTER UPDATE ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_native_finish();").unwrap();
+    assert_eq!(finish(&config, &a, &completion, now), Err(Error::OutcomeUnknown));
+    assert_eq!(probe.query("SELECT t.status,r.status FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='claim-first'", &[]).unwrap().rows, vec![vec![Some("running".into()),Some("running".into())]]);
+    probe.batch("DROP TRIGGER reject_native_finish ON tasks; DROP FUNCTION reject_native_finish();").unwrap();
+    let finished = finish(&config, &a, &completion, now).unwrap();
+    assert_eq!(finished["status"], Value::String("completed".into()));
+    assert_eq!(probe.query("SELECT t.status,t.result,r.status,r.result_summary,r.lease_expires_at::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='claim-first'", &[]).unwrap().rows, vec![vec![Some("completed".into()),Some("done".into()),Some("completed".into()),Some("done".into()),None]]);
+    assert_eq!(finish(&config, &a, &completion, now), Err(Error::Conflict));
+    let Value::String(checkpoint_id) = &checkpoint["run_id"] else { panic!("run id"); };
+    completion.task = "claim-checkpoint";
+    completion.run = checkpoint_id;
+    assert_eq!(finish(&config, &a, &completion, now), Err(Error::Forbidden));
+    probe.query("UPDATE task_runs SET lease_expires_at='2025-01-01' WHERE id=$1", &[Some(checkpoint_id)]).unwrap();
+    assert_eq!(finish(&config, &b, &completion, now), Err(Error::Conflict));
+    claim(&config, &b, "claim-checkpoint", 600, now).unwrap();
+    completion.status = "failed";
+    completion.result = None;
+    completion.error = Some("execution failed");
+    assert_eq!(finish(&config, &b, &completion, now).unwrap()["status"], Value::String("failed".into()));
 }

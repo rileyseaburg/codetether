@@ -22,6 +22,15 @@ workers, 409 for conflicting claims, or 503 for unavailable storage or an unknow
 commit outcome. This route is covered by PostgreSQL-backed HTTP tests; production
 credential verification and CLI route activation remain pending.
 
+`postgres::execution_finish` persists terminal execution results in one
+transaction. The registered worker must own the running task and the specified
+running run with an unexpired lease in the same tenant. Successful completion
+stores the task result/error and run summary/error, records completion time and
+runtime, and clears the lease expiry. Stale workers, expired leases, mismatched
+runs, and repeated completions cannot overwrite results. Unconfirmed commits
+return an unknown outcome and require reconciliation rather than blind replay.
+HTTP completion routing and post-commit notification hooks remain to be wired.
+
 ```sh
 cargo test --manifest-path rust-api/Cargo.toml
 cargo clippy --manifest-path rust-api/Cargo.toml --all-targets -- -D warnings
