@@ -295,3 +295,82 @@ impl crate::conversations::active_session::Database for Database {
         self.commit_ids(sql, parameters, 3, 1, "UPDATE ")
     }
 }
+
+impl crate::conversations::resume_target::Database for Database {
+    fn read_resume_target(
+        &self,
+        sql: &str,
+        values: &[Value],
+    ) -> Result<Vec<Object>, crate::conversations::resume_target::Error> {
+        use crate::conversations::resume_target::{Error, SQL};
+        if sql != SQL || values.len() != 3 {
+            return Err(Error::InvalidResponse);
+        }
+        let parameters: Result<Vec<_>, _> = values
+            .iter()
+            .map(|value| match value {
+                Value::String(value) if !value.is_empty() => Ok(Some(value.as_str())),
+                _ => Err(Error::InvalidResponse),
+            })
+            .collect();
+        self.rows(SQL, &parameters?)
+            .map_err(|_| Error::Unavailable)?
+            .into_iter()
+            .map(|row| {
+                let [workspace, tenant, path, worker, port, worker_tenant] = row.as_slice() else {
+                    return Err(Error::InvalidResponse);
+                };
+                let text = |value: &Option<String>| {
+                    value.clone().map(Value::String).unwrap_or(Value::Null)
+                };
+                let port = match port {
+                    None => Value::Null,
+                    Some(value) => match json::parse(value) {
+                        Ok(Value::Number(number)) => Value::Number(number),
+                        _ => return Err(Error::InvalidResponse),
+                    },
+                };
+                Ok(Object::from([
+                    ("workspace_id".into(), text(workspace)),
+                    ("tenant_id".into(), text(tenant)),
+                    ("path".into(), text(path)),
+                    ("worker_id".into(), text(worker)),
+                    ("agent_port".into(), port),
+                    ("worker_tenant_id".into(), text(worker_tenant)),
+                ]))
+            })
+            .collect()
+    }
+}
+impl crate::conversations::worker_sync::AssignmentResolver for Database {
+    fn resolve(
+        &self,
+        tenant: &str,
+        workspace: &str,
+    ) -> Result<
+        Option<crate::conversations::worker_sync::Assignment>,
+        crate::conversations::worker_sync::Error,
+    > {
+        use crate::conversations::worker_sync::{Assignment, Error};
+        if tenant.is_empty() || workspace.is_empty() {
+            return Err(Error::Forbidden);
+        }
+        let rows = self.rows("SELECT w.id, w.tenant_id, worker.worker_id FROM workspaces w JOIN workers worker ON worker.worker_id = w.worker_id AND worker.tenant_id = w.tenant_id WHERE w.id = $1 AND w.tenant_id = $2", &[Some(workspace), Some(tenant)]).map_err(|_| Error::Unavailable)?;
+        match rows.as_slice() {
+            [] => Ok(None),
+            [row] => match row.as_slice() {
+                [Some(id), Some(owner), Some(worker)]
+                    if id == workspace && owner == tenant && !worker.is_empty() =>
+                {
+                    Ok(Some(Assignment {
+                        workspace: id.clone(),
+                        tenant: owner.clone(),
+                        worker: worker.clone(),
+                    }))
+                }
+                _ => Err(Error::Unavailable),
+            },
+            _ => Err(Error::Unavailable),
+        }
+    }
+}

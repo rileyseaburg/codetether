@@ -813,6 +813,69 @@ fn exercise_native_resume(
     probe: &mut Session,
     now: &codetether_api::timestamp::Timestamp,
 ) {
+    use codetether_api::conversations::{
+        resume_target::{self, Target},
+        worker_sync::AssignmentResolver,
+    };
+    assert_eq!(
+        resume_target::resolve(binding, database),
+        Ok(Target::Remote {
+            worker_id: "worker-two".into()
+        })
+    );
+    assert_eq!(
+        AssignmentResolver::resolve(database, "t1", "w1")
+            .unwrap()
+            .unwrap()
+            .worker,
+        "worker-two"
+    );
+    assert!(
+        AssignmentResolver::resolve(database, "t2", "w1")
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        AssignmentResolver::resolve(database, "t1", "w1' OR true --")
+            .unwrap()
+            .is_none()
+    );
+    probe
+        .query("UPDATE workspaces SET path='/changed' WHERE id='w1'", &[])
+        .unwrap();
+    assert_eq!(
+        resume_target::resolve(binding, database),
+        Err(resume_target::Error::ChangedWorkspace)
+    );
+    probe
+        .query(
+            "UPDATE workspaces SET path='/one', worker_id=NULL, agent_port=9123 WHERE id='w1'",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(
+        resume_target::resolve(binding, database),
+        Ok(Target::Local { port: 9123 })
+    );
+    assert!(
+        AssignmentResolver::resolve(database, "t1", "w1")
+            .unwrap()
+            .is_none()
+    );
+    probe
+        .query("UPDATE workspaces SET agent_port=0 WHERE id='w1'", &[])
+        .unwrap();
+    assert_eq!(resume_target::resolve(binding, database), Ok(Target::Start));
+    probe
+        .query("UPDATE workspaces SET agent_port=NULL WHERE id='w1'", &[])
+        .unwrap();
+    assert_eq!(resume_target::resolve(binding, database), Ok(Target::Start));
+    probe
+        .query(
+            "UPDATE workspaces SET worker_id='worker-two' WHERE id='w1'",
+            &[],
+        )
+        .unwrap();
     use codetether_api::{
         conversations::{
             self, active_session, message_write::CommitError, resume_remote, resume_task,
@@ -869,6 +932,15 @@ fn exercise_native_resume(
             &[],
         )
         .unwrap();
+    assert_eq!(
+        resume_target::resolve(binding, database),
+        Err(resume_target::Error::WrongScope)
+    );
+    assert!(
+        AssignmentResolver::resolve(database, "t1", "w1")
+            .unwrap()
+            .is_none()
+    );
     assert!(matches!(
         resume_task::prepare(binding, &plan.task, "foreign-worker-resume", now)
             .unwrap()

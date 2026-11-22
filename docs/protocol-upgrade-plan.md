@@ -775,3 +775,18 @@ changed were denied without publication; active-session persistence succeeded
 before ownership changed and was denied afterward. Library Clippy passed. This
 connects resume persistence to real storage, but does not yet expose authenticated
 HTTP resume routes or prove execution by a live remote worker.
+
+Native conversation storage now supplies the resume-target and worker-assignment
+resolver contracts. Resume routing loads the current workspace/session join and
+worker tenant, then uses the existing decoder to distinguish a remote worker,
+a local agent port, or starting an agent. The decoder rejects a changed workspace
+path or conflicting worker tenant. Worker synchronization assignment lookup joins
+the current workspace and registered worker under the requested tenant; it does
+not trust a worker's claimed workspace list or connection cache.
+
+Validation: the PostgreSQL/OPA conversation test passed for remote routing,
+local-port routing, zero/NULL port start behavior, missing and foreign assignment
+lookups, SQL-like identifiers, changed workspace paths, and workers moved to a
+different tenant. Existing conversation writes and remote-resume persistence
+checks remained in the same passing integration run. Library Clippy passed.
+Authenticated HTTP dispatch and live worker lifecycle wiring remain outstanding.
