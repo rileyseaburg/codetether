@@ -667,3 +667,10 @@ Session bindings retain read and write permissions separately. A write-scoped
 API key must also pass `sessions:read` policy evaluation to read history. Every
 history entry point checks this capability before accessing a source, including
 the database parameter builder and the combined fallback reader.
+
+Message write plans expose immutable parameters and consume themselves on
+`commit`. The database adapter must confirm COMMIT and return exactly the expected
+message ID before the publication callback runs. Denial, malformed results, and
+unknown commit outcomes never publish or retry. Publication failure is returned
+separately from database success so callers can repair caches without repeating
+the write. The production database adapter and endpoint wiring remain pending.

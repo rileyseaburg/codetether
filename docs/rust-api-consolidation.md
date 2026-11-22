@@ -658,3 +658,12 @@ sources and the combined reader reject write-only bindings before I/O. Tests
 against the repository's OPA policies verify that these keys can still append
 messages but cannot read cached, local, agent, or database history. The targeted
 OPA and workspace-access suites, formatting check, and strict library Clippy pass.
+
+Message persistence now has a consuming commit operation with immutable bound
+parameters. It invokes publication only after the database adapter confirms a
+commit with exactly the expected returned message ID. Tests cover unavailable
+and uncertain outcomes, denied writes, invalid returned IDs/counts, and cache
+publication failure after a successful commit. Unlike the Python resume path's
+best-effort persistence followed by unconditional cache append, this operation
+retains the distinction between durable success and cache repair. The production
+PostgreSQL adapter is still required before this can replace the Python route.

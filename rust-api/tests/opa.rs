@@ -851,11 +851,11 @@ fn exercise_bound_history(session: &codetether_api::conversations::access::Sessi
     let now = codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
     let write =
         codetether_api::conversations::message_write::prepare(session, &message, &now).unwrap();
-    assert_eq!(write.parameters.len(), 11);
-    assert_eq!(write.parameters[6], Value::String("{}".into()));
-    assert_eq!(write.parameters[7], Value::String("[]".into()));
-    assert_eq!(write.parameters[9], Value::String("workspace".into()));
-    assert_eq!(write.parameters[10], Value::String("t1".into()));
+    assert_eq!(write.parameters().len(), 11);
+    assert_eq!(write.parameters()[6], Value::String("{}".into()));
+    assert_eq!(write.parameters()[7], Value::String("[]".into()));
+    assert_eq!(write.parameters()[9], Value::String("workspace".into()));
+    assert_eq!(write.parameters()[10], Value::String("t1".into()));
 }
 
 #[cfg(unix)]
