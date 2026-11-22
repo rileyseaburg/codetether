@@ -7,7 +7,8 @@ use super::{
 use crate::{
     conversations::worker_sync::WorkerIdentity,
     execution::{AgentTask, store::Publisher},
-    json::Object,
+    json::{self, Object, Value},
+    retry::Policy,
     timestamp::Timestamp,
 };
 
@@ -27,7 +28,7 @@ pub fn finish(
     completion: &Completion<'_>,
     now: &Timestamp,
 ) -> Result<Object, Error> {
-    finish_committed(config, worker, completion, now).map(|(receipt, _)| receipt)
+    finish_committed(config, worker, completion, now, None).map(|(receipt, _)| receipt)
 }
 
 pub struct Published<E> {
@@ -44,7 +45,23 @@ pub fn finish_and_publish<P: Publisher>(
     now: &Timestamp,
     publisher: &P,
 ) -> Result<Published<P::Error>, Error> {
-    let (receipt, task) = finish_committed(config, worker, completion, now)?;
+    let (receipt, task) = finish_committed(config, worker, completion, now, None)?;
+    Ok(Published {
+        receipt,
+        publication: publisher.publish(&task),
+    })
+}
+
+/// Report a release with bounded transient retry planning under the same locks.
+pub fn release_and_publish<P: Publisher>(
+    config: &Config,
+    worker: &WorkerIdentity,
+    completion: &Completion<'_>,
+    now: &Timestamp,
+    policy: &Policy,
+    publisher: &P,
+) -> Result<Published<P::Error>, Error> {
+    let (receipt, task) = finish_committed(config, worker, completion, now, Some(policy))?;
     Ok(Published {
         receipt,
         publication: publisher.publish(&task),
@@ -56,6 +73,7 @@ fn finish_committed(
     worker: &WorkerIdentity,
     completion: &Completion<'_>,
     now: &Timestamp,
+    retry_policy: Option<&Policy>,
 ) -> Result<(Object, AgentTask), Error> {
     if completion.task.is_empty()
         || completion.run.is_empty()
@@ -98,8 +116,20 @@ fn finish_committed(
     if text(&task, "status")? != Some("running") {
         return Err(Error::Conflict);
     }
+    let retry = if let Some(policy) = retry_policy {
+        let metadata = match task.get("metadata") {
+            Some(Value::Object(metadata)) => metadata.clone(),
+            None | Some(Value::Null) => Object::new(),
+            _ => return Err(Error::Invalid),
+        };
+        policy
+            .plan(completion.status, completion.error, &metadata)
+            .map_err(|_| Error::Invalid)?
+    } else {
+        None
+    };
     let now = now.isoformat();
-    let receipt = one(
+    let mut receipt = one(
         &mut connection,
         include_str!("../../sql/finish_execution_run.sql"),
         &[
@@ -114,11 +144,51 @@ fn finish_committed(
         ],
     )?
     .ok_or(Error::Conflict)?;
-    let updated = connection.query("UPDATE tasks SET status=$3,result=$4,error=$5,completed_at=$6::timestamptz,updated_at=$6::timestamptz WHERE id=$1 AND tenant_id=$2", &[
+    if let Some(retry) = retry {
+        let metadata = json::encode(&Value::Object(retry.metadata));
+        let delay = retry.delay_seconds.to_string();
+        let result = connection
+            .query(
+                include_str!("../../sql/requeue_execution_task.sql"),
+                &[
+                    Some(completion.task),
+                    Some(&worker.tenant),
+                    Some(&now),
+                    Some(&metadata),
+                    Some(&delay),
+                ],
+            )
+            .map_err(|_| Error::Unavailable)?;
+        if result.command != "UPDATE 1"
+            || result.transaction != Transaction::InTransaction
+            || result.rows.len() != 1
+            || result.rows[0].len() != 1
+        {
+            return Err(Error::Unavailable);
+        }
+        let raw = result.rows[0][0].as_deref().ok_or(Error::Unavailable)?;
+        let Value::Object(fields) = json::parse(raw).map_err(|_| Error::Unavailable)? else {
+            return Err(Error::Unavailable);
+        };
+        receipt.insert(
+            "retry_available_at".into(),
+            fields
+                .get("retry_available_at")
+                .ok_or(Error::Unavailable)?
+                .clone(),
+        );
+        receipt.insert("requeued".into(), Value::Bool(true));
+        receipt.insert("task_status".into(), Value::String("pending".into()));
+    } else {
+        let updated = connection.query("UPDATE tasks SET status=$3,result=$4,error=$5,completed_at=$6::timestamptz,updated_at=$6::timestamptz WHERE id=$1 AND tenant_id=$2", &[
         Some(completion.task), Some(&worker.tenant), Some(completion.status), completion.result, completion.error, Some(&now),
     ]).map_err(|_| Error::Unavailable)?;
-    if updated.command != "UPDATE 1" || updated.transaction != Transaction::InTransaction {
-        return Err(Error::Unavailable);
+        if updated.command != "UPDATE 1" || updated.transaction != Transaction::InTransaction {
+            return Err(Error::Unavailable);
+        }
+        if retry_policy.is_some() {
+            receipt.insert("requeued".into(), Value::Bool(false));
+        }
     }
     let row = one(
         &mut connection,

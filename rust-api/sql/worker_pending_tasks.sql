@@ -5,6 +5,7 @@ FROM tasks t
 JOIN workers w ON w.worker_id=$1 AND w.tenant_id=$2 AND w.status='active'
 JOIN workspaces s ON s.id=t.workspace_id AND s.tenant_id=$2 AND s.worker_id=$1
 WHERE t.tenant_id=$2 AND t.status='pending'
+  AND (t.retry_available_at IS NULL OR t.retry_available_at <= $3::timestamptz)
   AND (t.worker_id IS NULL OR t.worker_id=$1)
   AND (t.metadata IS NULL OR jsonb_typeof(t.metadata)='object')
   AND COALESCE(t.metadata->>'target_worker_id','') IN ('',$1)

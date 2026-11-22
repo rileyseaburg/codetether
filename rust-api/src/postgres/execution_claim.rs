@@ -54,6 +54,10 @@ pub fn claim(
         &[Some(task_id), Some(&worker.tenant)],
     )?
     .ok_or(Error::Forbidden)?;
+    if let Some(value) = task.get("retry_available_at").filter(|v| **v != Value::Null) {
+        let available = Timestamp::from_value(value).map_err(|_| Error::Unavailable)?;
+        if now.elapsed_utc_micros(&available) < 0 { return Err(Error::Conflict); }
+    }
     let status = text(&task, "status")?.ok_or(Error::Unavailable)?;
     if !matches!(status, "pending" | "assigned" | "running") {
         return Err(Error::Conflict);

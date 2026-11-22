@@ -192,3 +192,27 @@ This read never grants or extends a lease. Workers must still renew before
 expiry and handle a rejected claim/renewal by stopping execution. This supplies
 the server-side input retrieval step; worker-side automatic restart recovery
 and production authentication are still not connected.
+
+### Release with bounded transient retries
+
+`POST /v1/agent/tasks/{task_id}/release` accepts the same `run_id`, terminal
+`status`, optional `result`, and optional `error` as `/complete`. It applies the
+existing transient-failure policy to the durable task metadata. The retry limit
+comes from `CODETETHER_TRANSIENT_RETRY_MAX_ATTEMPTS` (default three). `/complete`
+continues to record an unconditional terminal outcome.
+
+On a retryable failure, one transaction marks the current run failed, clears its
+lease expiry, returns the task to pending, clears its worker assignment, and
+persists incremented retry metadata and `retry_available_at`. The response says
+`requeued: true`, reports the pending task status and availability time, and
+retains the failed run's status. Backoff starts at 30 seconds. Queue discovery
+and direct claims reject the task before that stored time. At the boundary, a
+new claim creates a new run while preserving the old run for inspection. Workers
+must poll the pending queue after backoff; no in-memory timer owns the retry.
+
+Permanent failures and exhausted retries remain terminal with `requeued: false`.
+Publication happens only after the transaction commits; publication failure does
+not undo a release. An uncertain commit must be reconciled before retrying the
+request. Migration `041_task_retry_availability` adds the durable timestamp.
+Release-session updates, diagnostics processing, and terminal integration hooks
+are not yet connected to this endpoint.

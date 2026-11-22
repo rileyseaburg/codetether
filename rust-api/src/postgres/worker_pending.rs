@@ -33,7 +33,7 @@ pub fn read(config: &Config, worker: &WorkerIdentity, now: &Timestamp) -> Result
     let candidates = rows(
         &mut connection,
         include_str!("../../sql/worker_pending_tasks.sql"),
-        &[Some(&worker.id), Some(&worker.tenant)],
+        &[Some(&worker.id), Some(&worker.tenant), Some(&now.isoformat())],
     )?;
     let mut more = candidates.len() > 100;
     let profiles = Database::connect(

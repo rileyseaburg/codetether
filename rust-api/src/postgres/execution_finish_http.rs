@@ -13,7 +13,11 @@ use crate::{
 pub fn route(path: &str) -> Option<String> {
     crate::conversations::worker_sync_http::segment(
         path.strip_prefix("/v1/agent/tasks/")?
-            .strip_suffix("/complete")?,
+            .strip_suffix("/complete")
+            .or_else(|| {
+                path.strip_prefix("/v1/agent/tasks/")?
+                    .strip_suffix("/release")
+            })?,
     )
 }
 pub fn handle<P: crate::execution::store::Publisher>(
@@ -78,24 +82,34 @@ pub fn handle<P: crate::execution::store::Publisher>(
     let Ok(completion) = parsed else {
         return Some(failure(422, "invalid_completion"));
     };
-    Some(
-        match execution_finish::finish_and_publish(database, &worker, &completion, now, publisher) {
-            Ok(outcome) => {
-                let mut response = no_store(Response::json(200, &Value::Object(outcome.receipt)));
-                if outcome.publication.is_err() {
-                    response
-                        .headers
-                        .push(("X-CodeTether-Publication-Errors".into(), "1".into()));
-                }
+    let result = if request.path().ends_with("/release") {
+        execution_finish::release_and_publish(
+            database,
+            &worker,
+            &completion,
+            now,
+            &crate::retry::Policy::from_env(),
+            publisher,
+        )
+    } else {
+        execution_finish::finish_and_publish(database, &worker, &completion, now, publisher)
+    };
+    Some(match result {
+        Ok(outcome) => {
+            let mut response = no_store(Response::json(200, &Value::Object(outcome.receipt)));
+            if outcome.publication.is_err() {
                 response
+                    .headers
+                    .push(("X-CodeTether-Publication-Errors".into(), "1".into()));
             }
-            Err(Error::Invalid) => failure(422, "invalid_completion"),
-            Err(Error::Forbidden) => failure(403, "forbidden"),
-            Err(Error::Conflict) => failure(409, "completion_conflict"),
-            Err(Error::Unavailable) => failure(503, "completion_unavailable"),
-            Err(Error::OutcomeUnknown) => failure(503, "completion_outcome_unknown"),
-        },
-    )
+            response
+        }
+        Err(Error::Invalid) => failure(422, "invalid_completion"),
+        Err(Error::Forbidden) => failure(403, "forbidden"),
+        Err(Error::Conflict) => failure(409, "completion_conflict"),
+        Err(Error::Unavailable) => failure(503, "completion_unavailable"),
+        Err(Error::OutcomeUnknown) => failure(503, "completion_outcome_unknown"),
+    })
 }
 fn string<'a>(body: &'a Object, key: &str) -> Result<Option<&'a str>, ()> {
     match body.get(key) {
