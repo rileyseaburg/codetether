@@ -3,6 +3,36 @@
 Status: Rust implementation started; security/persistence boundary under
 clarification; no runtime cutover yet.
 
+## Verification checkpoint (2026-11-22)
+
+At implementation commit `b87c2fae`, the complete default Rust test suite passes:
+173 tests passed, none failed, and the two opt-in PostgreSQL tests were skipped.
+Running those two separately against disposable PostgreSQL 16 databases also
+passes. `cargo fmt --check` and strict library Clippy pass. The crate manifest
+has no dependencies, and its lockfile contains only `codetether-api`.
+
+This verifies the current implementation components, not completion of the
+migration. Source inspection confirms that `src/app.rs` still exposes only
+operational probes, returns 503 for readiness/A2A entry points, and does not wire
+application routes. `make dev` still starts Python. Production identity
+verification, PostgreSQL execution, application route wiring, background-service
+parity, and removal of the superseded Python runtime remain required. The
+system-library/service boundary for security and persistence is still unresolved.
+
+Reproduce this checkpoint from the repository root:
+
+```bash
+cargo test --manifest-path rust-api/Cargo.toml
+cargo test --manifest-path rust-api/Cargo.toml --test postgres_schema -- --ignored
+cargo fmt --manifest-path rust-api/Cargo.toml --check
+cargo clippy --manifest-path rust-api/Cargo.toml --lib -- -D warnings
+```
+
+The PostgreSQL tests require Docker and the locally available
+`postgres:16-alpine` image; they create isolated temporary databases and do not
+use the application database. These results include the current worktree's SQL
+migration fixes, which are separate from this Rust implementation commit.
+
 ## Product boundary
 
 CodeTether connects people, agents, tools, and execution hosts. Its core owns
