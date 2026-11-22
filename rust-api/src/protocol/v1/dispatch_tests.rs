@@ -191,3 +191,25 @@ fn malformed_json_and_non_request_json_have_distinct_errors() {
     }
     assert!(service.calls.is_empty());
 }
+#[test]
+fn subscription_rejects_invalid_requests_before_opening_streams() {
+    let mut service = Service::new();
+    service.deny = true;
+    for req in [
+        request("SubscribeToTask", r#"{"id":"t"}"#),
+        request("SubscribeToTask", r#"{"id":42}"#),
+    ] {
+        let result = http_dispatch::handle(&req, &mut service, |_, _| panic!("must not open"));
+        let crate::http::Outgoing::Buffered(response) = result else {
+            panic!()
+        };
+        assert!(body(&response).contains_key("error"));
+    }
+    let mut req = request("SubscribeToTask", r#"{"id":"t"}"#);
+    req.headers.pop();
+    let result = http_dispatch::handle(&req, &mut service, |_, _| panic!("must not open"));
+    let crate::http::Outgoing::Buffered(response) = result else {
+        panic!()
+    };
+    assert!(body(&response).contains_key("error"));
+}

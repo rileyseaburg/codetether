@@ -2,11 +2,11 @@
 //! authoritative tenant/context lookup, persistence and execution.
 use super::{
     GetTaskRequest, Message, Role, SendMessageRequest, Task, WireModel, fields, identifier,
-    optional_string, version,
+    optional_string,
 };
 use crate::{
     http::{Request, Response},
-    json::{self, Object, Value},
+    json::{Object, Value},
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -21,7 +21,7 @@ pub enum Error {
     InvalidResponse,
 }
 impl Error {
-    fn details(self) -> (u16, i64, &'static str) {
+    pub(super) fn details(self) -> (u16, i64, &'static str) {
         match self {
             Self::UnsupportedOperation => (200, -32004, "Operation not supported"),
             Self::Unauthorized => (401, -32000, "Authentication required"),
@@ -58,49 +58,17 @@ pub trait Services {
     fn cancel(&mut self, tenant: Option<&str>, id: &str) -> Result<Task, Error>;
 }
 pub fn handle(request: &Request, services: &mut impl Services) -> Response {
-    if request.method != "POST" {
-        let mut response = failure(Value::Null, 405, -32600, "POST required");
-        response.headers.push(("Allow".into(), "POST".into()));
-        return response;
+    match super::rpc_call::Call::parse(request) {
+        Ok(call) => handle_call(request, services, call),
+        Err(response) => response,
     }
-    let types: Vec<_> = request.header_values("content-type").collect();
-    if !matches!(types.as_slice(), [value] if std::str::from_utf8(value).ok().is_some_and(|s| s.split(';').next().unwrap_or("").trim().eq_ignore_ascii_case("application/json")))
-    {
-        return failure(Value::Null, 415, -32600, "application/json required");
-    }
-    let parsed = std::str::from_utf8(&request.body)
-        .ok()
-        .and_then(|s| json::parse(s).ok());
-    let row = match parsed {
-        Some(Value::Object(row)) => row,
-        Some(_) => return failure(Value::Null, 200, -32600, "Request payload validation error"),
-        None => return failure(Value::Null, 200, -32700, "Invalid JSON payload"),
-    };
-    let id = match row.get("id") {
-        Some(id @ (Value::String(_) | Value::Number(_) | Value::Null)) => id.clone(),
-        _ => return failure(Value::Null, 200, -32600, "Request payload validation error"),
-    };
-    if row.get("jsonrpc") != Some(&Value::String("2.0".into())) {
-        return failure(id, 200, -32600, "Request payload validation error");
-    }
-    let Some(Value::String(method)) = row.get("method") else {
-        return failure(id, 200, -32600, "Request payload validation error");
-    };
-    let headers: Result<Vec<_>, _> = request
-        .header_values("a2a-version")
-        .map(std::str::from_utf8)
-        .collect();
-    match headers.ok().map(|values| version::require_current(&values)) {
-        Some(Ok(())) => {}
-        Some(Err(version::VersionError::Unsupported)) => {
-            return failure(id, 200, -32009, "Version not supported");
-        }
-        _ => return failure(id, 200, -32600, "Invalid version declaration"),
-    }
-    let params = row
-        .get("params")
-        .cloned()
-        .unwrap_or(Value::Object(Object::new()));
+}
+pub(super) fn handle_call(
+    request: &Request,
+    services: &mut impl Services,
+    call: super::rpc_call::Call,
+) -> Response {
+    let super::rpc_call::Call { id, method, params } = call;
     let result = match method.as_str() {
         "SendMessage" => send(request, &params, services),
         "GetTask" => get(request, &params, services),
@@ -199,7 +167,7 @@ fn limit_history(task: &mut Task, limit: Option<i32>) {
         task.history.drain(..remove);
     }
 }
-fn failure(id: Value, status: u16, code: i64, message: &str) -> Response {
+pub(super) fn failure(id: Value, status: u16, code: i64, message: &str) -> Response {
     envelope(
         id,
         "error",

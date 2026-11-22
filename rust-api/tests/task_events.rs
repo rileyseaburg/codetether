@@ -167,3 +167,101 @@ fn current_a2a_stream_sends_snapshot_and_closes_on_terminal_or_revoked_access() 
         );
     }
 }
+
+#[test]
+fn subscribe_jsonrpc_over_http_reaches_durable_task_stream() {
+    use codetether_api::{
+        json,
+        protocol::{
+            models::Task,
+            rpc::tasks::{AccessError, TaskAccess},
+            v1::{self, dispatch, http_dispatch, stored_services::StoredServices, subscription},
+        },
+        tasks::Repository,
+    };
+    struct Access;
+    impl TaskAccess for Access {
+        fn check(&self, permission: &str, id: &str) -> Result<(), AccessError> {
+            if permission == "tasks:read" && id == "http-stream" {
+                Ok(())
+            } else {
+                Err(AccessError::Forbidden)
+            }
+        }
+    }
+    let redis = support::Redis::start(None);
+    let store = RedisTaskStore::new(redis.client());
+    let now = Timestamp::now_naive_utc().unwrap();
+    store
+        .insert(
+            &Task::from_value_at(
+                &json::parse(
+                    r#"{"id":"http-stream","contextId":"conversation","status":"pending"}"#,
+                )
+                .unwrap(),
+                &now,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let tasks = Arc::new(TaskService::new(store));
+    let runtime_tasks = tasks.clone();
+    let access = Arc::new(Access);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let shutdown = stop.clone();
+    let (opened, ready) = std::sync::mpsc::sync_channel(1);
+    let thread = std::thread::spawn(move || {
+        http::serve(
+            listener,
+            ServerConfig::default(),
+            shutdown,
+            move |request| {
+                let now = Timestamp::now_naive_utc().unwrap();
+                let mut authorize = |_: &http::Request, method: &str, tenant: Option<&str>| {
+                    if method == "SubscribeToTask" && tenant == Some("tenant") {
+                        Ok(())
+                    } else {
+                        Err(dispatch::Error::Forbidden)
+                    }
+                };
+                let mut submit =
+                    |_: &v1::SendMessageRequest| -> Result<dispatch::Sent, dispatch::Error> {
+                        panic!("unexpected submission")
+                    };
+                let mut services = StoredServices {
+                    tasks: runtime_tasks.as_ref(),
+                    access: access.as_ref(),
+                    now: &now,
+                    authorize_request: &mut authorize,
+                    submit: &mut submit,
+                };
+                let result = http_dispatch::handle(&request, &mut services, |id, rpc_id| {
+                    subscription::subscribe(runtime_tasks.clone(), access.clone(), id, rpc_id)
+                });
+                opened.try_send(()).unwrap();
+                result
+            },
+        )
+        .unwrap()
+    });
+    let mut socket = TcpStream::connect(addr).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let body = r#"{"jsonrpc":"2.0","id":"stream-call","method":"SubscribeToTask","params":{"id":"http-stream","tenant":"tenant"}}"#;
+    write!(socket, "POST /a2a/jsonrpc HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nA2A-Version: 1.0\r\nContent-Length: {}\r\n\r\n{}", body.len(), body).unwrap();
+    ready.recv_timeout(Duration::from_secs(3)).unwrap();
+    tasks
+        .cancel("http-stream", &Timestamp::now_naive_utc().unwrap())
+        .unwrap();
+    let mut output = String::new();
+    socket.read_to_string(&mut output).unwrap();
+    assert!(output.contains("text/event-stream"));
+    assert!(output.contains("\"id\":\"stream-call\""));
+    assert!(output.contains("TASK_STATE_SUBMITTED"));
+    assert!(output.contains("TASK_STATE_CANCELED"));
+    stop.store(true, Ordering::Release);
+    thread.join().unwrap();
+}

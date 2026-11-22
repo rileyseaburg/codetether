@@ -177,3 +177,18 @@ stream tests and library Clippy pass. The new test uses real Redis and a TCP SSE
 connection, verifies terminal and access-revocation closure, and checks that the
 subscription does not retain the task service. The access verifier in this test
 is synthetic, so live identity verification remains unproven.
+
+`http_dispatch` now routes current `SubscribeToTask` requests to the committed
+SSE subscription adapter while retaining unary dispatch. Both use one shared
+HTTP/JSON-RPC/version decoder. Subscription parameters and method/tenant policy
+are checked before opening a stream; the opener then performs live resource
+checks. No new public transport or compatibility endpoint is introduced.
+Production application registration and live identity construction remain open.
+
+Validation: all three task-stream integration tests, six dispatcher tests and
+library Clippy pass. The new integration test sends a real HTTP JSON-RPC request,
+waits for subscription establishment, cancels the Redis-backed task, and reads
+both current-version snapshots through connection close. Negative dispatcher
+tests prove invalid versions/parameters and denied access do not open streams.
+Its authentication fixture remains synthetic; the test demonstrates transport,
+dispatch, storage and event integration rather than production token validation.
