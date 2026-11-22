@@ -730,6 +730,81 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
     let read_workspace =
         access::authorize_history_workspace("w1", &identity, &store, &opa, &RoleConfig::default())
             .unwrap();
+    {
+        use codetether_api::postgres::agent_start::{Database as Starter, Error as StartError};
+        let connect = || {
+            Starter::connect(
+                &db.dir.join(".s.PGSQL.5432"),
+                "postgres",
+                "postgres",
+                Duration::from_secs(5),
+            )
+            .unwrap()
+        };
+        setup.query("INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('start-other','other',$1,'t1')", &[Some(db.dir.to_str().unwrap())]).unwrap();
+        let other = access::authorize_workspace(
+            "start-other",
+            &identity,
+            &store,
+            &opa,
+            &RoleConfig::default(),
+        )
+        .unwrap();
+        assert!(matches!(
+            connect().reserve(&read_workspace, 19456),
+            Err(StartError::Forbidden)
+        ));
+        let reservation = connect().reserve(&launch_workspace, 19456).unwrap();
+        assert_eq!(reservation.port(), 19456);
+        assert!(matches!(
+            connect().reserve(&launch_workspace, 19457),
+            Err(StartError::Busy)
+        ));
+        assert!(matches!(
+            connect().reserve(&other, 19456),
+            Err(StartError::Busy)
+        ));
+        drop(reservation);
+        assert_eq!(
+            setup
+                .query("SELECT agent_port::text FROM workspaces WHERE id='w1'", &[])
+                .unwrap()
+                .rows,
+            vec![vec![None]]
+        );
+        connect()
+            .reserve(&launch_workspace, 19456)
+            .unwrap()
+            .publish()
+            .unwrap();
+        assert_eq!(
+            setup
+                .query(
+                    "SELECT agent_port::text, status FROM workspaces WHERE id='w1'",
+                    &[]
+                )
+                .unwrap()
+                .rows,
+            vec![vec![Some("19456".into()), Some("running".into())]]
+        );
+        assert!(matches!(
+            connect().reserve(&launch_workspace, 19457),
+            Err(StartError::AlreadyRunning)
+        ));
+        assert!(matches!(
+            connect().reserve(&other, 19456),
+            Err(StartError::Busy)
+        ));
+        setup
+            .query(
+                "UPDATE workspaces SET agent_port=NULL, status='active' WHERE id='w1'",
+                &[],
+            )
+            .unwrap();
+        setup
+            .query("DELETE FROM workspaces WHERE id='start-other'", &[])
+            .unwrap();
+    }
     exercise_agent_process(&launch_workspace, &read_workspace, &db.dir);
     setup
         .query("UPDATE workspaces SET path='/one' WHERE id='w1'", &[])

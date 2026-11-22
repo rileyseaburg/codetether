@@ -898,3 +898,19 @@ manager: the caller must serialize starts across API instances and publish the
 resulting state to PostgreSQL. The port preflight is not atomic socket transfer,
 and /health establishes readiness rather than cryptographic process identity.
 Only the direct child is owned; descendant supervision remains separate work.
+
+`postgres::agent_start` now reserves local startup using a dedicated PostgreSQL
+transaction. It locks the tenant-owned workspace row with NOWAIT, verifies the
+recorded path and absence of a remote worker/running local port, and obtains a
+nonblocking advisory transaction lock for the requested port. It also rejects a
+port already recorded against another workspace. Dropping the reservation closes
+the connection and rolls back; publication updates port/status under the same
+lock and only succeeds after confirmed COMMIT. Commit uncertainty is explicit.
+
+Validation: independent connections in the PostgreSQL/OPA integration test
+verified read-only binding rejection, same-workspace and same-port contention,
+rollback/release on abandonment, committed port/status visibility, rejection of
+an already-running workspace, and rejection of an already-published port. The
+existing process lifecycle, conversation and resume tests also passed. All-target
+Clippy passed. This coordinates participating API starters; integration with the
+owned process, shutdown state cleanup and crash reconciliation remain pending.
