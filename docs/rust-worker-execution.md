@@ -244,3 +244,19 @@ failures do not prevent expiry; worker status reports feedback failures,
 recovered iterations, and recovery failures separately. The full Rust loop
 scheduler and standalone authenticated startup remain unfinished. Billing
 remains responsible for cost accounting; this hook does not invent a task cost.
+
+### Daily loop budgets
+
+The owned Rust timeout worker also performs bounded daily maintenance for its
+configured tenant. Running and budget-exhausted loops reset each daily counter
+only when that counter's timestamp belongs to an earlier UTC day. A
+budget-exhausted loop resumes when its cost day rolls over; explicitly paused
+and stopped loops remain unchanged. Lifetime counters and carried state are
+preserved. Row locks with skip-locked selection allow concurrent workers
+without applying a second reset. Worker status exposes `loops_reset` and
+`loop_maintenance_failed`; maintenance errors do not stop execution expiry.
+
+This maintenance does not yet dispatch new loop iterations. The Rust scheduler's
+billing checks, persona prompt construction, atomic task/iteration creation,
+and application startup wiring still need to be completed before retiring the
+Python loop manager.

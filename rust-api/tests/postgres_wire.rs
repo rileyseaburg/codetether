@@ -3806,7 +3806,7 @@ fn exercise_timeout_worker(db: &Database) {
     let config = || Config { socket: db.dir.join(".s.PGSQL.5432"), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
     let mut probe = db.connect();
     probe.batch("INSERT INTO tenants(id,realm_name) VALUES ('timeout-service','timeout-service'); INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('service-expired-one','timeout-service','Expired','Prompt','running'),('service-future','timeout-service','Future','Prompt','running'); INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('service-run-one','service-expired-one','timeout-service','running','2000-01-01',60),('service-run-future','service-future','timeout-service','running','2099-01-01',60);").unwrap();
-    probe.batch(r#"INSERT INTO perpetual_loops(id,tenant_id,persona_slug) VALUES ('service-feedback','timeout-service','test'); INSERT INTO tasks(id,title,prompt,tenant_id,status,result,metadata) VALUES ('service-feedback-task','Feedback','Prompt','timeout-service','completed','{"next_state":{"recovered":true}}','{"perpetual_loop_id":"service-feedback"}'); INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,task_id) VALUES ('service-feedback-iteration','service-feedback',1,'service-feedback-task');"#).unwrap();
+    probe.batch(r#"INSERT INTO perpetual_loops(id,tenant_id,persona_slug,iterations_today,iterations_today_reset_at,cost_today_reset_at) VALUES ('service-feedback','timeout-service','test',7,'2000-01-01','2000-01-01'); INSERT INTO tasks(id,title,prompt,tenant_id,status,result,metadata) VALUES ('service-feedback-task','Feedback','Prompt','timeout-service','completed','{"next_state":{"recovered":true}}','{"perpetual_loop_id":"service-feedback"}'); INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,task_id) VALUES ('service-feedback-iteration','service-feedback',1,'service-feedback-task');"#).unwrap();
     assert!(matches!(Worker::start(config(), "timeout-service".into(), Duration::ZERO, 1, |_: &codetether_api::execution::AgentTask| Ok::<(), ()>(())), Err(Error::InvalidConfig)));
     let (sent, received) = mpsc::channel();
     let mut worker = Worker::start(config(), "timeout-service".into(), Duration::from_millis(20), 1, move |task: &codetether_api::execution::AgentTask| {
@@ -3825,6 +3825,8 @@ fn exercise_timeout_worker(db: &Database) {
     assert_eq!(status.publication_failed, 1);
     assert_eq!(status.loop_feedback_failed, 0);
     assert_eq!(status.loop_recovered, 1);
+    assert_eq!(status.loops_reset, 1);
+    assert_eq!(status.loop_maintenance_failed, 0);
     assert_eq!(status.loop_recovery_failed, 0);
     assert_eq!(probe.query("SELECT state->>'recovered' FROM perpetual_loops WHERE id='service-feedback'", &[]).unwrap().rows, vec![vec![Some("true".into())]]);
     assert!(!status.halted_unknown_commit);
@@ -4099,6 +4101,7 @@ fn exercise_transient_release(db: &Database, now: &codetether_api::timestamp::Ti
 }
 
 fn exercise_loop_feedback(db: &Database, now: &codetether_api::timestamp::Timestamp) {
+    exercise_loop_daily_reset(db);
     use codetether_api::{conversations::worker_sync::WorkerIdentity, execution::AgentTask, json::Value, postgres::{usage, execution_claim, execution_finish::{finish_and_publish, Completion}, loop_completion}};
     let config=usage::Config { socket:db.dir.join(".s.PGSQL.5432"),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5) };
     let worker=WorkerIdentity { id:"worker-two".into(),tenant:"t1".into() };
@@ -4124,4 +4127,26 @@ fn exercise_loop_feedback(db: &Database, now: &codetether_api::timestamp::Timest
     probe.batch(r#"UPDATE perpetual_loop_iterations SET completed_at=NULL WHERE id='feedback-iteration'; INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,task_id,completed_at) VALUES ('feedback-newer','feedback-loop',2,'other',NOW()); UPDATE perpetual_loops SET state='{"count":2}' WHERE id='feedback-loop';"#).unwrap();
     assert!(loop_completion::record(&config,"t1",&snapshot,now).unwrap());
     assert_eq!(probe.query("SELECT state->>'count' FROM perpetual_loops WHERE id='feedback-loop'", &[]).unwrap().rows,vec![vec![Some("2".into())]]);
+}
+
+
+fn exercise_loop_daily_reset(db: &Database) {
+    use codetether_api::{postgres::{usage::Config, loop_maintenance::reset_daily, execution_claim::Error}, timestamp::Timestamp};
+    let config = Config { socket: db.dir.join(".s.PGSQL.5432"), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
+    let mut probe = db.connect();
+    probe.batch("INSERT INTO tenants(id,realm_name) VALUES ('daily-reset','daily-reset'); INSERT INTO perpetual_loops(id,tenant_id,persona_slug,status,iterations_today,cost_today_cents,iterations_today_reset_at,cost_today_reset_at,cost_total_cents,iteration_count) VALUES ('daily-a','daily-reset','test','budget_exhausted',8,500,'2026-01-02 23:59:59Z','2026-01-02 23:59:59Z',900,30), ('daily-b','daily-reset','test','budget_exhausted',9,500,'2026-01-02 23:59:59Z','2026-01-03 00:00:00Z',900,30), ('daily-paused','daily-reset','test','paused',8,500,'2026-01-02','2026-01-02',900,30), ('daily-foreign','t2','test','running',8,500,'2026-01-02','2026-01-02',900,30);").unwrap();
+    let before=Timestamp::from_value(&codetether_api::json::Value::String("2026-01-02T23:59:59Z".into())).unwrap();
+    let boundary=Timestamp::from_value(&codetether_api::json::Value::String("2026-01-03T00:00:00Z".into())).unwrap();
+    assert_eq!(reset_daily(&config,"daily-reset",&before,100).unwrap(),0);
+    probe.batch("CREATE FUNCTION reject_daily_reset() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='daily-a' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_daily_reset AFTER UPDATE ON perpetual_loops DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_daily_reset();").unwrap();
+    assert!(matches!(reset_daily(&config,"daily-reset",&boundary,1),Err(Error::OutcomeUnknown)));
+    assert_eq!(probe.query("SELECT status FROM perpetual_loops WHERE id='daily-a'",&[]).unwrap().rows,vec![vec![Some("budget_exhausted".into())]]);
+    probe.batch("DROP TRIGGER reject_daily_reset ON perpetual_loops; DROP FUNCTION reject_daily_reset();").unwrap();
+    assert_eq!(reset_daily(&config,"daily-reset",&boundary,1).unwrap(),1);
+    assert_eq!(reset_daily(&config,"daily-reset",&boundary,1).unwrap(),1);
+    assert_eq!(reset_daily(&config,"daily-reset",&boundary,1).unwrap(),0);
+    assert_eq!(probe.query("SELECT status,iterations_today::text,cost_today_cents::text,cost_total_cents::text,iteration_count::text FROM perpetual_loops WHERE id='daily-a'",&[]).unwrap().rows,vec![vec![Some("running".into()),Some("0".into()),Some("0".into()),Some("900".into()),Some("30".into())]]);
+    assert_eq!(probe.query("SELECT status,iterations_today::text,cost_today_cents::text FROM perpetual_loops WHERE id='daily-b'",&[]).unwrap().rows,vec![vec![Some("budget_exhausted".into()),Some("0".into()),Some("500".into())]]);
+    assert_eq!(probe.query("SELECT iterations_today::text FROM perpetual_loops WHERE id IN ('daily-paused','daily-foreign') ORDER BY id",&[]).unwrap().rows,vec![vec![Some("8".into())],vec![Some("8".into())]]);
+    assert!(matches!(reset_daily(&config,"daily-reset",&boundary,0),Err(Error::Invalid)));
 }

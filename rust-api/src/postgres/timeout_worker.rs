@@ -15,6 +15,8 @@ pub struct Status {
     pub publication_failed: u64,
     pub loop_feedback_failed: u64,
     pub loop_recovered: u64,
+    pub loops_reset: u64,
+    pub loop_maintenance_failed: u64,
     pub loop_recovery_failed: u64,
     pub halted_unknown_commit: bool,
 }
@@ -65,9 +67,13 @@ impl Worker {
                         Err(mpsc::TryRecvError::Empty) => (),
                     }
                     let mut recovery = None;
+                    let mut maintenance = None;
                     let result = Timestamp::now_naive_utc()
                         .map_err(|_| execution_claim::Error::Unavailable)
                         .and_then(|now| {
+                            maintenance = Some(super::loop_maintenance::reset_daily(
+                                &config, &tenant, &now, limit,
+                            ));
                             recovery = Some(super::loop_completion::reconcile(
                                 &config, &tenant, &now, limit,
                             ));
@@ -77,6 +83,16 @@ impl Worker {
                         return;
                     };
                     status.sweeps = status.sweeps.saturating_add(1);
+                    match maintenance {
+                        Some(Ok(count)) => {
+                            status.loops_reset = status.loops_reset.saturating_add(count as u64)
+                        }
+                        Some(Err(_)) => {
+                            status.loop_maintenance_failed =
+                                status.loop_maintenance_failed.saturating_add(1)
+                        }
+                        None => (),
+                    }
                     match recovery {
                         Some(Ok(report)) => {
                             status.loop_recovered =
