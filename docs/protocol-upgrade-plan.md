@@ -1238,3 +1238,22 @@ references, dependent cleanup, missing/foreign registrations and a deferred
 commit failure that preserves both database records and live connection state.
 HTTP checks cover method, anonymous and mismatched-worker rejection. All-target
 Clippy passed. Production identity and CLI activation remain outstanding.
+
+### Native REST execution reads and cancellation
+
+The shared runtime now serves `GET /v1/agent/tasks/{id}` and
+`POST /v1/agent/tasks/{id}/cancel` through the same native execution store as MCP.
+OPA permission checks precede database creation and resource-specific checks use
+the tenant-scoped store. The runtime now owns one cancellation publisher shared
+by REST and MCP. Notifications remain post-commit, with delivery failures reported
+separately. State conflicts return 409 and unconfirmed commits return an explicit
+503. Missing/foreign resource authorization returns the same 403 without revealing
+cross-tenant existence. Responses are non-cacheable.
+
+Real HTTP/PostgreSQL/OPA validation passed for encoded IDs, stored task content,
+successful cancellation, repeated/running-state conflicts, tenant isolation,
+anonymous access and method checks. A deferred database trigger verified that a
+failed commit leaves the task pending and returns `cancellation_outcome_unknown`.
+All-target Clippy passed. Worker polling/claims and lease/checkpoint transactions
+remain separate unfinished integration work, as do production identity and CLI
+activation.

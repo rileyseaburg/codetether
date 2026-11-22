@@ -2091,6 +2091,7 @@ fn exercise_conversation_runtime(
     }
     let calls = Arc::new(AtomicUsize::new(0));
     let runtime = Runtime {
+        execution_publisher: Box::new(|_: &codetether_api::execution::AgentTask| Err(())),
         mcp: Some(codetether_api::postgres::conversation_runtime::McpConfig {
             discovery: codetether_api::mcp::Discovery {
                 name: "CodeTether".into(),
@@ -2099,7 +2100,6 @@ fn exercise_conversation_runtime(
                 instructions: None,
             },
             allowed_origins: vec![],
-            publisher: Box::new(|_: &codetether_api::execution::AgentTask| Err(())),
         }),
         authentication: Authentication {
             user,
@@ -2648,6 +2648,91 @@ fn exercise_conversation_runtime(
             .status,
         403
     );
+    let mut rest_probe = db.connect();
+    rest_probe.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('rest-pending','t1','REST pending','REST execution content','pending'),('rest-running','t1','REST running','Running execution','running'),('rest-deferred','t1','REST commit failure','Deferred failure','pending');").unwrap();
+    let task = client.get_json("/v1/agent/tasks/rest%2Dpending").unwrap();
+    assert_eq!(task.status, 200);
+    assert!(
+        String::from_utf8(task.body)
+            .unwrap()
+            .contains("REST execution content")
+    );
+    assert_eq!(
+        client
+            .post_json("/v1/agent/tasks/rest-pending/cancel", b"{}")
+            .unwrap()
+            .status,
+        200
+    );
+    assert_eq!(
+        rest_probe
+            .query("SELECT status FROM tasks WHERE id='rest-pending'", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some("cancelled".into())]]
+    );
+    assert_eq!(
+        client
+            .post_json("/v1/agent/tasks/rest-pending/cancel", b"{}")
+            .unwrap()
+            .status,
+        409
+    );
+    assert_eq!(
+        client
+            .post_json("/v1/agent/tasks/rest-running/cancel", b"{}")
+            .unwrap()
+            .status,
+        409
+    );
+    assert_eq!(
+        client
+            .get_json("/v1/agent/tasks/runtime-mcp-foreign")
+            .unwrap()
+            .status,
+        403
+    );
+    assert_eq!(
+        client
+            .get_json("/v1/agent/tasks/missing-execution")
+            .unwrap()
+            .status,
+        403
+    );
+    assert_eq!(
+        anonymous
+            .get_json("/v1/agent/tasks/rest-pending")
+            .unwrap()
+            .status,
+        401
+    );
+    assert_eq!(
+        client
+            .get_json("/v1/agent/tasks/rest-pending/cancel")
+            .unwrap()
+            .status,
+        405
+    );
+    rest_probe.batch("CREATE FUNCTION reject_rest_cancel() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='rest-deferred' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_rest_cancel AFTER UPDATE ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_rest_cancel();").unwrap();
+    let failed = client
+        .post_json("/v1/agent/tasks/rest-deferred/cancel", b"{}")
+        .unwrap();
+    assert_eq!(failed.status, 503);
+    assert!(
+        String::from_utf8(failed.body)
+            .unwrap()
+            .contains("cancellation_outcome_unknown")
+    );
+    assert_eq!(
+        rest_probe
+            .query("SELECT status FROM tasks WHERE id='rest-deferred'", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some("pending".into())]]
+    );
+    rest_probe
+        .batch("DROP TRIGGER reject_rest_cancel ON tasks; DROP FUNCTION reject_rest_cancel();")
+        .unwrap();
 }
 
 fn exercise_native_execution_http(

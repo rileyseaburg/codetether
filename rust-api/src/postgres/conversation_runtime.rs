@@ -22,14 +22,14 @@ pub trait Authenticate {
 }
 
 /// MCP discovery and cancellation delivery share the runtime's identity, OPA
-/// policy and database. A publisher is mandatory when MCP is enabled.
+/// policy and database. Cancellation uses the shared execution publisher.
 pub struct McpConfig {
     pub discovery: crate::mcp::Discovery,
     pub allowed_origins: Vec<String>,
-    pub publisher: Box<dyn crate::execution::store::Publisher<Error = ()> + Send + Sync>,
 }
 
 pub struct Runtime<A> {
+    pub execution_publisher: Box<dyn crate::execution::store::Publisher<Error = ()> + Send + Sync>,
     pub mcp: Option<McpConfig>,
     pub authentication: A,
     pub database: usage::Config,
@@ -69,7 +69,7 @@ impl<A: Authenticate> Runtime<A> {
                 &endpoint,
                 request,
                 &self.database,
-                |task: &crate::execution::AgentTask| config.publisher.publish(task),
+                |task: &crate::execution::AgentTask| self.execution_publisher.publish(task),
                 now,
             ));
         }
@@ -84,6 +84,7 @@ impl<A: Authenticate> Runtime<A> {
         let workers = super::worker_http::route(path).is_some();
         let heartbeat = super::worker_heartbeat::route(path).is_some();
         let unregister = super::worker_unregister::route(path).is_some();
+        let execution = super::execution_rest::route(path).is_some();
         if !sync
             && !resume
             && !read
@@ -92,6 +93,7 @@ impl<A: Authenticate> Runtime<A> {
             && !workers
             && !heartbeat
             && !unregister
+            && !execution
         {
             return None;
         }
@@ -99,6 +101,21 @@ impl<A: Authenticate> Runtime<A> {
             Ok(identity) => identity,
             Err(error) => return Some(failure(error)),
         };
+        if execution {
+            return super::execution_rest::handle(
+                request,
+                &identity,
+                super::execution_rest::Services {
+                    database: &self.database,
+                    opa: &self.opa,
+                    roles: &self.roles,
+                    publisher: |task: &crate::execution::AgentTask| {
+                        self.execution_publisher.publish(task)
+                    },
+                },
+                now,
+            );
+        }
         if path == "/v1/agent/workers/register" {
             return super::worker_registration_http::handle(
                 request,
