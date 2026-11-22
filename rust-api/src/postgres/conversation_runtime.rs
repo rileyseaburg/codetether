@@ -85,6 +85,7 @@ impl<A: Authenticate> Runtime<A> {
         let heartbeat = super::worker_heartbeat::route(path).is_some();
         let unregister = super::worker_unregister::route(path).is_some();
         let execution = super::execution_rest::route(path).is_some();
+        let claim = super::execution_claim_http::route(path).is_some();
         if !sync
             && !resume
             && !read
@@ -94,6 +95,7 @@ impl<A: Authenticate> Runtime<A> {
             && !heartbeat
             && !unregister
             && !execution
+            && !claim
         {
             return None;
         }
@@ -101,6 +103,9 @@ impl<A: Authenticate> Runtime<A> {
             Ok(identity) => identity,
             Err(error) => return Some(failure(error)),
         };
+        if claim {
+            return super::execution_claim_http::handle(request, &identity, &self.database, now);
+        }
         if execution {
             return super::execution_rest::handle(
                 request,

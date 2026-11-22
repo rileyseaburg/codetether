@@ -2591,6 +2591,22 @@ fn exercise_conversation_runtime(
         vec![vec![Some("2020-01-01".into())]]
     );
     heartbeat_probe.batch("DROP TRIGGER reject_native_heartbeat ON workers; DROP FUNCTION reject_native_heartbeat();").unwrap();
+    heartbeat_probe.batch("INSERT INTO tasks(id,title,prompt,status,tenant_id,metadata) VALUES ('http-claim','claim','Prompt','pending','t1','{}'),('http-claim-foreign','foreign','Prompt','pending','t2','{}');").unwrap();
+    let claim_path = "/v1/agent/tasks/http-claim/claim";
+    assert_eq!(anonymous.post_json(claim_path, b"{}").unwrap().status, 401);
+    assert_eq!(client.get_json(claim_path).unwrap().status, 405);
+    assert_eq!(client.post_json(claim_path, br#"{"worker_id":"worker-one"}"#).unwrap().status, 403);
+    for invalid in [br#"{"lease_seconds":0}"#.as_slice(), br#"{"lease_seconds":3601}"#, br#"{"lease_seconds":1.5}"#, b"[]", b"invalid"] {
+        assert_eq!(client.post_json(claim_path, invalid).unwrap().status, 422);
+    }
+    assert_eq!(client.post_json("/v1/agent/tasks/http-claim-foreign/claim", b"{}").unwrap().status, 403);
+    let claimed = client.post_json(claim_path, br#"{"worker_id":"worker-two","lease_seconds":30,"tenant_id":"t2"}"#).unwrap();
+    assert_eq!(claimed.status, 200, "{}", String::from_utf8_lossy(&claimed.body));
+    let claimed = String::from_utf8(claimed.body).unwrap();
+    assert!(claimed.contains("worker-two"));
+    assert!(claimed.contains("http-claim"));
+    assert_eq!(client.post_json(claim_path, b"{}").unwrap().status, 200);
+    assert_eq!(heartbeat_probe.query("SELECT status,worker_id,tenant_id FROM tasks WHERE id='http-claim'", &[]).unwrap().rows, vec![vec![Some("running".into()),Some("worker-two".into()),Some("t1".into())]]);
     let registered = client.post_json("/v1/agent/workers/register", br#"{"worker_id":"worker-two","name":"Native HTTP worker","workspaces":["untrusted-advertisement"],"agents":[{"name":"http-builder","description":"HTTP registered agent"}],"tenant_id":"t2"}"#).unwrap();
     assert_eq!(registered.status, 200);
     assert_eq!(db.connect().query("SELECT tenant_id FROM agent_definitions WHERE worker_id='worker-two' AND name='http-builder'",&[]).unwrap().rows,vec![vec![Some("t1".into())]]);

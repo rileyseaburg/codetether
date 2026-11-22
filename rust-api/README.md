@@ -14,8 +14,13 @@ concurrent workers cannot both claim the same task. Reclaims preserve checkpoint
 and expired leases can transfer ownership. Legacy run rows with no tenant inherit
 the verified task tenant; conflicting tenants are rejected. Task and run updates
 commit together, and an unconfirmed commit returns an explicit unknown outcome.
-This persistence operation is tested against PostgreSQL but is not yet connected
-to an authenticated HTTP claim route.
+The shared HTTP runtime exposes `POST /v1/agent/tasks/{id}/claim` with verified
+worker credentials. An optional JSON body accepts `lease_seconds` (1–3600,
+default 600); a supplied `worker_id` must match the verified identity. Body tenant
+IDs never establish ownership. Claims return the run receipt, 403 for ineligible
+workers, 409 for conflicting claims, or 503 for unavailable storage or an unknown
+commit outcome. This route is covered by PostgreSQL-backed HTTP tests; production
+credential verification and CLI route activation remain pending.
 
 ```sh
 cargo test --manifest-path rust-api/Cargo.toml
