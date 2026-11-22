@@ -43,8 +43,13 @@ receipts expose `execution_deadline`. Claims and renewals cap lease expiry at
 this deadline; reclaiming a run never resets its start time. At or after the
 deadline, claims, renewals and completions conflict. Legacy leases extending
 beyond the deadline are capped on renewal and do not permit late writes.
-Automatic terminal-state cleanup and worker process stopping on timeout remain
-separate integration work; these database guards do not stop a remote process.
+The internal `postgres::execution_timeout::sweep` operation finalizes expired
+tasks and runs as failed in one transaction, scoped to a trusted scheduler tenant
+and bounded to 1–100 tasks per call. It skips locked tasks and ambiguous records
+with multiple active runs. Only confirmed commits publish terminal snapshots;
+publication errors are counted separately. Production scheduling and worker
+process stopping remain separate integration work; the sweep does not stop a
+remote process.
 
 Completion accepts `completed`, `failed`, or `cancelled`. The current worker
 must own both the running task and its unexpired run lease. Task and run terminal

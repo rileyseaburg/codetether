@@ -18,6 +18,7 @@ pub mod execution_finish_http;
 pub mod execution_renew;
 pub mod execution_renew_http;
 pub mod worker_run;
+pub mod execution_timeout;
 pub mod tenant_http;
 pub mod workspace_http;
 pub mod worker_http;

@@ -198,7 +198,7 @@ pub(super) fn command(connection: &mut Session, sql: &str, state: Transaction) -
     }
     Ok(())
 }
-fn rows(connection: &mut Session, sql: &str, args: &[Option<&str>]) -> Result<Vec<Object>, Error> {
+pub(super) fn rows(connection: &mut Session, sql: &str, args: &[Option<&str>]) -> Result<Vec<Object>, Error> {
     let result = connection
         .query(sql, args)
         .map_err(|_| Error::Unavailable)?;

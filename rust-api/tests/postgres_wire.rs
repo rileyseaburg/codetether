@@ -1761,11 +1761,20 @@ fn exercise_agent_process(
         .environment
         .insert("FIXTURE_MODE".into(), "serve".into());
     probe.batch("CREATE FUNCTION reject_agent_publication() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.status = 'running' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_agent_publication AFTER UPDATE ON workspaces DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_agent_publication();").unwrap();
+    // The failed launch closed its connection; allow PostgreSQL to process EOF
+    // and release the abandoned reservation before testing commit failure.
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let publication_reservation = loop {
+        match connect().reserve(workspace, port) {
+            Ok(reservation) => break reservation,
+            Err(StartError::Busy) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("failed launch retained its reservation: {error:?}"),
+        }
+    };
     assert!(matches!(
-        connect()
-            .reserve(workspace, port)
-            .unwrap()
-            .launch(workspace, &config),
+        publication_reservation.launch(workspace, &config),
         Err(LaunchError::Persistence(StartError::OutcomeUnknown))
     ));
     // The child was stopped on failed publication, and the failed commit left no port.
@@ -3589,4 +3598,28 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
     let reclaimed = claim(&config, &b, "deadline-long", 3600, &time("2026-01-03T01:59:00Z")).unwrap();
     assert_eq!(reclaimed["execution_deadline"], long["execution_deadline"]);
     assert_eq!(reclaimed["lease_expires_at"], long["execution_deadline"]);
+    use codetether_api::postgres::execution_timeout::{Report, sweep};
+    probe.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('timeout-foreign','t2','Foreign','Prompt','running'),('timeout-ambiguous','t1','Ambiguous','Prompt','running'); INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('timeout-foreign-run','timeout-foreign','t2','running','2020-01-01',60),('timeout-multi-one','timeout-ambiguous','t1','running','2020-01-01',60),('timeout-multi-two','timeout-ambiguous','t1','queued',NULL,60);").unwrap();
+    let publications = std::cell::Cell::new(0);
+    let publish = |task: &codetether_api::execution::AgentTask| {
+        assert_eq!(db.connect().query("SELECT status FROM tasks WHERE id=$1", &[Some(task.id())]).unwrap().rows, vec![vec![Some("failed".into())]]);
+        publications.set(publications.get() + 1);
+        Err::<(), ()>(())
+    };
+    assert_eq!(sweep(&config, "t1", &boundary, 0, &publish), Err(Error::Invalid));
+    // Locked tasks are skipped; the scheduler can inspect them on a later pass.
+    probe.query("BEGIN", &[]).unwrap();
+    probe.query("SELECT id FROM tasks WHERE id='deadline-short' FOR UPDATE", &[]).unwrap();
+    assert_eq!(sweep(&config, "t1", &boundary, 10, &publish).unwrap(), Report { expired: 0, publication_failed: 0 });
+    probe.query("ROLLBACK", &[]).unwrap();
+    probe.batch("CREATE FUNCTION reject_timeout() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='deadline-short' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_timeout AFTER UPDATE ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_timeout();").unwrap();
+    assert_eq!(sweep(&config, "t1", &boundary, 10, &publish), Err(Error::OutcomeUnknown));
+    assert_eq!(publications.get(), 0);
+    assert_eq!(probe.query("SELECT t.status,r.status FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='deadline-short'", &[]).unwrap().rows, vec![vec![Some("running".into()),Some("running".into())]]);
+    probe.batch("DROP TRIGGER reject_timeout ON tasks; DROP FUNCTION reject_timeout();").unwrap();
+    assert_eq!(sweep(&config, "t1", &boundary, 1, &publish).unwrap(), Report { expired: 1, publication_failed: 1 });
+    assert_eq!(publications.get(), 1);
+    assert_eq!(sweep(&config, "t1", &boundary, 10, &publish).unwrap(), Report { expired: 0, publication_failed: 0 });
+    assert_eq!(probe.query("SELECT status,last_error,lease_expires_at::text FROM task_runs WHERE id='run-short'", &[]).unwrap().rows, vec![vec![Some("failed".into()),Some("Execution deadline exceeded".into()),None]]);
+    assert_eq!(probe.query("SELECT status FROM tasks WHERE id IN ('timeout-foreign','timeout-ambiguous') ORDER BY id", &[]).unwrap().rows, vec![vec![Some("running".into())],vec![Some("running".into())]]);
 }

@@ -69,8 +69,11 @@ reconciliation still needs to consume this route.
 Claim, renewal and read receipts expose `execution_deadline`, calculated from the
 run's original start and stored timeout (600 seconds if null). Leases cannot
 extend past it, and claims, renewals and completions reject writes at or after
-it. Reclaiming preserves the original deadline. Timeout cleanup and stopping
-remote execution remain to be integrated.
+it. Reclaiming preserves the original deadline. The internal
+`postgres::execution_timeout::sweep` operation atomically fails expired task/run
+pairs in a trusted tenant, with a limit of 1–100 tasks. It skips locked tasks and
+ambiguous multiple-active-run records, and publishes snapshots only after commit.
+Production scheduling and stopping remote execution remain to be integrated.
 
 ```sh
 cargo test --manifest-path rust-api/Cargo.toml
