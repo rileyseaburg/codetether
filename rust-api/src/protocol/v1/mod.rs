@@ -112,3 +112,4 @@ pub mod stored_services;
 pub mod version;
 pub use list::{ListTasksRequest, ListTasksResponse};
 mod list_page;
+pub mod subscription;

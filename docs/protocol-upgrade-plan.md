@@ -161,3 +161,19 @@ integration test drives two listing pages through JSON-RPC and verifies that a
 denied task is absent from both results and total size. Cursor tests cover equal
 timestamps, fractional-second ordering, filter changes and invalid limits.
 Production route registration and the broader migration remain unfinished.
+
+Current A2A task subscriptions now connect committed task snapshots to the
+bounded SSE transport. Subscription setup coordinates the initial snapshot and
+live callbacks; callbacks reread committed state and recheck resource access.
+Terminal snapshots close the stream, terminal tasks reject new subscriptions,
+and access/storage failures emit a redacted error and close. A weak task-service
+reference avoids a subscription ownership cycle. This adapter still needs
+`SubscribeToTask` HTTP dispatch and production live-access construction.
+
+Validation checkpoint before this streaming increment: the complete default
+Rust suite passed 234 tests, with two explicitly ignored database tests (log:
+`/tmp/codetether-rust-protocol-checkpoint.log`). After the increment, both task
+stream tests and library Clippy pass. The new test uses real Redis and a TCP SSE
+connection, verifies terminal and access-revocation closure, and checks that the
+subscription does not retain the task service. The access verifier in this test
+is synthetic, so live identity verification remains unproven.

@@ -10,6 +10,7 @@ use crate::{
 };
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
+    UnsupportedOperation,
     Unauthorized,
     Forbidden,
     Unavailable,
@@ -22,6 +23,7 @@ pub enum Error {
 impl Error {
     fn details(self) -> (u16, i64, &'static str) {
         match self {
+            Self::UnsupportedOperation => (200, -32004, "Operation not supported"),
             Self::Unauthorized => (401, -32000, "Authentication required"),
             Self::Forbidden => (403, -32000, "Access denied"),
             Self::Unavailable => (503, -32603, "Service unavailable"),
