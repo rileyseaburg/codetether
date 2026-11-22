@@ -5,6 +5,7 @@ mod batch;
 pub mod migrations;
 pub mod execution;
 pub mod conversations;
+pub mod conversation_http;
 use std::{
     io::{Read, Write},
     net::Shutdown,

@@ -595,6 +595,80 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
         Duration::from_secs(5),
     )
     .unwrap();
+    {
+        let read = |method: &str, path: &str| {
+            let wire = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\n\r\n");
+            let request =
+                codetether_api::http::read_request(&mut std::io::Cursor::new(wire)).unwrap();
+            codetether_api::postgres::conversation_http::read(
+                &request,
+                &identity,
+                &opa,
+                &RoleConfig::default(),
+                &store,
+            )
+        };
+        for (method, path, status) in [
+            ("GET", "/v1/agent/workspaces/w1/sessions", 200),
+            ("GET", "/v1/agent/codebases/w1/sessions/s1", 200),
+            (
+                "GET",
+                "/v1/agent/workspaces/w1/sessions/s1/messages?limit=1",
+                200,
+            ),
+            ("GET", "/v1/agent/workspaces/w2/sessions", 403),
+            ("GET", "/v1/agent/workspaces/w1/sessions/foreign", 404),
+            (
+                "GET",
+                "/v1/agent/workspaces/w1/sessions/missing/messages",
+                404,
+            ),
+            ("POST", "/v1/agent/workspaces/w1/sessions/s1/messages", 405),
+            (
+                "GET",
+                "/v1/agent/workspaces/w1/sessions/s1/messages?limit=5000",
+                422,
+            ),
+        ] {
+            let response = read(method, path).unwrap();
+            assert_eq!(response.status, status, "{path}");
+            assert!(
+                response
+                    .headers
+                    .iter()
+                    .any(|(name, value)| name == "Cache-Control" && value == "no-store")
+            );
+            let body = String::from_utf8(response.body).unwrap();
+            assert!(!body.contains("private"));
+            if path.ends_with("messages?limit=1") {
+                assert!(body.contains("first"));
+                assert!(!body.contains("second"));
+            }
+        }
+        assert!(read("GET", "/health/live").is_none());
+        struct Rejected;
+        impl IdentityVerifier for Rejected {
+            fn verify(&self) -> Result<Object, AccessError> {
+                Err(AccessError::Unauthenticated)
+            }
+        }
+        let request = codetether_api::http::read_request(&mut std::io::Cursor::new(
+            "GET /v1/agent/workspaces/w1/sessions HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        ))
+        .unwrap();
+        assert_eq!(
+            codetether_api::postgres::conversation_http::read(
+                &request,
+                &Rejected,
+                &opa,
+                &RoleConfig::default(),
+                &store
+            )
+            .unwrap()
+            .status,
+            401
+        );
+    }
     assert!(store.resolve("missing").unwrap().is_none());
     assert_eq!(
         store.resolve("w1").unwrap().unwrap().tenant_id.as_deref(),
@@ -780,6 +854,22 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
         Err(message_write::CommitError::Denied)
     );
     assert_eq!(store.history(&session, 100), Err(access::Error::Forbidden));
+    let revoked_request = codetether_api::http::read_request(&mut std::io::Cursor::new(
+        "GET /v1/agent/workspaces/w1/sessions/s1/messages HTTP/1.1\r\nHost: localhost\r\n\r\n",
+    ))
+    .unwrap();
+    assert_eq!(
+        codetether_api::postgres::conversation_http::read(
+            &revoked_request,
+            &identity,
+            &opa,
+            &RoleConfig::default(),
+            &store
+        )
+        .unwrap()
+        .status,
+        403
+    );
     assert_eq!(
         store.sessions(&workspace, 100),
         Err(access::Error::Forbidden)

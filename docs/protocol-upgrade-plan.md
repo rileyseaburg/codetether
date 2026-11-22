@@ -790,3 +790,20 @@ lookups, SQL-like identifiers, changed workspace paths, and workers moved to a
 different tenant. Existing conversation writes and remote-resume persistence
 checks remained in the same passing integration run. Library Clippy passed.
 Authenticated HTTP dispatch and live worker lifecycle wiring remain outstanding.
+
+`postgres::conversation_http::read` composes the durable session-list, session-
+detail and message-history HTTP handlers with request-scoped identity verification,
+OPA permission checks, and authoritative PostgreSQL workspace/session resolution.
+The same database supplies ownership and content. Unrelated routes are left to
+the caller, and all handled responses prohibit caching. This is the durable read
+path; optional cache/local-agent sources remain in the existing source-selection
+handlers for later runtime composition. The binary does not expose these routes
+until a cryptographic request identity provider is wired.
+
+Validation: parsed HTTP requests passed through this composition in the real
+PostgreSQL/OPA integration test. It covered successful lists/details/history,
+workspace/codebase route aliases, history limits, rejected identity (401), foreign
+workspace (403), foreign/missing session (404), unsupported method (405), invalid
+limit (422), and no-store responses. A subsequent HTTP request was denied after
+workspace ownership changed. Existing native conversation write and resume checks
+also passed in that run. Library Clippy passed.
