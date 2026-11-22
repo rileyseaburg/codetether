@@ -363,3 +363,14 @@ Tests match 441 filter and 64 threshold cases captured from the Python methods.
 The rule repository, cron scheduling, durable cooldowns, audit records, tenant
 checks, and task dispatch are still required before attaching the engine to
 broker events.
+
+`routing` now implements the shared orchestration policy's complexity scoring,
+model-tier guardrails, and required worker-runtime enrichment. Scoring thresholds
+are explicit configuration with the same defaults as Python. Unicode prompt
+lengths count characters, not UTF-8 bytes. Top-level metadata masks nested
+routing values even when null, and maximum-tier restrictions take precedence
+when limits conflict. Persistent task classes add `persistent` while retaining
+caller capabilities. Tests compare 322 captured Python cases and check custom
+scoring limits. Model/selector resolution, personality maps, complete routing
+metadata, scheduled dispatch preparation, and actual task creation remain
+outstanding. These decisions are routing hints, not authorization checks.

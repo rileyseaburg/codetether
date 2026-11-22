@@ -315,3 +315,12 @@ recursive equality, empty and malformed filters, and the legacy threshold DSL.
 This is the decision-predicate layer only: PostgreSQL-backed rule selection,
 cooldown/audit persistence, cron scheduling, tenant checks, and actual dispatch
 remain incomplete. No active rule has switched from the Python engine.
+
+Shared routing policy now has Rust complexity scoring, tier constraints, and
+persistent-worker capability enrichment. Compatibility is checked against 322
+captured Python cases, including Unicode lengths, nested metadata precedence,
+conflicting guardrails, and existing capabilities. Threshold configuration is
+explicit; startup environment loading is not connected yet. Model/selector and
+personality resolution, final routing metadata, cron dispatch preparation, and
+actual creation/notification still require porting before scheduled work can
+switch runtimes.

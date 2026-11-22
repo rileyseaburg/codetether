@@ -124,3 +124,13 @@ Cases cover absent/empty/invalid filters, missing values, list alternatives,
 recursive values, boolean/numeric equality, integers beyond float precision,
 and threshold comparisons/fallbacks. These are predicate fixtures; they do not
 verify scheduling, cooldown persistence, tenant isolation, or dispatch.
+
+`routing.json` records 96 complexity, 114 tier-limit, and 112 runtime-capability
+cases from `a2a_server/task_orchestration.py` (blob
+`7db65e23ed6f01c89e3d2c331a205aef603c4dae`). It calls `_infer_complexity`,
+`_resolve_model_tier`, `required_runtime_capability`, and
+`ensure_required_runtime_capability` directly. Scoring environment overrides
+were removed in the capture process to exercise the default thresholds. Cases
+cover Unicode prompt lengths and boundaries, file counts, explicit overrides,
+nested metadata, conflicting limits, persistent task types, and preservation of
+caller capabilities. No task was created and no model endpoint was contacted.
