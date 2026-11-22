@@ -82,7 +82,7 @@ where
     let callback_rpc = rpc_id.clone();
     let callback_access = access.clone();
     let subscription = tasks
-        .subscribe(id.into(), move |_| {
+        .subscribe_changes(id.into(), move |_| {
             let Ok(mut previous_artifacts) = callback_gate.lock() else {
                 return;
             };

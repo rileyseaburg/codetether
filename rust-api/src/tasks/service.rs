@@ -35,7 +35,11 @@ impl StatusEvent {
         ]))
     }
 }
-type Handler = Arc<dyn Fn(&StatusEvent) + Send + Sync>;
+#[derive(Clone)]
+enum Handler {
+    Status(Arc<dyn Fn(&StatusEvent) + Send + Sync>),
+    Change(Arc<dyn Fn(&str) + Send + Sync>),
+}
 #[derive(Default)]
 struct Handlers {
     next: u64,
@@ -102,7 +106,11 @@ impl<R: Repository> TaskService<R> {
         self.repository.list(status)
     }
     pub fn delete(&self, id: &str) -> Result<bool, Error> {
-        self.repository.delete(id)
+        let removed = self.repository.delete(id)?;
+        if removed {
+            self.notify_change(id);
+        }
+        Ok(removed)
     }
     /// Callbacks execute outside the registry lock and may unsubscribe or read storage.
     /// Delivery is synchronous and process-local, not a durable event outbox.
@@ -111,13 +119,25 @@ impl<R: Repository> TaskService<R> {
         id: String,
         handler: impl Fn(&StatusEvent) + Send + Sync + 'static,
     ) -> Result<Subscription, Error> {
+        self.register(id, Handler::Status(Arc::new(handler)))
+    }
+    /// Invalidation listeners reload storage and can observe deletion without
+    /// inventing a task status. They share the same subscription bound/lifetime.
+    pub fn subscribe_changes(
+        &self,
+        id: String,
+        handler: impl Fn(&str) + Send + Sync + 'static,
+    ) -> Result<Subscription, Error> {
+        self.register(id, Handler::Change(Arc::new(handler)))
+    }
+    fn register(&self, id: String, handler: Handler) -> Result<Subscription, Error> {
         let mut handlers = self.handlers.lock().unwrap_or_else(|e| e.into_inner());
         if handlers.entries.len() >= 4096 {
             return Err(Error::SubscriberLimit);
         }
         let key = handlers.next;
         handlers.next = key.checked_add(1).ok_or(Error::SubscriberLimit)?;
-        handlers.entries.insert(key, (id, Arc::new(handler)));
+        handlers.entries.insert(key, (id, handler));
         Ok(Subscription {
             id: key,
             handlers: self.handlers.clone(),
@@ -144,6 +164,7 @@ impl<R: Repository> TaskService<R> {
     /// carries no authority over status, identity, or the returned task data.
     pub fn refresh(&self, id: &str) -> Result<bool, Error> {
         let Some(task) = self.repository.get(id)? else {
+            self.notify_change(id);
             return Ok(false);
         };
         if task.id != id {
@@ -190,7 +211,26 @@ impl<R: Repository> TaskService<R> {
             .map(|(_, handler)| handler.clone())
             .collect();
         for callback in callbacks {
-            let _ = catch_unwind(AssertUnwindSafe(|| callback(&event)));
+            let _ = catch_unwind(AssertUnwindSafe(|| match callback {
+                Handler::Status(callback) => callback(&event),
+                Handler::Change(callback) => callback(&event.id),
+            }));
+        }
+    }
+    fn notify_change(&self, id: &str) {
+        let callbacks: Vec<_> = self
+            .handlers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .values()
+            .filter_map(|(task_id, handler)| match handler {
+                Handler::Change(callback) if task_id == id => Some(callback.clone()),
+                _ => None,
+            })
+            .collect();
+        for callback in callbacks {
+            let _ = catch_unwind(AssertUnwindSafe(|| callback(id)));
         }
     }
     pub fn cancel(&self, id: &str, now: &Timestamp) -> Result<Option<Task>, Error> {

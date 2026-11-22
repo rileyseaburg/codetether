@@ -3,6 +3,7 @@
 use super::{Change, Error, Repository};
 use crate::{
     broker::{self, Broker},
+    json::{Object, Value},
     protocol::models::{OperationalStatus, Task, TaskStatusInfo},
     timestamp::Timestamp,
 };
@@ -83,8 +84,24 @@ impl<R: Repository> Repository for PublishingRepository<R> {
         Ok(committed)
     }
     fn delete(&self, id: &str) -> Result<bool, Error> {
-        // Deletion needs an explicit invalidation contract, not a fabricated
-        // terminal status. The existing task.updated payload requires a task.
-        self.repository.delete(id)
+        let removed = self.repository.delete(id)?;
+        if removed {
+            // Existing task.updated consumers reload storage. The deletion
+            // marker is informational, never authority to delete local data.
+            let result = Timestamp::now_naive_utc()
+                .map_err(|_| broker::Error::InvalidEvent)
+                .and_then(|now| {
+                    self.broker.publish(
+                        "task.updated",
+                        Value::Object(Object::from([
+                            ("task_id".into(), Value::String(id.into())),
+                            ("deleted".into(), Value::Bool(true)),
+                        ])),
+                        &now,
+                    )
+                });
+            self.monitor.record(result);
+        }
+        Ok(removed)
     }
 }

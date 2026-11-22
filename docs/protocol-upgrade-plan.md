@@ -364,3 +364,21 @@ publication. With the notification Redis stopped while storage remains healthy,
 commits still succeed, failure counters advance, rejected mutations do not
 publish, and later successful publication clears only the current error while
 retaining historical failure counts.
+
+Task services now support invalidation listeners alongside status listeners in
+the same bounded registry. Current A2A streams use invalidations and reload
+storage. Confirmed deletion, a broker-triggered missing-task read, or reconnect
+reconciliation can therefore close a stream without fabricating a canceled or
+failed task. Status listeners remain limited to real stored statuses.
+
+The publishing repository emits a `task.updated` invalidation after confirmed
+deletion, containing the task ID and an informational `deleted` marker. The
+receiver ignores that marker for authority and checks storage, just as it
+ignores claimed status. Repeated deletion of an absent task publishes nothing.
+Publication failures retain the confirmed deletion result and remain visible
+through the publication monitor. Runtime composition is still outstanding.
+
+Validation: 25 broker, Redis lifecycle, HTTP stream and publication tests pass,
+plus library Clippy. Tests verify local deletion closes an HTTP stream, remote
+deletion reaches invalidation listeners without a false status event, and
+reconciliation invalidates a missing task after notifications were missed.

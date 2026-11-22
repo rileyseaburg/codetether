@@ -102,3 +102,50 @@ fn failed_publication_does_not_reclassify_or_retry_a_committed_mutation() {
     );
     assert!(monitor.snapshot().last_error.is_none());
 }
+
+#[test]
+fn deletion_invalidates_remote_readers_without_fabricating_status() {
+    use codetether_api::tasks::Repository;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let redis = support::Redis::start(None);
+    let writer = TaskService::new(PublishingRepository::new(
+        RedisTaskStore::new(redis.client()),
+        Broker::new(redis.client()),
+        "api".into(),
+    ));
+    let reader = Arc::new(TaskService::new(RedisTaskStore::new(redis.client())));
+    let now = Timestamp::now_naive_utc().unwrap();
+    writer.create("deleted".into(), None, None, &now).unwrap();
+    let (sender, receiver) = mpsc::channel();
+    let snapshots = RedisTaskStore::new(redis.client());
+    let _changes = reader
+        .subscribe_changes("deleted".into(), move |id| {
+            sender.send(snapshots.get(id).unwrap().is_none()).unwrap();
+        })
+        .unwrap();
+    let statuses = Arc::new(AtomicUsize::new(0));
+    let status_count = statuses.clone();
+    let _status = reader
+        .subscribe("deleted".into(), move |_| {
+            status_count.fetch_add(1, Ordering::SeqCst);
+        })
+        .unwrap();
+    let mut worker = UpdateWorker::start(Broker::new(redis.client()), reader.clone()).unwrap();
+    assert!(!receiver.recv_timeout(Duration::from_secs(3)).unwrap());
+    assert_eq!(statuses.load(Ordering::SeqCst), 1);
+    assert!(writer.delete("deleted").unwrap());
+    assert!(receiver.recv_timeout(Duration::from_secs(3)).unwrap());
+    assert_eq!(
+        statuses.load(Ordering::SeqCst),
+        1,
+        "deletion must not fabricate canceled/failed status"
+    );
+    assert!(!writer.delete("deleted").unwrap());
+    worker.shutdown();
+    let reconciled = reader.refresh_subscribers().unwrap();
+    assert_eq!(reconciled.missing, 1);
+    assert!(
+        receiver.recv_timeout(Duration::from_secs(3)).unwrap(),
+        "reconciliation also invalidates a missing task"
+    );
+}

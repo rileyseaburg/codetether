@@ -97,7 +97,7 @@ fn current_a2a_stream_sends_snapshot_and_closes_on_terminal_or_revoked_access() 
             }
         }
     }
-    for mode in ["allowed", "revoke-before-queue", "revoke-before-delivery"] {
+    for mode in ["allowed", "revoke-before-queue", "revoke-before-delivery", "delete"] {
         let revoke = mode == "revoke-before-queue";
         let redis = support::Redis::start(None);
         let store = RedisTaskStore::new(redis.client());
@@ -127,12 +127,18 @@ fn current_a2a_stream_sends_snapshot_and_closes_on_terminal_or_revoked_access() 
             b"HSET", b"task:current", b"artifacts",
             br#"[{"artifactId":"result","parts":[{"text":"executor output"}]}]"#,
         ]).unwrap();
-        tasks.cancel("current", &now).unwrap();
+        if mode == "delete" {
+            assert!(tasks.delete("current").unwrap());
+        } else {
+            tasks.cancel("current", &now).unwrap();
+        }
         access.0.store(true, Ordering::Release);
-        assert!(matches!(
-            subscription::subscribe(tasks.clone(), access.clone(), "current", Value::from(1_i64)),
-            Err(Error::UnsupportedOperation)
-        ));
+        let result = subscription::subscribe(tasks.clone(), access.clone(), "current", Value::from(1_i64));
+        if mode == "delete" {
+            assert!(matches!(result, Err(Error::NotFound)));
+        } else {
+            assert!(matches!(result, Err(Error::UnsupportedOperation)));
+        }
         if mode == "revoke-before-delivery" {
             access.0.store(false, Ordering::Release);
         }
@@ -161,7 +167,7 @@ fn current_a2a_stream_sends_snapshot_and_closes_on_terminal_or_revoked_access() 
         if mode == "revoke-before-delivery" {
             assert!(!output.contains("data: "));
             assert!(!output.contains("executor output"));
-        } else if revoke {
+        } else if revoke || mode == "delete" {
             assert!(output.contains("TASK_STATE_SUBMITTED"));
             assert_eq!(output.matches("\"task\":").count(), 1);
             assert!(output.contains("Task stream unavailable"));
