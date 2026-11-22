@@ -1,0 +1,11 @@
+[package]
+name = "codetether-api"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "CodeTether control-plane API migration, using the Rust standard library"
+
+[dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"

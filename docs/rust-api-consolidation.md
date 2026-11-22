@@ -1,0 +1,106 @@
+# Rust API consolidation
+
+Status: Rust implementation started; security/persistence boundary under
+clarification; no runtime cutover yet.
+
+## Product boundary
+
+CodeTether connects people, agents, tools, and execution hosts. Its core owns
+discovery, routing, task/session continuity, access control, and observable
+remote execution. Domain automation consumes that core rather than defining
+the lifecycle of every user interaction.
+
+This scope follows the original A2A/MCP server documentation and commits
+`1c4b7bfa`, `8b0ba0b9`, `af879b6c`, `001a95b3`, and `82be869a`.
+
+## Requested direction
+
+Consolidate the core APIs into Rust and avoid third-party libraries. The user
+explicitly confirmed that this restriction includes third-party dependencies,
+not merely additional internal library crates.
+
+The Rust agent remains its own repository. Consolidation must preserve the
+browser, worker, MCP, and A2A contracts rather than changing the browser's
+backend URL before compatibility is established.
+
+Rust's standard library supplies TCP and threading, but not TLS, JWT signature
+verification, JSON serialization, or a PostgreSQL client. Whether existing
+system services/libraries may provide those facilities is still unresolved.
+Do not silently interpret this constraint as permission to remove auth,
+replace durable storage with memory, or implement new cryptography.
+
+## Inspected implementation boundaries
+
+Paths below are relative to the independent `codetether-agent/` repository.
+
+| Concern | Current implementation | Migration requirement |
+| --- | --- | --- |
+| Server entry | `crates/codetether-agent/src/server/mod.rs` delegates to `codetether-server-runtime` | Identify one executable and lifecycle owner. |
+| Routing | `crates/codetether-server-router/src/routes.rs` composes Axum routers | Existing runtime depends on third-party libraries; it is not already compliant. |
+| Worker transport | `crates/codetether-server-router/src/workers.rs` exposes task stream, claim, release | Preserve streaming and claim/release semantics. |
+| Agent tasks | `crates/codetether-task-api/src/http/agent_routes.rs` | Compare payloads, errors, storage, and authorization with Python before migration. |
+| Sessions | `crates/codetether-session-http/src/lib.rs` exposes `/api/session` routes | Python-facing UI contracts are not proven equivalent. |
+| Authentication | `crates/codetether-http-auth/src/middleware.rs` checks a configured bearer token | This middleware alone does not establish browser Keycloak token compatibility. |
+| TLS | `crates/codetether-tls/Cargo.toml` depends on Rustls and AWS-LC | Requires an explicit permitted security boundary. |
+| Browser client | Parent `web/src/lib/api/client.ts` and generated SDK | Preserve worker, workspace, task, and authenticated session behavior. |
+
+This is a source inspection, not a complete route inventory or compatibility
+certification. A matching route name does not establish matching semantics.
+
+## Migration sequence
+
+1. Resolve the permitted security and persistence implementation boundary.
+2. Record request/response, authorization, storage, and streaming contracts for
+   the login-to-worker/workspace-list browser path.
+3. Implement that path in the selected Rust server with no disallowed
+   dependencies. Preserve tenant isolation and existing stored data.
+4. Verify real login, denied access, list results, disconnect/reconnect, and
+   restart behavior before selecting Rust for those routes.
+5. Migrate task submission, execution status, session continuation, MCP, and
+   A2A through the same contract process.
+6. Remove each Python handler only after its consumers use the verified Rust
+   replacement. Remove the Python API process when no required routes remain.
+
+## Completion evidence
+
+- The selected Rust executable's dependency graph meets the agreed restriction.
+- UI and API start together through the documented development command.
+- Keycloak user login and workload identity remain distinct and verified.
+- Workers register, receive work, report results, and reconnect correctly.
+- Sessions and tasks survive restart with the existing persistence contract.
+- Core clients no longer require the Python API process.
+
+## Initial source inventory (2026-11-22)
+
+`git ls-files '*.py'` identifies 12,088 Python files in the parent repository.
+Of these, 11,612 are under `artifacts/`; those require an archival/runtime-use
+audit, not blind deletion of historical evidence. The remaining 476 comprise:
+
+| Area | Tracked Python files |
+| --- | ---: |
+| `a2a_server` | 250 |
+| `tests` | 145 |
+| `apps` | 23 |
+| `scripts` | 20 |
+| `agents` | 11 |
+| `examples` | 10 |
+| `codetether` | 4 |
+| `chart` | 3 |
+| `legacy` | 3 |
+| `specification` | 2 |
+| Root entry points / packaging | 3 |
+| `docs` / `experiments` | 2 |
+
+This tracked-file inventory does not include untracked Python files, separate
+repositories, or Python snippets embedded in other file types. Those remain
+in the completion audit scope.
+
+## Implementation progress
+
+`rust-api/` is the control-plane implementation in this repository; it has no
+third-party dependencies and no network listener yet. JSON decoding/encoding
+and the task-state transition matrix are implemented. The Python consumers
+still use the original modules and must be migrated before they are removed.
+
+Validation commands are in `rust-api/README.md`. Passing these component tests
+does not establish runtime API, authentication, persistence, or worker parity.

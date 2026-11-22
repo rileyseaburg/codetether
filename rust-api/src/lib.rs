@@ -1,0 +1,6 @@
+//! Standard-library implementation of the CodeTether control-plane API.
+//!
+//! This crate is being migrated incrementally; it is not yet a replacement for
+//! the running Python API. No third-party dependencies are permitted.
+pub mod json;
+pub mod task_state;
