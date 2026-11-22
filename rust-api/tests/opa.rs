@@ -926,6 +926,7 @@ fn exercise_worker_sync(
     assert_eq!(write.parameters().len(), 12);
     assert_eq!(write.parameters()[11], Value::String("worker".into()));
     exercise_worker_batch(&permit, &now);
+    exercise_worker_synchronize(&permit, session, client, &now);
     let key = b"a2a:agent:sessions:session:messages";
     use codetether_api::redis::Reply;
     client
@@ -968,6 +969,122 @@ fn exercise_worker_sync(
     assert!(matches!(
         worker_sync::authorize(session, "worker", &Identity("worker", "t1"), &reassigned),
         Err(Error::Forbidden)
+    ));
+}
+
+fn exercise_worker_synchronize(
+    permit: &codetether_api::conversations::worker_sync::Permit<'_, '_>,
+    session: &codetether_api::conversations::access::SessionBinding<'_>,
+    client: &codetether_api::redis::Client,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{
+        conversations::{
+            history,
+            memory::MemoryHistory,
+            message_write::{CommitError, Database},
+            worker_sync::{Caches, SyncError},
+        },
+        redis::{Client, Endpoint, Reply},
+    };
+    struct Store(bool, usize);
+    impl Database for Store {
+        fn commit_message(
+            &mut self,
+            _: &str,
+            params: &[Value],
+        ) -> Result<Vec<String>, CommitError> {
+            self.1 += 1;
+            if self.0 {
+                return Err(CommitError::OutcomeUnknown);
+            }
+            let Value::String(id) = &params[0] else {
+                panic!()
+            };
+            Ok(vec![id.clone()])
+        }
+    }
+    let messages =
+        vec![json::parse(r#"{"id":"complete","sessionID":"session","content":"new"}"#).unwrap()];
+    let memory = MemoryHistory::new(2, 1024).unwrap();
+    let mut store = Store(false, 0);
+    let result = permit
+        .synchronize(
+            &messages,
+            now,
+            &mut store,
+            Caches {
+                memory: Some(&memory),
+                redis: Some(client),
+            },
+        )
+        .unwrap();
+    assert_eq!(result.committed, 1);
+    assert_eq!(result.caches.memory, Some(Ok(())));
+    assert_eq!(result.caches.redis, Some(Ok(())));
+    assert_eq!(memory.snapshot(session).unwrap(), Some(messages.clone()));
+    let key = b"a2a:agent:sessions:session:messages";
+    let saved = client.command(&[b"GET", key]).unwrap();
+    let mut failed = Store(true, 0);
+    assert!(matches!(
+        permit.synchronize(
+            &messages,
+            now,
+            &mut failed,
+            Caches {
+                memory: Some(&memory),
+                redis: Some(client)
+            }
+        ),
+        Err(SyncError::Persistence(_))
+    ));
+    assert_eq!(failed.1, 1);
+    assert!(client.command(&[b"GET", key]).unwrap() == saved);
+    let tiny = MemoryHistory::new(1, 2).unwrap();
+    let result = permit
+        .synchronize(
+            &messages,
+            now,
+            &mut store,
+            Caches {
+                memory: Some(&tiny),
+                redis: Some(client),
+            },
+        )
+        .unwrap();
+    assert!(matches!(result.caches.memory, Some(Err(_))));
+    assert_eq!(result.caches.redis, Some(Ok(())));
+    let unavailable = Client::new(Endpoint::Tcp("127.0.0.1:1".parse().unwrap())).unwrap();
+    let result = permit
+        .synchronize(
+            &messages,
+            now,
+            &mut store,
+            Caches {
+                memory: Some(&memory),
+                redis: Some(&unavailable),
+            },
+        )
+        .unwrap();
+    assert_eq!(result.caches.memory, Some(Ok(())));
+    assert!(matches!(result.caches.redis, Some(Err(_))));
+    let result = permit
+        .synchronize(
+            &[],
+            now,
+            &mut store,
+            Caches {
+                memory: Some(&memory),
+                redis: Some(client),
+            },
+        )
+        .unwrap();
+    assert_eq!(result.committed, 0);
+    assert_eq!(memory.snapshot(session).unwrap(), Some(vec![]));
+    assert!(history::cached(client, session, 10).unwrap().is_none());
+    assert!(matches!(
+        client.command(&[b"GET", key]).unwrap(),
+        Reply::Bulk(Some(_))
     ));
 }
 

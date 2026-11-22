@@ -710,3 +710,10 @@ It writes the legacy worker ID/timestamp/messages payload, clears any prior TTL,
 and validates session ownership fields and size before replacing the cache.
 The worker ID comes from the authorization permit. Redis failure is returned
 without retry; concurrent full snapshots retain the legacy last-writer behavior.
+
+`Permit::synchronize` connects full-batch validation, durable writes, and both
+optional history caches. It attempts memory and Redis independently only after
+all writes commit, returning each cache result separately from the committed
+message count. A cache error does not authorize retrying the database writes.
+Transport authentication, the production database adapter, and billing remain
+unwired; this operation is not yet a live replacement for the Python endpoint.

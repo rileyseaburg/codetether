@@ -29,6 +29,24 @@ pub struct BatchCommitted<E> {
     pub committed: usize,
     pub publication: Result<(), E>,
 }
+pub struct Caches<'a> {
+    pub memory: Option<&'a super::memory::MemoryHistory>,
+    pub redis: Option<&'a crate::redis::Client>,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub struct CacheResults {
+    pub memory: Option<Result<(), super::memory::Error>>,
+    pub redis: Option<Result<(), super::history::Error>>,
+}
+pub struct Synced {
+    pub committed: usize,
+    pub caches: CacheResults,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncError {
+    Preparation(Error),
+    Persistence(BatchFailure),
+}
 impl Batch<'_> {
     /// Writes run in input order without retries. Publish the complete worker
     /// snapshot only after every write commits. A partial failure is not rollback
@@ -75,6 +93,40 @@ pub struct Permit<'a, 'workspace> {
     worker: String,
 }
 impl Permit<'_, '_> {
+    /// Complete storage/cache operation for an already-authorized sync request.
+    /// Both optional caches are attempted independently after all durable writes.
+    /// Cache failures do not turn confirmed persistence into a retryable write.
+    pub fn synchronize(
+        &self,
+        messages: &[Value],
+        now: &Timestamp,
+        database: &mut impl message_write::Database,
+        caches: Caches<'_>,
+    ) -> Result<Synced, SyncError> {
+        let batch = self
+            .prepare_batch(messages, now)
+            .map_err(SyncError::Preparation)?;
+        let mut results = CacheResults {
+            memory: None,
+            redis: None,
+        };
+        let committed = batch
+            .commit(database, |snapshot| {
+                let memory = caches
+                    .memory
+                    .map(|memory| memory.replace(self.session, snapshot.to_vec()));
+                let redis = caches
+                    .redis
+                    .map(|redis| self.publish_snapshot(redis, snapshot, now));
+                results = CacheResults { memory, redis };
+                Ok::<(), std::convert::Infallible>(())
+            })
+            .map_err(SyncError::Persistence)?;
+        Ok(Synced {
+            committed: committed.committed,
+            caches: results,
+        })
+    }
     /// Use as the batch commit publication callback. The worker ID comes from
     /// this permit, not the incoming snapshot. Errors require cache repair, not
     /// replay of already committed message writes.

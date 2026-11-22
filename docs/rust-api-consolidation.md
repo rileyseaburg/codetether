@@ -714,3 +714,11 @@ supported. Integration checks use isolated Redis with OPA-authorized bindings to
 verify replacement, worker attribution, TTL removal, rejected-input preservation,
 and empty-history behavior. Full snapshots retain legacy last-writer semantics;
 the endpoint, memory publication, and billing integration remain unfinished.
+
+The worker sync permit now exposes one operation connecting batch validation,
+confirmed database writes, and independent publication to memory and Redis.
+Integration tests use real Redis and an OPA-authorized session with a controlled
+database adapter. They verify successful dual publication, no cache mutation on
+an unknown database outcome, independent cache failures, and clearing both caches
+with an empty snapshot. Production authentication/database adapters and endpoint
+and billing wiring remain incomplete; these tests do not establish route parity.
