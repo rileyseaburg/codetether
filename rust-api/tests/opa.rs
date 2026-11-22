@@ -1584,6 +1584,7 @@ fn exercise_history_fallback(
         ));
     }
     exercise_local_resume(session);
+    exercise_resume_task(session);
     let key = b"a2a:agent:sessions:session:messages";
     let memory = codetether_api::conversations::memory::MemoryHistory::new(2, 4096).unwrap();
     memory
@@ -2663,4 +2664,90 @@ fn exercise_local_resume(session: &codetether_api::conversations::access::Sessio
         "activation must not retry on uncertain commit"
     );
     init_server.join().unwrap();
+}
+
+fn exercise_resume_task(session: &codetether_api::conversations::access::SessionBinding<'_>) {
+    use codetether_api::{
+        conversations::{self, message_write::CommitError, resume_task},
+        routing::Config,
+        timestamp::Timestamp,
+    };
+    struct Store {
+        result: Result<Vec<String>, CommitError>,
+        calls: usize,
+    }
+    impl resume_task::Database for Store {
+        fn commit_resume_task(
+            &mut self,
+            sql: &str,
+            parameters: &[Value],
+        ) -> Result<Vec<String>, CommitError> {
+            assert_eq!(sql, resume_task::SQL);
+            assert_eq!(
+                &parameters[..4],
+                &[
+                    Value::String("task".into()),
+                    Value::String("session".into()),
+                    Value::String("workspace".into()),
+                    Value::String("t1".into())
+                ]
+            );
+            self.calls += 1;
+            self.result.clone()
+        }
+    }
+    let now = Timestamp::now_naive_utc().unwrap();
+    let mut plan = conversations::prepare_resume(
+        &Config::default(),
+        conversations::Resume {
+            workspace_id: session.workspace().id(),
+            session_id: session.id(),
+            prompt: None,
+            agent: "build",
+            model: None,
+            model_ref: None,
+            worker_personality: None,
+        },
+        None,
+        &now,
+    )
+    .unwrap();
+    for result in [
+        Err(CommitError::OutcomeUnknown),
+        Ok(vec![]),
+        Ok(vec!["other".into()]),
+    ] {
+        let mut store = Store { result, calls: 0 };
+        let write = resume_task::prepare(session, &plan.task, "task", &now).unwrap();
+        assert!(
+            write
+                .commit(&mut store, |_| -> Result<(), ()> {
+                    panic!("unconfirmed task was published")
+                })
+                .is_err()
+        );
+        assert_eq!(store.calls, 1);
+    }
+    let mut store = Store {
+        result: Ok(vec!["task".into()]),
+        calls: 0,
+    };
+    let created = resume_task::prepare(session, &plan.task, "task", &now)
+        .unwrap()
+        .commit(&mut store, |task| {
+            assert_eq!(task.id(), "task");
+            assert_eq!(task.status(), codetether_api::execution::Status::Pending);
+            Err("notification unavailable")
+        })
+        .unwrap();
+    assert_eq!(store.calls, 1);
+    assert_eq!(created.task.id(), "task");
+    assert_eq!(created.publication, Err("notification unavailable"));
+    plan.task
+        .arguments
+        .insert("codebase_id".into(), Value::String("other".into()));
+    assert!(matches!(
+        resume_task::prepare(session, &plan.task, "task", &now),
+        Err(resume_task::Error::WrongScope)
+    ));
 }

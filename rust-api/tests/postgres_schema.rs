@@ -353,6 +353,30 @@ fn message_upsert_checks_ownership_and_never_overwrites_another_session() {
         assert!(matches!(decode_existing(&lookup()), Err(Error::Conflict)));
     }
     db.sql("INSERT INTO workers(worker_id,name,tenant_id) VALUES ('worker1','one','t1'),('worker2','two','t2'); UPDATE workspaces SET worker_id='worker1' WHERE id='w1';");
+    {
+        use codetether_api::conversations::resume_task::SQL;
+        let create = |id: &str, session: &str, workspace: &str, tenant: &str| {
+            db.sql(&format!("PREPARE resume_task(text,text,text,text,text,text,text,integer,jsonb,timestamptz) AS {SQL}; EXECUTE resume_task('{id}','{session}','{workspace}','{tenant}','resume','continue','build',0,'{{\"resume_session_id\":\"{session}\"}}','2026-11-22T12:00:00Z');"))
+        };
+        assert_eq!(create("resume-one", "s1", "w1", "t1"), "resume-one");
+        assert_eq!(db.sql("SELECT status || ':' || (metadata->>'resume_session_id') FROM tasks WHERE id='resume-one';"), "pending:s1");
+        assert_eq!(create("resume-one", "legacy", "w1", "t1"), "");
+        assert_eq!(
+            db.sql("SELECT metadata->>'resume_session_id' FROM tasks WHERE id='resume-one';"),
+            "s1"
+        );
+        assert_eq!(
+            create("resume-legacy", "legacy", "w1", "t1"),
+            "resume-legacy"
+        );
+        for (id, session, workspace, tenant) in [
+            ("resume-foreign", "s2", "w1", "t1"),
+            ("resume-denied", "s1", "w1", "t2"),
+            ("resume-unassigned", "s2", "w2", "t2"),
+        ] {
+            assert_eq!(create(id, session, workspace, tenant), "");
+        }
+    }
     let worker_session = |worker: &str| {
         use codetether_api::conversations::session_write::WORKER_SQL;
         db.sql(&format!("PREPARE worker_session(text,text,text,text,text,text,text,timestamptz,timestamptz,text,text) AS {WORKER_SQL}; EXECUTE worker_session('worker-session','w1',NULL,NULL,'worker title','1','{{}}','2026-11-22T12:00:00Z','2026-11-22T12:00:00Z','t1','{worker}');"))

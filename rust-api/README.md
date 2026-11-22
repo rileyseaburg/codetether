@@ -942,3 +942,11 @@ response. Failures report confirmed prompt persistence, confirmed agent
 completion, uncertain outcome, and cache-error count without raw backend errors.
 The production dispatcher must still select local versus remote/on-demand resume
 from the authorized workspace record; this handler does not perform that choice.
+
+`resume_task` now prepares a creation-only durable execution task from an
+authorized session resume. It verifies the prepared workspace/session metadata;
+SQL rechecks the workspace tenant, session ownership, and a current worker in
+the same tenant. Task ID collisions never update existing tasks. Publication
+runs only after one matching ID and confirmed commit, and publication failure
+remains separate from successful task creation. This is the persistence step;
+remote resume orchestration and concrete worker notification remain pending.

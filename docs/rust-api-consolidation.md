@@ -1053,3 +1053,13 @@ requests leave storage untouched, and verifies an uncertain activation commit
 returns `agent_completed: true` and `outcome_unknown: true`. This is still the
 local branch only: production branch selection, remote task submission,
 on-demand agent startup, and runtime identity/database connections remain.
+
+Remote resume now has a creation-only execution-task persistence operation.
+It uses the existing AgentTask codec and checks prepared resume scope before
+producing SQL parameters. The SQL admits only a session in the verified
+workspace/tenant with a same-tenant assigned worker, inserts pending state, and
+does nothing on task ID conflict. It cannot overwrite another task through an
+upsert. PostgreSQL tests cover valid/legacy sessions, collisions, foreign scope,
+and missing worker assignment. OPA fixtures cover no publication on failed or
+ambiguous commit and preservation of successful creation when publication fails.
+The remote resume coordinator and actual notification wiring remain unfinished.
