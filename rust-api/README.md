@@ -59,6 +59,13 @@ lease updates commit together. Renewal without these fields preserves the last
 checkpoint, and the next successful claim returns it for resumption. After an
 unknown commit outcome, reconcile the stored sequence before retrying a write.
 
+`GET /v1/agent/tasks/{id}/run` supplies the verified worker's latest recorded
+run and task status in one PostgreSQL statement, including checkpoint sequence,
+lease expiry, result and error. Both task ownership and run tenant/lease owner
+are checked; unavailable ownership returns 404. The snapshot is read-only and
+does not authorize execution or prove rollback when missing. Production worker
+reconciliation still needs to consume this route.
+
 ```sh
 cargo test --manifest-path rust-api/Cargo.toml
 cargo clippy --manifest-path rust-api/Cargo.toml --all-targets -- -D warnings

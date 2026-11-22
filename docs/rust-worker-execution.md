@@ -21,6 +21,7 @@ Unix socket. They never reconnect and replay a failed write automatically.
 | `POST /v1/agent/tasks/{id}/claim` | Optional `lease_seconds`, integer 1–3600, default 600 | Run receipt including `run_id`, lease owner/expiry, checkpoint and sequence |
 | `POST /v1/agent/tasks/{id}/renew` | Required `run_id`; optional `lease_seconds`; optional paired `checkpoint_seq` and `checkpoint` | Lease receipt including expiry, heartbeat time, checkpoint sequence/time |
 | `POST /v1/agent/tasks/{id}/complete` | Required `run_id` and `status`; optional string/null `result` and `error` | Terminal run receipt including status, completion time and runtime |
+| `GET /v1/agent/tasks/{id}/run` | No body | Latest recorded run owned by this worker, with task/run status, lease, checkpoint, result and error |
 
 Claim checks durable workspace ownership, targeting and capabilities. Concurrent
 workers cannot claim the same task while its lease is held. An expired lease
@@ -48,14 +49,18 @@ All responses use `Cache-Control: no-store`.
 
 - 401: missing or invalid identity.
 - 403: worker mismatch, foreign tenant, or ineligible ownership/routing.
-- 405: unsupported method; `Allow: POST` is returned.
+- 404: no run visible to this worker on the read endpoint.
+- 405: unsupported method; `Allow` identifies `GET` or `POST` for the route.
 - 409: lease/state conflict, stale checkpoint sequence, or repeated completion.
 - 413/415/422: oversized body, unsupported content type, or invalid fields.
 - 503: unavailable dependency or an explicitly named unknown commit outcome.
 
 An unknown commit outcome does not prove rollback. Reconcile durable state before
-retrying a write. The production worker reconciliation/read path remains to be
-connected; do not infer a safe retry from an error response alone. These task
+retrying a write. The run read returns a consistent task/run snapshot and filters
+both task ownership and run tenant/lease owner. Missing, foreign, or no-longer-owned
+state returns 404; this is not proof that an earlier write rolled back. The read
+does not grant or renew a lease. Actual production worker reconciliation remains
+to be connected; do not infer a safe retry from an error response alone. These task
 operations do not yet enforce total execution timeouts, supply worker polling,
 or replace notification delivery and retry services.
 

@@ -772,11 +772,19 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
                 .rows,
             vec![vec![None]]
         );
-        connect()
-            .reserve(&launch_workspace, 19456)
-            .unwrap()
-            .publish()
-            .unwrap();
+        // Closing the abandoned connection releases its locks when PostgreSQL
+        // processes EOF, which need not precede the next connection's query.
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let released = loop {
+            match connect().reserve(&launch_workspace, 19456) {
+                Ok(reservation) => break reservation,
+                Err(StartError::Busy) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("abandoned reservation did not release: {error:?}"),
+            }
+        };
+        released.publish().unwrap();
         assert_eq!(
             setup
                 .query(
@@ -2618,6 +2626,23 @@ fn exercise_conversation_runtime(
     assert_eq!(heartbeat_probe.query("SELECT status,worker_id,tenant_id FROM tasks WHERE id='http-claim'", &[]).unwrap().rows, vec![vec![Some("running".into()),Some("worker-two".into()),Some("t1".into())]]);
     let finish_path = "/v1/agent/tasks/http-claim/complete";
     let run_id = heartbeat_probe.query("SELECT id FROM task_runs WHERE task_id='http-claim'", &[]).unwrap().rows[0][0].clone().unwrap();
+    let run_path = "/v1/agent/tasks/http-claim/run";
+    assert_eq!(anonymous.get_json(run_path).unwrap().status, 401);
+    assert_eq!(client.post_json(run_path, b"{}").unwrap().status, 405);
+    for path in ["/v1/agent/tasks/http-claim-foreign/run", "/v1/agent/tasks/absent/run"] {
+        assert_eq!(client.get_json(path).unwrap().status, 404);
+    }
+    let observed = client.get_json(run_path).unwrap();
+    assert_eq!(observed.status, 200);
+    assert!(String::from_utf8(observed.body).unwrap().contains(&run_id));
+    heartbeat_probe.query("UPDATE tasks SET worker_id='worker-one' WHERE id='http-claim'", &[]).unwrap();
+    assert_eq!(client.get_json(run_path).unwrap().status, 404);
+    heartbeat_probe.query("UPDATE tasks SET worker_id='worker-two' WHERE id='http-claim'", &[]).unwrap();
+    heartbeat_probe.batch("INSERT INTO task_runs(id,task_id,tenant_id,lease_owner,status,created_at,checkpoint) VALUES ('foreign-http-run','http-claim','t2','worker-two','running','2099-01-01','{\"private_marker\":true}');").unwrap();
+    let observed = String::from_utf8(client.get_json(run_path).unwrap().body).unwrap();
+    assert!(!observed.contains("private_marker"));
+    assert!(!observed.contains("foreign-http-run"));
+    heartbeat_probe.query("DELETE FROM task_runs WHERE id='foreign-http-run'", &[]).unwrap();
     let completion = format!(r#"{{"run_id":"{run_id}","status":"completed","result":"finished over HTTP","tenant_id":"t2"}}"#);
     let renew_path = "/v1/agent/tasks/http-claim/renew";
     let renewal = format!(r#"{{"run_id":"{run_id}","lease_seconds":3600,"checkpoint_seq":1,"checkpoint":{{"cursor":7}}}}"#);
@@ -2648,6 +2673,11 @@ fn exercise_conversation_runtime(
     assert_eq!(heartbeat_probe.query("SELECT (lease_expires_at-last_heartbeat_at = interval '3600 seconds')::text FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, vec![vec![Some("true".into())]]);
     let short_renewal = format!(r#"{{"run_id":"{run_id}","lease_seconds":1}}"#);
     assert_eq!(client.post_json(renew_path, short_renewal.as_bytes()).unwrap().status, 200);
+    let observed = client.get_json(run_path).unwrap();
+    assert_eq!(observed.status, 200);
+    let codetether_api::json::Value::Object(observed) = codetether_api::json::parse(std::str::from_utf8(&observed.body).unwrap()).unwrap() else { panic!("run snapshot"); };
+    assert_eq!(observed["checkpoint_seq"], codetether_api::json::Value::from(2_u64));
+    assert_eq!(observed["run_id"], codetether_api::json::Value::String(run_id.clone()));
     assert_eq!(heartbeat_probe.query("SELECT checkpoint_seq::text,checkpoint->>'cursor' FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, vec![vec![Some("2".into()),Some("9".into())]]);
     assert_eq!(heartbeat_probe.query("SELECT (lease_expires_at-last_heartbeat_at = interval '3600 seconds')::text FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, vec![vec![Some("true".into())]]);
     assert_eq!(anonymous.post_json(finish_path, completion.as_bytes()).unwrap().status, 401);
@@ -2670,6 +2700,12 @@ fn exercise_conversation_runtime(
     assert!(String::from_utf8(finished.body).unwrap().contains("completed"));
     assert_eq!(heartbeat_probe.query("SELECT t.status,t.result,r.status,r.result_summary FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='http-claim'", &[]).unwrap().rows, vec![vec![Some("completed".into()),Some("finished over HTTP".into()),Some("completed".into()),Some("finished over HTTP".into())]]);
     assert_eq!(client.post_json(finish_path, completion.as_bytes()).unwrap().status, 409);
+    let observed = client.get_json(run_path).unwrap();
+    assert_eq!(observed.status, 200);
+    let codetether_api::json::Value::Object(observed) = codetether_api::json::parse(std::str::from_utf8(&observed.body).unwrap()).unwrap() else { panic!("run snapshot"); };
+    assert_eq!(observed["status"], codetether_api::json::Value::String("completed".into()));
+    assert_eq!(observed["task_status"], codetether_api::json::Value::String("completed".into()));
+    assert_eq!(observed["result"], codetether_api::json::Value::String("finished over HTTP".into()));
     assert_eq!(client.post_json(renew_path, renewal.as_bytes()).unwrap().status, 409);
     let events = published.lock().unwrap();
     let completion_events: Vec<_> = events.iter().filter(|task| task.id() == "http-claim").collect();
