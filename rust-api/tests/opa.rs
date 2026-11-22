@@ -3510,7 +3510,7 @@ fn exercise_mcp_execution_endpoint(opa: &Opa) {
             Header { name: "Mcp-Name".into(), value: name.as_bytes().to_vec() },
         ] };
         let endpoint = Endpoint { identity: &identity, opa, roles: &roles, discovery: &discovery, allowed_origins: &[] };
-        let response = endpoint.handle_execution(&request, &storage, &storage, &now);
+        let response = endpoint.handle_execution(&request, &storage, &now);
         assert_eq!(response.status, status, "{name} {id} {scopes:?}");
         assert_eq!(storage.reads.get(), reads); assert_eq!(storage.writes.get(), writes);
         assert_eq!(identity.calls.get(), 1);

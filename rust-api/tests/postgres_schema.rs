@@ -559,6 +559,13 @@ fn execution_reads_filter_tenants_and_preserve_priority_order() {
         Err("broker unavailable")
     }).unwrap();
     let now = Timestamp::from_value(&Value::String("2026-11-22T13:00:00".into())).unwrap();
+    use codetether_api::{policy::access::{ResourceResolver, ResourceScope}, protocol::rpc::tasks::AccessError};
+    let resource = store.resolve("low").unwrap();
+    assert!(matches!(resource.scope, ResourceScope::Tenant(ref tenant) if tenant == "t1"));
+    assert_eq!(resource.owner_id, None);
+    for id in ["foreign", "global", "missing"] {
+        assert!(matches!(store.resolve(id), Err(AccessError::Forbidden)));
+    }
     assert_eq!(store.list().unwrap().len(), 3);
     assert!(store.get("foreign").unwrap().is_none());
     assert!(store.cancel_pending("foreign", &now).unwrap().is_none());

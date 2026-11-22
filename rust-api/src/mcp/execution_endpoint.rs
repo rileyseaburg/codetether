@@ -18,13 +18,12 @@ impl IdentityVerifier for Verified<'_> {
     }
 }
 impl<I: IdentityVerifier> Endpoint<'_, I> {
-    /// The resolver must read ownership from the execution store, not the A2A
-    /// conversation-task store. Both adapters must refer to the same database.
-    pub fn handle_execution<R: Repository, S: ResourceResolver>(
+    /// One execution repository supplies both data and authoritative resource
+    /// scope, preventing accidental wiring to a different task store.
+    pub fn handle_execution<R: Repository + ResourceResolver>(
         &self,
         request: &Request,
         repository: &R,
-        resources: &S,
         now: &Timestamp,
     ) -> Response {
         self.handle(request, |call, user| {
@@ -32,7 +31,7 @@ impl<I: IdentityVerifier> Endpoint<'_, I> {
             let access = PolicyAccess {
                 opa: self.opa,
                 identity: &identity,
-                resources,
+                resources: repository,
                 roles: self.roles,
             };
             TaskTools {

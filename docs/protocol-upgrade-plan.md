@@ -547,8 +547,8 @@ execution tools and OPA resource checks. It creates a private request-scoped
 identity snapshot from the already verified user context, so resource checks
 cannot silently switch credentials or use clientInfo as identity. The credential
 verifier is called once per request; each resource decision uses OPA with that
-same identity. This entry point accepts an execution repository and an
-execution ownership resolver, which must address the same authoritative store.
+same identity. This entry point accepts one execution repository that also
+implements resource resolution, so both checks use the same store.
 It does not supply the pending production credential or database adapters.
 Validation: the real-OPA integration suite passes with the composed MCP path.
 Cases cover independent MCP/resource scopes, foreign-tenant read/cancel denial,
@@ -627,3 +627,16 @@ was run explicitly and passed: it exercises reads, tenant isolation, cancellatio
 commit visibility, broker failure counters and repeat-cancellation behavior
 through Store. Two store contract tests cover unknown outcomes and no retry/
 publication on failures. Library Clippy passes with warnings denied.
+
+The concrete execution Store now resolves policy resources through its own
+validated tenant-scoped reader. A missing, foreign or null-tenant row is denied;
+query failures and malformed rows remain unavailable errors. Scope comes from
+the actual row validated against the fixed repository tenant, not task metadata.
+The execution table has no authoritative per-user owner column, so owner_id is
+explicitly absent; metadata cannot impersonate an owner. This preserves tenant
+and permission policy without inventing per-user ownership evidence.
+Validation: three store tests, both real-OPA integration tests, and the expanded
+PostgreSQL repository test pass. They cover metadata impersonation rejection,
+missing/foreign/global scope denial, failure propagation and the composed MCP
+interface using one data/resource repository. Library Clippy passes. Production
+credential verification and database transport are still required.

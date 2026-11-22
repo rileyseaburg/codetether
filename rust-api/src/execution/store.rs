@@ -4,7 +4,12 @@ use super::{
     AgentTask, cancel, read,
     repository::{Error, Repository},
 };
-use crate::{json::Value, timestamp::Timestamp};
+use crate::{
+    json::Value,
+    policy::access::{ResourceResolver, ResourceScope, TaskResource},
+    protocol::rpc::tasks::AccessError,
+    timestamp::Timestamp,
+};
 use std::cell::{Cell, RefCell};
 
 pub trait Publisher {
@@ -99,5 +104,23 @@ fn map_error(error: cancel::Error) -> Error {
         cancel::Error::InvalidScope | cancel::Error::InvalidResult => Error::InvalidRecord,
         cancel::Error::Unavailable => Error::Unavailable,
         cancel::Error::OutcomeUnknown => Error::OutcomeUnknown,
+    }
+}
+
+impl<D: read::Database + cancel::Database, P: Publisher> ResourceResolver for Store<D, P> {
+    fn resolve(&self, id: &str) -> Result<TaskResource, AccessError> {
+        // Reader validates the row's tenant against this store's fixed scope.
+        // Missing/foreign rows are not converted to unscoped global resources.
+        let task = self
+            .get(id)
+            .map_err(|_| AccessError::Unavailable)?
+            .ok_or(AccessError::Forbidden)?;
+        Ok(TaskResource {
+            id: task.id().to_owned(),
+            scope: ResourceScope::Tenant(self.tenant.clone()),
+            // The execution table has no authoritative per-user owner column.
+            // Arbitrary task metadata must not be promoted into an owner claim.
+            owner_id: None,
+        })
     }
 }
