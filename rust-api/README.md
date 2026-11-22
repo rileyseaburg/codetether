@@ -390,3 +390,17 @@ not an authorization result. Consumers must validate and authorize the target
 before dispatch. This selection layer is not yet connected to task creation or
 worker notification, and does not resolve the pending identity/TLS/database
 boundary.
+
+`dispatch::prepare` now converts cron, manual, and proactive-rule job templates
+into the legacy bridge's task-creation arguments and a routing decision. It
+applies title/prompt fallbacks, string normalization, priority coercion, scheduler
+metadata, and the shared routing policy. Priority strings accept Unicode 15
+decimal digits and valid underscore separators, with Python's default 4300-digit
+limit; floating-point JSON priorities fall back to zero as in Python.
+
+Tests match 155 captures from the Python dispatcher before its creation call.
+Existing metadata fields, including tenant/user fields, retain Python's
+`setdefault` behavior. They are untrusted metadata: authenticated tenant/user
+context must be checked separately before a task is committed. Preparation does
+not create a task, reserve a run, audit a decision, or notify a worker. Those
+execution steps and startup routing configuration remain unfinished.

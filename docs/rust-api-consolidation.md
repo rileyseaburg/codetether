@@ -332,3 +332,11 @@ routing outputs and 38 normalization cases with Python. Startup environment
 parsing, scheduled-dispatch input preparation, durable task creation, and worker
 notification remain unimplemented in this path. Routing metadata is not trusted
 authorization evidence. Existing Python execution remains active.
+
+Scheduled-dispatch preparation is now implemented and tested against 155
+captured Python bridge-call arguments and pre-creation errors. It connects job
+metadata, input coercion, prompt/title defaults, and routing selection without
+performing external writes. Tenant/user metadata is preserved for compatibility
+and is not trusted authorization context. Durable creation, run reservation,
+audit persistence, and worker notification are still required before this can
+replace Python scheduled execution.

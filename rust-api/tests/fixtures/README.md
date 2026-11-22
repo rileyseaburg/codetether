@@ -145,3 +145,13 @@ imports of runtime services. Three explicit environment configurations exercised
 manual, personality, and automatic tier selection. No external models or workers
 were contacted. The bundled `src/routing/selectors.json` contains that same
 legacy selector map, not a recommendation of currently available models.
+
+`dispatch.json` contains 155 captured `bridge.create_task` argument sets (or
+pre-creation errors) from `dispatch_cron_task` in `cron_dispatch.py`, blob
+`3d61ea46ee53762008eb3c25f1fe7d463d824b73`. The real helper functions and
+orchestration policy ran with default routing configuration. An in-memory bridge
+recorded arguments and raised a sentinel before any creation or notification.
+Cases cover template field types, defaults, manual/cron/rule modes, preserved
+metadata, priorities including Unicode digits, and model selection. The native
+decimal digit table comes from Python Unicode 15.0.0. These fixtures do not prove
+that dispatch has committed a task or notified a worker.

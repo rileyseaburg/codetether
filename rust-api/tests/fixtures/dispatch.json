@@ -1,0 +1,5556 @@
+[
+  {
+    "template": {
+      "prompt": null
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "prompt": false
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "prompt": true
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "prompt": 0
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "prompt": 1
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "prompt": 1.5
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "prompt": {}
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "prompt": []
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "prompt": ""
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "prompt": " text "
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "text",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "prompt": "sonnet"
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "sonnet",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "prompt": {
+        "model": "minimax",
+        "tenant_id": "retained"
+      }
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "description": null
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "description": false
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "description": true
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "description": 0
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "description": 1
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "description": 1.5
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "description": {}
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "description": []
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "description": ""
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "description": " text "
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "text",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "description": "sonnet"
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "sonnet",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "description": {
+        "model": "minimax",
+        "tenant_id": "retained"
+      }
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "title": null
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "title": false
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "title": true
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "title": 0
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "title": 1
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "title": 1.5
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "title": {}
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "title": []
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "title": ""
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "title": " text "
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "text",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "title": "sonnet"
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "sonnet",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "title": {
+        "model": "minimax",
+        "tenant_id": "retained"
+      }
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "codebase_id": null
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "codebase_id": false
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "codebase_id": true
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "codebase_id": 0
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "codebase_id": 1
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "codebase_id": 1.5
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "codebase_id": {}
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "codebase_id": []
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "codebase_id": ""
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "codebase_id": " text "
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": "text",
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "codebase_id": "sonnet"
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": "sonnet",
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "codebase_id": {
+        "model": "minimax",
+        "tenant_id": "retained"
+      }
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": null
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": false
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": false,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": true
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": true,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": 0
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": 1
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 1,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": 1.5
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": {}
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": []
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": ""
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": " text "
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": "sonnet"
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": {
+        "model": "minimax",
+        "tenant_id": "retained"
+      }
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "agent_type": null
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "agent_type": false
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "agent_type": true
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "agent_type": 0
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "agent_type": 1
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "agent_type": 1.5
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "agent_type": {}
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "agent_type": []
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "agent_type": ""
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "agent_type": " text "
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "text",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "agent_type": "sonnet"
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "sonnet",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "agent_type": {
+        "model": "minimax",
+        "tenant_id": "retained"
+      }
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model": null
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model": false
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model": true
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model": 0
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model": 1
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model": 1.5
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model": {}
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model": []
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model": ""
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model": " text "
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model": "sonnet"
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": "anthropic/claude-sonnet-4-20250514",
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "anthropic:claude-sonnet-4-20250514",
+          "model_source": "explicit",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "anthropic:claude-sonnet-4-20250514",
+        "model": "anthropic/claude-sonnet-4-20250514"
+      },
+      "model_ref": "anthropic:claude-sonnet-4-20250514"
+    }
+  },
+  {
+    "template": {
+      "model": {
+        "model": "minimax",
+        "tenant_id": "retained"
+      }
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model_ref": null
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model_ref": false
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model_ref": true
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model_ref": 0
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model_ref": 1
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model_ref": 1.5
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model_ref": {}
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model_ref": []
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model_ref": ""
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model_ref": " text "
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "model_ref": "sonnet"
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": "anthropic/claude-sonnet-4-20250514",
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "anthropic:claude-sonnet-4-20250514",
+          "model_source": "explicit",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "anthropic:claude-sonnet-4-20250514",
+        "model": "anthropic/claude-sonnet-4-20250514"
+      },
+      "model_ref": "anthropic:claude-sonnet-4-20250514"
+    }
+  },
+  {
+    "template": {
+      "model_ref": {
+        "model": "minimax",
+        "tenant_id": "retained"
+      }
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "worker_personality": null
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "worker_personality": false
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "worker_personality": true
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "worker_personality": 0
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "worker_personality": 1
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "worker_personality": 1.5
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "worker_personality": {}
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "worker_personality": []
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "worker_personality": ""
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "worker_personality": " text "
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "text",
+          "worker_personality": "text",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "worker_personality": "text",
+        "target_agent_name": "text"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "worker_personality": "sonnet"
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": "sonnet",
+          "worker_personality": "sonnet",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "worker_personality": "sonnet",
+        "target_agent_name": "sonnet"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "worker_personality": {
+        "model": "minimax",
+        "tenant_id": "retained"
+      }
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "metadata": null
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "metadata": false
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "metadata": true
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "metadata": 0
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "metadata": 1
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "metadata": 1.5
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "metadata": {}
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "metadata": []
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "metadata": ""
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "metadata": " text "
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "metadata": "sonnet"
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "metadata": {
+        "model": "minimax",
+        "tenant_id": "retained"
+      }
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": "minimax",
+      "metadata": {
+        "model": "minimax",
+        "tenant_id": "retained",
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": "minimax:minimax-m2.1",
+          "model_source": "explicit",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast",
+        "model_ref": "minimax:minimax-m2.1"
+      },
+      "model_ref": "minimax:minimax-m2.1"
+    }
+  },
+  {
+    "template": {
+      "priority": "+12"
+    },
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 12,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": "-0012"
+    },
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": -12,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": "1_000"
+    },
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 1000,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": "١٢٣"
+    },
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 123,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": "１２３"
+    },
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 123,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": "1__0"
+    },
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": "_1"
+    },
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": "1_"
+    },
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": "0x10"
+    },
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": "1.5"
+    },
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": "1e2"
+    },
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": "  -0  "
+    },
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": "\u001c42\u001f"
+    },
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 42,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "priority": 1000000000000000000000000000000
+    },
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 1000000000000000000000000000000,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": null,
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": null,
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": null,
+    "mode": "proactive_rule",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "proactive_rule",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": false,
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": false,
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": false,
+    "mode": "proactive_rule",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "proactive_rule",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": [],
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": [],
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": [],
+    "mode": "proactive_rule",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "proactive_rule",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {},
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {},
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {},
+    "mode": "proactive_rule",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "Run cronjob \"Fixture\".",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "proactive_rule",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "description": " fallback ",
+      "metadata": {
+        "cronjob_id": null,
+        "cronjob_run_id": "retained",
+        "trigger_mode": "retained",
+        "user_id": null,
+        "tenant_id": "retained"
+      }
+    },
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "fallback",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": null,
+        "cronjob_run_id": "retained",
+        "trigger_mode": "retained",
+        "user_id": null,
+        "tenant_id": "retained",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "description": " fallback ",
+      "metadata": {
+        "cronjob_id": null,
+        "cronjob_run_id": "retained",
+        "trigger_mode": "retained",
+        "user_id": null,
+        "tenant_id": "retained"
+      }
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "fallback",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": null,
+        "cronjob_run_id": "retained",
+        "trigger_mode": "retained",
+        "user_id": null,
+        "tenant_id": "retained",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "description": " fallback ",
+      "metadata": {
+        "cronjob_id": null,
+        "cronjob_run_id": "retained",
+        "trigger_mode": "retained",
+        "user_id": null,
+        "tenant_id": "retained"
+      }
+    },
+    "mode": "proactive_rule",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "fallback",
+      "agent_type": "build",
+      "priority": 0,
+      "model": null,
+      "metadata": {
+        "cronjob_id": null,
+        "cronjob_run_id": "retained",
+        "trigger_mode": "retained",
+        "user_id": null,
+        "tenant_id": "retained",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "quick",
+          "model_tier": "fast",
+          "model_ref": null,
+          "model_source": "none",
+          "target_agent_name": null,
+          "worker_personality": null,
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "quick",
+        "model_tier": "fast"
+      },
+      "model_ref": null
+    }
+  },
+  {
+    "template": {
+      "metadata": {
+        "routing": "invalid"
+      }
+    },
+    "mode": "manual",
+    "error": true
+  },
+  {
+    "template": {
+      "metadata": {
+        "routing": "invalid"
+      }
+    },
+    "mode": "cron",
+    "error": true
+  },
+  {
+    "template": {
+      "metadata": {
+        "routing": "invalid"
+      }
+    },
+    "mode": "proactive_rule",
+    "error": true
+  },
+  {
+    "template": {
+      "metadata": {
+        "worker_personality": "reviewer",
+        "model_ref": "p/model:max"
+      },
+      "prompt": "refactor architecture"
+    },
+    "mode": "manual",
+    "expected": {
+      "codebase_id": null,
+      "title": "Manual: Fixture",
+      "prompt": "refactor architecture",
+      "agent_type": "build",
+      "priority": 0,
+      "model": "p/model:max",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "model_ref": "p:model:max",
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "manual",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "standard",
+          "model_tier": "balanced",
+          "model_ref": "p:model:max",
+          "model_source": "explicit",
+          "target_agent_name": "reviewer",
+          "worker_personality": "reviewer",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "standard",
+        "model_tier": "balanced",
+        "target_agent_name": "reviewer",
+        "model": "p/model:max"
+      },
+      "model_ref": "p:model:max"
+    }
+  },
+  {
+    "template": {
+      "metadata": {
+        "worker_personality": "reviewer",
+        "model_ref": "p/model:max"
+      },
+      "prompt": "refactor architecture"
+    },
+    "mode": "cron",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "refactor architecture",
+      "agent_type": "build",
+      "priority": 0,
+      "model": "p/model:max",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "model_ref": "p:model:max",
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "cron",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "standard",
+          "model_tier": "balanced",
+          "model_ref": "p:model:max",
+          "model_source": "explicit",
+          "target_agent_name": "reviewer",
+          "worker_personality": "reviewer",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "standard",
+        "model_tier": "balanced",
+        "target_agent_name": "reviewer",
+        "model": "p/model:max"
+      },
+      "model_ref": "p:model:max"
+    }
+  },
+  {
+    "template": {
+      "metadata": {
+        "worker_personality": "reviewer",
+        "model_ref": "p/model:max"
+      },
+      "prompt": "refactor architecture"
+    },
+    "mode": "proactive_rule",
+    "expected": {
+      "codebase_id": null,
+      "title": "Cronjob: Fixture",
+      "prompt": "refactor architecture",
+      "agent_type": "build",
+      "priority": 0,
+      "model": "p/model:max",
+      "metadata": {
+        "worker_personality": "reviewer",
+        "model_ref": "p:model:max",
+        "cronjob_id": "job-1",
+        "cronjob_run_id": "run-1",
+        "trigger_mode": "proactive_rule",
+        "tenant_id": "tenant-1",
+        "user_id": "user-1",
+        "required_capabilities": [
+          "persistent"
+        ],
+        "routing": {
+          "complexity": "standard",
+          "model_tier": "balanced",
+          "model_ref": "p:model:max",
+          "model_source": "explicit",
+          "target_agent_name": "reviewer",
+          "worker_personality": "reviewer",
+          "policy": "a2a.task_orchestration.v1"
+        },
+        "complexity": "standard",
+        "model_tier": "balanced",
+        "target_agent_name": "reviewer",
+        "model": "p/model:max"
+      },
+      "model_ref": "p:model:max"
+    }
+  }
+]
