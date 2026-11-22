@@ -482,3 +482,13 @@ lookup errors propagate. The resource builder also shares Python-compatible
 whitespace trimming with runtime configuration. Both cron test suites pass.
 Authenticated tenant lookup, initialized cluster transport, and integration into
 running scheduler loops remain outstanding.
+
+CronJob reconciliation sequencing is now implemented in Rust behind an explicit
+cluster adapter: require an active/available Knative backend, check the namespace,
+read and patch an existing resource, create on read/patch 404, and treat delete
+404 as success. Other failures and uncertain mutation outcomes stop without
+retries. Four tests cover successful sequences, disappearance during patch,
+failure at each stage, inactive backends, and deletion outcomes. The reconciler
+returns resource metadata, as Python does; it does not commit scheduler metadata.
+Cluster authentication/transport, authorized namespace resolution wiring, and
+scheduler database integration remain unfinished. No cluster requests occurred.

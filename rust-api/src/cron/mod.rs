@@ -1,5 +1,7 @@
 //! Kubernetes cron resource preparation. No cluster writes or identity decisions.
 mod name;
+mod reconcile;
+pub use reconcile::{Action, Cluster, ClusterError, ReconcileError, Reconciled, delete, reconcile};
 mod runtime;
 use crate::{
     compat::parse_integer,

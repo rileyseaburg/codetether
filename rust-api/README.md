@@ -570,3 +570,9 @@ trigger settings, labels, concurrency policy, and environment overrides. It does
 not send requests to Kubernetes. Resource JSON contains the configured internal
 trigger credential and must not be logged. Namespace authorization, cluster
 reconciliation, and authentication of trigger requests remain separate work.
+
+Cron reconciliation now sequences namespace checks, reads, patches, creation,
+and idempotent deletion through a `Cluster` adapter. A missing object after a
+patch attempt triggers creation; other failures stop without retry. Tests use a
+recording adapter. The authenticated Kubernetes transport and scheduler database
+integration are still unimplemented, so this is not an active scheduler.
