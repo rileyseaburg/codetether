@@ -141,6 +141,27 @@ fn message_upsert_checks_ownership_and_never_overwrites_another_session() {
     db.sql("INSERT INTO tenants(id,realm_name) VALUES ('t1','r1'),('t2','r2');
         INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('w1','one','/one','t1'),('w2','two','/two','t2');
         INSERT INTO sessions(id,workspace_id,tenant_id) VALUES ('s1','w1','t1'),('s2','w2','t2'),('legacy','w1',NULL);");
+    let budget = |tenant: &str| {
+        use codetether_api::{
+            billing::budget::Decision,
+            json::{self, Value},
+        };
+        let raw = db.sql(&format!(
+            "SELECT row_to_json(b) FROM check_token_budget('{tenant}',10000) b;"
+        ));
+        let Value::Object(row) = json::parse(&raw).unwrap() else {
+            panic!()
+        };
+        Decision::from_row(&row).unwrap()
+    };
+    assert!(!budget("missing").allowed);
+    assert!(budget("t1").allowed);
+    db.sql("UPDATE tenants SET billing_model='prepaid',token_balance_micro_cents=0 WHERE id='t1';");
+    assert!(!budget("t1").allowed);
+    db.sql("UPDATE tenants SET token_balance_micro_cents=9007199254740993 WHERE id='t1';");
+    let funded = budget("t1");
+    assert!(funded.allowed);
+    assert_eq!(funded.balance_micro_cents, 9007199254740993);
     let write = |id: &str, session: &str, workspace: &str, tenant: &str, content: &str| {
         // Only fixed synthetic values are interpolated by this test harness.
         db.sql(&format!("PREPARE write_message(text,text,text,text,text,double precision,text,text,timestamptz,text,text) AS {UPSERT_SQL};

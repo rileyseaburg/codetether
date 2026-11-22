@@ -1,6 +1,7 @@
 //! Token usage normalization. No prices, balance mutations, or Stripe calls are
 //! performed here. Counts fit the existing PostgreSQL INTEGER parameters.
 use crate::json::{Object, Value};
+pub mod budget;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TokenCounts {

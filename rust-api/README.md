@@ -723,3 +723,10 @@ with nonnegative PostgreSQL INTEGER bounds and a wide aggregate total.
 `worker_message::usage` selects assistant usage and splits provider/model names
 using the existing sync rules. Neither component charges balances or reports to
 Stripe; authoritative, idempotent usage persistence remains to be implemented.
+
+`billing::budget` wraps the existing `check_token_budget` database function and
+decodes decisions without floating-point conversion of money. Missing tenants
+are denied; malformed results and database failures return errors rather than
+permission to spend. Callers must supply an authorized tenant and treat errors
+as unavailable. A successful check is not a reservation or charge. Production
+database execution and route integration remain pending.

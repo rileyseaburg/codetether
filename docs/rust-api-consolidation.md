@@ -761,3 +761,12 @@ out-of-range counts, and verify assistant/model eligibility and provider splitti
 The parser intentionally rejects values the permissive Python dataclass accepts
 but cannot safely send as nonnegative PostgreSQL INTEGER usage. No balances are
 charged and no Stripe reports are sent; durable idempotent recording is pending.
+
+The Rust budget wrapper now calls the existing parameterized database function
+through an adapter contract, preserves integer money values, validates result
+types, and denies missing tenants. Query failures propagate as unavailable
+instead of the Python wrapper's unconditional exception-path allowance. Unit
+tests cover malformed rows, missing tenants, unavailable storage, request bounds,
+and values beyond JavaScript's exact integer range. The isolated PostgreSQL
+integration also decodes actual missing-tenant, prepaid-empty, and funded budget
+decisions. Production execution and authorized route wiring remain pending.
