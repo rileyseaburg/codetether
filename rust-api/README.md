@@ -12,6 +12,18 @@ cargo test --manifest-path rust-api/Cargo.toml
 cargo clippy --manifest-path rust-api/Cargo.toml --all-targets -- -D warnings
 ```
 
+For a complete regular check, run `./rust-api/check.sh` from the repository root.
+The script resolves its own crate directory. It rejects third-party normal, build, or test dependencies, runs Clippy with
+warnings treated as errors, and runs the regular test suite. Cargo runs locked
+and offline. Install Rust (including Clippy), `redis-server`, `opa`, and `helm`
+first; the script does not install tools.
+
+Run `./rust-api/check.sh postgres` separately for the PostgreSQL integration
+suites. This requires Docker, OPA, and an already available `postgres:16-alpine`
+image. Tests create disposable containers and private Unix sockets; they do not
+use `DATABASE_URL` or a shared application database. The PostgreSQL tests run
+serially to avoid launching all database fixtures at once.
+
 Run the native candidate on loopback with an existing PostgreSQL Unix socket
 (replace the database role/name and socket path for your local peer/trust setup;
 no Python process is involved):

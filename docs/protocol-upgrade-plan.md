@@ -1165,3 +1165,19 @@ remain 503. Single-segment percent decoding rejects encoded slashes and traversa
 segments. HTTP/PostgreSQL/OPA tests passed for stale-worker retrieval, encoded
 identifiers, ignored caller tenant fields, foreign/missing workers, malformed
 paths, unsupported methods and anonymous access. All-target Clippy passed.
+
+### Native validation checkpoint
+
+`rust-api/check.sh` provides a reproducible regular validation command and a
+separate `postgres` mode. Both guard against normal/build/dev third-party Rust
+dependencies and use locked, offline Cargo commands. The regular mode runs
+all-target Clippy and the regular test suite; PostgreSQL mode serializes the
+isolated schema and wire integration suites. Tool prerequisites are checked
+explicitly, without automatic installation or application database access.
+
+Checkpoint after individual worker lookup: the full regular suite passed 286
+tests across 65 test targets, with 12 PostgreSQL tests excluded by default.
+All 12 PostgreSQL tests then passed through the new command (five schema tests,
+seven wire/runtime tests). All-target Clippy passed and the dependency tree
+contained only the API crate. This verifies the currently implemented subset;
+it does not establish complete Python migration or production authentication.
