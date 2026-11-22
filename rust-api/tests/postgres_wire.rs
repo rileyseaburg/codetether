@@ -2584,6 +2584,7 @@ fn exercise_conversation_runtime(
         assert_eq!(client.get_json(&format!("/v1/agent/tasks?{query}")).unwrap().status, 422);
     }
     exercise_worker_event_revocation(db, &connected_now);
+    exercise_pending_queue(db, &connected_now);
     let event_path = codetether_api::postgres::worker_events::PATH;
     assert_eq!(anonymous.get_json(event_path).unwrap().status, 401);
     assert_eq!(client.post_json(event_path, b"{}").unwrap().status, 405);
@@ -2641,6 +2642,14 @@ fn exercise_conversation_runtime(
         if delivered.contains("event: task_available") && line == "\n" { break; }
     }
     assert!(delivered.contains(created_id));
+    let pending_path = codetether_api::postgres::worker_pending::PATH;
+    assert_eq!(anonymous.get_json(pending_path).unwrap().status, 401);
+    assert_eq!(client.post_json(pending_path, b"{}").unwrap().status, 405);
+    assert_eq!(client.get_json(&format!("{pending_path}?tenant_id=t2")).unwrap().status, 422);
+    let pending = client.get_json(pending_path).unwrap();
+    assert_eq!(pending.status, 200);
+    assert!(String::from_utf8(pending.body).unwrap().contains(created_id));
+
     assert!(!delivered.contains(uncertain_id));
     drop(event_reader);
     assert!(!receive_submission_stream(_connected_stream).contains("event: task_available"));
@@ -3884,4 +3893,49 @@ fn exercise_worker_event_revocation(db: &Database, now: &codetether_api::timesta
     let registry = ConnectedRegistry::new(1, 8).unwrap();
     let Outgoing::Buffered(response) = worker_events::handle(&request, &Identity, &config, &registry, now) else { panic!("unregistered stream") };
     assert_eq!(response.status, 403);
+}
+
+fn exercise_pending_queue(db: &Database, now: &codetether_api::timestamp::Timestamp) {
+    use codetether_api::{conversations::worker_sync::WorkerIdentity, json::Value, postgres::{usage, worker_pending, execution_claim}};
+    let config = usage::Config { socket: db.dir.join(".s.PGSQL.5432"), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
+    let worker = WorkerIdentity { id: "queue-worker".into(), tenant: "t1".into() };
+    let mut probe = db.connect();
+    probe.batch(r#"
+      INSERT INTO workers(worker_id,name,tenant_id,status,capabilities) VALUES ('queue-worker','Queue','t1','active','["persistent"]');
+      INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('queue-own','Queue','/queue','t1','queue-worker'),('queue-foreign','Foreign','/foreign','t2','queue-worker');
+      INSERT INTO tasks(id,title,prompt,tenant_id,workspace_id,status,priority,metadata) VALUES
+        ('queue-first','first','prompt','t1','queue-own','pending',9,'{"required_capabilities":["persistent"]}'),
+        ('queue-second','second','prompt','t1','queue-own','pending',1,'{}'),
+        ('queue-foreign','foreign','secret','t2','queue-foreign','pending',99,'{}'),
+        ('queue-misbound','misbound','secret','t1','queue-foreign','pending',99,'{}'),
+        ('queue-target','target','secret','t1','queue-own','pending',99,'{"target_worker_id":"other"}'),
+        ('queue-agent','agent','secret','t1','queue-own','pending',99,'{"target_agent_name":"Other"}'),
+        ('queue-caps','caps','secret','t1','queue-own','pending',99,'{"required_capabilities":["gpu"]}'),
+        ('queue-run','run','secret','t1','queue-own','pending',99,'{}');
+      INSERT INTO task_runs(id,task_id,tenant_id,status) VALUES ('queue-active','queue-run','t1','queued');
+    "#).unwrap();
+    let ids = |value: Value| -> Vec<String> {
+        let Value::Object(value) = value else { panic!("queue object") };
+        assert_eq!(value["has_more"], Value::Bool(false));
+        let Value::Array(tasks) = &value["tasks"] else { panic!("tasks") };
+        tasks.iter().map(|task| {
+            let Value::Object(task) = task else { panic!("task") };
+            let Value::String(id) = &task["id"] else { panic!("id") }; id.clone()
+        }).collect()
+    };
+    assert_eq!(ids(worker_pending::read(&config, &worker, now).unwrap()), vec!["queue-first", "queue-second"]);
+    execution_claim::claim(&config, &worker, "queue-first", 60, now).unwrap();
+    assert_eq!(ids(worker_pending::read(&config, &worker, now).unwrap()), vec!["queue-second"]);
+    probe.batch("INSERT INTO tasks(id,title,prompt,tenant_id,workspace_id,status,priority,metadata) SELECT 'queue-page-'||n,'page','prompt','t1','queue-own','pending',0,'{}'::jsonb FROM generate_series(1,101) n;").unwrap();
+    let Value::Object(page) = worker_pending::read(&config, &worker, now).unwrap() else { panic!("page") };
+    assert_eq!(page["has_more"], Value::Bool(true));
+    let Value::Array(tasks) = &page["tasks"] else { panic!("tasks") };
+    assert_eq!(tasks.len(), 100);
+    probe.batch("INSERT INTO tasks(id,title,prompt,tenant_id,workspace_id,status,priority,metadata) SELECT 'queue-large-'||n,'large',repeat('x',262144),'t1','queue-own','pending',1000,'{}'::jsonb FROM generate_series(1,6) n;").unwrap();
+    let Value::Object(page) = worker_pending::read(&config, &worker, now).unwrap() else { panic!("page") };
+    assert_eq!(page["has_more"], Value::Bool(true));
+    let Value::Array(tasks) = &page["tasks"] else { panic!("tasks") };
+    assert_eq!(tasks.len(), 3);
+    probe.query("UPDATE workers SET status='inactive' WHERE worker_id='queue-worker'", &[]).unwrap();
+    assert!(matches!(worker_pending::read(&config, &worker, now), Err(execution_claim::Error::Forbidden)));
 }

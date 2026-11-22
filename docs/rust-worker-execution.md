@@ -141,3 +141,20 @@ closes at that deadline, checking both wall time and monotonic elapsed time,
 including while idle and after potentially slow authorization lookups. A
 reconnect requires newly verified credentials. This expiry bound does not
 implement upstream credential revocation or cryptographic verification.
+
+### Discovering missed task notifications
+
+Workers can call `GET /v1/worker/tasks/pending` after connecting and after finishing
+work. This read-only endpoint returns `{ "tasks": [...], "has_more": false }`
+using verified worker identity. It does not depend on an active SSE connection.
+It filters fresh pending tasks by the worker's active registration, durable
+workspace ownership, tenant, target worker/agent, and required capabilities,
+then applies stored persona restrictions to each returned task.
+
+Results contain at most 100 tasks and roughly 1 MiB of task JSON, ordered by
+priority (descending), creation time, and ID. When `has_more` is true, process
+available tasks and poll again. Discovery grants no execution lease: claim the
+selected ID using the existing claim endpoint, and handle a competing claim.
+Tasks with an active queued/running run are excluded; use run reconciliation
+and the existing claim-by-ID flow for interrupted executions. This endpoint
+currently covers owned workspaces, not global or unassigned tasks.

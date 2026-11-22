@@ -101,6 +101,7 @@ impl<A: Authenticate> Runtime<A> {
         let finish = super::execution_finish_http::route(path).is_some();
         let renew = super::execution_renew_http::route(path).is_some();
         let worker_run = super::worker_run::route(path).is_some();
+        let pending = path == super::worker_pending::PATH;
         if !sync
             && !resume
             && !read
@@ -114,6 +115,7 @@ impl<A: Authenticate> Runtime<A> {
             && !finish
             && !renew
             && !worker_run
+            && !pending
         {
             return None;
         }
@@ -121,6 +123,9 @@ impl<A: Authenticate> Runtime<A> {
             Ok(identity) => identity,
             Err(error) => return Some(failure(error)),
         };
+        if pending {
+            return Some(super::worker_pending::handle(request, &identity, &self.database, now));
+        }
         if worker_run {
             return super::worker_run::handle(request, &identity, &self.database);
         }

@@ -321,3 +321,5 @@ fn parameter(body: &[u8]) -> Result<bool, Error> {
 }
 
 pub mod worker_events;
+
+pub mod worker_pending;
