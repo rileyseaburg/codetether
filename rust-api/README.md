@@ -614,3 +614,10 @@ messages or update a process-local cache.
 credential redaction and HTML escaping. It is presentation code only: callers
 must verify link signatures, expiry, and task/session access before loading data,
 and supply the original private-cache and browser security headers on responses.
+
+`conversations::local_agent` can resume an existing local agent over bounded
+loopback HTTP using a verified session binding. It initializes before sending,
+encodes path/query values, and retries a model-bearing prompt once without the
+model after HTTP 422. Other errors and uncertain writes stop. Callers must obtain
+the endpoint from the authorized workspace registry and update active-session
+state only after success. This client does not launch replacement agents.

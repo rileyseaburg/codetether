@@ -1,0 +1,239 @@
+//! Loopback agent resume transport. Endpoint selection must come from the
+//! authorized workspace's running-agent registry, never a request-supplied URL.
+use super::access::SessionBinding;
+use crate::{
+    http::client::LocalClient,
+    json::{self, Object, Value},
+};
+use std::{net::SocketAddr, time::Duration};
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    InvalidEndpoint,
+    OutcomeUnknown,
+    Status(u16),
+}
+#[derive(Debug, PartialEq)]
+pub enum Resumed {
+    Initialized,
+    Message(Value),
+}
+pub struct LocalAgent {
+    client: LocalClient,
+}
+impl LocalAgent {
+    pub fn new(address: SocketAddr, timeout: Duration) -> Result<Self, Error> {
+        Ok(Self {
+            client: LocalClient::new(address, timeout).map_err(|_| Error::InvalidEndpoint)?,
+        })
+    }
+    /// Initialize first, then optionally send the already-prepared prompt.
+    /// Caller updates the active session only after a successful result.
+    /// A 422 with a model field retries once without it for legacy agents.
+    /// Other failures never trigger an automatic retry or a replacement agent.
+    pub fn resume(
+        &self,
+        session: &SessionBinding<'_>,
+        payload: Option<&Object>,
+    ) -> Result<Resumed, Error> {
+        self.resume_at(session.id(), session.workspace().path(), payload)
+    }
+    fn resume_at(
+        &self,
+        id: &str,
+        directory: &str,
+        payload: Option<&Object>,
+    ) -> Result<Resumed, Error> {
+        let base = format!("/session/{}", component(id));
+        let query = format!("directory={}", component(directory));
+        let init = self
+            .client
+            .post_json(&format!("{base}/init?{query}"), b"")
+            .map_err(|_| Error::OutcomeUnknown)?;
+        if init.status != 200 {
+            return Err(Error::Status(init.status));
+        }
+        let Some(payload) = payload else {
+            return Ok(Resumed::Initialized);
+        };
+        let path = format!("{base}/message?{query}");
+        let send = |payload: &Object| {
+            self.client
+                .post_json(
+                    &path,
+                    json::encode(&Value::Object(payload.clone())).as_bytes(),
+                )
+                .map_err(|_| Error::OutcomeUnknown)
+        };
+        let mut response = send(payload)?;
+        if response.status == 422
+            && matches!(payload.get("model"), Some(Value::String(model)) if !model.is_empty())
+        {
+            let mut legacy = payload.clone();
+            legacy.remove("model");
+            response = send(&legacy)?;
+        }
+        if response.status != 200 {
+            return Err(Error::Status(response.status));
+        }
+        // Legacy successful agents may send an empty or non-JSON body.
+        let value = std::str::from_utf8(&response.body)
+            .ok()
+            .and_then(|s| json::parse(s).ok())
+            .unwrap_or(Value::Null);
+        Ok(Resumed::Message(value))
+    }
+}
+fn component(value: &str) -> String {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    let mut output = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            output.push(byte as char);
+        } else {
+            output.push('%');
+            output.push(HEX[(byte >> 4) as usize] as char);
+            output.push(HEX[(byte & 15) as usize] as char);
+        }
+    }
+    output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        io::{BufReader, Write},
+        net::TcpListener,
+        thread,
+        time::Instant,
+    };
+    fn server(
+        responses: Vec<Option<(u16, &'static str)>>,
+    ) -> (LocalAgent, thread::JoinHandle<Vec<crate::http::Request>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let agent =
+            LocalAgent::new(listener.local_addr().unwrap(), Duration::from_secs(2)).unwrap();
+        let handle = thread::spawn(move || {
+            let mut requests = vec![];
+            for response in responses {
+                let deadline = Instant::now() + Duration::from_secs(3);
+                let mut socket = loop {
+                    match listener.accept() {
+                        Ok((s, _)) => break s,
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(Instant::now() < deadline);
+                            thread::sleep(Duration::from_millis(2));
+                        }
+                        Err(e) => panic!("{e}"),
+                    }
+                };
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                requests.push(
+                    crate::http::read_request(&mut BufReader::new(socket.try_clone().unwrap()))
+                        .unwrap(),
+                );
+                if let Some((status, body)) = response {
+                    write!(socket,"HTTP/1.1 {status} Result\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+                }
+            }
+            requests
+        });
+        (agent, handle)
+    }
+    fn payload() -> Object {
+        let Value::Object(o) =
+            json::parse(r#"{"content":"hello","agent":"build","model":"p/model"}"#).unwrap()
+        else {
+            panic!()
+        };
+        o
+    }
+    #[test]
+    fn encoded_resume_retries_only_model_validation_once() {
+        let (agent, server) = server(vec![
+            Some((200, "")),
+            Some((422, "unsupported model")),
+            Some((200, r#"{"ok":true}"#)),
+        ]);
+        let result = agent
+            .resume_at("s/?#🌍", "/space dir/&?", Some(&payload()))
+            .unwrap();
+        assert_eq!(
+            result,
+            Resumed::Message(json::parse(r#"{"ok":true}"#).unwrap())
+        );
+        let requests = server.join().unwrap();
+        assert_eq!(
+            requests[0].target,
+            "/session/s%2F%3F%23%F0%9F%8C%8D/init?directory=%2Fspace%20dir%2F%26%3F"
+        );
+        assert_eq!(
+            requests[1].target,
+            requests[0].target.replace("/init?", "/message?")
+        );
+        let Value::Object(mut expected) =
+            json::parse(std::str::from_utf8(&requests[1].body).unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        expected.remove("model");
+        assert_eq!(
+            json::parse(std::str::from_utf8(&requests[2].body).unwrap()).unwrap(),
+            Value::Object(expected)
+        );
+    }
+    #[test]
+    fn initialization_failure_and_uncertain_message_are_not_retried() {
+        let (agent, server) = server(vec![Some((403, "private detail"))]);
+        assert_eq!(
+            agent.resume_at("s", "/d", Some(&payload())),
+            Err(Error::Status(403))
+        );
+        assert_eq!(server.join().unwrap().len(), 1);
+        let (agent, server) = self::server(vec![Some((200, "")), None]);
+        assert_eq!(
+            agent.resume_at("s", "/d", Some(&payload())),
+            Err(Error::OutcomeUnknown)
+        );
+        assert_eq!(server.join().unwrap().len(), 2);
+    }
+    #[test]
+    fn absent_model_and_repeated_validation_failure_do_not_loop() {
+        let mut request = payload();
+        request.remove("model");
+        let (agent, server) = server(vec![Some((200, "")), Some((422, "invalid prompt"))]);
+        assert_eq!(
+            agent.resume_at("s", "/d", Some(&request)),
+            Err(Error::Status(422))
+        );
+        assert_eq!(server.join().unwrap().len(), 2);
+        let (agent, server) = self::server(vec![
+            Some((200, "")),
+            Some((422, "unsupported")),
+            Some((422, "invalid prompt")),
+        ]);
+        assert_eq!(
+            agent.resume_at("s", "/d", Some(&payload())),
+            Err(Error::Status(422))
+        );
+        assert_eq!(server.join().unwrap().len(), 3);
+    }
+    #[test]
+    fn no_prompt_only_initializes_and_successful_text_body_maps_to_null() {
+        let (agent, server) = server(vec![Some((200, ""))]);
+        assert_eq!(agent.resume_at("s", "/d", None), Ok(Resumed::Initialized));
+        assert_eq!(server.join().unwrap().len(), 1);
+        let (agent, server) = self::server(vec![Some((200, "")), Some((200, "not json"))]);
+        assert_eq!(
+            agent.resume_at("s", "/d", Some(&payload())),
+            Ok(Resumed::Message(Value::Null))
+        );
+        server.join().unwrap();
+        assert!(
+            LocalAgent::new("192.168.50.1:8000".parse().unwrap(), Duration::from_secs(2)).is_err()
+        );
+    }
+}

@@ -1,6 +1,7 @@
 //! Workspace conversation continuity, distinct from OAuth login sessions.
 pub mod access;
 pub mod history;
+pub mod local_agent;
 pub mod records;
 pub mod transcript;
 use crate::{

@@ -570,3 +570,14 @@ The affected cron resource and OPA/Redis integration tests passed again after
 those changes. This is component-level evidence, not application parity: the
 candidate server still lacks production identity/database adapters and the full
 route/service wiring required to remove the Python runtime.
+
+The local-agent resume transport is now native, using the existing bounded
+loopback HTTP client and a verified session binding. Session IDs and workspace
+paths are percent-encoded, initialization precedes any prompt, and the legacy
+422 fallback removes the model for one retry. Successful non-JSON responses
+remain null as in Python. Failed/uncertain requests do not launch a replacement
+agent: this deliberately avoids the Python fallthrough that can duplicate work
+after a failed message submission. Four real-socket tests pass for sequencing,
+encoding, rejection, connection loss, absent prompts, response decoding, and
+retry bounds. Workspace endpoint resolution, state updates, and API integration
+remain unfinished; all test traffic stayed on ephemeral loopback listeners.
