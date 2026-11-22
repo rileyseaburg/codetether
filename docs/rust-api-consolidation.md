@@ -922,5 +922,14 @@ pipeline's reader interface. It encodes the authorized workspace directory,
 requires read permission, accepts only bounded arrays with valid session IDs,
 and rejects explicit foreign scope. Socket tests cover GET/path encoding,
 empty results, malformed responses, and non-success status responses. The
-endpoint registry and production listing route remain unwired, and the
-local-file list reader is still outstanding.
+endpoint registry and production listing route remain unwired.
+
+The local-file session-list reader now implements the same reader interface.
+It preserves legacy summary fields, filename ID defaults, title defaults, and
+message counts, while omitting message bodies. Malformed JSON files are skipped;
+explicit foreign scope fails the source before public projection. Reads use a
+held Linux directory descriptor with no-follow opens, bounded file counts and
+aggregate bytes. Tests cover legacy summaries, skipped files, scope-validation
+ordering, symlinks, and aggregate limits, alongside existing history tests.
+Sorting and pagination remain in the shared listing pipeline. Python's live
+`_read_local_sessions` stays until the production route switches to Rust.

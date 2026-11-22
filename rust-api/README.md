@@ -821,7 +821,13 @@ production database execution, and HTTP routing are still required.
 `GET /session?directory=...` request. It requires workspace read permission,
 validates returned session IDs and scope, and preserves successful empty lists.
 The endpoint must still come from the authorized workspace's agent registry.
-The local-file list reader and production listing route remain pending.
+`LocalFiles` now implements the local-file list reader as well. It reads legacy
+session summaries through held directory descriptors, skips malformed JSON
+files, validates original scope before projecting public fields, and limits a
+scan to 4,096 entries and 1 MiB of aggregate file contents. Symlinks, unsafe
+file types, and scope violations fail the source so the listing pipeline can
+fall back to the database. This reader supports Linux x86_64 and AArch64;
+the production listing route remains pending.
 
 `session_sync::run` now commits a validated session-list batch and publishes the
 legacy Redis workspace-session snapshot only after all writes succeed. Partial

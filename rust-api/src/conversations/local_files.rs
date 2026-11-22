@@ -1,6 +1,9 @@
 //! Read-only legacy .codetether/state/session history fallback.
-use super::{access::SessionBinding, history::check_message};
-use crate::json::{self, Value};
+use super::{
+    access::{SessionBinding, WorkspaceBinding},
+    history::check_message,
+};
+use crate::json::{self, Object, Value};
 use std::path::Path;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -49,6 +52,117 @@ fn read(workspace: &Path, id: &str) -> Result<Option<Vec<Value>>, Error> {
     }
     Ok((!messages.is_empty()).then_some(messages))
 }
+/// Local state is read only after the workspace's read permission is resolved.
+pub struct LocalFiles;
+impl super::session_listing::Reader for LocalFiles {
+    fn read(
+        &self,
+        workspace: &WorkspaceBinding,
+    ) -> Result<Option<Vec<Object>>, super::session_listing::Unavailable> {
+        sessions(workspace).map_err(|_| super::session_listing::Unavailable)
+    }
+}
+pub fn sessions(workspace: &WorkspaceBinding) -> Result<Option<Vec<Object>>, Error> {
+    if !workspace.may_read() {
+        return Err(Error::Forbidden);
+    }
+    list_at(Path::new(workspace.path()), |row| {
+        // Validate original scope before projecting the public session fields.
+        super::session_cache::validate(workspace, row).map_err(|_| Error::InvalidHistory)
+    })
+}
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+fn summary(mut row: Object, name: &str) -> Result<(Object, Object), Error> {
+    if !row.contains_key("id") {
+        row.insert("id".into(), Value::String(name.replace(".json", "")));
+    }
+    if !matches!(row.get("id"), Some(Value::String(id)) if !id.is_empty()) {
+        return Err(Error::InvalidHistory);
+    }
+    let count = match row.get("messages") {
+        None => 0,
+        Some(Value::Array(messages)) => messages.len(),
+        _ => return Err(Error::InvalidHistory),
+    };
+    let mut result = Object::new();
+    for field in ["id", "created", "updated", "agent", "model"] {
+        result.insert(field.into(), row.get(field).cloned().unwrap_or(Value::Null));
+    }
+    result.insert(
+        "title".into(),
+        row.get("title")
+            .cloned()
+            .unwrap_or(Value::String("Untitled Session".into())),
+    );
+    result.insert(
+        "messageCount".into(),
+        json::parse(&count.to_string()).expect("usize is a JSON number"),
+    );
+    Ok((row, result))
+}
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+fn list_at(
+    workspace: &Path,
+    validate: impl Fn(&Object) -> Result<(), Error>,
+) -> Result<Option<Vec<Object>>, Error> {
+    use std::os::fd::AsRawFd;
+    let Some(directory) = open_directory(workspace)? else {
+        return Ok(None);
+    };
+    let entries = std::fs::read_dir(format!("/proc/self/fd/{}", directory.as_raw_fd()))
+        .map_err(|_| Error::Unavailable)?;
+    let mut rows = Vec::new();
+    let mut bytes = 0usize;
+    for (index, entry) in entries.enumerate() {
+        // Bound all entries, including irrelevant files, and aggregate JSON bytes.
+        if index >= 4096 {
+            return Err(Error::Limit);
+        }
+        let entry = entry.map_err(|_| Error::Unavailable)?;
+        let name = entry.file_name();
+        let Some(name) = name
+            .to_str()
+            .filter(|name| name.ends_with(".json") && !name.starts_with('.'))
+        else {
+            continue;
+        };
+        let Some(raw) = read_from_directory(&directory, name)? else {
+            continue;
+        };
+        bytes += raw.len();
+        if bytes > 1024 * 1024 {
+            return Err(Error::Limit);
+        }
+        let Ok(text) = std::str::from_utf8(&raw) else {
+            continue;
+        };
+        let Ok(Value::Object(row)) = json::parse(text) else {
+            continue;
+        };
+        let Ok((original, projected)) = summary(row, name) else {
+            continue;
+        };
+        validate(&original)?;
+        rows.push(projected);
+    }
+    Ok((!rows.is_empty()).then_some(rows))
+}
+#[cfg(not(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+)))]
+fn list_at(
+    _workspace: &Path,
+    _validate: impl Fn(&Object) -> Result<(), Error>,
+) -> Result<Option<Vec<Object>>, Error> {
+    Err(Error::UnsupportedPlatform)
+}
 // Linux generic O_* values verified against asm-generic/fcntl.h. No unsafe or
 // libc crate: /proc/self/fd anchors each open to the held directory descriptor.
 // Every untrusted component is opened individually with O_NOFOLLOW, avoiding
@@ -58,14 +172,26 @@ fn read(workspace: &Path, id: &str) -> Result<Option<Vec<Value>>, Error> {
     any(target_arch = "x86_64", target_arch = "aarch64")
 ))]
 fn read_file(workspace: &Path, name: &str) -> Result<Option<Vec<u8>>, Error> {
+    let Some(directory) = open_directory(workspace)? else {
+        return Ok(None);
+    };
+    read_from_directory(&directory, name)
+}
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+fn open_directory(workspace: &Path) -> Result<Option<std::fs::File>, Error> {
+    if !workspace.is_absolute() {
+        return Err(Error::UnsafePath);
+    }
     use std::{
         fs::OpenOptions,
-        io::{ErrorKind, Read},
+        io::ErrorKind,
         os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
     };
     const NOFOLLOW: i32 = 0o400000;
     const DIRECTORY: i32 = 0o200000;
-    const NONBLOCK: i32 = 0o4000;
     let mut directory = OpenOptions::new()
         .read(true)
         .custom_flags(NOFOLLOW | DIRECTORY)
@@ -83,6 +209,20 @@ fn read_file(workspace: &Path, name: &str) -> Result<Option<Vec<u8>>, Error> {
             Err(_) => return Err(Error::Unavailable),
         };
     }
+    Ok(Some(directory))
+}
+#[cfg(all(
+    target_os = "linux",
+    any(target_arch = "x86_64", target_arch = "aarch64")
+))]
+fn read_from_directory(directory: &std::fs::File, name: &str) -> Result<Option<Vec<u8>>, Error> {
+    use std::{
+        fs::OpenOptions,
+        io::{ErrorKind, Read},
+        os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
+    };
+    const NOFOLLOW: i32 = 0o400000;
+    const NONBLOCK: i32 = 0o4000;
     let path = format!("/proc/self/fd/{}/{}", directory.as_raw_fd(), name);
     let file = match OpenOptions::new()
         .read(true)
@@ -151,6 +291,56 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+    #[test]
+    fn lists_public_summaries_skipping_invalid_files_and_preserving_scope_validation() {
+        let f = Fixture::new();
+        assert_eq!(list_at(&f.0, |_| Ok(())), Ok(None));
+        f.write(r#"{"tenant_id":"t","created":1,"updated":2,"messages":[{"content":"private"}]}"#);
+        fs::write(f.state().join("broken.json"), "not json").unwrap();
+        fs::write(f.state().join(".hidden.json"), "{}").unwrap();
+        fs::write(f.state().join("ignore.txt"), "{}").unwrap();
+        let rows = list_at(&f.0, |original| {
+            assert_eq!(original.get("tenant_id"), Some(&Value::String("t".into())));
+            Ok(())
+        })
+        .unwrap()
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].get("id"), Some(&Value::String("s".into())));
+        assert_eq!(
+            rows[0].get("title"),
+            Some(&Value::String("Untitled Session".into()))
+        );
+        assert_eq!(
+            rows[0].get("messageCount"),
+            Some(&json::parse("1").unwrap())
+        );
+        assert!(!rows[0].contains_key("messages"));
+        assert!(!rows[0].contains_key("tenant_id"));
+        assert_eq!(
+            list_at(&f.0, |_| Err(Error::Forbidden)),
+            Err(Error::Forbidden)
+        );
+    }
+    #[test]
+    fn listing_rejects_symlinks_and_bounds_total_input() {
+        use std::os::unix::fs::symlink;
+        let f = Fixture::new();
+        f.write("{}");
+        let outside = Fixture::new();
+        outside.write("{}");
+        symlink(
+            outside.state().join("s.json"),
+            f.state().join("linked.json"),
+        )
+        .unwrap();
+        assert_eq!(list_at(&f.0, |_| Ok(())), Err(Error::Unavailable));
+        fs::remove_file(f.state().join("linked.json")).unwrap();
+        let body = format!("{{\"padding\":\"{}\"}}", "x".repeat(600_000));
+        f.write(&body);
+        fs::write(f.state().join("second.json"), &body).unwrap();
+        assert_eq!(list_at(&f.0, |_| Ok(())), Err(Error::Limit));
     }
     #[test]
     fn reads_legacy_history_and_distinguishes_missing_from_corruption() {
