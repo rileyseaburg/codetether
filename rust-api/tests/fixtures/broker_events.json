@@ -1,0 +1,1132 @@
+[
+  {
+    "input": {},
+    "kind": "message.sent",
+    "data": {
+      "from_agent": "sender:α",
+      "to_agent": "recipient:β",
+      "message": {
+        "message_id": "",
+        "role": "user",
+        "parts": [],
+        "context_id": null,
+        "task_id": null,
+        "metadata": null,
+        "extensions": []
+      },
+      "timestamp": "2026-11-22T12:00:00"
+    }
+  },
+  {
+    "input": {
+      "messageId": ""
+    },
+    "kind": "message.sent",
+    "data": {
+      "from_agent": "sender:α",
+      "to_agent": "recipient:β",
+      "message": {
+        "message_id": "",
+        "role": "user",
+        "parts": [],
+        "context_id": null,
+        "task_id": null,
+        "metadata": null,
+        "extensions": []
+      },
+      "timestamp": "2026-11-22T12:00:00"
+    }
+  },
+  {
+    "input": {
+      "parts": []
+    },
+    "kind": "message.sent",
+    "data": {
+      "from_agent": "sender:α",
+      "to_agent": "recipient:β",
+      "message": {
+        "message_id": "",
+        "role": "user",
+        "parts": [],
+        "context_id": null,
+        "task_id": null,
+        "metadata": null,
+        "extensions": []
+      },
+      "timestamp": "2026-11-22T12:00:00"
+    }
+  },
+  {
+    "input": {
+      "contextId": null
+    },
+    "kind": "message.sent",
+    "data": {
+      "from_agent": "sender:α",
+      "to_agent": "recipient:β",
+      "message": {
+        "message_id": "",
+        "role": "user",
+        "parts": [],
+        "context_id": null,
+        "task_id": null,
+        "metadata": null,
+        "extensions": []
+      },
+      "timestamp": "2026-11-22T12:00:00"
+    }
+  },
+  {
+    "input": {
+      "contextId": ""
+    },
+    "kind": "message.sent",
+    "data": {
+      "from_agent": "sender:α",
+      "to_agent": "recipient:β",
+      "message": {
+        "message_id": "",
+        "role": "user",
+        "parts": [],
+        "context_id": "",
+        "task_id": null,
+        "metadata": null,
+        "extensions": []
+      },
+      "timestamp": "2026-11-22T12:00:00"
+    }
+  },
+  {
+    "input": {
+      "taskId": null
+    },
+    "kind": "message.sent",
+    "data": {
+      "from_agent": "sender:α",
+      "to_agent": "recipient:β",
+      "message": {
+        "message_id": "",
+        "role": "user",
+        "parts": [],
+        "context_id": null,
+        "task_id": null,
+        "metadata": null,
+        "extensions": []
+      },
+      "timestamp": "2026-11-22T12:00:00"
+    }
+  },
+  {
+    "input": {
+      "taskId": ""
+    },
+    "kind": "message.sent",
+    "data": {
+      "from_agent": "sender:α",
+      "to_agent": "recipient:β",
+      "message": {
+        "message_id": "",
+        "role": "user",
+        "parts": [],
+        "context_id": null,
+        "task_id": "",
+        "metadata": null,
+        "extensions": []
+      },
+      "timestamp": "2026-11-22T12:00:00"
+    }
+  },
+  {
+    "input": {
+      "metadata": null
+    },
+    "kind": "message.sent",
+    "data": {
+      "from_agent": "sender:α",
+      "to_agent": "recipient:β",
+      "message": {
+        "message_id": "",
+        "role": "user",
+        "parts": [],
+        "context_id": null,
+        "task_id": null,
+        "metadata": null,
+        "extensions": []
+      },
+      "timestamp": "2026-11-22T12:00:00"
+    }
+  },
+  {
+    "input": {
+      "metadata": {}
+    },
+    "kind": "message.sent",
+    "data": {
+      "from_agent": "sender:α",
+      "to_agent": "recipient:β",
+      "message": {
+        "message_id": "",
+        "role": "user",
+        "parts": [],
+        "context_id": null,
+        "task_id": null,
+        "metadata": {},
+        "extensions": []
+      },
+      "timestamp": "2026-11-22T12:00:00"
+    }
+  },
+  {
+    "input": {
+      "extensions": []
+    },
+    "kind": "message.sent",
+    "data": {
+      "from_agent": "sender:α",
+      "to_agent": "recipient:β",
+      "message": {
+        "message_id": "",
+        "role": "user",
+        "parts": [],
+        "context_id": null,
+        "task_id": null,
+        "metadata": null,
+        "extensions": []
+      },
+      "timestamp": "2026-11-22T12:00:00"
+    }
+  },
+  {
+    "input": {
+      "message_id": "m-a",
+      "context_id": "c-a",
+      "task_id": "t-a",
+      "parts": [
+        {
+          "type": "text",
+          "content": "hello"
+        }
+      ]
+    },
+    "kind": "message.sent",
+    "data": {
+      "from_agent": "sender:α",
+      "to_agent": "recipient:β",
+      "message": {
+        "message_id": "m-a",
+        "role": "user",
+        "parts": [
+          {
+            "kind": "text",
+            "text": "hello",
+            "file": null,
+            "data": null,
+            "metadata": null
+          }
+        ],
+        "context_id": "c-a",
+        "task_id": "t-a",
+        "metadata": null,
+        "extensions": []
+      },
+      "timestamp": "2026-11-22T12:00:00"
+    }
+  },
+  {
+    "input": {
+      "messageId": "wire",
+      "message_id": 7,
+      "role": "agent",
+      "extensions": [
+        "urn:example"
+      ],
+      "metadata": {
+        "z": null
+      }
+    },
+    "kind": "message.sent",
+    "data": {
+      "from_agent": "sender:α",
+      "to_agent": "recipient:β",
+      "message": {
+        "message_id": "wire",
+        "role": "agent",
+        "parts": [],
+        "context_id": null,
+        "task_id": null,
+        "metadata": {
+          "z": null
+        },
+        "extensions": [
+          "urn:example"
+        ]
+      },
+      "timestamp": "2026-11-22T12:00:00"
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "submitted",
+        "timestamp": null
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "submitted",
+      "final": false,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "submitted",
+        "timestamp": null
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "submitted",
+      "final": true,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "submitted",
+        "timestamp": ""
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "submitted",
+      "final": false,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "submitted",
+        "timestamp": ""
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "submitted",
+      "final": true,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "submitted",
+        "timestamp": "2026-11-22T11:59:59Z"
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "submitted",
+      "final": false,
+      "timestamp": "2026-11-22T11:59:59Z"
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "submitted",
+        "timestamp": "2026-11-22T11:59:59Z"
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "submitted",
+      "final": true,
+      "timestamp": "2026-11-22T11:59:59Z"
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "working",
+        "timestamp": null
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "working",
+      "final": false,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "working",
+        "timestamp": null
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "working",
+      "final": true,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "working",
+        "timestamp": ""
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "working",
+      "final": false,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "working",
+        "timestamp": ""
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "working",
+      "final": true,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "working",
+        "timestamp": "2026-11-22T11:59:59Z"
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "working",
+      "final": false,
+      "timestamp": "2026-11-22T11:59:59Z"
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "working",
+        "timestamp": "2026-11-22T11:59:59Z"
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "working",
+      "final": true,
+      "timestamp": "2026-11-22T11:59:59Z"
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "completed",
+        "timestamp": null
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "completed",
+      "final": false,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "completed",
+        "timestamp": null
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "completed",
+      "final": true,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "completed",
+        "timestamp": ""
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "completed",
+      "final": false,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "completed",
+        "timestamp": ""
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "completed",
+      "final": true,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "completed",
+        "timestamp": "2026-11-22T11:59:59Z"
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "completed",
+      "final": false,
+      "timestamp": "2026-11-22T11:59:59Z"
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "completed",
+        "timestamp": "2026-11-22T11:59:59Z"
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "completed",
+      "final": true,
+      "timestamp": "2026-11-22T11:59:59Z"
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "failed",
+        "timestamp": null
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "failed",
+      "final": false,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "failed",
+        "timestamp": null
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "failed",
+      "final": true,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "failed",
+        "timestamp": ""
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "failed",
+      "final": false,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "failed",
+        "timestamp": ""
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "failed",
+      "final": true,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "failed",
+        "timestamp": "2026-11-22T11:59:59Z"
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "failed",
+      "final": false,
+      "timestamp": "2026-11-22T11:59:59Z"
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "failed",
+        "timestamp": "2026-11-22T11:59:59Z"
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "failed",
+      "final": true,
+      "timestamp": "2026-11-22T11:59:59Z"
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "cancelled",
+        "timestamp": null
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "cancelled",
+      "final": false,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "cancelled",
+        "timestamp": null
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "cancelled",
+      "final": true,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "cancelled",
+        "timestamp": ""
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "cancelled",
+      "final": false,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "cancelled",
+        "timestamp": ""
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "cancelled",
+      "final": true,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "cancelled",
+        "timestamp": "2026-11-22T11:59:59Z"
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "cancelled",
+      "final": false,
+      "timestamp": "2026-11-22T11:59:59Z"
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "cancelled",
+        "timestamp": "2026-11-22T11:59:59Z"
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "cancelled",
+      "final": true,
+      "timestamp": "2026-11-22T11:59:59Z"
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "input-required",
+        "timestamp": null
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "input-required",
+      "final": false,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "input-required",
+        "timestamp": null
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "input-required",
+      "final": true,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "input-required",
+        "timestamp": ""
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "input-required",
+      "final": false,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "input-required",
+        "timestamp": ""
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "input-required",
+      "final": true,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "input-required",
+        "timestamp": "2026-11-22T11:59:59Z"
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "input-required",
+      "final": false,
+      "timestamp": "2026-11-22T11:59:59Z"
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "input-required",
+        "timestamp": "2026-11-22T11:59:59Z"
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "input-required",
+      "final": true,
+      "timestamp": "2026-11-22T11:59:59Z"
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "rejected",
+        "timestamp": null
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "rejected",
+      "final": false,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "rejected",
+        "timestamp": null
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "rejected",
+      "final": true,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "rejected",
+        "timestamp": ""
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "rejected",
+      "final": false,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "rejected",
+        "timestamp": ""
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "rejected",
+      "final": true,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "rejected",
+        "timestamp": "2026-11-22T11:59:59Z"
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "rejected",
+      "final": false,
+      "timestamp": "2026-11-22T11:59:59Z"
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "rejected",
+        "timestamp": "2026-11-22T11:59:59Z"
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "rejected",
+      "final": true,
+      "timestamp": "2026-11-22T11:59:59Z"
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "auth-required",
+        "timestamp": null
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "auth-required",
+      "final": false,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "auth-required",
+        "timestamp": null
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "auth-required",
+      "final": true,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "auth-required",
+        "timestamp": ""
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "auth-required",
+      "final": false,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "auth-required",
+        "timestamp": ""
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "auth-required",
+      "final": true,
+      "timestamp": ""
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "auth-required",
+        "timestamp": "2026-11-22T11:59:59Z"
+      },
+      "final": false
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "auth-required",
+      "final": false,
+      "timestamp": "2026-11-22T11:59:59Z"
+    }
+  },
+  {
+    "input": {
+      "id": "task-fixture",
+      "status": {
+        "state": "auth-required",
+        "timestamp": "2026-11-22T11:59:59Z"
+      },
+      "final": true
+    },
+    "kind": "task.updated",
+    "data": {
+      "agent_name": "sender:α",
+      "task_id": "task-fixture",
+      "status": "auth-required",
+      "final": true,
+      "timestamp": "2026-11-22T11:59:59Z"
+    }
+  }
+]

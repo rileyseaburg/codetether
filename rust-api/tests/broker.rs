@@ -105,3 +105,61 @@ fn pubsub_is_global_across_databases_and_disconnect_requires_new_subscription() 
         Some(b"after restart".to_vec())
     );
 }
+
+#[test]
+fn message_and_status_publications_match_python_broker_calls() {
+    use codetether_api::protocol::models::{Message, TaskStatusInfo, WireModel};
+    let redis = support::Redis::start(None);
+    let broker = Broker::new(redis.client());
+    let mut all = broker.subscribe_all().unwrap();
+    let mut messages = broker.subscribe("message.sent").unwrap();
+    let mut statuses = broker.subscribe("task.updated").unwrap();
+    let Value::Array(cases) = json::parse(include_str!("fixtures/broker_events.json")).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(cases.len(), 60);
+    for (index, case) in cases.into_iter().enumerate() {
+        let Value::Object(case) = case else { panic!() };
+        let Value::String(kind) = &case["kind"] else {
+            panic!()
+        };
+        let counts = if kind == "message.sent" {
+            let message = Message::from_value(&case["input"]).unwrap();
+            broker
+                .publish_message("sender:α", "recipient:β", &message, &now())
+                .unwrap()
+        } else {
+            let Value::Object(input) = &case["input"] else {
+                panic!()
+            };
+            let status = TaskStatusInfo::from_value(&input["status"]).unwrap();
+            broker
+                .publish_status_update(
+                    "sender:α",
+                    "task-fixture",
+                    &status,
+                    input["final"] == Value::Bool(true),
+                    &now(),
+                )
+                .unwrap()
+        };
+        assert_eq!(
+            counts,
+            Subscribers {
+                global: 1,
+                specific: 1
+            }
+        );
+        let event = all.receive(WAIT).unwrap().unwrap();
+        assert_eq!(&event.kind, kind);
+        assert_eq!(event.timestamp, now().isoformat());
+        assert_eq!(event.data, case["data"], "case {index}");
+        let specific = if kind == "message.sent" {
+            &mut messages
+        } else {
+            &mut statuses
+        };
+        assert_eq!(specific.receive(WAIT).unwrap().unwrap().data, event.data);
+    }
+}

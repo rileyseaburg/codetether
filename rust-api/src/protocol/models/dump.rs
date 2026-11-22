@@ -97,3 +97,10 @@ impl Task {
         Value::Object(value)
     }
 }
+
+impl Message {
+    /// Legacy broker/model_dump payload with snake_case fields and nulls.
+    pub fn stored_value(&self) -> Value {
+        message(self)
+    }
+}

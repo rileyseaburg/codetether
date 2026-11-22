@@ -301,3 +301,10 @@ optional stale cleanup. These replace the previously missing model and response
 layers, but remain unconnected to public authenticated routes. Advertised
 signatures and security schemes are metadata only; cryptographic verification
 is still unresolved under the dependency boundary.
+
+Inter-agent message publication and complete status-update payloads now use the
+legacy broker contract in Rust. Message fields retain snake_case names and
+nulls; status timestamps are preserved separately from publication time.
+Sixty outputs captured from the Python methods are checked against both Redis
+delivery channels. This completes those publication payloads, not the broker's
+proactive-rule callbacks, recipient processing, or worker-stream integration.

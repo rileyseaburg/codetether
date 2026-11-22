@@ -104,3 +104,13 @@ schemas. Only Pydantic ValidationError is classified as invalid input. Capture
 used the local Python environment offline, with no services or real credentials.
 These fixtures verify advertised metadata serialization, not signature or token
 verification.
+
+`broker_events.json` contains 60 outputs captured by calling the actual
+`MessageBroker.publish_message` and `publish_task_update` methods with an
+in-memory `publish_event` recorder. `message_broker.py` source blob:
+`7b69517defa1633488f800975240df3155e44ff6`. The broker's UTC clock was fixed to
+`2026-11-22T12:00:00`. Inputs include the 12 accepted Message cases from
+`wire_models.json`, plus all eight task states, both final flags, and absent,
+empty, and supplied status timestamps. Capture was offline with synthetic agent
+names; Rust tests publish each fixture through a private Redis instance and
+compare both global and event-specific deliveries.

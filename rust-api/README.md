@@ -342,3 +342,12 @@ even when a separate role is stored. Cleanup errors are surfaced instead of
 silently swallowed. Integration tests cover response shape, filtering, card
 validation, metadata fallbacks, and cleanup. Authentication and HTTP routing
 are still required before exposing these operations.
+
+The broker also publishes inter-agent `message.sent` payloads using the legacy
+Message dump (snake_case fields and optional nulls). `publish_status_update`
+accepts a protocol status and retains its supplied timestamp separately from the
+publication clock; the existing lifecycle helper delegates to this method.
+Sixty payloads captured from the Python broker methods match real Redis
+publication on global and event-specific channels. These events still do not
+prove recipient processing, authorize agent names, or run proactive-rule hooks.
+Production dispatch and worker stream integration remain pending.

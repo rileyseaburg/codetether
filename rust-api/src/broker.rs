@@ -2,6 +2,7 @@
 //! pub/sub, not durable messaging or authentication of publisher identity.
 use crate::{
     json::{self, Object, Value},
+    protocol::models::{Message, TaskStatusInfo},
     redis::{Client, Reply, Subscription},
     tasks::StatusEvent,
     timestamp::Timestamp,
@@ -71,14 +72,58 @@ impl Broker {
         event: &StatusEvent,
         now: &Timestamp,
     ) -> Result<Subscribers, Error> {
+        self.publish_status_update(
+            agent,
+            &event.id,
+            &TaskStatusInfo {
+                state: event.state,
+                message: None,
+                timestamp: None,
+            },
+            event.final_event,
+            now,
+        )
+    }
+    /// Preserve the status timestamp independently from the publication clock.
+    pub fn publish_status_update(
+        &self,
+        agent: &str,
+        id: &str,
+        status: &TaskStatusInfo,
+        final_event: bool,
+        now: &Timestamp,
+    ) -> Result<Subscribers, Error> {
         self.publish(
             "task.updated",
             Value::Object(Object::from([
                 ("agent_name".into(), Value::String(agent.into())),
-                ("task_id".into(), Value::String(event.id.clone())),
-                ("status".into(), Value::String(event.state.as_str().into())),
-                ("final".into(), Value::Bool(event.final_event)),
-                ("timestamp".into(), Value::String(String::new())),
+                ("task_id".into(), Value::String(id.into())),
+                ("status".into(), Value::String(status.state.as_str().into())),
+                ("final".into(), Value::Bool(final_event)),
+                (
+                    "timestamp".into(),
+                    Value::String(status.timestamp.clone().unwrap_or_default()),
+                ),
+            ])),
+            now,
+        )
+    }
+    /// Publish the legacy inter-agent envelope. Routing names are metadata;
+    /// authorization and recipient delivery acknowledgements belong to callers.
+    pub fn publish_message(
+        &self,
+        from_agent: &str,
+        to_agent: &str,
+        message: &Message,
+        now: &Timestamp,
+    ) -> Result<Subscribers, Error> {
+        self.publish(
+            "message.sent",
+            Value::Object(Object::from([
+                ("from_agent".into(), Value::String(from_agent.into())),
+                ("to_agent".into(), Value::String(to_agent.into())),
+                ("message".into(), message.stored_value()),
+                ("timestamp".into(), Value::String(now.isoformat())),
             ])),
             now,
         )
