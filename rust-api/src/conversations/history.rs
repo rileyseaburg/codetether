@@ -13,6 +13,45 @@ pub enum Error {
     Conflict,
     Limit,
 }
+/// Replace the worker snapshot after confirmed persistence. SET intentionally
+/// clears prior TTL, matching worker sync. A failed/uncertain SET is not retried.
+pub(super) fn replace(
+    client: &Client,
+    session: &SessionBinding<'_>,
+    messages: &[Value],
+    worker_id: &str,
+    now: &crate::timestamp::Timestamp,
+) -> Result<(), Error> {
+    if !session.may_write() {
+        return Err(Error::Forbidden);
+    }
+    if worker_id.is_empty() {
+        return Err(Error::InvalidPayload);
+    }
+    if messages.len() > 4096 {
+        return Err(Error::Limit);
+    }
+    for message in messages {
+        check_message(message, session.id())?;
+    }
+    let payload = json::encode(&object([
+        ("worker_id", Value::String(worker_id.into())),
+        ("updated_at", Value::String(now.isoformat())),
+        ("messages", Value::Array(messages.to_vec())),
+    ]));
+    if payload.len() > 1024 * 1024 {
+        return Err(Error::Limit);
+    }
+    json::parse(&payload).map_err(|_| Error::Limit)?;
+    let key = format!("a2a:agent:sessions:{}:messages", session.id());
+    match client
+        .command(&[b"SET", key.as_bytes(), payload.as_bytes()])
+        .map_err(Error::Redis)?
+    {
+        Reply::Simple(value) if value == b"OK" => Ok(()),
+        _ => Err(Error::InvalidPayload),
+    }
+}
 /// Append only after the authoritative message write succeeds. This is a cache
 /// update, not a database commit or a worker acknowledgement. Known compare-and-
 /// set conflicts are retried; uncertain network outcomes are returned unchanged.

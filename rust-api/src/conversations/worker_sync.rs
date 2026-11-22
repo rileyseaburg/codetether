@@ -75,6 +75,17 @@ pub struct Permit<'a, 'workspace> {
     worker: String,
 }
 impl Permit<'_, '_> {
+    /// Use as the batch commit publication callback. The worker ID comes from
+    /// this permit, not the incoming snapshot. Errors require cache repair, not
+    /// replay of already committed message writes.
+    pub fn publish_snapshot(
+        &self,
+        client: &crate::redis::Client,
+        messages: &[Value],
+        now: &Timestamp,
+    ) -> Result<(), super::history::Error> {
+        super::history::replace(client, self.session, messages, &self.worker, now)
+    }
     /// Validate the full batch before any write. Bounds match the transport's
     /// bounded JSON contract and cap per-message processing overhead.
     pub fn prepare_batch<'a>(

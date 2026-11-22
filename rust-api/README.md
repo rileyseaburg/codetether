@@ -704,3 +704,9 @@ and publish the complete snapshot only when every write is confirmed. Failure
 reports the confirmed prefix length; this is not an atomic transaction and must
 not be reported as rollback or blindly retried. Cache publication failures remain
 distinct from durable success. Empty batches can publish an empty snapshot.
+
+`Permit::publish_snapshot` is the Redis callback for a successful batch commit.
+It writes the legacy worker ID/timestamp/messages payload, clears any prior TTL,
+and validates session ownership fields and size before replacing the cache.
+The worker ID comes from the authorization permit. Redis failure is returned
+without retry; concurrent full snapshots retain the legacy last-writer behavior.

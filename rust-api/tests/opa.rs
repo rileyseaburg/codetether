@@ -856,7 +856,7 @@ fn exercise_bound_history(session: &codetether_api::conversations::access::Sessi
     assert_eq!(write.parameters()[7], Value::String("[]".into()));
     assert_eq!(write.parameters()[9], Value::String("workspace".into()));
     assert_eq!(write.parameters()[10], Value::String("t1".into()));
-    exercise_worker_sync(session);
+    exercise_worker_sync(session, &client);
     let synced = codetether_api::conversations::worker_message::prepare(
         session, &json::parse(r#"{"id":"synced","sessionID":"session","info":{"role":"assistant","model":{"providerID":"p","modelID":"m"}},"parts":[{"text":"hello"}],"time":{"created":1730000000123}}"#).unwrap(), &now
     ).unwrap();
@@ -873,7 +873,10 @@ fn exercise_bound_history(session: &codetether_api::conversations::access::Sessi
     ));
 }
 
-fn exercise_worker_sync(session: &codetether_api::conversations::access::SessionBinding<'_>) {
+fn exercise_worker_sync(
+    session: &codetether_api::conversations::access::SessionBinding<'_>,
+    client: &codetether_api::redis::Client,
+) {
     use codetether_api::conversations::worker_sync::{
         self, Assignment, AssignmentResolver, Error, IdentityVerifier, WorkerIdentity,
     };
@@ -923,6 +926,41 @@ fn exercise_worker_sync(session: &codetether_api::conversations::access::Session
     assert_eq!(write.parameters().len(), 12);
     assert_eq!(write.parameters()[11], Value::String("worker".into()));
     exercise_worker_batch(&permit, &now);
+    let key = b"a2a:agent:sessions:session:messages";
+    use codetether_api::redis::Reply;
+    client
+        .command(&[b"SET", key, b"old", b"EX", b"60"])
+        .unwrap();
+    permit
+        .publish_snapshot(client, std::slice::from_ref(&message), &now)
+        .unwrap();
+    assert!(client.command(&[b"TTL", key]).unwrap() == Reply::Integer(-1));
+    let Reply::Bulk(Some(saved)) = client.command(&[b"GET", key]).unwrap() else {
+        panic!()
+    };
+    let Value::Object(snapshot) = json::parse(std::str::from_utf8(&saved).unwrap()).unwrap() else {
+        panic!()
+    };
+    assert_eq!(snapshot["worker_id"], Value::String("worker".into()));
+    assert_eq!(snapshot["messages"], Value::Array(vec![message.clone()]));
+    let foreign = json::parse(r#"{"id":"foreign","sessionID":"another"}"#).unwrap();
+    assert!(permit.publish_snapshot(client, &[foreign], &now).is_err());
+    assert!(client.command(&[b"GET", key]).unwrap() == Reply::Bulk(Some(saved.clone())));
+    let oversized = Value::Object(Object::from([(
+        "content".into(),
+        Value::String("x".repeat(1024 * 1024)),
+    )]));
+    assert_eq!(
+        permit.publish_snapshot(client, &[oversized], &now),
+        Err(codetether_api::conversations::history::Error::Limit)
+    );
+    assert!(client.command(&[b"GET", key]).unwrap() == Reply::Bulk(Some(saved)));
+    permit.publish_snapshot(client, &[], &now).unwrap();
+    assert!(
+        codetether_api::conversations::history::cached(client, session, 10)
+            .unwrap()
+            .is_none()
+    );
     let reassigned = Resolver {
         worker: "different",
         calls: std::cell::Cell::new(0),

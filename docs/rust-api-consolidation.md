@@ -705,3 +705,12 @@ Python handler's in-memory publication before best-effort persistence; it is not
 a multi-message database transaction. OPA-backed tests exercise failures at each
 position, uncertain outcomes, full success, publication failure, invalid trailing
 messages, count limits, and empty batches. Endpoint and cache-adapter wiring remain.
+
+A concrete Redis snapshot publisher is now available on the worker sync permit
+for use after successful batch commit. It preserves the existing cache key and
+worker ID/timestamp/messages envelope, including SET's removal of a previous TTL.
+All session IDs and bounds are checked before mutation; empty snapshots are
+supported. Integration checks use isolated Redis with OPA-authorized bindings to
+verify replacement, worker attribution, TTL removal, rejected-input preservation,
+and empty-history behavior. Full snapshots retain legacy last-writer semantics;
+the endpoint, memory publication, and billing integration remain unfinished.
