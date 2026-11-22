@@ -224,6 +224,9 @@ fn subscribe_jsonrpc_over_http_reaches_durable_task_stream() {
         )
         .unwrap();
     let tasks = Arc::new(TaskService::new(store));
+    let writer = TaskService::new(RedisTaskStore::new(redis.client()));
+    let broker = codetether_api::broker::Broker::new(redis.client());
+    let mut updates = codetether_api::tasks::updates::TaskUpdates::subscribe(&broker).unwrap();
     let runtime_tasks = tasks.clone();
     let access = Arc::new(Access);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -272,9 +275,18 @@ fn subscribe_jsonrpc_over_http_reaches_durable_task_stream() {
     let body = r#"{"jsonrpc":"2.0","id":"stream-call","method":"SubscribeToTask","params":{"id":"http-stream","tenant":"tenant"}}"#;
     write!(socket, "POST /a2a/jsonrpc HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nA2A-Version: 1.0\r\nContent-Length: {}\r\n\r\n{}", body.len(), body).unwrap();
     ready.recv_timeout(Duration::from_secs(3)).unwrap();
-    tasks
+    writer
         .cancel("http-stream", &Timestamp::now_naive_utc().unwrap())
         .unwrap();
+    // The writer shares only Redis with the HTTP service. The notification's
+    // stale state must not replace the terminal state loaded from storage.
+    broker.publish_task_update("worker", &codetether_api::tasks::StatusEvent {
+        id: "http-stream".into(),
+        state: codetether_api::task_state::TaskState::Submitted,
+        final_event: false,
+    }, &Timestamp::now_naive_utc().unwrap()).unwrap();
+    assert_eq!(updates.receive(&tasks, Duration::from_secs(2)).unwrap(),
+        codetether_api::tasks::updates::Received::Refreshed);
     let mut output = String::new();
     socket.read_to_string(&mut output).unwrap();
     assert!(output.contains("text/event-stream"));

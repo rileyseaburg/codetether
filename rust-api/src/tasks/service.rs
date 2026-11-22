@@ -127,25 +127,44 @@ impl<R: Repository> TaskService<R> {
     ) -> Result<Option<Task>, Error> {
         let task = self.repository.change(id, change, now)?;
         if let Some(task) = &task {
-            let event = StatusEvent {
+            self.notify(StatusEvent {
                 id: task.id.clone(),
                 state: task.status.canonical(),
                 final_event,
-            };
-            let callbacks: Vec<_> = self
-                .handlers
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .entries
-                .values()
-                .filter(|(task_id, _)| task_id == id)
-                .map(|(_, handler)| handler.clone())
-                .collect();
-            for callback in callbacks {
-                let _ = catch_unwind(AssertUnwindSafe(|| callback(&event)));
-            }
+            });
         }
         Ok(task)
+    }
+    /// Reload committed state after an external notification. The notification
+    /// carries no authority over status, identity, or the returned task data.
+    pub fn refresh(&self, id: &str) -> Result<bool, Error> {
+        let Some(task) = self.repository.get(id)? else {
+            return Ok(false);
+        };
+        if task.id != id {
+            return Err(Error::InvalidRecord);
+        }
+        let state = task.status.canonical();
+        self.notify(StatusEvent {
+            id: task.id,
+            state,
+            final_event: state.is_terminal(),
+        });
+        Ok(true)
+    }
+    fn notify(&self, event: StatusEvent) {
+        let callbacks: Vec<_> = self
+            .handlers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .values()
+            .filter(|(task_id, _)| task_id == &event.id)
+            .map(|(_, handler)| handler.clone())
+            .collect();
+        for callback in callbacks {
+            let _ = catch_unwind(AssertUnwindSafe(|| callback(&event)));
+        }
     }
     pub fn cancel(&self, id: &str, now: &Timestamp) -> Result<Option<Task>, Error> {
         self.change(id, &Change::Cancel, true, now)

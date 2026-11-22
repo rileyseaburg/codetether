@@ -284,3 +284,23 @@ Validation: all 56 library tests, four task-stream integration tests, four worke
 stream tests and library Clippy pass. Coverage includes revocation after frames
 are queued, denial before initial replay, composed checks, and delivery-time
 revocation through real HTTP/Redis task streams.
+
+`TaskUpdates` now consumes the existing `task.updated` Redis broker channel and
+refreshes local task subscribers from their configured repository. Notification
+status, finality, agent and tenant claims are ignored; storage determines the
+event. Subscription establishment waits for the Redis acknowledgement. Invalid
+notification IDs, missing records, idle waits and transport/storage failures
+have distinct outcomes. Redis channels are global across databases, so a
+notification can cause a redundant local refresh but cannot import another
+database's task contents.
+
+This supplies the receive adapter, not a durable event outbox. Runtime startup,
+post-commit publishing, reconnect reconciliation and deletion notifications
+still require integration. No automatic retry hides a disconnected subscriber,
+and missing records do not fabricate a task status.
+
+Validation: 21 broker, Redis lifecycle and HTTP task-stream tests pass, plus
+library Clippy. Separate writer/reader task-service instances share Redis and
+broker notifications without sharing local callbacks; the HTTP stream receives
+the committed cancellation even when the notification claims a pending state.
+Tests also cover forged completion, malformed notifications and missing tasks.

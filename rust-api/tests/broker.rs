@@ -163,3 +163,39 @@ fn message_and_status_publications_match_python_broker_calls() {
         assert_eq!(specific.receive(WAIT).unwrap().unwrap().data, event.data);
     }
 }
+
+#[test]
+fn task_notifications_reload_storage_instead_of_trusting_event_claims() {
+    use codetether_api::tasks::{RedisTaskStore, TaskService, updates::{TaskUpdates, Received, Error as UpdateError}};
+    use std::sync::{Arc, Mutex};
+    let redis = support::Redis::start(None);
+    let broker = Broker::new(redis.client());
+    let reader = TaskService::new(RedisTaskStore::new(redis.client()));
+    let writer = TaskService::new(RedisTaskStore::new(redis.client()));
+    writer.create("shared".into(), None, None, &now()).unwrap();
+    let received = Arc::new(Mutex::new(Vec::new()));
+    let events = received.clone();
+    let _guard = reader.subscribe("shared".into(), move |event| events.lock().unwrap().push(event.clone())).unwrap();
+    let mut updates = TaskUpdates::subscribe(&broker).unwrap();
+    assert_eq!(updates.receive(&reader, Duration::from_millis(10)).unwrap(), Received::Idle);
+    // A forged completion notification cannot alter the stored pending task.
+    broker.publish_task_update("untrusted", &StatusEvent { id: "shared".into(), state: TaskState::Completed, final_event: true }, &now()).unwrap();
+    assert_eq!(updates.receive(&reader, WAIT).unwrap(), Received::Refreshed);
+    assert_eq!(received.lock().unwrap()[0].state, TaskState::Submitted);
+    assert!(!received.lock().unwrap()[0].final_event);
+    writer.cancel("shared", &now()).unwrap();
+    assert_eq!(received.lock().unwrap().len(), 1, "separate services share no process-local callbacks");
+    broker.publish_task_update("worker", &StatusEvent { id: "shared".into(), state: TaskState::Submitted, final_event: false }, &now()).unwrap();
+    assert_eq!(updates.receive(&reader, WAIT).unwrap(), Received::Refreshed);
+    assert_eq!(received.lock().unwrap()[1].state, TaskState::Cancelled);
+    assert!(received.lock().unwrap()[1].final_event);
+    for payload in [r#"{}"#, r#"{"task_id":false}"#, r#"{"task_id":""}"#] {
+        broker.publish("task.updated", json::parse(payload).unwrap(), &now()).unwrap();
+        assert_eq!(updates.receive(&reader, WAIT), Err(UpdateError::InvalidNotification));
+    }
+    broker.publish("task.updated", json::parse(r#"{"task_id":"missing"}"#).unwrap(), &now()).unwrap();
+    assert_eq!(updates.receive(&reader, WAIT).unwrap(), Received::Missing);
+    assert_eq!(received.lock().unwrap().len(), 2);
+    updates.close();
+    assert!(matches!(updates.receive(&reader, WAIT), Err(UpdateError::Broker(_))));
+}
