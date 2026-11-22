@@ -514,3 +514,21 @@ microsecond tests verify these decisions; timestamp and registry regressions
 also pass. These helpers do not fetch workers or reserve rule execution.
 Freshness must be read from authoritative storage, and cooldown checking and
 updating must be part of the eventual trigger transaction.
+
+`execution::AgentTask` now represents the agent bridge's execution record,
+separately from protocol tasks. It converts database rows, emits legacy UI and
+persistence payloads, retains requested/used model and session fields, and
+applies the bridge's timestamp-preserving status updates and pending/assigned
+cancellation rule. Unlike the Python row converter, it retains `worker_id`
+instead of discarding durable ownership. This retention does not itself validate
+or authorize a worker claim. Field types remain permissive where the Python
+dataclass is permissive; the adapter validates identifiers, statuses, and dates.
+
+`from_prepared` connects scheduled preparation to a new execution record after
+a caller-supplied workspace-existence check. Global tasks retain null workspace
+storage, and pending-registration tasks do not require an existing workspace.
+`notification_value` emits the scheduled worker payload and required
+capabilities. Tests compare 148 captured Python cases (with the documented
+ownership correction) and exercise preparation, workspace checks, notifications,
+and timestamp idempotency. Records and updates are not persisted by this module;
+authorized transactional storage and post-commit delivery remain necessary.

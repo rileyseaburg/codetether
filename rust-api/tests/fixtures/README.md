@@ -211,3 +211,12 @@ at `2026-11-22T12:00:00Z`, supplied synthetic database rows, and stopped rule
 execution at dispatch. It exercised positive/zero/negative limits, exact
 cutoffs, offsets, naive timestamps, future times, and heartbeat fallback.
 No database writes or task dispatch occurred.
+
+`execution_tasks.json` captures 113 database-row conversions/persistence payloads
+and 35 status updates from `agent_bridge.py` (blob
+`af44c87428360f014bdcf2688ed7cb9c8c685acb`). Capture extracted AgentTask,
+AgentTaskStatus, and the actual bridge conversion/save/update methods, fixed UTC
+at `2026-11-22T12:00:00`, and replaced database writes/notifications with local
+recorders. Tests explicitly adjust the expected `worker_id`: Python's row
+converter drops it, while Rust retains the authoritative row value. All other
+captured fields are compared unchanged. No production task was touched.

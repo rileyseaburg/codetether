@@ -397,3 +397,11 @@ as UTC for these gates while preserving strict naive-only comparison elsewhere.
 Boundary and registry/timestamp regressions pass. Authoritative worker lookup,
 heartbeat persistence, and transactional cooldown reservation remain unfinished;
 no background service has switched to the new helpers yet.
+
+The distinct agent execution record is now ported: database conversion,
+persistence/notification payloads, status timestamps, and cancellation semantics.
+It retains durable worker ownership that Python's row hydration drops. Tests
+cover 148 captured bridge cases, explicitly accounting for that correction,
+and a scheduled-preparation-to-record path with workspace-existence checks.
+No database writes occur in this layer. Authorization, transactional creation
+and updates, and post-commit worker notification remain unfinished.

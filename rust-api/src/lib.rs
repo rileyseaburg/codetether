@@ -6,6 +6,7 @@ pub mod app;
 pub mod broker;
 mod compat;
 pub mod dispatch;
+pub mod execution;
 pub mod http;
 pub mod identity;
 pub mod json;
