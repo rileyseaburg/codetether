@@ -88,8 +88,18 @@ isolated processes on private Unix sockets with independent temporary data
 directories, and test restart persistence, competing claims, legacy hashes,
 credentials, and database isolation. They do not connect to running app services.
 
-The repository is not connected to HTTP handlers yet. Lifecycle notifications,
-PostgreSQL persistence, and dispatch remain to be migrated; the candidate API
+`TaskService` now wraps durable creation, reads, listing, deletion, changes, and
+cancellation. It emits the existing managers' status-event shape only after a
+successful commit. Subscriptions are task-scoped, capped at 4096 per service,
+and removed when their subscription handle is dropped. Callbacks run outside
+the registry lock; a panicking callback cannot undo storage or skip the others.
+Delivery is synchronous and process-local. Callbacks must return promptly;
+asynchronous Python handlers, cross-process delivery, durable replay, and SSE
+transport are not replaced by this adapter yet. Concurrent calls do not guarantee
+event ordering. Callers currently supply creation IDs and timestamps.
+
+The repository and lifecycle service are not connected to HTTP handlers yet.
+PostgreSQL persistence and dispatch remain to be migrated; the candidate API
 still reports unavailable readiness.
 
 See [migration scope](../docs/rust-api-consolidation.md) for the remaining work

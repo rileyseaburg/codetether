@@ -2,12 +2,14 @@
 mod change;
 mod codec;
 mod redis_store;
+mod service;
 use crate::{
     protocol::models::{OperationalStatus, Task},
     timestamp::Timestamp,
 };
 pub use change::Change;
 pub use redis_store::RedisTaskStore;
+pub use service::{StatusEvent, Subscription, TaskService};
 
 /// Repository failures do not expose stored task payloads or credentials.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +17,7 @@ pub enum Error {
     Redis(crate::redis::Error),
     InvalidRecord,
     Conflict,
+    SubscriberLimit,
 }
 impl From<crate::redis::Error> for Error {
     fn from(error: crate::redis::Error) -> Self {

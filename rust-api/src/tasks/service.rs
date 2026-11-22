@@ -1,0 +1,162 @@
+//! Process-local lifecycle notifications, published only after storage commits.
+use super::{Change, Error, Repository};
+use crate::{
+    json::{Object, Value},
+    protocol::models::{OperationalStatus, Task},
+    task_state::TaskState,
+    timestamp::Timestamp,
+};
+use std::{
+    collections::BTreeMap,
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{Arc, Mutex},
+};
+
+/// Matches events emitted by the Python managers' legacy Task constructor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StatusEvent {
+    pub id: String,
+    pub state: TaskState,
+    pub final_event: bool,
+}
+impl StatusEvent {
+    pub fn to_value(&self) -> Value {
+        Value::Object(Object::from([
+            ("id".into(), Value::String(self.id.clone())),
+            (
+                "status".into(),
+                Value::Object(Object::from([(
+                    "state".into(),
+                    Value::String(self.state.as_str().into()),
+                )])),
+            ),
+            ("final".into(), Value::Bool(self.final_event)),
+            ("metadata".into(), Value::Object(Object::new())),
+        ]))
+    }
+}
+type Handler = Arc<dyn Fn(&StatusEvent) + Send + Sync>;
+#[derive(Default)]
+struct Handlers {
+    next: u64,
+    entries: BTreeMap<u64, (String, Handler)>,
+}
+
+/// A subscription removes itself when its owner disconnects or drops it.
+pub struct Subscription {
+    id: u64,
+    handlers: Arc<Mutex<Handlers>>,
+}
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        self.handlers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .remove(&self.id);
+    }
+}
+
+pub struct TaskService<R: Repository> {
+    repository: R,
+    handlers: Arc<Mutex<Handlers>>,
+}
+impl<R: Repository> TaskService<R> {
+    pub fn new(repository: R) -> Self {
+        Self {
+            repository,
+            handlers: Arc::default(),
+        }
+    }
+    /// Caller supplies an ID and clock; production ID generation is a separate adapter.
+    pub fn create(
+        &self,
+        id: String,
+        title: Option<String>,
+        description: Option<String>,
+        now: &Timestamp,
+    ) -> Result<Task, Error> {
+        let mut value = Object::from([
+            ("id".into(), Value::String(id)),
+            ("status".into(), Value::String("pending".into())),
+        ]);
+        if let Some(title) = title {
+            value.insert("title".into(), Value::String(title));
+        }
+        if let Some(description) = description {
+            value.insert("description".into(), Value::String(description));
+        }
+        let task =
+            Task::from_value_at(&Value::Object(value), now).map_err(|_| Error::InvalidRecord)?;
+        self.repository.insert(&task)
+    }
+    pub fn get(&self, id: &str) -> Result<Option<Task>, Error> {
+        self.repository.get(id)
+    }
+    pub fn list(&self, status: Option<OperationalStatus>) -> Result<Vec<Task>, Error> {
+        self.repository.list(status)
+    }
+    pub fn delete(&self, id: &str) -> Result<bool, Error> {
+        self.repository.delete(id)
+    }
+    /// Callbacks execute outside the registry lock and may unsubscribe or read storage.
+    /// Delivery is synchronous and process-local, not a durable event outbox.
+    pub fn subscribe(
+        &self,
+        id: String,
+        handler: impl Fn(&StatusEvent) + Send + Sync + 'static,
+    ) -> Result<Subscription, Error> {
+        let mut handlers = self.handlers.lock().unwrap_or_else(|e| e.into_inner());
+        if handlers.entries.len() >= 4096 {
+            return Err(Error::SubscriberLimit);
+        }
+        let key = handlers.next;
+        handlers.next = key.checked_add(1).ok_or(Error::SubscriberLimit)?;
+        handlers.entries.insert(key, (id, Arc::new(handler)));
+        Ok(Subscription {
+            id: key,
+            handlers: self.handlers.clone(),
+        })
+    }
+    pub fn change(
+        &self,
+        id: &str,
+        change: &Change,
+        final_event: bool,
+        now: &Timestamp,
+    ) -> Result<Option<Task>, Error> {
+        let task = self.repository.change(id, change, now)?;
+        if let Some(task) = &task {
+            let event = StatusEvent {
+                id: task.id.clone(),
+                state: task.status.canonical(),
+                final_event,
+            };
+            let callbacks: Vec<_> = self
+                .handlers
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .entries
+                .values()
+                .filter(|(task_id, _)| task_id == id)
+                .map(|(_, handler)| handler.clone())
+                .collect();
+            for callback in callbacks {
+                let _ = catch_unwind(AssertUnwindSafe(|| callback(&event)));
+            }
+        }
+        Ok(task)
+    }
+    pub fn cancel(&self, id: &str, now: &Timestamp) -> Result<Option<Task>, Error> {
+        self.change(
+            id,
+            &Change::Status {
+                status: OperationalStatus::State(TaskState::Cancelled),
+                message: None,
+                progress: None,
+            },
+            true,
+            now,
+        )
+    }
+}

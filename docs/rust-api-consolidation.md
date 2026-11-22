@@ -136,3 +136,10 @@ returns conflict rather than silently replacing a task. The adapter is not wired
 into the HTTP application; PostgreSQL, notifications, and mixed-writer cutover
 remain outstanding. Remote Redis TLS also awaits the system-library/service
 boundary decision. Existing Python runtime code remains in place.
+
+The task lifecycle service now publishes process-local status notifications
+after confirmed storage changes, supports cancellation, and owns subscription
+cleanup through dropped handles. Integration tests verify post-commit visibility,
+task-scoped delivery, failed-update suppression, and subscriber panic isolation.
+This is a synchronous callback adapter, not yet the async/SSE or cross-process
+notification replacement; creation ID generation and HTTP wiring remain pending.

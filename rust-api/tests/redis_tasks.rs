@@ -217,3 +217,124 @@ fn explicit_credentials_and_database_selection_are_honored() {
     assert!(zero.get("scoped").unwrap().is_none());
     assert!(one.get("scoped").unwrap().is_some());
 }
+
+#[test]
+fn lifecycle_notifications_follow_commits_and_subscription_lifetime() {
+    use codetether_api::tasks::TaskService;
+    use std::sync::Mutex;
+    let server = support::Redis::start(None);
+    let service = Arc::new(TaskService::new(RedisTaskStore::new(server.client())));
+    service
+        .create("events".into(), Some("title".into()), None, &now())
+        .unwrap();
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let observed = events.clone();
+    let weak = Arc::downgrade(&service);
+    let subscription = service
+        .subscribe("events".into(), move |event| {
+            // Reentrant read proves storage has committed before delivery.
+            let task = weak.upgrade().unwrap().get(&event.id).unwrap().unwrap();
+            observed.lock().unwrap().push((event.clone(), task.status));
+        })
+        .unwrap();
+    let other_events = Arc::new(Mutex::new(0));
+    let other_observed = other_events.clone();
+    let _other = service
+        .subscribe("different-task".into(), move |_| {
+            *other_observed.lock().unwrap() += 1;
+        })
+        .unwrap();
+    assert!(service.cancel("missing", &now()).unwrap().is_none());
+    assert!(events.lock().unwrap().is_empty());
+    service
+        .change(
+            "events",
+            &Change::Claim {
+                worker: "one".into(),
+            },
+            false,
+            &now(),
+        )
+        .unwrap()
+        .unwrap();
+    assert!(
+        service
+            .change(
+                "events",
+                &Change::Claim {
+                    worker: "two".into()
+                },
+                false,
+                &now()
+            )
+            .unwrap()
+            .is_none()
+    );
+    service.cancel("events", &now()).unwrap().unwrap();
+    let received = events.lock().unwrap();
+    assert_eq!(received.len(), 2);
+    assert_eq!(received[0].1, OperationalStatus::State(TaskState::Working));
+    assert_eq!(
+        received[1].0.to_value(),
+        json::parse(r#"{"id":"events","status":{"state":"cancelled"},"final":true,"metadata":{}}"#)
+            .unwrap()
+    );
+    drop(received);
+    assert_eq!(*other_events.lock().unwrap(), 0);
+    drop(subscription);
+    service.cancel("events", &now()).unwrap().unwrap();
+    assert_eq!(events.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn subscriber_panics_do_not_hide_commits_or_skip_other_subscribers() {
+    use codetether_api::tasks::TaskService;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let server = support::Redis::start(None);
+    let service = TaskService::new(RedisTaskStore::new(server.client()));
+    service.create("panic".into(), None, None, &now()).unwrap();
+    let _bad = service
+        .subscribe("panic".into(), |_| panic!("synthetic subscriber failure"))
+        .unwrap();
+    let count = Arc::new(AtomicUsize::new(0));
+    let observed = count.clone();
+    let _good = service
+        .subscribe("panic".into(), move |_| {
+            observed.fetch_add(1, Ordering::SeqCst);
+        })
+        .unwrap();
+    service.cancel("panic", &now()).unwrap().unwrap();
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    assert_eq!(
+        service.get("panic").unwrap().unwrap().status,
+        OperationalStatus::State(TaskState::Cancelled)
+    );
+}
+
+#[test]
+fn rejected_storage_update_emits_no_lifecycle_event() {
+    use codetether_api::tasks::TaskService;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let server = support::Redis::start(None);
+    let client = server.client();
+    let service = TaskService::new(RedisTaskStore::new(client.clone()));
+    service
+        .create("failure".into(), None, None, &now())
+        .unwrap();
+    let count = Arc::new(AtomicUsize::new(0));
+    let observed = count.clone();
+    let _subscription = service
+        .subscribe("failure".into(), move |_| {
+            observed.fetch_add(1, Ordering::SeqCst);
+        })
+        .unwrap();
+    client
+        .command(&[b"SET", b"tasks:status:cancelled", b"wrong-type"])
+        .unwrap();
+    assert!(service.cancel("failure", &now()).is_err());
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        service.get("failure").unwrap().unwrap().status,
+        OperationalStatus::Pending
+    );
+}
