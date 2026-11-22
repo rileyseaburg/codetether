@@ -2174,7 +2174,8 @@ fn exercise_conversation_runtime(
                 let response = runtime
                     .handle(&request, &now)
                     .unwrap_or_else(|| Response::json(404, &codetether_api::json::Value::Null));
-                if request.path().ends_with("/complete") && response.status == 200 {
+                if (request.path().ends_with("/complete") && response.status == 200)
+                    || (request.path() == "/v1/agent/tasks" && response.status == 201) {
                     assert!(response.headers.contains(&("X-CodeTether-Publication-Errors".into(), "1".into())));
                 }
                 response
@@ -2566,10 +2567,30 @@ fn exercise_conversation_runtime(
     assert_eq!(page.status, 200);
     assert!(String::from_utf8(page.body).unwrap().contains("list-low"));
     assert_eq!(anonymous.get_json(task_list).unwrap().status, 401);
-    assert_eq!(client.post_json("/v1/agent/tasks", b"{}").unwrap().status, 405);
+    assert_eq!(client.post_json("/v1/agent/tasks", b"{}").unwrap().status, 422);
     for query in ["status=invalid", "limit=0", "offset=-1", "status=pending&status=running", "workspace_id=x&codebase_id=y", "worker_id=%ff", "tenant_id=t2"] {
         assert_eq!(client.get_json(&format!("/v1/agent/tasks?{query}")).unwrap().status, 422);
     }
+    let submission = br#"{"workspace_id":"w1","title":"HTTP submission","prompt":"Build this","priority":2,"model_ref":"openai/test-model"}"#;
+    assert_eq!(anonymous.post_json("/v1/agent/tasks", submission).unwrap().status, 401);
+    assert_eq!(client.post_json("/v1/agent/tasks", br#"{"workspace_id":"w2","title":"Foreign","prompt":"No"}"#).unwrap().status, 403);
+    for body in [br#"{"workspace_id":"w1","title":"Bad","prompt":"No","tenant_id":"t2"}"#.as_slice(), br#"{"workspace_id":"w1","title":"Bad","prompt":"No","status":"completed"}"#, br#"{"workspace_id":"w1","title":"Bad","prompt":"No","metadata":{"verified":true}}"#, br#"{"workspace_id":"w1","title":"Bad","prompt":"No","priority":true}"#] {
+        assert_eq!(client.post_json("/v1/agent/tasks", body).unwrap().status, 422);
+    }
+    let submitted = client.post_json("/v1/agent/tasks", submission).unwrap();
+    assert_eq!(submitted.status, 201, "{}", String::from_utf8_lossy(&submitted.body));
+    let codetether_api::json::Value::Object(submitted) = codetether_api::json::parse(std::str::from_utf8(&submitted.body).unwrap()).unwrap() else { panic!("created task"); };
+    let codetether_api::json::Value::String(created_id) = &submitted["id"] else { panic!("task id"); };
+    assert_eq!(heartbeat_probe.query("SELECT tenant_id,status,workspace_id,metadata->>'model_ref' FROM tasks WHERE id=$1", &[Some(created_id)]).unwrap().rows, vec![vec![Some("t1".into()),Some("pending".into()),Some("w1".into()),Some("openai:test-model".into())]]);
+    assert_eq!(client.get_json(&format!("/v1/agent/tasks/{created_id}")).unwrap().status, 200);
+    heartbeat_probe.batch("CREATE FUNCTION reject_http_creation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.title='HTTP uncertain' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_http_creation AFTER INSERT ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_http_creation();").unwrap();
+    let uncertain = client.post_json("/v1/agent/tasks", br#"{"workspace_id":"w1","title":"HTTP uncertain","prompt":"Build"}"#).unwrap();
+    assert_eq!(uncertain.status, 503);
+    let codetether_api::json::Value::Object(uncertain) = codetether_api::json::parse(std::str::from_utf8(&uncertain.body).unwrap()).unwrap() else { panic!("uncertain task"); };
+    let codetether_api::json::Value::String(uncertain_id) = &uncertain["task_id"] else { panic!("task id"); };
+    assert_eq!(heartbeat_probe.query("SELECT count(*)::text FROM tasks WHERE id=$1", &[Some(uncertain_id)]).unwrap().rows, vec![vec![Some("0".into())]]);
+    assert!(!published.lock().unwrap().iter().any(|task| task.id() == uncertain_id));
+    heartbeat_probe.batch("DROP TRIGGER reject_http_creation ON tasks; DROP FUNCTION reject_http_creation();").unwrap();
     heartbeat_probe
         .query(
             "UPDATE workers SET last_seen='2020-01-01' WHERE worker_id='worker-two'",

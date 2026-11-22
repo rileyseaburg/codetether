@@ -12,8 +12,17 @@ writable workspace binding. It rechecks the stored workspace tenant/path while
 holding a shared lock, inserts a pending task without overwriting an existing ID,
 and publishes the committed snapshot. The caller supplies a stable generated ID
 for reconciliation after an unknown commit. The operation does not accept caller
-execution state or worker assignment. User task-create authorization, HTTP body
-validation/routing, and production submission wiring remain caller requirements.
+execution state or worker assignment.
+
+The shared runtime exposes `POST /v1/agent/tasks` with `tasks:write` and writable
+workspace authorization. JSON requires `workspace_id`, `title`, and `prompt`;
+optional fields are `agent_type`, integer `priority`, `model`, `model_ref`,
+`target_agent_name`, and `worker_personality`. Unknown fields, arbitrary metadata,
+and caller-supplied execution state are rejected. Routing and identity metadata
+are prepared server-side. Success returns HTTP 201 with the task and a `Location`
+header. Publication failure preserves success with a publication-error header;
+an unknown commit returns HTTP 503 and `task_id` for reconciliation. Production
+credential verification, worker delivery, and CLI activation remain pending.
 
 The shared runtime supports user-authorized `GET /v1/agent/tasks`, returning a
 JSON array from the tenant-scoped execution repository. Filters are `status`,

@@ -71,6 +71,7 @@ pub fn write_response<W: Write>(writer: &mut W, response: &Response, head: bool)
 fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
+        201 => "Created",
         204 => "No Content",
         400 => "Bad Request",
         401 => "Unauthorized",

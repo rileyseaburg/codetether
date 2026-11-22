@@ -122,6 +122,13 @@ impl<A: Authenticate> Runtime<A> {
         if claim {
             return super::execution_claim_http::handle(request, &identity, &self.database, now);
         }
+        if path == "/v1/agent/tasks" && request.method == "POST" {
+            return Some(super::execution_create_http::handle(request, &identity,
+                super::execution_create_http::Services {
+                    database: &self.database, opa: &self.opa, roles: &self.roles, routing: &self.routing,
+                    publisher: |task: &crate::execution::AgentTask| self.execution_publisher.publish(task),
+                }, now));
+        }
         if execution {
             return super::execution_rest::handle(
                 request,
