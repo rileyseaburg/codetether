@@ -74,6 +74,7 @@ pub struct EventStream {
     overflow: Arc<AtomicBool>,
     // Holds a task subscription until transport completion/disconnect.
     guard: Option<Box<dyn Send>>,
+    delivery_check: Option<Box<dyn Fn() -> bool + Send>>,
 }
 impl EventStream {
     pub fn channel(capacity: usize) -> Result<(EventSender, Self), EventError> {
@@ -92,12 +93,30 @@ impl EventStream {
                 receiver,
                 overflow,
                 guard: None,
+                delivery_check: None,
             },
         ))
     }
     pub fn with_guard(mut self, guard: impl Send + 'static) -> Self {
         self.guard = Some(Box::new((self.guard.take(), guard)));
         self
+    }
+    /// Recheck live access immediately before every frame, including replay
+    /// and keep-alives. Failure closes the connection without queued payloads.
+    /// Multiple checks compose so adding one cannot disable an earlier check.
+    pub fn with_delivery_check(mut self, check: impl Fn() -> bool + Send + 'static) -> Self {
+        let previous = self.delivery_check.take();
+        self.delivery_check = Some(Box::new(move || {
+            previous.as_ref().is_none_or(|check| check()) && check()
+        }));
+        self
+    }
+    fn check_delivery(&self) -> io::Result<()> {
+        if self.delivery_check.as_ref().is_none_or(|check| check()) {
+            Ok(())
+        } else {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
     }
     /// Replay is sent before the live queue, without consuming its capacity.
     pub fn with_prefix(mut self, prefix: Vec<Event>) -> Result<Self, EventError> {
@@ -120,6 +139,7 @@ impl EventStream {
             if self.overflow.load(Ordering::Acquire) {
                 return Err(io::ErrorKind::ConnectionAborted.into());
             }
+            self.check_delivery()?;
             write(event.as_bytes())?;
             if event.1 {
                 return Ok(());
@@ -135,6 +155,7 @@ impl EventStream {
             }
             match self.receiver.recv_timeout(Duration::from_millis(100)) {
                 Ok(event) => {
+                    self.check_delivery()?;
                     write(event.as_bytes())?;
                     if event.1 {
                         return Ok(());
@@ -144,11 +165,57 @@ impl EventStream {
                 Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     if last_write.elapsed() >= Duration::from_secs(15) {
+                        self.check_delivery()?;
                         write(b": keep-alive\n\n")?;
                         last_write = Instant::now();
                     }
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn delivery_checks_cover_replay_and_cannot_be_replaced() {
+        let (_sender, stream) = EventStream::channel(1).unwrap();
+        let stream = stream
+            .with_prefix(vec![Event::json(None, None, &Value::Null).unwrap()])
+            .unwrap()
+            .with_delivery_check(|| false)
+            .with_delivery_check(|| true);
+        let result = stream.drive(&AtomicBool::new(false), |_| {
+            panic!("revoked replay was written")
+        });
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    }
+    #[test]
+    fn queued_frames_are_checked_again_after_access_revocation() {
+        let (sender, stream) = EventStream::channel(2).unwrap();
+        sender
+            .send(Event::json(None, None, &Value::String("first".into())).unwrap())
+            .unwrap();
+        sender
+            .send(
+                Event::json(None, None, &Value::String("second".into()))
+                    .unwrap()
+                    .close_stream(),
+            )
+            .unwrap();
+        let allowed = Arc::new(AtomicBool::new(true));
+        let check = allowed.clone();
+        let stream = stream.with_delivery_check(move || check.load(Ordering::Acquire));
+        let mut output = Vec::new();
+        let result = stream.drive(&AtomicBool::new(false), |bytes| {
+            output.extend_from_slice(bytes);
+            allowed.store(false, Ordering::Release);
+            Ok(())
+        });
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+        let output = String::from_utf8(output).unwrap();
+        assert!(output.contains("first"));
+        assert!(!output.contains("second"));
     }
 }

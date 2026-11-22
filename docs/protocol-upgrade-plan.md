@@ -270,3 +270,17 @@ scope, scope revocation, changed resource tenant, invalid credentials and
 principal/provenance switching before resource lookup. Library Clippy passes.
 These verifiers are test fixtures, not cryptographic implementations: production
 credential verification and endpoint composition are still outstanding.
+
+Task streams also recheck resource access immediately before each SSE frame is
+written, including the initial snapshot, queued updates and idle keep-alives.
+Denied or unavailable authorization closes the connection without draining
+queued task data. This complements the existing checks before loading updates:
+an event authorized at enqueue time is not automatically authorized at delivery.
+The generic SSE transport supports composed delivery checks; streams without a
+check retain their existing behavior. Idle revocation is checked at the next
+keep-alive (15 seconds), not continuously.
+
+Validation: all 56 library tests, four task-stream integration tests, four worker
+stream tests and library Clippy pass. Coverage includes revocation after frames
+are queued, denial before initial replay, composed checks, and delivery-time
+revocation through real HTTP/Redis task streams.

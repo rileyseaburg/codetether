@@ -118,8 +118,10 @@ where
     super::dispatch::limit_history(&mut initial, history_length);
     let initial_event = snapshot(&rpc_id, &initial).map_err(|_| Error::InvalidResponse)?;
     *setup = initial.artifacts;
+    let delivery_id = id.to_owned();
     let stream = stream
         .with_guard(subscription)
+        .with_delivery_check(move || check(access.as_ref(), &delivery_id).is_ok())
         .with_prefix(vec![initial_event])
         .map_err(|_| Error::Unavailable)?;
     drop(setup);

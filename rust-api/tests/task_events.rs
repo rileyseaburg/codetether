@@ -97,7 +97,8 @@ fn current_a2a_stream_sends_snapshot_and_closes_on_terminal_or_revoked_access() 
             }
         }
     }
-    for revoke in [false, true] {
+    for mode in ["allowed", "revoke-before-queue", "revoke-before-delivery"] {
+        let revoke = mode == "revoke-before-queue";
         let redis = support::Redis::start(None);
         let store = RedisTaskStore::new(redis.client());
         let now = Timestamp::from_value(&Value::String("2026-11-22T12:00:00".into())).unwrap();
@@ -132,6 +133,9 @@ fn current_a2a_stream_sends_snapshot_and_closes_on_terminal_or_revoked_access() 
             subscription::subscribe(tasks.clone(), access.clone(), "current", Value::from(1_i64)),
             Err(Error::UnsupportedOperation)
         ));
+        if mode == "revoke-before-delivery" {
+            access.0.store(false, Ordering::Release);
+        }
         let pending = Mutex::new(Some(stream));
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -154,15 +158,20 @@ fn current_a2a_stream_sends_snapshot_and_closes_on_terminal_or_revoked_access() 
             .unwrap();
         let mut output = String::new();
         socket.read_to_string(&mut output).unwrap();
-        assert!(output.contains("TASK_STATE_SUBMITTED"));
-        assert!(output.contains("\"contextId\":\"conversation\""));
-        assert!(output.contains("\"jsonrpc\":\"2.0\""));
-        assert_eq!(output.matches("\"task\":").count(), 1);
-        if revoke {
+        if mode == "revoke-before-delivery" {
+            assert!(!output.contains("data: "));
+            assert!(!output.contains("executor output"));
+        } else if revoke {
+            assert!(output.contains("TASK_STATE_SUBMITTED"));
+            assert_eq!(output.matches("\"task\":").count(), 1);
             assert!(output.contains("Task stream unavailable"));
             assert!(!output.contains("TASK_STATE_CANCELED"));
             assert!(!output.contains("executor output"));
         } else {
+            assert!(output.contains("TASK_STATE_SUBMITTED"));
+            assert!(output.contains("\"contextId\":\"conversation\""));
+            assert!(output.contains("\"jsonrpc\":\"2.0\""));
+            assert_eq!(output.matches("\"task\":").count(), 1);
             assert!(output.contains("TASK_STATE_CANCELED"));
             assert_eq!(output.matches("\"statusUpdate\":").count(), 1);
             assert_eq!(output.matches("\"artifactUpdate\":").count(), 1);
