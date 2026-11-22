@@ -208,6 +208,45 @@ fn message_upsert_checks_ownership_and_never_overwrites_another_session() {
     ]));
     assert_eq!(read("s2", "w2", "t2", 10), empty);
     assert_eq!(read("s1", "w1", "t1", 0), empty);
+    {
+        use codetether_api::{
+            billing::usage::{Error, FIND_SQL, LOCK_SQL, decode_existing},
+            json,
+        };
+        let lock = |tenant: &str, session: &str, message: &str| {
+            db.sql(&format!("BEGIN; PREPARE lock_usage(text,text,text) AS {LOCK_SQL}; EXECUTE lock_usage('{tenant}','{session}','{message}'); ROLLBACK;"))
+        };
+        assert_eq!(lock("t1", "s1", "m1"), "t1");
+        assert_eq!(lock("t2", "s1", "m1"), "");
+        assert_eq!(lock("t1", "s2", "m1"), "");
+        let lookup = || {
+            let raw = db.sql(&format!(
+                "SELECT COALESCE(json_agg(q), '[]'::json) FROM ({}) q;",
+                FIND_SQL
+                    .replace("$1", "'t1'")
+                    .replace("$2", "'s1'")
+                    .replace("$3", "'m1'")
+            ));
+            let Value::Array(rows) = json::parse(&raw).unwrap() else {
+                panic!()
+            };
+            rows.into_iter()
+                .map(|r| {
+                    let Value::Object(row) = r else { panic!() };
+                    row
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(decode_existing(&lookup()).unwrap().is_none());
+        let charge = "SELECT usage_id FROM record_token_usage('t1',NULL,'test','model',10,2,0,0,0,'s1',NULL,'m1');";
+        db.sql(charge);
+        let existing = decode_existing(&lookup()).unwrap().unwrap();
+        assert_eq!(existing.request.tenant, "t1");
+        assert_eq!(existing.request.counts.input_tokens, 10);
+        assert_eq!(existing.request.counts.output_tokens, 2);
+        db.sql(charge); // Simulate legacy duplication, not the new transaction protocol.
+        assert!(matches!(decode_existing(&lookup()), Err(Error::Conflict)));
+    }
     db.sql("INSERT INTO workers(worker_id,name,tenant_id) VALUES ('worker1','one','t1'),('worker2','two','t2'); UPDATE workspaces SET worker_id='worker1' WHERE id='w1';");
     let worker_write = |worker: &str| {
         use codetether_api::conversations::message_write::WORKER_UPSERT_SQL;

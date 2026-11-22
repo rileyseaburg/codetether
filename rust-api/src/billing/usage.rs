@@ -1,6 +1,63 @@
 //! Transaction sequencing for idempotent usage recording. All callers that
 //! charge the same tenant must adopt this protocol before runtime cutover.
 use super::TokenCounts;
+use crate::json::{Object, Value};
+pub const LOCK_SQL: &str = include_str!("../../sql/lock_usage_owner.sql");
+pub const FIND_SQL: &str = include_str!("../../sql/find_usage.sql");
+
+/// Decode at most one stored usage. Balance/limit reflect the current locked
+/// tenant state; the historical charge amount and usage ID remain unchanged.
+pub fn decode_existing(rows: &[Object]) -> Result<Option<Existing>, Error> {
+    let row = match rows {
+        [] => return Ok(None),
+        [row] => row,
+        _ => return Err(Error::Conflict),
+    };
+    let text = |key| match row.get(key) {
+        Some(Value::String(s)) if !s.is_empty() => Ok(s.clone()),
+        _ => Err(Error::InvalidReceipt),
+    };
+    let integer = |key| match row.get(key) {
+        Some(Value::Number(n)) => n.as_str().parse::<i64>().map_err(|_| Error::InvalidReceipt),
+        _ => Err(Error::InvalidReceipt),
+    };
+    let count = |key| -> Result<u32, Error> {
+        let n = integer(key)?;
+        if !(0..=i64::from(i32::MAX)).contains(&n) {
+            return Err(Error::InvalidReceipt);
+        }
+        Ok(n as u32)
+    };
+    let receipt = Receipt {
+        usage_id: integer("usage_id")?,
+        cost_micro_cents: integer("cost_micro_cents")?,
+        remaining_balance_micro_cents: integer("remaining_balance_micro_cents")?,
+        over_limit: match row.get("over_limit") {
+            Some(Value::Bool(b)) => *b,
+            _ => return Err(Error::InvalidReceipt),
+        },
+    };
+    if receipt.usage_id <= 0 || receipt.cost_micro_cents < 0 {
+        return Err(Error::InvalidReceipt);
+    }
+    Ok(Some(Existing {
+        request: Request {
+            tenant: text("tenant_id")?,
+            session: text("session_id")?,
+            message: text("message_id")?,
+            provider: text("provider")?,
+            model: text("model")?,
+            counts: TokenCounts {
+                input_tokens: count("input_tokens")?,
+                output_tokens: count("output_tokens")?,
+                reasoning_tokens: count("reasoning_tokens")?,
+                cache_read_tokens: count("cache_read_tokens")?,
+                cache_write_tokens: count("cache_write_tokens")?,
+            },
+        },
+        receipt,
+    }))
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {

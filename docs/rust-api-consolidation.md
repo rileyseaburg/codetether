@@ -782,3 +782,13 @@ commit outcomes without retries. The production transaction adapter and rollout
 across all charging paths remain unimplemented; Python's current charging path
 does not yet participate in this protocol. This does not establish production
 idempotency or a policy for incrementally updated token counts.
+
+Usage recording now has concrete SQL for locking the tenant and checking stored
+message/session/workspace ownership, followed by a separate existing-usage
+lookup. The lookup returns at most two rows to detect legacy duplicate charges;
+the Rust decoder validates IDs, monetary integer fields, counts, and limits.
+Replay results preserve the charge ID/amount and report current tenant balance
+and limit status because historical post-charge balances are not stored.
+Isolated PostgreSQL checks cover valid/foreign ownership, missing usage, actual
+recorded token counts, and duplicate detection. These statements do not replace
+the still-required production transaction adapter or prove concurrent cutover.

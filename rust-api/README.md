@@ -738,3 +738,10 @@ the same key return a conflict. Unknown commit outcomes are explicit and never
 retried automatically. This is an adapter contract, not a production duplicate-
 charge guarantee: all charging paths must adopt the locking protocol, and legacy
 duplicate rows require reconciliation before cutover.
+
+The usage protocol now includes ownership-lock and existing-usage SQL plus a
+strict row decoder. Lookup is a separate command after locking under READ
+COMMITTED, and returns up to two rows so legacy duplicates cannot be silently
+accepted. Replays preserve the historical usage ID and charge amount but report
+the current balance and limit status, since the ledger does not store the
+original post-charge balance. Production transaction execution remains pending.
