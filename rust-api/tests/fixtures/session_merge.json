@@ -1,0 +1,256 @@
+[
+  {
+    "source": [],
+    "persisted": [
+      {
+        "id": "db"
+      }
+    ],
+    "expected": []
+  },
+  {
+    "source": [
+      {
+        "id": "source"
+      }
+    ],
+    "persisted": [],
+    "expected": [
+      {
+        "id": "source"
+      }
+    ]
+  },
+  {
+    "source": [
+      {
+        "id": "a",
+        "title": "worker",
+        "summary": {
+          "a": 1
+        }
+      }
+    ],
+    "persisted": [
+      {
+        "id": "a",
+        "title": "database",
+        "summary": {
+          "a": 2,
+          "b": 3
+        },
+        "version": "1"
+      },
+      {
+        "id": "b"
+      }
+    ],
+    "expected": [
+      {
+        "id": "b"
+      },
+      {
+        "id": "a",
+        "title": "worker",
+        "summary": {
+          "a": 1,
+          "b": 3
+        },
+        "version": "1"
+      }
+    ]
+  },
+  {
+    "source": [
+      {
+        "id": "a",
+        "summary": null
+      }
+    ],
+    "persisted": [
+      {
+        "id": "a",
+        "summary": {
+          "x": 1
+        }
+      }
+    ],
+    "expected": [
+      {
+        "id": "a",
+        "summary": null
+      }
+    ]
+  },
+  {
+    "source": [
+      {
+        "id": "a",
+        "title": "first"
+      },
+      {
+        "id": "a",
+        "title": "last"
+      }
+    ],
+    "persisted": [
+      {
+        "id": "a",
+        "summary": {
+          "x": 1
+        }
+      }
+    ],
+    "expected": [
+      {
+        "id": "a",
+        "summary": {
+          "x": 1
+        },
+        "title": "last"
+      }
+    ]
+  },
+  {
+    "source": [
+      {
+        "id": "a",
+        "updated": 1730000000123
+      }
+    ],
+    "persisted": [
+      {
+        "id": "b",
+        "updated_at": "2024-10-27T04:33:20+01:00"
+      }
+    ],
+    "expected": [
+      {
+        "id": "a",
+        "updated": 1730000000123
+      },
+      {
+        "id": "b",
+        "updated_at": "2024-10-27T04:33:20+01:00"
+      }
+    ]
+  },
+  {
+    "source": [
+      {
+        "id": "a",
+        "updated_at": "bad",
+        "created_at": "2026-01-01"
+      },
+      {
+        "id": "b"
+      }
+    ],
+    "persisted": [
+      {
+        "id": "c",
+        "created_at": "2026-01-02"
+      }
+    ],
+    "expected": [
+      {
+        "id": "c",
+        "created_at": "2026-01-02"
+      },
+      {
+        "id": "a",
+        "updated_at": "bad",
+        "created_at": "2026-01-01"
+      },
+      {
+        "id": "b"
+      }
+    ]
+  },
+  {
+    "source": [
+      {
+        "id": "z"
+      },
+      {
+        "id": "a"
+      }
+    ],
+    "persisted": [
+      {
+        "id": "m"
+      }
+    ],
+    "expected": [
+      {
+        "id": "z"
+      },
+      {
+        "id": "m"
+      },
+      {
+        "id": "a"
+      }
+    ]
+  },
+  {
+    "source": [
+      {
+        "title": "no id"
+      },
+      {
+        "id": "a"
+      }
+    ],
+    "persisted": [
+      {
+        "id": null
+      },
+      {
+        "id": "b"
+      }
+    ],
+    "expected": [
+      {
+        "id": "b"
+      },
+      {
+        "id": "a"
+      }
+    ]
+  },
+  {
+    "source": [
+      {
+        "id": "a",
+        "summary": {
+          "worker": 1
+        }
+      }
+    ],
+    "persisted": [
+      {
+        "id": "a",
+        "summary": {
+          "first": 1
+        }
+      },
+      {
+        "id": "a",
+        "summary": {
+          "second": 2
+        }
+      }
+    ],
+    "expected": [
+      {
+        "id": "a",
+        "summary": {
+          "second": 2,
+          "first": 1,
+          "worker": 1
+        }
+      }
+    ]
+  }
+]

@@ -803,6 +803,13 @@ sorts preserve integer precision when compared with float timestamps. Mixed text
 and numeric sort keys are rejected, matching Python's failed comparison rather
 than inventing an ordering. Merging sources and wiring the listing route remain.
 
+`session_merge` now combines already-authorized worker and durable records:
+worker fields override stored fields, summary objects merge shallowly, and
+database-only sessions remain in the result. Ten Python-derived fixtures cover
+duplicates, empty sources, field precedence, and timestamp ordering. This uses
+the existing extended ISO timestamp parser; uncommon Python-only date syntax is
+not yet covered. The source-selection pipeline and listing route remain pending.
+
 `session_sync::run` now commits a validated session-list batch and publishes the
 legacy Redis workspace-session snapshot only after all writes succeed. Partial
 or unknown commit failures report the confirmed prefix and leave the cache

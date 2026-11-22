@@ -886,3 +886,11 @@ stable descending order, and response envelope. Integer/float comparisons retain
 large integer precision. Incompatible text/numeric sort keys return an explicit
 error; structured sort keys are unsupported. Durable/cache merging and route
 integration remain unfinished.
+
+The source/durable session merge helper is now ported. Ten Python-captured cases
+verify source-field precedence, shallow summary merging, duplicate handling,
+empty-source behavior, durable-only sessions, and descending timestamp ordering.
+The helper accepts already-authorized records and performs no I/O. It uses the
+existing extended ISO date parser; broader Python `fromisoformat` syntax remains
+outside this fixture coverage. The complete source-selection and HTTP listing
+pipeline still need wiring.

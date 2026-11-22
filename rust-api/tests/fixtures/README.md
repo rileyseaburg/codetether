@@ -1,5 +1,11 @@
 # Python compatibility fixtures
 
+`session_merge.json` contains ten cases captured from
+`_merge_sessions_with_database` and its actual timestamp/sort helpers in
+`monitor_api.py`. The database lookup was replaced with a deterministic in-memory
+list. Cases cover source overrides, summary merge, duplicates, empty sources,
+invalid/missing IDs, and representative timestamp forms. No database was used.
+
 `session_pages.json` contains 75 cases captured from the nested query-matching
 and pagination helpers in `monitor_api.py::list_sessions`, including the outer
 endpoint's limit/offset clamps. Cases cover textual and numeric sorting, mixed
