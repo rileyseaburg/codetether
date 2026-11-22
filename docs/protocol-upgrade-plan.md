@@ -460,3 +460,20 @@ or implement. The Python MCP runtime remains until those replacements work.
 Validation: six Rust MCP unit tests pass, covering discovery, independent
 request metadata, version diagnostics, malformed envelopes, exact integer IDs
 and rejected discovery parameters. Library Clippy passes with warnings denied.
+
+The MCP HTTP request validator now applies an explicit Origin allowlist before
+body processing, accepts POST JSON requests, and requires one matching version
+and method header. Tool calls, prompt reads and resource reads additionally
+require a matching name/URI header. Name comparison decodes the standard UTF-8
+Base64 sentinel once, validates padding/unused bits, and rejects malformed or
+duplicate headers with HTTP 400 / `HeaderMismatch` (-32020). GET/DELETE return
+405; old session and replay headers do not establish protocol state.
+
+This implements request validation from the
+[Streamable HTTP binding](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http).
+It does not mount an authenticated endpoint: notification dispatch, response
+content negotiation, schema-driven custom parameter headers and streaming
+execution remain pending. Callers must authorize the validated request before
+running tools. Ten MCP unit tests pass, covering origins, mirrored header
+checks, Unicode/padded/sentinel names, malformed encoding and core metadata.
+Library Clippy passes with warnings denied.

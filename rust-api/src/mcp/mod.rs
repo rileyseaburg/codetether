@@ -1,6 +1,7 @@
 //! MCP 2026-07-28 request metadata and discovery. Transport bindings and tool
 //! execution are separate; client metadata is never authenticated identity.
 use crate::json::{self, Object, Value};
+pub mod http;
 
 pub const VERSION: &str = "2026-07-28";
 pub const PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
