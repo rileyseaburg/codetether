@@ -9,6 +9,7 @@ use std::{
 pub struct LocalClient {
     address: SocketAddr,
     timeout: Duration,
+    bearer: Option<String>,
 }
 pub struct ClientResponse {
     pub status: u16,
@@ -19,9 +20,27 @@ impl LocalClient {
         if !address.ip().is_loopback() || timeout.is_zero() {
             return Err(Error::BadRequest);
         }
-        Ok(Self { address, timeout })
+        Ok(Self {
+            address,
+            timeout,
+            bearer: None,
+        })
     }
-    /// No proxy, DNS, redirects, credentials, TLS downgrade, or automatic retries.
+    /// Explicit service credential, never ambient environment or request headers.
+    pub fn with_bearer(mut self, token: &str) -> Result<Self, Error> {
+        let base = token.trim_end_matches('=');
+        if token.len() > 4096
+            || base.is_empty()
+            || !base
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-._~+/".contains(&b))
+        {
+            return Err(Error::BadRequest);
+        }
+        self.bearer = Some(token.into());
+        Ok(self)
+    }
+    /// No proxy, DNS, redirects, TLS downgrade, or automatic retries.
     pub fn post_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         self.request("POST", path, body)
     }
@@ -46,10 +65,14 @@ impl LocalClient {
         let mut stream = Timed { stream, deadline };
         write!(
             stream,
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Length: {}\r\n\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Length: {}\r\n",
             self.address,
             body.len()
         )?;
+        if let Some(token) = &self.bearer {
+            write!(stream, "Authorization: Bearer {token}\r\n")?;
+        }
+        stream.write_all(b"\r\n")?;
         stream.write_all(body)?;
         read_response(&mut BufReader::new(stream))
     }
@@ -170,4 +193,41 @@ pub fn read_response<R: io::BufRead>(reader: &mut R) -> Result<ClientResponse, E
         bytes
     };
     Ok(ClientResponse { status, body })
+}
+
+#[cfg(test)]
+mod credential_tests {
+    use super::*;
+    #[test]
+    fn rejects_unsafe_or_unbounded_bearer_credentials_before_network_io() {
+        let address = "127.0.0.1:1".parse().unwrap();
+        for token in [
+            "",
+            "=",
+            "has space",
+            "x\r\nInjected: yes",
+            "x\0y",
+            "a=b",
+            "世界",
+        ] {
+            assert!(
+                LocalClient::new(address, Duration::from_secs(1))
+                    .unwrap()
+                    .with_bearer(token)
+                    .is_err()
+            );
+        }
+        assert!(
+            LocalClient::new(address, Duration::from_secs(1))
+                .unwrap()
+                .with_bearer(&"a".repeat(4097))
+                .is_err()
+        );
+        assert!(
+            LocalClient::new(address, Duration::from_secs(1))
+                .unwrap()
+                .with_bearer("abc.DEF_123-~+/==")
+                .is_ok()
+        );
+    }
 }

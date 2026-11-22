@@ -27,10 +27,9 @@ impl Repository for Store {
     fn cancel_pending(&self, _: &str, now: &Timestamp) -> Result<Option<AgentTask>, Error> {
         self.writes.set(self.writes.get() + 1);
         let mut task = self.task.borrow_mut();
-        if let Some(task) = &mut *task {
-            if !task.cancel_pending(now) {
-                return Err(Error::NotCancelable);
-            }
+        if let Some(task) = &mut *task
+            && !task.cancel_pending(now) {
+            return Err(Error::NotCancelable);
         }
         Ok(task.clone())
     }

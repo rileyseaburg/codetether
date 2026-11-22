@@ -905,6 +905,7 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
             writes: &mut store,
             workers: &registry,
             routing: &routing,
+            local_bearer: Some("synthetic-agent-credential"),
         };
         request.method = "GET".into();
         assert_eq!(endpoint.handle(&request, &now).unwrap().status, 405);
@@ -944,6 +945,9 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
             )
             .unwrap();
         request.body = br#"{"prompt":"Native local resume prompt","agent":"build"}"#.to_vec();
+        endpoint.local_bearer = None;
+        assert_eq!(endpoint.handle(&request, &now).unwrap().status, 503);
+        endpoint.local_bearer = Some("synthetic-agent-credential");
         let local_response = endpoint.handle(&request, &now).unwrap();
         local_agent.join().unwrap();
         assert_eq!(local_response.status, 200);
@@ -1308,6 +1312,10 @@ fn native_local_resume_agent(mut probe: Session) -> (u16, std::thread::JoinHandl
             .unwrap();
             assert_eq!(request.method, "POST");
             assert_eq!(request.target, path);
+            assert_eq!(
+                request.header_values("authorization").collect::<Vec<_>>(),
+                vec![b"Bearer synthetic-agent-credential".as_slice()]
+            );
             assert_eq!(
                 probe
                     .query("SELECT session_id FROM workspaces WHERE id='w1'", &[])

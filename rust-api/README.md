@@ -644,6 +644,12 @@ model after HTTP 422. Other errors and uncertain writes stop. Callers must obtai
 the endpoint from the authorized workspace registry and update active-session
 state only after success. This client does not launch replacement agents.
 
+The current agent requires bearer authentication for session requests. Configure
+`LocalAgent::with_bearer` with a service credential; `ResumeEndpoint::local_bearer`
+supplies it for the native HTTP resume path. Missing credentials stop local resume
+before prompt persistence or network calls. Credentials are explicit, validated,
+and never copied from inbound user headers or read from ambient environment.
+
 The local-agent client also reads message history through bounded GET requests.
 It uses the verified session/workspace association, checks returned session IDs,
 and keeps transport/status/invalid-history errors distinct from an empty list.

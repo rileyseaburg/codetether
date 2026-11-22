@@ -861,3 +861,21 @@ absence of the active-session update during those requests, and the final active
 session after a successful response. The same run retained remote/SSE and access
 control checks. Library Clippy passed. This fixture verifies protocol composition;
 it is not an end-to-end run of an external agent executable.
+
+Inspection of the separate agent repository's current crates layout confirmed
+`serve --port --hostname` and mandatory bearer authentication outside `/health`.
+The native loopback client now supports an explicit bounded bearer credential;
+`LocalAgent::with_bearer` and `ResumeEndpoint::local_bearer` connect it to resume.
+The endpoint refuses local resume without that credential before saving a prompt
+or contacting the agent. Invalid/empty/oversized/header-injecting credentials are
+rejected before I/O. No ambient environment or inbound user header supplies this
+service credential, and no Debug/log output exposes it. Provisioning the credential
+and launching an absent agent remain runtime integration work.
+
+Validation: the full pre-credential checkpoint passed 283 tests across 65 targets
+with 10 opt-in tests skipped. All-target Clippy then identified one collapsible
+conditional in an existing MCP test; that was fixed, and all-target Clippy passed.
+After the credential change, the full library suite and focused PostgreSQL/OPA
+conversation integration passed. The latter verifies a missing credential stops
+resume and both actual loopback init/message requests carry the configured bearer
+header. Existing commit ordering, tenant and worker-notification checks passed.

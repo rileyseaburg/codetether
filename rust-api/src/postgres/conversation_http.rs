@@ -140,6 +140,8 @@ pub struct ResumeEndpoint<'a, I> {
     pub writes: &'a mut Database,
     pub workers: &'a crate::workers::ConnectedRegistry,
     pub routing: &'a crate::routing::Config,
+    /// Credential for the local agent service, not the inbound user's token.
+    pub local_bearer: Option<&'a str>,
 }
 impl<I: IdentityVerifier> ResumeEndpoint<'_, I> {
     pub fn handle(
@@ -179,7 +181,12 @@ impl<I: IdentityVerifier> ResumeEndpoint<'_, I> {
                     local_agent::LocalAgent, resume_local, resume_local_http,
                 };
                 let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-                let agent = match LocalAgent::new(address, std::time::Duration::from_secs(30)) {
+                let Some(token) = self.local_bearer else {
+                    return Some(detail(503, "local_agent_credentials_unavailable"));
+                };
+                let agent = match LocalAgent::new(address, std::time::Duration::from_secs(30))
+                    .and_then(|agent| agent.with_bearer(token))
+                {
                     Ok(agent) => agent,
                     Err(_) => return Some(detail(503, "local_agent_unavailable")),
                 };

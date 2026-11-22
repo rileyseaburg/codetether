@@ -24,6 +24,13 @@ pub struct LocalAgent {
     client: LocalClient,
 }
 impl LocalAgent {
+    pub fn with_bearer(mut self, token: &str) -> Result<Self, Error> {
+        self.client = self
+            .client
+            .with_bearer(token)
+            .map_err(|_| Error::InvalidEndpoint)?;
+        Ok(self)
+    }
     pub fn details(&self, session: &SessionBinding<'_>) -> Result<Object, Error> {
         if !session.may_read() {
             return Err(Error::Forbidden);
