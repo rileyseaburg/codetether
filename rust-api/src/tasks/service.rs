@@ -7,7 +7,7 @@ use crate::{
     timestamp::Timestamp,
 };
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, Mutex},
 };
@@ -60,6 +60,11 @@ impl Drop for Subscription {
 pub struct TaskService<R: Repository> {
     repository: R,
     handlers: Arc<Mutex<Handlers>>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Reconciliation {
+    pub refreshed: usize,
+    pub missing: usize,
 }
 impl<R: Repository> TaskService<R> {
     pub fn new(repository: R) -> Self {
@@ -151,6 +156,28 @@ impl<R: Repository> TaskService<R> {
             final_event: state.is_terminal(),
         });
         Ok(true)
+    }
+    /// Recover current state for active listeners after a notification gap.
+    /// Snapshot unique IDs under the lock; storage reads and callbacks run
+    /// outside it. Newly registered streams perform their own initial read.
+    pub fn refresh_subscribers(&self) -> Result<Reconciliation, Error> {
+        let ids: BTreeSet<String> = self
+            .handlers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entries
+            .values()
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut result = Reconciliation::default();
+        for id in ids {
+            if self.refresh(&id)? {
+                result.refreshed += 1;
+            } else {
+                result.missing += 1;
+            }
+        }
+        Ok(result)
     }
     fn notify(&self, event: StatusEvent) {
         let callbacks: Vec<_> = self

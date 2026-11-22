@@ -199,3 +199,57 @@ fn task_notifications_reload_storage_instead_of_trusting_event_claims() {
     updates.close();
     assert!(matches!(updates.receive(&reader, WAIT), Err(UpdateError::Broker(_))));
 }
+
+#[test]
+fn reconnect_recovers_active_tasks_before_draining_concurrent_notifications() {
+    use codetether_api::tasks::{RedisTaskStore, TaskService, Reconciliation, updates::{TaskUpdates, Received}};
+    use std::sync::{Arc, Mutex, atomic::{AtomicUsize, Ordering}};
+    let redis = support::Redis::start(None);
+    let broker = Arc::new(Broker::new(redis.client()));
+    let writer = TaskService::new(RedisTaskStore::new(redis.client()));
+    let reader = TaskService::new(RedisTaskStore::new(redis.client()));
+    writer.create("watched".into(), None, None, &now()).unwrap();
+    writer.create("unwatched".into(), None, None, &now()).unwrap();
+    // An unrelated corrupt record must not block active-stream recovery.
+    redis.client().command(&[b"HSET", b"task:unwatched", b"status", b"invalid-state"]).unwrap();
+    let observed = Arc::new(Mutex::new(Vec::new()));
+    let notifications = Arc::new(AtomicUsize::new(0));
+    let published_to = Arc::new(AtomicUsize::new(0));
+    let mut guards = Vec::new();
+    for listener in 0..2 {
+        let events = observed.clone();
+        let publisher = broker.clone();
+        let calls = notifications.clone();
+        let subscribers = published_to.clone();
+        guards.push(reader.subscribe("watched".into(), move |event| {
+            events.lock().unwrap().push(event.clone());
+            if listener == 0 && calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                // Published during snapshot reconciliation: the new consumer
+                // must already be subscribed and retain this notification.
+                let delivery = publisher.publish_task_update("worker", event, &now()).unwrap();
+                subscribers.store(delivery.specific as usize, Ordering::SeqCst);
+            }
+        }).unwrap());
+    }
+    let missing_calls = Arc::new(AtomicUsize::new(0));
+    let missing_observer = missing_calls.clone();
+    guards.push(reader.subscribe("missing".into(), move |_| { missing_observer.fetch_add(1, Ordering::SeqCst); }).unwrap());
+    let mut disconnected = TaskUpdates::subscribe(&broker).unwrap();
+    disconnected.close();
+    writer.cancel("watched", &now()).unwrap();
+    broker.publish_task_update("worker", &StatusEvent { id: "watched".into(), state: TaskState::Cancelled, final_event: true }, &now()).unwrap();
+    assert!(observed.lock().unwrap().is_empty());
+    let (mut updates, result) = TaskUpdates::subscribe_and_reconcile(&broker, &reader).unwrap();
+    assert_eq!(result, Reconciliation { refreshed: 1, missing: 1 });
+    assert_eq!(missing_calls.load(Ordering::SeqCst), 0);
+    assert_eq!(published_to.load(Ordering::SeqCst), 1);
+    assert_eq!(observed.lock().unwrap().len(), 2, "each listener is notified once per unique task read");
+    assert!(observed.lock().unwrap().iter().all(|event| event.state == TaskState::Cancelled && event.final_event));
+    assert_eq!(updates.receive(&reader, WAIT).unwrap(), Received::Refreshed);
+    assert_eq!(observed.lock().unwrap().len(), 4);
+    drop(guards);
+    assert_eq!(reader.refresh_subscribers().unwrap(), Reconciliation::default());
+    let _bad = reader.subscribe("unwatched".into(), |_| {}).unwrap();
+    assert!(matches!(TaskUpdates::subscribe_and_reconcile(&broker, &reader),
+        Err(codetether_api::tasks::updates::Error::Storage(_))));
+}

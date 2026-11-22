@@ -1,6 +1,6 @@
 //! Consume the existing task.updated broker channel as storage invalidations.
 //! This is live pub/sub, not a durable outbox or authenticated event content.
-use super::{Repository, TaskService};
+use super::{Reconciliation, Repository, TaskService};
 use crate::{
     broker::{Broker, EventSubscription},
     json::Value,
@@ -29,6 +29,17 @@ impl TaskUpdates {
         Ok(Self {
             subscription: broker.subscribe("task.updated").map_err(Error::Broker)?,
         })
+    }
+    /// Recover a disconnected consumer. Establish live delivery before reading
+    /// snapshots so concurrent notifications queue behind reconciliation.
+    /// Returns no healthy subscription when any required storage read fails.
+    pub fn subscribe_and_reconcile<R: Repository>(
+        broker: &Broker,
+        tasks: &TaskService<R>,
+    ) -> Result<(Self, Reconciliation), Error> {
+        let subscription = Self::subscribe(broker)?;
+        let recovered = tasks.refresh_subscribers().map_err(Error::Storage)?;
+        Ok((subscription, recovered))
     }
     /// Caller owns the receive loop, shutdown and reconnection policy. A Redis
     /// transport error must not be treated as an idle, healthy subscription.

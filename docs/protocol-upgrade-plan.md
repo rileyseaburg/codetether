@@ -304,3 +304,22 @@ library Clippy. Separate writer/reader task-service instances share Redis and
 broker notifications without sharing local callbacks; the HTTP stream receives
 the committed cancellation even when the notification claims a pending state.
 Tests also cover forged completion, malformed notifications and missing tasks.
+
+`TaskUpdates::subscribe_and_reconcile` now recovers current state after a broker
+disconnect. It waits for the new Redis subscription acknowledgement before
+reloading the unique task IDs with active local listeners. Notifications arriving
+during those reads remain queued on the new connection. Recovery reads and
+callbacks execute outside the listener-registry lock; dropped listeners are no
+longer scanned and unrelated task records are not read. Missing tasks are counted
+without inventing status events, and storage failures prevent reporting a
+successfully reconciled subscription.
+
+This recovers latest state, not a history of every transition during downtime.
+Runtime reconnect scheduling, post-commit publishing and deletion signalling
+remain to be connected to the application lifecycle.
+
+Validation: 22 broker, task-lifecycle and HTTP stream tests pass, as does library
+Clippy. Recovery tests cover a cancellation missed while disconnected, multiple
+listeners on one task, notifications emitted during reconciliation, missing
+records, dropped listeners and failure on a corrupt watched record. An unrelated
+corrupt record does not prevent recovery.

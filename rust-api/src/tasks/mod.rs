@@ -10,7 +10,7 @@ use crate::{
 };
 pub use change::Change;
 pub use redis_store::RedisTaskStore;
-pub use service::{StatusEvent, Subscription, TaskService};
+pub use service::{Reconciliation, StatusEvent, Subscription, TaskService};
 
 /// Repository failures do not expose stored task payloads or credentials.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
