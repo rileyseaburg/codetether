@@ -1,5 +1,5 @@
 //! Local resume sequence. The caller selects the agent from the authorized
-//! workspace registry and updates active-session state after success.
+//! workspace registry. Active-session state is persisted after agent success.
 use super::{
     MessageIds, Resume,
     access::SessionBinding,
@@ -29,6 +29,8 @@ pub enum Error {
     Message(message_write::Error),
     Persistence(message_write::CommitError),
     Agent(super::local_agent::Error),
+    /// The agent completed; only the subsequent active-session commit failed.
+    Activation(message_write::CommitError),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Failure {
@@ -49,7 +51,7 @@ pub fn run_with_generated_ids(
     request: Resume<'_>,
     config: &Config,
     now: &Timestamp,
-    services: Services<'_, impl message_write::Database>,
+    services: Services<'_, impl message_write::Database + super::active_session::Database>,
 ) -> Result<Completed, Failure> {
     authorize(session, &request)?;
     let ids = if request.prompt.is_some_and(|prompt| !prompt.is_empty()) {
@@ -92,7 +94,7 @@ pub fn run(
     ids: Option<MessageIds<'_>>,
     config: &Config,
     now: &Timestamp,
-    services: Services<'_, impl message_write::Database>,
+    services: Services<'_, impl message_write::Database + super::active_session::Database>,
 ) -> Result<Completed, Failure> {
     authorize(session, &request)?;
     let plan = super::prepare_resume(config, request, ids, now)
@@ -134,6 +136,11 @@ pub fn run(
             prompt_committed,
             cache_errors,
         })?;
+    super::active_session::activate(session, services.database).map_err(|error| Failure {
+        error: Error::Activation(error),
+        prompt_committed,
+        cache_errors,
+    })?;
     let mut response = Object::from([
         ("success".into(), Value::Bool(true)),
         ("session_id".into(), Value::String(session.id().into())),

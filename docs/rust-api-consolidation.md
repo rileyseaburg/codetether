@@ -1035,3 +1035,12 @@ returns an explicit unsupported error on non-Unix platforms. Local resume
 uses the existing Python `msg_` and `prt_` compact-ID formats after validating
 the session scope; the explicit-ID entry point remains for deterministic tests.
 Remote resume and the production HTTP/runtime wiring remain outstanding.
+
+Local resume now includes a durable active-session update after agent success.
+The SQL locks the eligible session and conditionally updates only its verified
+workspace/tenant. Isolated PostgreSQL tests cover valid and legacy sessions and
+show that foreign or missing sessions and wrong tenants leave the previous
+active session intact. The resume fixture checks that prompt-write failure and
+agent failure do not trigger activation. Activation failure has its own error
+variant, preserving the distinction between an agent failure and a later state
+commit failure. Production connection wiring is still required.

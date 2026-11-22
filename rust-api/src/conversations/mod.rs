@@ -1,5 +1,6 @@
 //! Workspace conversation continuity, distinct from OAuth login sessions.
 pub mod access;
+pub mod active_session;
 pub mod history;
 pub mod history_http;
 pub mod history_reader;

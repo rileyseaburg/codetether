@@ -912,10 +912,11 @@ write-authorized session and matching request IDs. A supplied prompt must commit
 before cache updates or agent requests; uncertain commits stop the sequence.
 Cache errors remain visible but do not undo persistence or prevent the agent
 exchange. Agent failures carry whether the prompt commit was confirmed.
-The caller still supplies generated message/part IDs, selects the authorized
-agent endpoint, and updates active-session state after success. Remote task
-submission, on-demand startup, monitoring events, and the production resume HTTP
-route remain to be connected.
+The generated-ID wrapper supplies message/part IDs; the explicit-ID entry point
+remains for deterministic tests. The caller selects the authorized agent
+endpoint, and resume persists active-session state after agent success. Remote
+task submission, on-demand startup, monitoring events, and the production resume
+HTTP route remain to be connected.
 
 `ids::Uuid` now generates UUID v4 identifiers from Unix OS entropy and exposes
 Python-compatible compact and hyphenated representations. It propagates entropy
@@ -924,3 +925,11 @@ failures; non-Unix platforms currently return `Unsupported`. The local resume
 identifiers only for supplied prompts, and then runs the persistence/agent
 sequence. Tests cover fixed version/variant bits, entropy failures, OS generation,
 and generated IDs reaching the scoped message write.
+
+Local resume now persists the active session after the agent exchange succeeds.
+`active_session::activate` updates the workspace only if its tenant and the
+session's workspace/tenant still match the verified binding; legacy null session
+tenants remain supported. Failed prompt writes and failed agent exchanges never
+reach this update. An activation error is a separate failure stage because the
+agent may already have completed its work. The database adapter must return only
+a confirmed commit; production database transport remains unresolved.

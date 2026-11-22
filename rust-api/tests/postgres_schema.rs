@@ -171,6 +171,33 @@ fn message_upsert_checks_ownership_and_never_overwrites_another_session() {
         assert_eq!(denied["authorized"], Value::Bool(false));
         assert_eq!(denied["sessions"], Value::Array(vec![]));
     }
+    {
+        use codetether_api::conversations::active_session::SQL;
+        let activate = |session: &str, workspace: &str, tenant: &str| {
+            db.sql(&format!("PREPARE active_session(text,text,text) AS {SQL}; EXECUTE active_session('{session}','{workspace}','{tenant}');"))
+        };
+        assert_eq!(activate("s1", "w1", "t1"), "w1");
+        assert_eq!(
+            db.sql("SELECT session_id FROM workspaces WHERE id='w1';"),
+            "s1"
+        );
+        for (session, workspace, tenant) in [
+            ("s2", "w1", "t1"),
+            ("s1", "w1", "t2"),
+            ("missing", "w1", "t1"),
+        ] {
+            assert_eq!(activate(session, workspace, tenant), "");
+            assert_eq!(
+                db.sql("SELECT session_id FROM workspaces WHERE id='w1';"),
+                "s1"
+            );
+        }
+        assert_eq!(activate("legacy", "w1", "t1"), "w1");
+        assert_eq!(
+            db.sql("SELECT session_id FROM workspaces WHERE id='w1';"),
+            "legacy"
+        );
+    }
     let budget = |tenant: &str| {
         use codetether_api::{
             billing::budget::Decision,

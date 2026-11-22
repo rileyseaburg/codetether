@@ -2401,6 +2401,8 @@ fn exercise_local_resume(session: &codetether_api::conversations::access::Sessio
         committed: Arc<AtomicBool>,
         fail: bool,
         calls: usize,
+        activations: usize,
+        fail_activation: bool,
         ids: Vec<String>,
     }
     impl message_write::Database for Store {
@@ -2424,6 +2426,29 @@ fn exercise_local_resume(session: &codetether_api::conversations::access::Sessio
                 panic!()
             };
             Ok(vec![id.clone()])
+        }
+    }
+    impl codetether_api::conversations::active_session::Database for Store {
+        fn commit_active_session(
+            &mut self,
+            sql: &str,
+            parameters: &[Value],
+        ) -> Result<Vec<String>, CommitError> {
+            assert!(self.committed.load(Ordering::SeqCst));
+            assert_eq!(sql, codetether_api::conversations::active_session::SQL);
+            assert_eq!(
+                parameters,
+                &[
+                    Value::String("session".into()),
+                    Value::String("workspace".into()),
+                    Value::String("t1".into())
+                ]
+            );
+            self.activations += 1;
+            if self.fail_activation {
+                return Err(CommitError::OutcomeUnknown);
+            }
+            Ok(vec!["workspace".into()])
         }
     }
     let committed = Arc::new(AtomicBool::new(false));
@@ -2475,6 +2500,8 @@ fn exercise_local_resume(session: &codetether_api::conversations::access::Sessio
         committed,
         fail: true,
         calls: 0,
+        activations: 0,
+        fail_activation: false,
         ids: vec![],
     };
     let failed = resume::run(
@@ -2500,6 +2527,7 @@ fn exercise_local_resume(session: &codetether_api::conversations::access::Sessio
     ));
     assert!(memory.snapshot(session).unwrap().is_none());
     assert_eq!(store.calls, 1);
+    assert_eq!(store.activations, 0);
     store.fail = false;
     let completed = resume::run(
         session,
@@ -2518,6 +2546,7 @@ fn exercise_local_resume(session: &codetether_api::conversations::access::Sessio
     assert!(completed.prompt_committed);
     assert_eq!(completed.cache_errors, 0);
     assert_eq!(store.calls, 2);
+    assert_eq!(store.activations, 1);
     assert_eq!(memory.snapshot(session).unwrap().unwrap().len(), 1);
     assert_eq!(completed.response, json::parse(r#"{"success":true,"message":"Session resumed","session_id":"session","active_session_id":"session","response":{}}"#).unwrap());
     server.join().unwrap();
@@ -2545,8 +2574,54 @@ fn exercise_local_resume(session: &codetether_api::conversations::access::Sessio
         })
     ));
     assert_eq!(store.calls, 3);
+    assert_eq!(store.activations, 1);
     assert_eq!(store.ids[2].len(), 36);
     assert!(store.ids[2].starts_with("msg_"));
     assert_eq!(&store.ids[2][16..17], "4");
     assert_ne!(store.ids[2], store.ids[1]);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let init_agent =
+        LocalAgent::new(listener.local_addr().unwrap(), Duration::from_secs(2)).unwrap();
+    let init_server = std::thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let request =
+            codetether_api::http::read_request(&mut BufReader::new(socket.try_clone().unwrap()))
+                .unwrap();
+        assert!(request.target.starts_with("/session/session/init?"));
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .unwrap();
+    });
+    store.fail_activation = true;
+    let mut no_prompt = request();
+    no_prompt.prompt = None;
+    let failed_activation = resume::run_with_generated_ids(
+        session,
+        no_prompt,
+        &Config::default(),
+        &now,
+        resume::Services {
+            agent: &init_agent,
+            database: &mut store,
+            memory: Some(&memory),
+            redis: None,
+        },
+    );
+    assert!(matches!(
+        failed_activation,
+        Err(resume::Failure {
+            error: resume::Error::Activation(CommitError::OutcomeUnknown),
+            prompt_committed: false,
+            cache_errors: 0
+        })
+    ));
+    assert_eq!(store.calls, 3, "no prompt must not write a message");
+    assert_eq!(
+        store.activations, 2,
+        "activation must not retry on uncertain commit"
+    );
+    init_server.join().unwrap();
 }
