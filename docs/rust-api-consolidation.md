@@ -251,5 +251,13 @@ cover epoch/window resync plus unsequenced advisories. Native bounds count UTF-8
 bytes and reject noncanonical signed/coerced cursor numbers; these differences
 are documented. Epoch minting uses Unix OS entropy. The worker-store lifetime
 matches the Python process-local store; no durable replay guarantee is added.
-Atomic replay-to-live subscription, worker routes, non-Unix entropy, and the
+Worker routes, non-Unix entropy, and the
 documented real-worker disconnect/restart acceptance experiments remain pending.
+
+The worker stream hub now performs replay snapshot and live registration under
+one publication lock. Bounded replay prefixes are delivered before the live
+queue, avoiding a replay/live gap without requiring the replay to fit in that
+queue. Real-socket tests cover publication racing reconnect (events 51–150 in
+order, once), resync before new live events, overflow followed by replay, and
+cleanup after worker re-registration. This is a process-local delivery component;
+authenticated worker routes and cross-process broker integration are unfinished.

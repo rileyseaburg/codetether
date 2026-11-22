@@ -69,6 +69,7 @@ impl EventSender {
     }
 }
 pub struct EventStream {
+    prefix: Vec<Event>,
     receiver: Receiver<Event>,
     overflow: Arc<AtomicBool>,
     // Holds a task subscription until transport completion/disconnect.
@@ -87,6 +88,7 @@ impl EventStream {
                 overflow: overflow.clone(),
             },
             Self {
+                prefix: Vec::new(),
                 receiver,
                 overflow,
                 guard: None,
@@ -97,11 +99,32 @@ impl EventStream {
         self.guard = Some(Box::new(guard));
         self
     }
+    /// Replay is sent before the live queue, without consuming its capacity.
+    pub fn with_prefix(mut self, prefix: Vec<Event>) -> Result<Self, EventError> {
+        if prefix.len() > 1024 || prefix.iter().map(|e| e.0.len()).sum::<usize>() > 4 * 1024 * 1024
+        {
+            return Err(EventError::TooLarge);
+        }
+        self.prefix = prefix;
+        Ok(self)
+    }
     pub(super) fn drive(
         &self,
         shutdown: &AtomicBool,
         mut write: impl FnMut(&[u8]) -> io::Result<()>,
     ) -> io::Result<()> {
+        for event in &self.prefix {
+            if shutdown.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            if self.overflow.load(Ordering::Acquire) {
+                return Err(io::ErrorKind::ConnectionAborted.into());
+            }
+            write(event.as_bytes())?;
+            if event.1 {
+                return Ok(());
+            }
+        }
         let mut last_write = Instant::now();
         loop {
             if shutdown.load(Ordering::Acquire) {

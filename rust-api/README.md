@@ -250,9 +250,19 @@ Cursors must use canonical unsigned decimal sequence numbers. JSON whitespace
 and SSE field order may differ from Python, while event names, IDs, and payloads
 retain their meaning; replay within the native ring returns identical frames.
 Tests cover 55 Python resume decisions, gap replay, advisory classification,
-window/epoch resync, byte bounds, and worker-state retention. Live subscription
-must be registered under the same lock as the replay snapshot; that integration
-and the worker-client acceptance experiments are still outstanding.
+window/epoch resync, byte bounds, and worker-state retention.
+
+`WorkerStreams` now registers live subscriptions under the same lock used to
+publish events and capture replay. Replay frames are sent as a bounded prefix
+before the live queue, so replay length does not consume live queue capacity.
+Worker/subscriber limits are explicit. Overflow disconnects a slow subscriber
+while retaining sequenced events for reconnect. Dropped streams unregister their
+subscription; permanent worker removal closes subscribers and discards the epoch.
+Unique subscription IDs prevent cleanup of an old connection from removing a
+new registration's subscription. Socket tests cover concurrent publication and
+resume, resync-before-live ordering, overflow/reconnect, and stale cleanup.
+The hub is process-local and requires authenticated callers. Production worker
+routes and the real worker-client acceptance experiments are still outstanding.
 
 The HTTP client supports bounded Content-Length, chunked, and connection-close
 responses with a total request deadline. It does not use proxies, follow redirects,

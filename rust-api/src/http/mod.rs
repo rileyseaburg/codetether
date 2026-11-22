@@ -8,6 +8,7 @@ pub mod replay;
 mod request;
 mod response;
 mod server;
+pub mod worker_streams;
 pub use request::{Header, Request, read_request};
 pub use response::{Response, write_response};
 pub use server::{ServerConfig, serve};
