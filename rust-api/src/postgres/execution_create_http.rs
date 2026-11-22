@@ -7,7 +7,7 @@ use super::{
     usage,
 };
 use crate::{
-    conversations::access,
+    conversations::{access, resume_notify},
     dispatch::Prepared,
     execution::store::Publisher,
     http::{Request, Response},
@@ -28,6 +28,7 @@ pub struct Services<'a, P> {
     pub roles: &'a RoleConfig,
     pub routing: &'a routing::Config,
     pub publisher: P,
+    pub workers: &'a crate::workers::ConnectedRegistry,
 }
 struct Verified(Object);
 impl IdentityVerifier for Verified {
@@ -205,12 +206,42 @@ pub fn handle<P: Publisher>(
         Ok(id) => id.hyphenated(),
         Err(_) => return failure(503, "id_unavailable"),
     };
-    match execution_create::create(config, &workspace, &prepared, &id, now, &services.publisher) {
+    let profiles = |tenant: &str, slug: &str| database.worker_profile(tenant, slug);
+    let owns = |tenant: &str, worker: &str, workspace: &str| {
+        database
+            .worker_owns(tenant, worker, workspace)
+            .map_err(|_| ())
+    };
+    let notifier = resume_notify::Notifier {
+        registry: services.workers,
+        profiles: &profiles,
+        owns: &owns,
+    };
+    let notified = std::cell::Cell::new(0usize);
+    let notification_failed = std::cell::Cell::new(false);
+    let publish = |task: &crate::execution::AgentTask| {
+        match notifier.publish_task(&workspace, task) {
+            Ok(workers) => notified.set(workers.len()),
+            Err(_) => notification_failed.set(true),
+        }
+        services.publisher.publish(task)
+    };
+    match execution_create::create(config, &workspace, &prepared, &id, now, &publish) {
         Ok(created) => {
             let mut response = no_store(Response::json(201, &created.task.to_value()));
             response
                 .headers
                 .push(("Location".into(), format!("/v1/agent/tasks/{id}")));
+            if notification_failed.get() {
+                response
+                    .headers
+                    .push(("X-CodeTether-Notification-Errors".into(), "1".into()));
+            } else {
+                response.headers.push((
+                    "X-CodeTether-Workers-Notified".into(),
+                    notified.get().to_string(),
+                ));
+            }
             if created.publication.is_err() {
                 response
                     .headers

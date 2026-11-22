@@ -1,5 +1,5 @@
 //! Deliver a committed resume task through the existing scoped worker registry.
-use super::access::SessionBinding;
+use super::access::{SessionBinding, WorkspaceBinding};
 use crate::{
     execution::{AgentTask, Status},
     json::{Object, Value},
@@ -46,6 +46,31 @@ impl Notifier<'_> {
         {
             return Err(Error::WrongScope);
         }
+        self.publish_task(session.workspace(), task)
+    }
+
+    /// Notify eligible workspace owners after a task has durably committed.
+    pub fn publish_task(
+        &self,
+        workspace: &WorkspaceBinding,
+        task: &AgentTask,
+    ) -> Result<Vec<String>, Error> {
+        if !workspace.may_write() {
+            return Err(Error::Forbidden);
+        }
+        if task.status() != Status::Pending {
+            return Err(Error::InvalidTask);
+        }
+        let value = task.notification_value();
+        let Value::Object(row) = &value else {
+            return Err(Error::InvalidTask);
+        };
+        let Some(Value::Object(metadata)) = row.get("metadata") else {
+            return Err(Error::InvalidTask);
+        };
+        if text(row, "codebase_id")? != Some(workspace.id()) {
+            return Err(Error::WrongScope);
+        }
         let required = match metadata.get("required_capabilities") {
             None | Some(Value::Null) => vec![],
             Some(Value::Array(values)) => values
@@ -58,13 +83,13 @@ impl Notifier<'_> {
             _ => return Err(Error::InvalidTask),
         };
         let target = Task {
-            codebase_id: Some(session.workspace().id()),
+            codebase_id: Some(workspace.id()),
             target_agent: text(row, "target_agent_name")?,
             target_worker: text(metadata, "target_worker_id")?,
             agent_type: text(row, "agent_type")?,
             required_capabilities: &required,
         };
-        let scoped = workers::scope_task(&value, session.workspace().tenant_id(), self.profiles)
+        let scoped = workers::scope_task(&value, workspace.tenant_id(), self.profiles)
             .map_err(Error::Profile)?;
         self.registry
             .notify_owned(&target, &scoped, self.owns)

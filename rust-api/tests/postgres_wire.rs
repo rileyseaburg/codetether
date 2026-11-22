@@ -2177,6 +2177,11 @@ fn exercise_conversation_runtime(
                 if (request.path().ends_with("/complete") && response.status == 200)
                     || (request.path() == "/v1/agent/tasks" && response.status == 201) {
                     assert!(response.headers.contains(&("X-CodeTether-Publication-Errors".into(), "1".into())));
+                    if response.status == 201 {
+                        assert!(response.headers.contains(&("X-CodeTether-Workers-Notified".into(), "1".into())));
+                        assert!(!response.headers.iter().any(|(name, _)| name == "X-CodeTether-Notification-Errors"));
+                    }
+
                 }
                 response
             },
@@ -2515,8 +2520,8 @@ fn exercise_conversation_runtime(
                 tenant: "t1".into(),
                 id: "listing-stale".into(),
                 agent_name: "codetether-agent".into(),
-                codebases: vec![],
-                capabilities: vec![],
+                codebases: vec!["w1".into()],
+                capabilities: vec!["persistent".into()],
             },
             &connected_now,
             None,
@@ -2571,6 +2576,20 @@ fn exercise_conversation_runtime(
     for query in ["status=invalid", "limit=0", "offset=-1", "status=pending&status=running", "workspace_id=x&codebase_id=y", "worker_id=%ff", "tenant_id=t2"] {
         assert_eq!(client.get_json(&format!("/v1/agent/tasks?{query}")).unwrap().status, 422);
     }
+    let (_, _submission_stream) = worker_connections.connect(
+        codetether_api::workers::Registration {
+            tenant: "t1".into(), id: "worker-two".into(),
+            agent_name: "codetether-agent".into(), codebases: vec!["w1".into()],
+            capabilities: vec!["persistent".into()],
+        }, &connected_now, None,
+    ).unwrap();
+    let (_, foreign_submission_stream) = worker_connections.connect(
+        codetether_api::workers::Registration {
+            tenant: "t2".into(), id: "foreign-submission".into(),
+            agent_name: "codetether-agent".into(), codebases: vec!["w1".into()],
+            capabilities: vec!["persistent".into()],
+        }, &connected_now, None,
+    ).unwrap();
     let submission = br#"{"workspace_id":"w1","title":"HTTP submission","prompt":"Build this","priority":2,"model_ref":"openai/test-model"}"#;
     assert_eq!(anonymous.post_json("/v1/agent/tasks", submission).unwrap().status, 401);
     assert_eq!(client.post_json("/v1/agent/tasks", br#"{"workspace_id":"w2","title":"Foreign","prompt":"No"}"#).unwrap().status, 403);
@@ -2591,6 +2610,16 @@ fn exercise_conversation_runtime(
     assert_eq!(heartbeat_probe.query("SELECT count(*)::text FROM tasks WHERE id=$1", &[Some(uncertain_id)]).unwrap().rows, vec![vec![Some("0".into())]]);
     assert!(!published.lock().unwrap().iter().any(|task| task.id() == uncertain_id));
     heartbeat_probe.batch("DROP TRIGGER reject_http_creation ON tasks; DROP FUNCTION reject_http_creation();").unwrap();
+    worker_connections.remove("t1", "worker-two").unwrap();
+    worker_connections.remove("t1", "listing-stale").unwrap();
+    worker_connections.remove("t2", "foreign-submission").unwrap();
+    let delivered = receive_submission_stream(_submission_stream);
+    assert!(delivered.contains("event: task_available"));
+    assert!(delivered.contains(created_id));
+    assert!(!delivered.contains(uncertain_id));
+    assert!(!receive_submission_stream(_connected_stream).contains("event: task_available"));
+    assert!(!receive_submission_stream(foreign_submission_stream).contains("event: task_available"));
+
     heartbeat_probe
         .query(
             "UPDATE workers SET last_seen='2020-01-01' WHERE worker_id='worker-two'",
@@ -3764,4 +3793,39 @@ fn exercise_task_creation(db: &Database, workspace: &codetether_api::conversatio
     invalid.arguments.insert("codebase_id".into(), Value::String("foreign".into()));
     assert!(matches!(create(&config, workspace, &invalid, "create-wrong", now, &publish), Err(Error::Invalid)));
     assert_eq!(published.get(), 1);
+}
+
+fn receive_submission_stream(stream: codetether_api::http::events::EventStream) -> String {
+    use codetether_api::http::{self, Outgoing, ServerConfig};
+    use std::{
+        io::{Read, Write},
+        net::{TcpStream, TcpListener},
+        sync::{
+            Arc, Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let shutdown = stop.clone();
+    let pending = Mutex::new(Some(stream));
+    let server = std::thread::spawn(move || {
+        http::serve(listener, ServerConfig::default(), shutdown, move |_| {
+            Outgoing::Events(pending.lock().unwrap().take().unwrap())
+        })
+        .unwrap()
+    });
+    let mut socket = TcpStream::connect(address).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    socket
+        .write_all(b"GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+    let mut output = String::new();
+    socket.read_to_string(&mut output).unwrap();
+    stop.store(true, Ordering::Release);
+    server.join().unwrap();
+    output
 }

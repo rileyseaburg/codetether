@@ -1138,3 +1138,9 @@ The unconnected creation/initial-prompt helpers have been removed. The existing
 Rust worker owns those operations through
 its task/session protocol. See [the protocol boundary](../docs/rust-agent-protocol-boundary.md)
 for verified contracts, migration direction, and the remaining cutover tests.
+
+Native task creation now notifies eligible connected workspace owners after
+commit using the existing `task_available` event. Notification and publication
+failures are reported separately from successful persistence; see
+[the worker contract](../docs/rust-worker-execution.md#task-submission-notifications).
+This is exercised through the shared runtime, not yet activated by the probe CLI.

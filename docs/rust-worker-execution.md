@@ -96,3 +96,21 @@ tasks, or replace notification delivery and retry services.
 native HTTP requests with synthetic test-only credentials, competing claims,
 checkpoint recovery, stale leases, tenant isolation and deferred commit failures.
 Real Keycloak/SPIFFE verification and a real worker execution are separate gates.
+
+### Task submission notifications
+
+The shared native HTTP runtime sends `task_available` through the existing
+connected worker registry after a new task's PostgreSQL commit succeeds. It
+rechecks durable workspace ownership and applies tenant, capability, target,
+and persona restrictions; advertising a workspace does not grant access.
+
+Creation returns `201` once committed, including when no worker is connected.
+`X-CodeTether-Workers-Notified` counts queued notifications, not acknowledgements
+or execution. A notification failure adds `X-CodeTether-Notification-Errors: 1`;
+the separate event publisher still runs and retains its own publication-error
+header. Delivery can be partial on failure, so the notified count is omitted in that case. These errors do not roll back or
+resubmit the task. A failed or uncertain commit emits no notification.
+
+This connects task creation to the in-process registry. Production identity
+verification and activation of the worker event HTTP endpoint remain required
+before the standalone binary can serve this flow.
