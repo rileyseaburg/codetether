@@ -62,5 +62,9 @@ fn strings(row: &Object, field: &'static str) -> Result<Vec<String>, ModelError>
         _ => Err(error(field, "expected array")),
     }
 }
+mod artifact;
+mod state;
 #[cfg(test)]
 mod tests;
+pub use artifact::Artifact;
+pub use state::TaskState;

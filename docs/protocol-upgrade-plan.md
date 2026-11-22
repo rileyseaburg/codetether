@@ -64,3 +64,10 @@ encoding, and ProtoJSON field aliases. Tests reject ambiguous content, malformed
 binary data, unknown fields and duplicate aliases. This is a codec increment;
 current-version task models, dispatch and production endpoint wiring are still
 required. It does not establish complete A2A conformance.
+
+A2A 1.0 artifact codecs now preserve output parts, metadata and extension IDs,
+and reject empty artifacts and legacy content shapes. The task-state model uses
+the current enum names and numeric values, with separate terminal and interrupted
+classifications so requests for user input or authentication are not mistaken
+for completed execution. Seven focused codec tests pass. Full task/status
+serialization, streaming envelopes and dispatcher integration remain open.

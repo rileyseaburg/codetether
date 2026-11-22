@@ -82,3 +82,52 @@ fn proto_field_aliases_normalize_and_duplicates_fail() {
         assert!(Message::from_value(&value(input)).is_err());
     }
 }
+#[test]
+fn artifact_retains_output_metadata_and_requires_content() {
+    let input = value(
+        r#"{"artifactId":"a1","name":"result","description":"output","parts":[{"data":{"answer":42}}],"metadata":{"revision":1},"extensions":["https://example.test/ext"]}"#,
+    );
+    assert_eq!(Artifact::from_value(&input).unwrap().to_value(), input);
+    for input in [
+        r#"{"artifactId":"a","parts":[]}"#,
+        r#"{"artifactId":"a"}"#,
+        r#"{"parts":[{"text":"x"}]}"#,
+        r#"{"artifactId":"a","parts":[{"kind":"text","text":"x"}]}"#,
+    ] {
+        assert!(Artifact::from_value(&value(input)).is_err());
+    }
+    let alias = value(r#"{"artifact_id":"a","parts":[{"text":"x"}]}"#);
+    assert_eq!(Artifact::from_value(&alias).unwrap().artifact_id, "a");
+}
+#[test]
+fn task_states_distinguish_interruption_from_terminal_results() {
+    let cases = [
+        (TaskState::Submitted, false, false),
+        (TaskState::Working, false, false),
+        (TaskState::Completed, true, false),
+        (TaskState::Failed, true, false),
+        (TaskState::Canceled, true, false),
+        (TaskState::InputRequired, false, true),
+        (TaskState::Rejected, true, false),
+        (TaskState::AuthRequired, false, true),
+    ];
+    for (index, (state, terminal, interrupted)) in cases.into_iter().enumerate() {
+        assert_eq!(
+            TaskState::from_value(&Value::from((index + 1) as u64)).unwrap(),
+            state
+        );
+        assert_eq!(TaskState::from_value(&state.to_value()).unwrap(), state);
+        assert_eq!(state.is_terminal(), terminal);
+        assert_eq!(state.is_interrupted(), interrupted);
+    }
+    for input in [
+        "0",
+        "9",
+        "null",
+        "true",
+        "\"completed\"",
+        "\"TASK_STATE_UNSPECIFIED\"",
+    ] {
+        assert!(TaskState::from_value(&value(input)).is_err());
+    }
+}
