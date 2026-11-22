@@ -266,6 +266,16 @@ Publication occurs only after a confirmed commit, and publication failure does
 not roll back the task. Stable task/iteration IDs support reconciliation after
 an unknown commit.
 
-Polling and application startup still need to invoke this dispatch operation
-before the Python loop manager can be retired. Billing lookup errors fail closed;
-a missing user is denied. Full audit-event publication remains unconnected.
+The owned Rust loop worker now polls this dispatch operation for a supplied
+authorized workspace. Polls use bounded pages and retain a cursor between ticks
+so a denied loop cannot monopolize the first page. Each dispatch rechecks due
+time and ownership under its lock; competing pollers cannot bypass the daily
+cap. Publication failures are counted separately from dispatch failures.
+An uncertain commit stops the worker and preserves the loop, iteration, and
+task IDs in status for reconciliation. Shutdown interrupts interval waits and
+joins any in-flight poll.
+
+Application startup still needs to create workers from current authorization
+and run the tenant maintenance/recovery service before the Python loop manager
+can be retired. Billing lookup errors fail closed; a missing user is denied.
+Full audit-event publication remains unconnected.

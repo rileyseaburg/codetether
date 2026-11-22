@@ -1134,6 +1134,7 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
     let read_binding = access::authorize_history_workspace("create-workspace", &identity, &create_reads, &opa, &RoleConfig::default()).unwrap();
     exercise_task_creation(&db, &create_binding, &read_binding, &now);
     exercise_loop_dispatch(&db, &create_binding, &read_binding, &now);
+    exercise_loop_worker(&db, create_binding, &now);
     {
         use codetether_api::{
             http::Request,
@@ -4184,4 +4185,53 @@ fn exercise_loop_dispatch(db: &Database, workspace: &codetether_api::conversatio
     probe.batch("UPDATE perpetual_loops SET user_id=NULL,cost_today_cents=500 WHERE id='dispatch-loop';").unwrap();
     assert!(attempt(workspace).unwrap().is_none());
     assert_eq!(probe.query("SELECT status FROM perpetual_loops WHERE id='dispatch-loop'",&[]).unwrap().rows,vec![vec![Some("budget_exhausted".into())]]);
+}
+
+fn exercise_loop_worker(db: &Database, workspace: codetether_api::conversations::access::WorkspaceBinding, now: &codetether_api::timestamp::Timestamp) {
+    use codetether_api::{execution::AgentTask, postgres::{usage::Config, loop_worker::{poll, Worker, Options}}, routing};
+    use std::sync::{Arc, mpsc};
+    let workspace=Arc::new(workspace);
+    let config=||Config { socket:db.dir.join(".s.PGSQL.5432"),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5) };
+    let options=Options { interval:Duration::from_millis(20),limit:1,downgrade_threshold:0.8 };
+    let mut probe=db.connect();
+    probe.batch("INSERT INTO perpetual_loops(id,tenant_id,workspace_id,persona_slug,user_id,max_iterations_per_day) VALUES ('poll-a-denied','t1','create-workspace','test','missing-user',1),('poll-b-due','t1','create-workspace','test',NULL,1);").unwrap();
+    let publish=|_:&AgentTask|Ok::<(),()>(());
+    let first=poll(&config(),&routing::Config::default(),&workspace,options,None,now,&publish).unwrap();
+    assert_eq!(first.skipped,1);
+    assert_eq!(first.next_cursor.as_deref(),Some("poll-a-denied"));
+    // Racing readers may see the same due loop. The locked dispatch must
+    // recheck its counter so only one reader can create its final daily task.
+    let counts=std::thread::scope(|scope| {
+        let a=scope.spawn(||poll(&config(),&routing::Config::default(),&workspace,options,first.next_cursor.as_deref(),now,&publish).unwrap());
+        let b=scope.spawn(||poll(&config(),&routing::Config::default(),&workspace,options,first.next_cursor.as_deref(),now,&publish).unwrap());
+        (a.join().unwrap().dispatched,b.join().unwrap().dispatched)
+    });
+    assert_eq!(counts.0+counts.1,1);
+    assert_eq!(probe.query("SELECT count(*)::text FROM perpetual_loop_iterations WHERE loop_id='poll-b-due'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    probe.batch("INSERT INTO perpetual_loops(id,tenant_id,workspace_id,persona_slug,max_iterations_per_day) VALUES ('poll-c-service','t1','create-workspace','test',1);").unwrap();
+    let (sent,received)=mpsc::channel();
+    let mut worker=Worker::start(config(),routing::Config::default(),workspace.clone(),options,move |task:&AgentTask|{sent.send(task.id().to_owned()).unwrap();Err::<(),()>(())}).unwrap();
+    let task=received.recv_timeout(Duration::from_secs(10)).unwrap();
+    worker.shutdown().unwrap();
+    worker.shutdown().unwrap();
+    assert!(worker.is_finished());
+    let status=worker.status().unwrap();
+    assert_eq!(status.dispatched,1);
+    assert_eq!(status.publication_failed,1);
+    assert!(status.skipped>=1);
+    assert_eq!(probe.query("SELECT loop_id FROM perpetual_loop_iterations WHERE task_id=$1",&[Some(&task)]).unwrap().rows,vec![vec![Some("poll-c-service".into())]]);
+    // Uncertain commits halt polling and retain generated IDs for inspection.
+    probe.batch("INSERT INTO perpetual_loops(id,tenant_id,workspace_id,persona_slug,max_iterations_per_day) VALUES ('poll-d-uncertain','t1','create-workspace','test',1); CREATE FUNCTION reject_poll_loop() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='poll-d-uncertain' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_poll_loop AFTER UPDATE ON perpetual_loops DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_poll_loop();").unwrap();
+    let mut uncertain=Worker::start(config(),routing::Config::default(),workspace,options,|_:&AgentTask| -> Result<(),()> {panic!("unconfirmed dispatch published")}).unwrap();
+    let deadline=std::time::Instant::now()+Duration::from_secs(10);
+    while !uncertain.is_finished() {
+        assert!(std::time::Instant::now()<deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    uncertain.shutdown().unwrap();
+    let attempt=uncertain.status().unwrap().uncertain.unwrap();
+    assert_eq!(attempt.loop_id,"poll-d-uncertain");
+    assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE id=$1",&[Some(&attempt.task_id)]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(probe.query("SELECT count(*)::text FROM perpetual_loop_iterations WHERE id=$1",&[Some(&attempt.iteration_id)]).unwrap().rows,vec![vec![Some("0".into())]]);
+    probe.batch("DROP TRIGGER reject_poll_loop ON perpetual_loops; DROP FUNCTION reject_poll_loop();").unwrap();
 }
