@@ -967,25 +967,6 @@ class TaskClaimRequest(BaseModel):
     task_id: str
 
 
-async def _db_task_claimed_by_worker(task_id: str, worker_id: str) -> bool:
-    """Return whether durable task state says this worker owns a running task."""
-    try:
-        from . import database as db
-
-        task = await db.db_get_task(task_id)
-        if not task:
-            return False
-        return (
-            str(task.get('worker_id') or '') == worker_id
-            and str(task.get('status') or '') == 'running'
-        )
-    except Exception as e:
-        logger.debug(
-            f'Failed to check DB task ownership for {task_id}/{worker_id}: {e}'
-        )
-        return False
-
-
 class TaskReleaseRequest(BaseModel):
     """Request to release a task."""
 

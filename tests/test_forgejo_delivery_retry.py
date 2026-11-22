@@ -83,7 +83,6 @@ def webhook_request(monkeypatch):
     monkeypatch.setattr(
         webhook, '_api_base', lambda *a: 'https://forge.example/api/v1'
     )
-    monkeypatch.setattr(webhook, '_active_task', AsyncMock(return_value=False))
     monkeypatch.setattr(webhook, '_comment', AsyncMock())
     req = AsyncMock()
     req.headers = {'X-Forgejo-Event': 'issues'}

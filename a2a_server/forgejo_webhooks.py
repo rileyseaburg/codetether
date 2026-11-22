@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import importlib
 import os
 
 from collections.abc import AsyncIterator
@@ -248,23 +247,6 @@ async def _comment(base: str, repo: str, number: int, body: str) -> None:
         f'/repos/{quote(owner, safe="")}/{quote(name, safe="")}/issues/{number}/comments',
         {'body': body},
     )
-
-
-async def _active_task(repo: str, number: int) -> bool:
-    db = importlib.import_module('a2a_server.database')
-    pool = await db.get_pool()
-    if not pool:
-        return False
-    async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            """SELECT id FROM tasks WHERE status IN ('pending','queued','running','in_progress')
-               AND COALESCE(metadata, '{}'::jsonb)->>'source' = 'forgejo-webhook'
-               AND COALESCE(metadata, '{}'::jsonb)->>'repo' = $1
-               AND COALESCE(metadata, '{}'::jsonb)->>'issue_number' = $2 LIMIT 1""",
-            repo,
-            str(number),
-        )
-    return bool(row)
 
 
 async def _ensure_workspace(

@@ -3,6 +3,18 @@
 Status: Rust implementation started; security/persistence boundary under
 clarification; no runtime cutover yet.
 
+Python retirement is incremental: remove the superseded Python implementation
+and its obsolete imports/test stubs in the same change that establishes a
+verified Rust runtime replacement. Unused code can be removed immediately after
+reference checks and affected behavior tests. A Rust helper or fixture alone is
+not a runtime replacement; retain handlers that still serve active consumers.
+
+The unused Python `_db_task_claimed_by_worker` and `_active_task` helpers have
+been removed along with their obsolete test references. The live worker release
+check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
+webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
+that those production services have cut over to Rust.
+
 ## Verification checkpoint (2026-11-22)
 
 At implementation commit `b87c2fae`, the complete default Rust test suite passes:
