@@ -723,3 +723,21 @@ skipping via `--migrate-only`, and confirmed that a failing migration rolls back
 its write and prevents the listener from opening. Both binary CLI/probe tests
 and binary Clippy passed. Readiness remains 503 pending authenticated dispatch
 and the remaining persistent services; this is not the API cutover yet.
+
+`postgres::conversations::Database` now resolves authoritative workspace and
+session ownership and reads session lists, details, and message history through
+the native PostgreSQL connection. All identifiers and limits are separately
+bound parameters. Reads require the existing authorized workspace/session
+bindings and validate database envelopes using the established conversation
+codecs. The SQL rechecks current tenant ownership for every read, including
+legacy sessions whose tenant is inherited from their workspace. Connection
+errors discard the session; the adapter never reconnects implicitly.
+
+Validation: an isolated PostgreSQL plus real repository OPA policy test passed.
+It checked workspace ownership, missing/foreign/conflicting session exclusion,
+SQL-like identifiers, history ordering and limits, empty legacy history, lists
+and details, and denial through previously valid bindings after workspace tenant
+ownership changed. Library Clippy passed. The test uses a synthetic verified
+identity to isolate database/policy behavior; it does not prove cryptographic
+login verification. Conversation writes, resume dispatch and authenticated HTTP
+composition still need native runtime wiring.

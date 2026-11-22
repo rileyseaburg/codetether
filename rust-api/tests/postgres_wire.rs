@@ -525,3 +525,123 @@ fn executable_migrates_before_listening_and_aborts_on_migration_failure() {
         vec![vec![Some("1".into())]]
     );
 }
+
+#[test]
+#[ignore = "requires Docker, local postgres:16-alpine image and OPA; isolated database and policy server"]
+fn native_conversation_reads_recheck_tenant_ownership() {
+    use codetether_api::{
+        conversations::access::{self, SessionResolver, WorkspaceResolver},
+        json::{self, Object, Value},
+        policy::{Opa, Rule, access::IdentityVerifier, input::RoleConfig},
+        postgres::conversations::Database as Conversations,
+        protocol::rpc::tasks::AccessError,
+    };
+    use std::{net::TcpListener, process::Child};
+    struct Process(Child);
+    impl Drop for Process {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    // Synthetic verified identity only for this transport/policy integration test.
+    struct Identity(Object);
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> {
+            Ok(self.0.clone())
+        }
+    }
+    let Value::Object(user) = json::parse(r#"{"user_id":"test","roles":["admin"],"tenant_id":"t1","auth_source":"keycloak","scopes":[]}"#).unwrap() else { panic!() };
+    let identity = Identity(user);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    let mut policy = Process(
+        Command::new("opa")
+            .args([
+                "run",
+                "--server",
+                "--addr",
+                &address.to_string(),
+                "--log-level",
+                "error",
+            ])
+            .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../policies"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let opa = Opa::new(address).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while opa.evaluate(Rule::Access, &Object::new()).is_err() {
+        assert!(policy.0.try_wait().unwrap().is_none());
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let db = Database::start();
+    let mut setup = db.connect();
+    setup
+        .batch(codetether_api::migrations::BASE_SCHEMA)
+        .unwrap();
+    setup.batch("INSERT INTO tenants(id,realm_name) VALUES ('t1','r1'),('t2','r2');
+        INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('w1','one','/one','t1'),('w2','two','/two','t2');
+        INSERT INTO sessions(id,workspace_id,tenant_id) VALUES ('s1','w1','t1'),('foreign','w2','t2'),('conflicting','w1','t2'),('legacy','w1',NULL);
+        INSERT INTO session_messages(id,session_id,role,content,created_at) VALUES ('m2','s1','assistant','second','2026-01-02'),('m1','s1','user','first','2026-01-01'),('secret','foreign','user','private','2026-01-01');").unwrap();
+    let store = Conversations::connect(
+        &db.dir.join(".s.PGSQL.5432"),
+        "postgres",
+        "postgres",
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    assert!(store.resolve("missing").unwrap().is_none());
+    assert_eq!(
+        store.resolve("w1").unwrap().unwrap().tenant_id.as_deref(),
+        Some("t1")
+    );
+    for id in ["foreign", "conflicting", "missing", "s1' OR true --"] {
+        assert!(store.resolve_session("t1", "w1", id).unwrap().is_none());
+    }
+    let workspace =
+        access::authorize_history_workspace("w1", &identity, &store, &opa, &RoleConfig::default())
+            .unwrap();
+    assert!(matches!(
+        access::authorize_history_workspace("w2", &identity, &store, &opa, &RoleConfig::default()),
+        Err(access::Error::Forbidden)
+    ));
+    let session = workspace.bind_session("s1", &store).unwrap();
+    let legacy = workspace.bind_session("legacy", &store).unwrap();
+    assert!(store.history(&legacy, 100).unwrap().is_empty());
+    let history = store.history(&session, 1).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0]["content"], Value::String("first".into()));
+    assert_eq!(store.history(&session, 100).unwrap().len(), 2);
+    let listing = store.sessions(&workspace, 100).unwrap();
+    let Value::Object(listing) = listing else {
+        panic!()
+    };
+    let Value::Array(sessions) = &listing["sessions"] else {
+        panic!()
+    };
+    assert_eq!(sessions.len(), 2);
+    assert!(sessions.iter().all(|value| matches!(value, Value::Object(row) if row["id"] == Value::String("s1".into()) || row["id"] == Value::String("legacy".into()))));
+    assert!(
+        matches!(store.details(&session).unwrap(), Value::Object(row) if matches!(&row["sessions"], Value::Array(rows) if rows.len() == 1))
+    );
+    setup
+        .query("UPDATE workspaces SET tenant_id='t2' WHERE id='w1'", &[])
+        .unwrap();
+    assert_eq!(store.history(&session, 100), Err(access::Error::Forbidden));
+    assert_eq!(
+        store.sessions(&workspace, 100),
+        Err(access::Error::Forbidden)
+    );
+    assert_eq!(store.details(&session), Err(access::Error::Forbidden));
+    assert!(
+        store
+            .resolve_session("t1", "w1", "legacy")
+            .unwrap()
+            .is_none()
+    );
+}

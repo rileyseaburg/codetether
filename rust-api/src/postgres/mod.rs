@@ -4,6 +4,7 @@ mod wire;
 mod batch;
 pub mod migrations;
 pub mod execution;
+pub mod conversations;
 use std::{
     io::{Read, Write},
     net::Shutdown,
