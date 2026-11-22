@@ -962,3 +962,18 @@ repeated polling was empty. Dropping a registry with a live fixture cleared the
 port/status and released its listener. All-target Clippy passed. Background
 polling, HTTP on-demand startup composition and recovery after the API itself
 crashes still remain to be wired.
+
+`postgres::agent_monitor::Monitor` periodically reaps exited processes through
+the owned-agent registry, with counters for polls, reaped children and cleanup
+failures. Its thread holds only a weak registry reference between polls and has
+an interruptible interval wait. Explicit shutdown joins the thread; Drop uses
+the same shutdown path. An in-flight cleanup remains bounded by its configured
+database timeout rather than being retried or abandoned mid-transaction.
+
+Validation: the unit test rejects invalid intervals and interrupts a 60-second
+wait promptly, with idempotent shutdown and no retained strong registry owner.
+The real PostgreSQL/OPA/process integration test triggered a child exit and let
+the monitor, without manual reaping, clear the recorded agent port. Cleanup
+reported one reaped child and zero failures. All-target Clippy passed. The
+monitor is ready for runtime composition; automatic HTTP startup and API-crash
+reconciliation remain outstanding.

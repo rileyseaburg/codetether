@@ -1611,7 +1611,7 @@ fn exercise_agent_process(
     );
     probe.batch("DROP TRIGGER reject_agent_publication ON workspaces; DROP FUNCTION reject_agent_publication();").unwrap();
     use codetether_api::postgres::agent_registry::{Error as RegistryError, Registry};
-    let registry = Registry::default();
+    let registry = std::sync::Arc::new(Registry::default());
     assert_eq!(registry.start(connect(), workspace, &config).unwrap(), port);
     assert_eq!(
         registry.start(connect(), workspace, &config),
@@ -1640,6 +1640,35 @@ fn exercise_agent_process(
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(registry.reap_exited().unwrap().is_empty());
+    fs::remove_file(&exit_file).unwrap();
+    registry.start(connect(), workspace, &config).unwrap();
+    let mut monitor = codetether_api::postgres::agent_monitor::Monitor::start(
+        &registry,
+        Duration::from_millis(10),
+    )
+    .unwrap();
+    fs::write(&exit_file, b"exit").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while monitor.status().unwrap().reaped == 0 {
+        assert!(
+            Instant::now() < deadline,
+            "background monitor did not reap child"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(monitor.status().unwrap().failures, 0);
+    monitor.shutdown().unwrap();
+    monitor.shutdown().unwrap();
+    assert_eq!(
+        probe
+            .query(
+                "SELECT agent_port::text FROM workspaces WHERE id=$1",
+                &[Some(workspace.id())]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![None]]
+    );
     config.environment.remove("EXIT_FILE");
     registry.start(connect(), workspace, &config).unwrap();
     drop(registry);
