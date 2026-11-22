@@ -764,3 +764,9 @@ It preserves the success body (`success`, `messages_count`), exposes cache/usage
 error counts in response headers, and distinguishes partial or uncertain writes
 from success. The router must authenticate and match the body worker ID against
 the authorized permit. These contracts are not yet registered in `app::handle`.
+
+The sync HTTP handler now invokes the complete sync/usage operation with an
+existing permit. It accepts current `workspaces` and legacy `codebases` routes,
+decodes each identifier once, and checks URL scope, method, JSON media type, and
+body worker before storage access. It still requires the caller to authenticate
+and resolve the permit; `app::handle` does not yet enable this route.

@@ -817,3 +817,11 @@ the unchanged legacy success body, degradation count headers, and partial or
 uncertain persistence errors. Authentication and body/permit worker matching
 remain router obligations. No live route has been registered yet; the default
 runtime remains unready pending production authentication and storage adapters.
+
+The worker sync HTTP handler now connects parsing and response formatting to
+the sync/cache/usage operation. Both workspace route names are supported, path
+identifiers are decoded once, and URL scope plus body worker are checked against
+the existing authorization permit. Tests cover malformed path components,
+legacy aliases, wrong scope/worker/method/media type with no writes, and successful
+dispatch with a controlled database. Production route registration remains
+disabled until identity, ownership lookup, and database adapters are supplied.

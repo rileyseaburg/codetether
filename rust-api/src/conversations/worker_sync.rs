@@ -99,6 +99,12 @@ pub struct Permit<'a, 'workspace> {
     worker: String,
 }
 impl Permit<'_, '_> {
+    pub fn workspace_id(&self) -> &str {
+        self.session.workspace().id()
+    }
+    pub fn session_id(&self) -> &str {
+        self.session.id()
+    }
     /// Record usage only after message persistence succeeds. The supplied
     /// recorder must implement the idempotent usage transaction protocol.
     /// Request tenant/session IDs always come from this verified permit.

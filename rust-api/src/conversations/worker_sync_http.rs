@@ -12,6 +12,103 @@ pub struct Body {
     pub worker_id: String,
     pub messages: Vec<Value>,
 }
+#[derive(Debug, PartialEq, Eq)]
+pub struct Route {
+    pub workspace: String,
+    pub session: String,
+}
+pub fn route(path: &str) -> Option<Route> {
+    let parts: Vec<_> = path.split('/').collect();
+    if parts.len() != 9
+        || parts[..3] != ["", "v1", "agent"]
+        || !matches!(parts[3], "workspaces" | "codebases")
+        || parts[5] != "sessions"
+        || parts[7..] != ["messages", "sync"]
+    {
+        return None;
+    }
+    Some(Route {
+        workspace: segment(parts[4])?,
+        session: segment(parts[6])?,
+    })
+}
+fn segment(raw: &str) -> Option<String> {
+    let mut bytes = Vec::new();
+    let mut input = raw.as_bytes().iter().copied();
+    while let Some(b) = input.next() {
+        bytes.push(if b == b'%' {
+            let hi = char::from(input.next()?).to_digit(16)?;
+            let lo = char::from(input.next()?).to_digit(16)?;
+            (hi * 16 + lo) as u8
+        } else {
+            b
+        });
+    }
+    let value = String::from_utf8(bytes).ok()?;
+    if value.is_empty()
+        || matches!(value.as_str(), "." | "..")
+        || value
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '/' | '\\'))
+    {
+        return None;
+    }
+    Some(value)
+}
+/// Invoke only after authenticating and creating a permit for the routed
+/// resource. This guard checks the resource and worker again before any I/O.
+pub fn handle(
+    request: &crate::http::Request,
+    permit: &worker_sync::Permit<'_, '_>,
+    database: &mut impl super::message_write::Database,
+    caches: worker_sync::Caches<'_>,
+    now: &crate::timestamp::Timestamp,
+    record: impl FnMut(
+        &crate::billing::usage::Request,
+    ) -> Result<crate::billing::usage::Recorded, crate::billing::usage::Error>,
+) -> Response {
+    let Some(resource) = route(request.path()) else {
+        return failure(404, "not_found", 0, false);
+    };
+    if resource.workspace != permit.workspace_id() || resource.session != permit.session_id() {
+        return failure(403, "scope_mismatch", 0, false);
+    }
+    if request.method != "POST" {
+        let mut response = failure(405, "method_not_allowed", 0, false);
+        response.headers.push(("Allow".into(), "POST".into()));
+        return response;
+    }
+    let types: Vec<_> = request.header_values("content-type").collect();
+    if types.len() > 1
+        || types.first().is_some_and(|raw| {
+            let Ok(text) = std::str::from_utf8(raw) else {
+                return true;
+            };
+            let media = text
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            media != "application/json"
+                && !(media.starts_with("application/") && media.ends_with("+json"))
+        })
+    {
+        return failure(415, "unsupported_media_type", 0, false);
+    }
+    let body = match Body::parse(&request.body) {
+        Ok(body) => body,
+        Err(error) => return invalid(error),
+    };
+    if !body.matches(permit) {
+        return failure(403, "worker_mismatch", 0, false);
+    }
+    let result = permit.synchronize_with_usage(&body.messages, now, database, caches, record);
+    match result {
+        Ok(result) => response(Ok(&result)),
+        Err(error) => response(Err(error)),
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InvalidBody {
     Json,

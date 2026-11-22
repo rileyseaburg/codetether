@@ -6,6 +6,29 @@ use codetether_api::{
     },
     json,
 };
+
+#[test]
+fn routes_decode_each_identifier_once_and_preserve_legacy_alias() {
+    for collection in ["workspaces", "codebases"] {
+        let parsed = worker_sync_http::route(&format!(
+            "/v1/agent/{collection}/work%20space/sessions/s%C3%A9ssion/messages/sync"
+        ))
+        .unwrap();
+        assert_eq!(parsed.workspace, "work space");
+        assert_eq!(parsed.session, "séssion");
+    }
+    for id in ["", ".", "..", "%2f", "%5c", "%00", "%ff", "%xy", "%"] {
+        assert!(
+            worker_sync_http::route(&format!(
+                "/v1/agent/workspaces/{id}/sessions/s/messages/sync"
+            ))
+            .is_none()
+        );
+    }
+    assert!(
+        worker_sync_http::route("/v1/agent/workspaces/w/sessions/s/messages/sync/extra").is_none()
+    );
+}
 #[test]
 fn sync_body_requires_worker_and_object_messages() {
     let body =

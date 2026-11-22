@@ -1008,6 +1008,94 @@ fn exercise_worker_synchronize(
         vec![json::parse(r#"{"id":"complete","sessionID":"session","content":"new"}"#).unwrap()];
     let memory = MemoryHistory::new(2, 1024).unwrap();
     let mut store = Store(false, 0);
+    {
+        use codetether_api::{conversations::worker_sync_http, http::Request};
+        let mut request = Request {
+            method: "POST".into(),
+            target: "/v1/agent/workspaces/workspace/sessions/session/messages/sync".into(),
+            headers: vec![],
+            trailers: vec![],
+            body: br#"{"worker_id":"worker","messages":[{"id":"http","content":"hello"}]}"#
+                .to_vec(),
+        };
+        for (target, method, body, status) in [
+            (
+                "/v1/agent/workspaces/other/sessions/session/messages/sync",
+                "POST",
+                br#"{"worker_id":"worker","messages":[]}"#.as_slice(),
+                403,
+            ),
+            (
+                "/v1/agent/workspaces/workspace/sessions/session/messages/sync",
+                "GET",
+                br#"{}"#.as_slice(),
+                405,
+            ),
+            (
+                "/v1/agent/workspaces/workspace/sessions/session/messages/sync",
+                "POST",
+                br#"{"worker_id":"imposter","messages":[]}"#.as_slice(),
+                403,
+            ),
+            (
+                "/v1/agent/workspaces/workspace/sessions/session/messages/sync",
+                "POST",
+                br#"{}"#.as_slice(),
+                422,
+            ),
+        ] {
+            let bad = Request {
+                target: target.into(),
+                method: method.into(),
+                body: body.to_vec(),
+                headers: vec![],
+                trailers: vec![],
+            };
+            let response = worker_sync_http::handle(
+                &bad,
+                permit,
+                &mut store,
+                Caches {
+                    memory: None,
+                    redis: None,
+                },
+                now,
+                |_| panic!("denied request reached billing"),
+            );
+            assert_eq!(response.status, status);
+            assert_eq!(store.1, 0);
+        }
+        let response = worker_sync_http::handle(
+            &request,
+            permit,
+            &mut store,
+            Caches {
+                memory: None,
+                redis: None,
+            },
+            now,
+            |_| panic!("user message is not billable"),
+        );
+        assert_eq!(response.status, 200);
+        assert_eq!(store.1, 1);
+        request.headers.push(codetether_api::http::Header {
+            name: "content-type".into(),
+            value: b"text/plain".to_vec(),
+        });
+        let response = worker_sync_http::handle(
+            &request,
+            permit,
+            &mut store,
+            Caches {
+                memory: None,
+                redis: None,
+            },
+            now,
+            |_| panic!(),
+        );
+        assert_eq!(response.status, 415);
+        assert_eq!(store.1, 1);
+    }
     let billable = vec![
         json::parse(r#"{"id":"bill1","tenant_id":"forged","role":"assistant","model":"p/m","tokens":{"input":2}}"#).unwrap(),
         json::parse(r#"{"id":"skip","role":"user","model":"p/m","tokens":{"input":2}}"#).unwrap(),
