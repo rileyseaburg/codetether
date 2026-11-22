@@ -432,3 +432,24 @@ plus an explicit unknown-ownership check. This does not authenticate a worker,
 perform a durable claim, or deliver a notification. The connected-worker
 registry, ownership lookup, persona permission enrichment, and integration with
 the stream hub remain outstanding.
+
+`workers::ConnectedRegistry` now joins connected-worker state, notification
+eligibility, and the SSE hub. Registrations, heartbeat timestamps, busy/current
+task state, and workspace lists are held locally. Connection handles carry a
+generation so old callbacks cannot update or remove a replacement connection.
+Reconnect replaces live subscriptions while preserving the worker's epoch and
+replay window. Dropping a stream removes its matching connection; explicit
+`remove` also discards replay. Retained worker epochs count toward the configured
+hub limit until explicit removal.
+
+Notification ownership callbacks run outside registry locks. Before publication,
+the registry rechecks connection generation, busy state, and routing eligibility.
+Unknown or failed ownership never grants delivery. Notifications use unsequenced
+`task_available`; progress uses retained, sequenced `progress`. A returned worker
+ID means its queue accepted the notification, not that it claimed or executed it.
+An error may follow earlier successful deliveries; callers must not infer rollback.
+Stream cleanup guards now compose, preserving both hub and registry cleanup.
+Socket tests cover delivery, reconnect epochs, stale handles, ownership lookup
+reentrancy, busy-state changes, and cleanup. Heartbeats are not persisted yet;
+claim release, persona permission enrichment, cross-replica delivery, and
+production authenticated endpoints remain outstanding.

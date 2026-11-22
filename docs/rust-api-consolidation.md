@@ -355,3 +355,14 @@ workspace exceptions, and literal notification capability checks are preserved.
 The runtime connected-worker registry, authoritative ownership resolution,
 persona permission enrichment, durable claim enforcement, and stream-hub
 integration still need implementation. Python worker delivery remains active.
+
+The connected-worker registry now integrates routing eligibility with the native
+SSE hub. It tracks local heartbeat, workspace and busy state; generation-bound
+handles protect reconnects from stale callbacks. Reconnect retains replay,
+and stream cleanup removes only the matching connection. Ownership callbacks
+run outside locks and worker state is checked again before queuing a task.
+Real-socket tests verify task/progress delivery and reconnect sequence continuity;
+additional tests cover guard composition and lookup/busy-state races. This is
+still local delivery: database heartbeat persistence, claim/release coordination,
+persona scoping, cross-replica transport, and authenticated route integration are
+not complete. No Python worker endpoint has been replaced.

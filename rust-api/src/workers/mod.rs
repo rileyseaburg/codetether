@@ -1,6 +1,8 @@
 //! Notify-time worker routing. Eligibility is not a claim, identity proof, or
 //! authorization grant; durable claim-time checks remain mandatory.
+mod connected;
 use crate::{json::Value, protocol::models::python_text};
+pub use connected::{ConnectedRegistry, ConnectedWorker, Connection, Error, Registration};
 pub struct Worker<'a> {
     pub id: &'a str,
     pub agent_name: &'a str,

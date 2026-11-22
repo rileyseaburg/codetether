@@ -1,0 +1,156 @@
+#![cfg(unix)]
+use codetether_api::{
+    http::{self, Outgoing, ServerConfig, events::EventStream},
+    json::Value,
+    timestamp::Timestamp,
+    workers::{ConnectedRegistry, Error, Registration, Task},
+};
+use std::{
+    io::{Read, Write},
+    net::{TcpListener, TcpStream},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+fn receive(stream: EventStream) -> String {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let shutdown = stop.clone();
+    let pending = Mutex::new(Some(stream));
+    let thread = std::thread::spawn(move || {
+        http::serve(listener, ServerConfig::default(), shutdown, move |_| {
+            Outgoing::Events(pending.lock().unwrap().take().unwrap())
+        })
+        .unwrap()
+    });
+    let mut socket = TcpStream::connect(address).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    socket
+        .write_all(b"GET /events HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .unwrap();
+    let mut output = String::new();
+    socket.read_to_string(&mut output).unwrap();
+    stop.store(true, Ordering::Release);
+    thread.join().unwrap();
+    output
+}
+fn now() -> Timestamp {
+    Timestamp::from_value(&Value::String("2026-11-22T12:00:00".into())).unwrap()
+}
+fn registration() -> Registration {
+    Registration {
+        id: "w".into(),
+        agent_name: "a".into(),
+        capabilities: vec!["persistent".into()],
+        codebases: vec!["project".into()],
+    }
+}
+fn task(codebase: &str) -> Task<'_> {
+    Task {
+        codebase_id: Some(codebase),
+        target_worker: None,
+        target_agent: None,
+        agent_type: Some("build"),
+        required_capabilities: &[],
+    }
+}
+#[test]
+fn eligible_task_and_sequenced_progress_reach_real_socket() {
+    let registry = ConnectedRegistry::new(2, 8).unwrap();
+    let (connection, stream) = registry.connect(registration(), &now(), None).unwrap();
+    assert_eq!(
+        registry
+            .notify(
+                &task("project"),
+                &Value::String("task-1".into()),
+                |_, _| panic!("registered workspace needs no lookup")
+            )
+            .unwrap(),
+        ["w"]
+    );
+    registry
+        .progress(&connection, &Value::String("progress-1".into()))
+        .unwrap();
+    registry.remove("w").unwrap();
+    let output = receive(stream);
+    assert!(output.contains("event: task_available"));
+    assert!(output.contains("event: progress"));
+    assert_eq!(output.lines().filter(|l| l.starts_with("id:")).count(), 1);
+    assert!(output.contains("task-1"));
+    assert!(output.contains("progress-1"));
+}
+#[test]
+fn reconnect_retains_epoch_and_stale_cleanup_cannot_remove_replacement() {
+    let registry = ConnectedRegistry::new(1, 8).unwrap();
+    let (old, old_stream) = registry.connect(registration(), &now(), None).unwrap();
+    registry.progress(&old, &Value::from(1_i64)).unwrap();
+    let (new, new_stream) = registry.connect(registration(), &now(), None).unwrap();
+    let old_output = receive(old_stream);
+    assert_eq!(registry.snapshot().unwrap().len(), 1);
+    assert_eq!(
+        registry.heartbeat(&old, &now()),
+        Err(Error::StaleConnection)
+    );
+    registry.heartbeat(&new, &now()).unwrap();
+    registry.progress(&new, &Value::from(2_i64)).unwrap();
+    registry.remove("w").unwrap();
+    let new_output = receive(new_stream);
+    let old_id = old_output.lines().find(|l| l.starts_with("id:")).unwrap();
+    let new_id = new_output.lines().find(|l| l.starts_with("id:")).unwrap();
+    assert_eq!(
+        old_id.rsplit_once('.').unwrap().0,
+        new_id.rsplit_once('.').unwrap().0
+    );
+    assert!(new_id.ends_with(".2"));
+}
+#[test]
+fn ownership_lookup_does_not_hold_lock_and_busy_state_is_rechecked() {
+    let registry = ConnectedRegistry::new(1, 8).unwrap();
+    let (connection, stream) = registry.connect(registration(), &now(), None).unwrap();
+    assert!(
+        registry
+            .notify(&task("other"), &Value::Null, |id, codebase| {
+                assert_eq!(id, "w");
+                assert_eq!(codebase, "other");
+                registry
+                    .set_task(&connection, Some("already-running".into()))
+                    .unwrap();
+                Ok(true)
+            })
+            .unwrap()
+            .is_empty()
+    );
+    registry.set_task(&connection, None).unwrap();
+    assert_eq!(
+        registry.notify(&task("other"), &Value::Null, |_, _| Err(())),
+        Err(Error::OwnershipUnavailable)
+    );
+    drop(stream);
+    assert!(registry.snapshot().unwrap().is_empty());
+    assert_eq!(
+        registry.heartbeat(&connection, &now()),
+        Err(Error::StaleConnection)
+    );
+}
+#[test]
+fn stream_guards_compose_instead_of_discarding_prior_cleanup() {
+    struct Count(Arc<std::sync::atomic::AtomicUsize>);
+    impl Drop for Count {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (_, stream) = EventStream::channel(1).unwrap();
+    let stream = stream
+        .with_guard(Count(count.clone()))
+        .with_guard(Count(count.clone()));
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+    drop(stream);
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+}

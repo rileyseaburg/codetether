@@ -96,7 +96,7 @@ impl EventStream {
         ))
     }
     pub fn with_guard(mut self, guard: impl Send + 'static) -> Self {
-        self.guard = Some(Box::new(guard));
+        self.guard = Some(Box::new((self.guard.take(), guard)));
         self
     }
     /// Replay is sent before the live queue, without consuming its capacity.

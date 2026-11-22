@@ -98,6 +98,22 @@ impl WorkerStreams {
     }
     /// Snapshot replay and register live delivery under the publication lock.
     pub fn subscribe(&self, worker_id: &str, cursor: Option<&str>) -> Result<EventStream, Error> {
+        self.subscribe_mode(worker_id, cursor, false)
+    }
+    /// Replace live connections while retaining the worker's epoch and replay.
+    pub fn replace_subscription(
+        &self,
+        worker_id: &str,
+        cursor: Option<&str>,
+    ) -> Result<EventStream, Error> {
+        self.subscribe_mode(worker_id, cursor, true)
+    }
+    fn subscribe_mode(
+        &self,
+        worker_id: &str,
+        cursor: Option<&str>,
+        replace: bool,
+    ) -> Result<EventStream, Error> {
         let mut state = self.state.lock().map_err(|_| Error::Unavailable)?;
         let id = state.next_id;
         state.next_id = id.checked_add(1).ok_or(Error::Limit)?;
@@ -105,13 +121,16 @@ impl WorkerStreams {
             .workers
             .get_mut(worker_id)
             .ok_or(Error::UnknownWorker)?;
-        if worker.subscribers.len() >= self.max_subscribers {
+        if !replace && worker.subscribers.len() >= self.max_subscribers {
             return Err(Error::Limit);
         }
         let prefix = worker.sequencer.resume(cursor)?;
         let (sender, stream) =
             EventStream::channel(self.queue_capacity).map_err(|_| Error::Limit)?;
         let stream = stream.with_prefix(prefix).map_err(|_| Error::Limit)?;
+        if replace {
+            worker.subscribers.clear();
+        }
         worker.subscribers.insert(id, sender);
         drop(state);
         Ok(stream.with_guard(Subscription {
