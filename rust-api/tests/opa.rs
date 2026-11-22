@@ -69,6 +69,7 @@ fn actual_repository_policies_enforce_roles_tenants_scopes_and_ownership() {
     }
     assert!(ready, "isolated OPA failed to become ready");
     exercise_request_access(&opa);
+    exercise_current_a2a_policy(&opa);
     exercise_workspace_access(&opa);
     assert_eq!(opa.evaluate(Rule::Authorization, &viewer), Ok(true));
     assert_eq!(opa.evaluate(Rule::Access, &viewer), Ok(true));
@@ -3155,4 +3156,162 @@ fn exercise_resume_target(session: &codetether_api::conversations::access::Sessi
         resume_target::resolve(session, &Missing),
         Err(Error::NotFound)
     );
+}
+
+fn exercise_current_a2a_policy(opa: &Opa) {
+    use codetether_api::{
+        policy::{
+            access::{IdentityVerifier, ResourceResolver, ResourceScope, TaskResource},
+            input::RoleConfig,
+        },
+        protocol::{
+            rpc::tasks::{AccessError, TaskAccess},
+            v1::{access::RequestPolicy, dispatch::Error},
+        },
+    };
+    use std::cell::Cell;
+    struct Identity {
+        calls: Cell<usize>,
+        role: &'static str,
+        scopes: Option<Vec<&'static str>>,
+    }
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> {
+            self.calls.set(self.calls.get() + 1);
+            let mut user = Object::from([
+                ("user_id".into(), Value::String("synthetic-user".into())),
+                ("tenant_id".into(), Value::String("t1".into())),
+                (
+                    "roles".into(),
+                    Value::Array(vec![Value::String(self.role.into())]),
+                ),
+                (
+                    "auth_source".into(),
+                    Value::String(
+                        if self.scopes.is_some() {
+                            "api_key"
+                        } else {
+                            "keycloak"
+                        }
+                        .into(),
+                    ),
+                ),
+            ]);
+            if let Some(scopes) = &self.scopes {
+                user.insert(
+                    "scopes".into(),
+                    Value::Array(scopes.iter().map(|s| Value::String((*s).into())).collect()),
+                );
+            }
+            Ok(user)
+        }
+    }
+    struct Resources(Cell<usize>);
+    impl ResourceResolver for Resources {
+        fn resolve(&self, id: &str) -> Result<TaskResource, AccessError> {
+            self.0.set(self.0.get() + 1);
+            Ok(TaskResource {
+                id: id.into(),
+                scope: ResourceScope::Tenant(if id == "foreign" { "t2" } else { "t1" }.into()),
+                owner_id: Some("synthetic-user".into()),
+            })
+        }
+    }
+    let roles = RoleConfig::default();
+    let identity = Identity {
+        calls: Cell::new(0),
+        role: "viewer",
+        scopes: None,
+    };
+    let resources = Resources(Cell::new(0));
+    let policy = RequestPolicy::new(&identity, &resources, opa, &roles);
+    assert_eq!(
+        policy.check("tasks:read", "own"),
+        Err(AccessError::Unauthenticated)
+    );
+    assert_eq!(resources.0.get(), 0);
+    assert_eq!(policy.authorize("GetTask", Some("t1")), Ok(()));
+    assert_eq!(policy.check("tasks:read", "own"), Ok(()));
+    assert_eq!(
+        identity.calls.get(),
+        1,
+        "resource checks use the same verified identity"
+    );
+    assert_eq!(
+        policy.check("tasks:read", "foreign"),
+        Err(AccessError::Forbidden)
+    );
+    assert_eq!(
+        policy.check("tasks:write", "own"),
+        Err(AccessError::Forbidden)
+    );
+    assert_eq!(policy.authorize("CancelTask", None), Err(Error::Forbidden));
+    assert_eq!(
+        policy.check("tasks:read", "own"),
+        Err(AccessError::Unauthenticated),
+        "failed authorization must clear earlier access"
+    );
+    assert_eq!(policy.authorize("SendMessage", None), Err(Error::Forbidden));
+    assert_eq!(
+        policy.authorize("GetTask", Some("t2")),
+        Err(Error::Forbidden)
+    );
+    let editor = Identity {
+        calls: Cell::new(0),
+        role: "editor",
+        scopes: None,
+    };
+    let policy = RequestPolicy::new(&editor, &resources, opa, &roles);
+    assert_eq!(policy.authorize("SendMessage", None), Ok(()));
+    assert_eq!(policy.authorize("CancelTask", Some("t1")), Ok(()));
+    assert_eq!(policy.check("tasks:write", "own"), Ok(()));
+    let key = Identity {
+        calls: Cell::new(0),
+        role: "editor",
+        scopes: Some(vec!["tasks:read"]),
+    };
+    let policy = RequestPolicy::new(&key, &resources, opa, &roles);
+    assert_eq!(policy.authorize("GetTask", None), Ok(()));
+    assert_eq!(policy.authorize("SendMessage", None), Err(Error::Forbidden));
+    #[cfg(unix)]
+    {
+        use codetether_api::{
+            http::{Header, Request},
+            protocol::v1::{self, dispatch, stored_services::StoredServices},
+            tasks::{RedisTaskStore, TaskService},
+            timestamp::Timestamp,
+        };
+        let redis = redis_support::Redis::start(None);
+        let tasks = TaskService::new(RedisTaskStore::new(redis.client()));
+        let now = Timestamp::now_naive_utc().unwrap();
+        tasks.create("own".into(), None, None, &now).unwrap();
+        let policy = RequestPolicy::new(&editor, &resources, opa, &roles);
+        let mut authorize =
+            |_: &Request, method: &str, tenant: Option<&str>| policy.authorize(method, tenant);
+        let mut submit = |_: &v1::SendMessageRequest| -> Result<dispatch::Sent, Error> {
+            panic!("no submission expected")
+        };
+        let mut services = StoredServices {
+            tasks: &tasks,
+            access: &policy,
+            now: &now,
+            authorize_request: &mut authorize,
+            submit: &mut submit,
+        };
+        let mut request = Request { method: "POST".into(), target: "/a2a/jsonrpc".into(),
+            headers: vec![Header { name: "content-type".into(), value: b"application/json".to_vec() }, Header { name: "a2a-version".into(), value: b"1.0".to_vec() }],
+            trailers: vec![], body: br#"{"jsonrpc":"2.0","id":1,"method":"CancelTask","params":{"id":"own","tenant":"t2"}}"#.to_vec() };
+        assert_eq!(dispatch::handle(&request, &mut services).status, 403);
+        assert_eq!(
+            tasks.get("own").unwrap().unwrap().status.as_str(),
+            "pending"
+        );
+        request.body = br#"{"jsonrpc":"2.0","id":2,"method":"CancelTask","params":{"id":"own","tenant":"t1"}}"#.to_vec();
+        let response = dispatch::handle(&request, &mut services);
+        assert_eq!(response.status, 200);
+        assert_eq!(
+            tasks.get("own").unwrap().unwrap().status.as_str(),
+            "cancelled"
+        );
+    }
 }

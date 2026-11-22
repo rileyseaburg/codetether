@@ -130,3 +130,19 @@ integration test drives current-version JSON-RPC get/cancel requests through
 the committed cancellation and repeated-cancellation error. Its request/resource
 access checkers are test doubles; production identity verification is not proven
 by this test.
+
+`RequestPolicy` now connects current A2A method authorization to the repository's
+OPA policies. Submission requires `tasks:execute`, reads require `tasks:read`,
+and cancellation requires `tasks:write`. A supplied tenant must match the
+verified identity; resource policy uses that same request-bound identity rather
+than decoding or trusting request claims. Failed authorization clears any prior
+binding, and resource checks cannot upgrade the authorized method permission.
+The credential verifier and authoritative resource resolver remain explicit
+production dependencies; OPA integration is not cryptographic verification.
+
+The isolated OPA suite now also drives current A2A cancellation through this
+policy adapter and real Redis storage: a foreign request tenant is denied with
+no mutation, and an authorized editor cancellation commits. Viewer and scoped
+API-key checks cover denied execution, foreign resources and attempted permission
+upgrades. Identity and resource lookup fixtures remain synthetic; live Keycloak
+or SPIFFE verification is still unproven. The suite and library Clippy pass.
