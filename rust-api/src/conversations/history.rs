@@ -194,10 +194,10 @@ fn check_message(message: &Value, id: &str) -> Result<(), Error> {
         return Err(Error::InvalidPayload);
     };
     for key in ["sessionID", "session_id"] {
-        if let Some(value) = message.get(key) {
-            if value != &Value::String(id.into()) {
-                return Err(Error::WrongSession);
-            }
+        if let Some(value) = message.get(key)
+            && value != &Value::String(id.into())
+        {
+            return Err(Error::WrongSession);
         }
     }
     if let Some(info) = message.get("info").filter(|v| **v != Value::Null) {

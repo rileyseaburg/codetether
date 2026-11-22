@@ -561,3 +561,12 @@ Python HTML fixtures and all eleven credential-key cases pass. This ports
 presentation only: signing, signature/expiry verification, task-scoped data
 retrieval, response security headers, and endpoint integration remain required.
 No signed transcript route has been enabled.
+
+Integration checkpoint: the complete default Rust suite passed 161 tests, with
+one opt-in PostgreSQL test ignored by design (previously run explicitly). Current
+Clippy with all targets and warnings denied is clean after replacing fixed-size
+chunk iterators in legacy resource-name hashing and simplifying a history check.
+The affected cron resource and OPA/Redis integration tests passed again after
+those changes. This is component-level evidence, not application parity: the
+candidate server still lacks production identity/database adapters and the full
+route/service wiring required to remove the Python runtime.

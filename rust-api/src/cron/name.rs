@@ -7,25 +7,24 @@ pub(super) fn digest_prefix(input: &[u8]) -> String {
         0x10325476,
         0xc3d2e1f0,
     ];
-    let mut chunks = input.chunks_exact(64);
-    for chunk in &mut chunks {
+    let (chunks, remainder) = input.as_chunks::<64>();
+    for chunk in chunks {
         compress(&mut state, chunk);
     }
-    let remainder = chunks.remainder();
     let mut tail = [0_u8; 128];
     tail[..remainder.len()].copy_from_slice(remainder);
     tail[remainder.len()] = 0x80;
     let end = if remainder.len() < 56 { 64 } else { 128 };
     tail[end - 8..end].copy_from_slice(&(input.len() as u64).wrapping_mul(8).to_be_bytes());
-    for chunk in tail[..end].chunks_exact(64) {
+    for chunk in tail[..end].as_chunks::<64>().0 {
         compress(&mut state, chunk);
     }
     format!("{:08x}{:08x}{:04x}", state[0], state[1], state[2] >> 16)
 }
 fn compress(state: &mut [u32; 5], chunk: &[u8]) {
     let mut w = [0_u32; 80];
-    for (i, bytes) in chunk.chunks_exact(4).enumerate() {
-        w[i] = u32::from_be_bytes(bytes.try_into().unwrap());
+    for (i, bytes) in chunk.as_chunks::<4>().0.iter().enumerate() {
+        w[i] = u32::from_be_bytes(*bytes);
     }
     for i in 16..80 {
         w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
