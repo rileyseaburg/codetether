@@ -3,6 +3,7 @@ mod change;
 mod codec;
 pub mod publishing;
 mod redis_store;
+pub mod runtime;
 mod service;
 pub mod update_worker;
 pub mod updates;

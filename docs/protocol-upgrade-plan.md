@@ -382,3 +382,22 @@ Validation: 25 broker, Redis lifecycle, HTTP stream and publication tests pass,
 plus library Clippy. Tests verify local deletion closes an HTTP stream, remote
 deletion reaches invalidation listeners without a false status event, and
 reconciliation invalidates a missing task after notifications were missed.
+
+`TaskRuntime` now owns the Redis task store, post-commit publisher and managed
+update receiver as one lifecycle component. Every part uses the same explicitly
+configured Redis endpoint, credentials and database. Startup checks storage and
+requires receiver subscription/reconciliation to succeed. Health exposes the
+receiver state and publication/rejection counters without claiming whole-app
+readiness. Shutdown joins the receiver; callers must stop new task requests
+before shutting down the component.
+
+The component does not install API routes, authenticate callers or execute
+submitted work. Those production application dependencies remain open.
+
+Validation checkpoint: the complete default Cargo test run passes with 250
+tests passed, zero failures and two explicitly ignored PostgreSQL/Docker tests
+across 61 test targets (including empty/doc targets). Library Clippy passes.
+The runtime integration test uses authenticated Redis on a nondefault database,
+exchanges create/cancel/delete notifications between two composed runtimes,
+checks publication health and confirms receiver ownership is released on
+shutdown. Unavailable storage prevents runtime startup.
