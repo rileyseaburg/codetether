@@ -1,5 +1,11 @@
 # Python compatibility fixtures
 
+`session_pages.json` contains 75 cases captured from the nested query-matching
+and pagination helpers in `monitor_api.py::list_sessions`, including the outer
+endpoint's limit/offset clamps. Cases cover textual and numeric sorting, mixed
+sort-key errors, summary tags, Unicode queries, no results, offsets, and limits.
+They do not cover source merging or network/database access.
+
 `token_counts.json` contains 11 cases captured by extracting and executing the
 `TokenCounts` dataclass from `a2a_server/token_billing.py` on 2026-11-22. Expected
 fields, totals, and recordability come from that class and the service's existing

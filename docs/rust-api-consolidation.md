@@ -878,3 +878,11 @@ payloads from empty/missing snapshots, and reject cross-scope cache contents.
 OPA/Redis integration checks cover a synced list, timestamp/TTL preservation,
 foreign scope, corrupt JSON, and an empty snapshot. Source merging, pagination,
 and the production listing route remain unfinished.
+
+Session-list search and pagination now have a native implementation tested
+against 75 cases captured from the Python endpoint's nested helpers. It preserves
+the existing searched fields and summary tags, limit bounds, offset clamping,
+stable descending order, and response envelope. Integer/float comparisons retain
+large integer precision. Incompatible text/numeric sort keys return an explicit
+error; structured sort keys are unsupported. Durable/cache merging and route
+integration remain unfinished.
