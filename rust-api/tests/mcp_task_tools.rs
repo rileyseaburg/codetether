@@ -216,11 +216,174 @@ fn catalog_contains_only_implemented_tools_in_stable_order() {
         names,
         vec![
             Value::String("cancel_task".into()),
-            Value::String("get_task".into())
+            Value::String("get_task".into()),
+            Value::String("list_tasks".into())
         ]
     );
     request
         .params
         .insert("cursor".into(), Value::String("invented".into()));
     assert_eq!(tools.invoke(&request), Err(HandlerError::InvalidParams));
+}
+
+struct Listing(Vec<AgentTask>, Cell<usize>);
+impl Repository for Listing {
+    fn get(&self, _: &str) -> Result<Option<AgentTask>, Error> {
+        panic!("unexpected get")
+    }
+    fn cancel_pending(&self, _: &str, _: &Timestamp) -> Result<Option<AgentTask>, Error> {
+        panic!("unexpected mutation")
+    }
+    fn list(&self) -> Result<Vec<AgentTask>, Error> {
+        self.1.set(self.1.get() + 1);
+        Ok(self.0.clone())
+    }
+}
+struct ListAccess(Option<AccessError>);
+impl TaskAccess for ListAccess {
+    fn check(&self, permission: &str, id: &str) -> Result<(), AccessError> {
+        assert_eq!(permission, "tasks:read");
+        if id == "foreign" {
+            Err(self.0.unwrap_or(AccessError::Forbidden))
+        } else {
+            Ok(())
+        }
+    }
+}
+fn execution(id: &str, priority: i64, time: &str, workspace: &str, status: &str) -> AgentTask {
+    let Value::Object(row) = json::parse(&format!(r#"{{"id":"{id}","priority":{priority},"created_at":"{time}","workspace_id":"{workspace}","status":"{status}"}}"#)).unwrap() else { panic!() };
+    AgentTask::from_row(&row, &now()).unwrap()
+}
+fn list_ids(result: &codetether_api::json::Object) -> Vec<String> {
+    let Value::Object(content) = &result["structuredContent"] else {
+        panic!()
+    };
+    let Value::Array(tasks) = &content["tasks"] else {
+        panic!()
+    };
+    assert_eq!(content["count"], Value::from(tasks.len() as u64));
+    tasks
+        .iter()
+        .map(|t| {
+            let Value::Object(t) = t else { panic!() };
+            let Value::String(id) = &t["id"] else {
+                panic!()
+            };
+            id.clone()
+        })
+        .collect()
+}
+#[test]
+fn execution_listing_filters_orders_and_excludes_forbidden_records() {
+    let storage = Listing(
+        vec![
+            execution("later", 2, "2026-11-22T13:00:00", "one", "running"),
+            execution("low", 1, "2026-11-22T10:00:00", "one", "pending"),
+            execution("early", 2, "2026-11-22T12:00:00", "one", "running"),
+            execution("foreign", 999, "2026-11-22T10:00:00", "one", "running"),
+            execution("other", 3, "2026-11-22T10:00:00", "two", "pending"),
+        ],
+        Cell::new(0),
+    );
+    let access = ListAccess(None);
+    let now = now();
+    let tools = TaskTools {
+        tasks: &storage,
+        access: &access,
+        now: &now,
+    };
+    assert_eq!(
+        list_ids(&tools.invoke(&call("list_tasks", "{}")).unwrap()),
+        ["other", "early", "later", "low"]
+    );
+    assert_eq!(
+        list_ids(
+            &tools
+                .invoke(&call(
+                    "list_tasks",
+                    r#"{"status":"working","codebase_id":"one"}"#
+                ))
+                .unwrap()
+        ),
+        ["early", "later"]
+    );
+    assert_eq!(
+        list_ids(
+            &tools
+                .invoke(&call(
+                    "list_tasks",
+                    r#"{"status":"pending","codebase_id":"one"}"#
+                ))
+                .unwrap()
+        ),
+        ["low"]
+    );
+    assert!(
+        list_ids(
+            &tools
+                .invoke(&call("list_tasks", r#"{"codebase_id":"missing"}"#))
+                .unwrap()
+        )
+        .is_empty()
+    );
+    for failure in [AccessError::Unauthenticated, AccessError::Unavailable] {
+        let failing = ListAccess(Some(failure));
+        let tools = TaskTools {
+            tasks: &storage,
+            access: &failing,
+            now: &now,
+        };
+        let expected = if failure == AccessError::Unauthenticated {
+            HandlerError::Unauthorized
+        } else {
+            HandlerError::Unavailable
+        };
+        assert_eq!(tools.invoke(&call("list_tasks", "{}")), Err(expected));
+    }
+}
+#[test]
+fn listing_rejects_bad_filters_before_querying_and_marks_authorized_truncation() {
+    let storage = Listing(
+        (0..1001)
+            .map(|i| {
+                execution(
+                    &format!("task-{i:04}"),
+                    1,
+                    "2026-11-22T12:00:00",
+                    "one",
+                    "pending",
+                )
+            })
+            .collect(),
+        Cell::new(0),
+    );
+    let access = ListAccess(None);
+    let now = now();
+    let tools = TaskTools {
+        tasks: &storage,
+        access: &access,
+        now: &now,
+    };
+    for args in [
+        r#"{"status":"typo"}"#,
+        r#"{"status":null}"#,
+        r#"{"codebase_id":0}"#,
+        r#"{"codebase_id":""}"#,
+        r#"{"tenant_id":"forged"}"#,
+    ] {
+        assert_eq!(
+            tools.invoke(&call("list_tasks", args)),
+            Err(HandlerError::InvalidParams)
+        );
+    }
+    assert_eq!(storage.1.get(), 0);
+    let result = tools.invoke(&call("list_tasks", "{}")).unwrap();
+    let ids = list_ids(&result);
+    assert_eq!(ids.len(), 1000);
+    assert_eq!(ids[0], "task-0000");
+    assert_eq!(ids[999], "task-0999");
+    let Value::Object(content) = &result["structuredContent"] else {
+        panic!()
+    };
+    assert_eq!(content["truncated"], Value::Bool(true));
 }

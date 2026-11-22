@@ -509,8 +509,8 @@ produce tool error results instead of false success. Successful responses
 preserve the complete execution record in structured content and its
 matching JSON text representation.
 
-The deterministic tools/list catalog advertises only these two implemented
-tools with constrained task_id schemas. Argument validation rejects extra
+The deterministic tools/list catalog advertises the implemented task tools
+with constrained input schemas. Argument validation rejects extra
 fields and malformed IDs before resource access. These use the current
 [MCP tool result format](https://modelcontextprotocol.io/specification/2026-07-28/server/tools).
 The broader Python tool catalog remains until its handlers are replaced, and
@@ -519,9 +519,25 @@ Cancellation must atomically verify pending/assigned state, commit the execution
 record, and only then publish an update. Running, queued and terminal executions
 are not cancellable under the existing bridge contract. Repository results must
 match the requested ID; a successful cancellation must report cancelled state.
-The task listing implementation remains pending the execution-store adapter.
+All execution tools still require the production execution-store adapter.
 Validation: four execution-model tests and four MCP execution-contract tests
 pass, including all seven execution statuses, preserved workspace/prompt/
 priority fields, authorization before repository access, and mismatched result
 IDs. These use an explicit repository test double and do not establish durable
 PostgreSQL integration. Library Clippy passes with warnings denied.
+
+MCP `list_tasks` now reads execution-repository candidates and authorizes each
+record with `tasks:read`. Forbidden records are excluded; identity or policy
+unavailability aborts the listing rather than returning a partial success.
+Filters retain the Python catalog's `status` and `codebase_id` parameters,
+including mapping `working` to the bridge's `running` state. Invalid filters
+fail before any repository query. Results use descending priority, ascending
+creation time and a deterministic ID tie-breaker. The 1000-record response limit
+is applied after authorization/filtering; `truncated` explicitly indicates
+additional authorized matches. Count and truncation do not include forbidden
+records. The production adapter should push tenant/filter predicates into its
+query for scale; this current composition scans its returned candidates.
+Validation: all six MCP execution-tool contract tests pass, including listing
+filters/order, forbidden records, authorization failures, invalid filters before
+storage, and the 1001-record truncation boundary. Library Clippy passes with
+warnings denied. This remains contract validation, not PostgreSQL integration.

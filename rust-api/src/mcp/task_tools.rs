@@ -1,6 +1,7 @@
 //! Agent-execution MCP tools. Compose behind Endpoint's MCP permission check with
 //! a TaskAccess bound to the SAME verified caller and authoritative resource data.
 use super::{Request, dispatch::HandlerError};
+mod listing;
 use crate::{
     execution::repository::{self, Repository},
     json::{self, Object, Value},
@@ -29,6 +30,7 @@ impl<R: Repository, A: TaskAccess> TaskTools<'_, R, A> {
                             "Cancel a pending or assigned execution by ID.",
                         ),
                         definition("get_task", "Read the current stored task details by ID."),
+                        listing::definition(),
                     ]),
                 ),
             ]));
@@ -46,6 +48,14 @@ impl<R: Repository, A: TaskAccess> TaskTools<'_, R, A> {
         let Some(Value::String(name)) = request.params.get("name") else {
             return Err(HandlerError::InvalidParams);
         };
+        if name == "list_tasks" {
+            let arguments = match request.params.get("arguments") {
+                Some(Value::Object(arguments)) => arguments.clone(),
+                None => Object::new(),
+                _ => return Err(HandlerError::InvalidParams),
+            };
+            return listing::list(self, &arguments);
+        }
         let permission = match name.as_str() {
             "get_task" => "tasks:read",
             "cancel_task" => "tasks:write",
