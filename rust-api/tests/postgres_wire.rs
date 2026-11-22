@@ -1104,6 +1104,7 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
     exercise_conversation_runtime(&db, identity.0.clone(), address, &now);
     exercise_native_execution_http(&db, identity.0.clone(), address, &now);
     exercise_native_tenant_lookup(&db, &identity.0);
+    exercise_worker_registration(&db, &now);
     {
         use codetether_api::{
             http::Request,
@@ -2588,6 +2589,43 @@ fn exercise_conversation_runtime(
         vec![vec![Some("2020-01-01".into())]]
     );
     heartbeat_probe.batch("DROP TRIGGER reject_native_heartbeat ON workers; DROP FUNCTION reject_native_heartbeat();").unwrap();
+    let registered = client.post_json("/v1/agent/workers/register", br#"{"worker_id":"worker-two","name":"Native HTTP worker","workspaces":["untrusted-advertisement"],"agents":[{"name":"http-builder","description":"HTTP registered agent"}],"tenant_id":"t2"}"#).unwrap();
+    assert_eq!(registered.status, 200);
+    assert_eq!(db.connect().query("SELECT tenant_id FROM agent_definitions WHERE worker_id='worker-two' AND name='http-builder'",&[]).unwrap().rows,vec![vec![Some("t1".into())]]);
+    assert_eq!(
+        client
+            .post_json(
+                "/v1/agent/workers/register",
+                br#"{"worker_id":"worker-one","name":"Forged"}"#
+            )
+            .unwrap()
+            .status,
+        403
+    );
+    assert_eq!(
+        client
+            .post_json(
+                "/v1/agent/workers/register",
+                br#"{"name":"Missing identity"}"#
+            )
+            .unwrap()
+            .status,
+        422
+    );
+    assert_eq!(
+        client
+            .get_json("/v1/agent/workers/register")
+            .unwrap()
+            .status,
+        405
+    );
+    assert_eq!(
+        anonymous
+            .post_json("/v1/agent/workers/register", b"{}")
+            .unwrap()
+            .status,
+        401
+    );
 }
 
 fn exercise_native_execution_http(
@@ -2845,4 +2883,142 @@ fn exercise_native_tenant_lookup(db: &Database, user: &codetether_api::json::Obj
     db.connect()
         .query("UPDATE tenants SET plan='free' WHERE id='t1'", &[])
         .unwrap();
+}
+
+fn exercise_worker_registration(db: &Database, now: &codetether_api::timestamp::Timestamp) {
+    use codetether_api::{
+        conversations::worker_sync::WorkerIdentity,
+        json::{self, Object, Value},
+        postgres::{
+            usage,
+            worker_registration::{self, Error, Registration},
+        },
+    };
+    let config = usage::Config {
+        socket: db.dir.join(".s.PGSQL.5432"),
+        user: "postgres".into(),
+        database: "postgres".into(),
+        timeout: Duration::from_secs(5),
+    };
+    let identity = WorkerIdentity {
+        id: "native-registration".into(),
+        tenant: "t1".into(),
+    };
+    let Value::Object(agent) = json::parse(r#"{"id":"native-registration-agent","name":"builder","description":"Initial agent","model":"provider/model","max_steps":10}"#).unwrap() else { panic!() };
+    let mut registration = Registration {
+        name: "harvester-native".into(),
+        capabilities: vec![" git-clone ".into(), "git-clone".into()],
+        hostname: Some("local-test".into()),
+        models: vec![Object::from([("id".into(), Value::String("model".into()))])],
+        global_workspace_id: None,
+        workspaces: vec!["advertised-only".into()],
+        agents: vec![agent],
+    };
+    let first = worker_registration::register(&config, &identity, &registration, now).unwrap();
+    let Value::Array(capabilities) = &first["capabilities"] else {
+        panic!()
+    };
+    assert_eq!(
+        capabilities
+            .iter()
+            .filter(|cap| **cap == Value::String("git-clone".into()))
+            .count(),
+        1
+    );
+    assert!(capabilities.contains(&Value::String("persistent-workspace".into())));
+    let mut probe = db.connect();
+    assert_eq!(
+        probe
+            .query(
+                "SELECT tenant_id FROM agent_definitions WHERE id='native-registration-agent'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("t1".into())]]
+    );
+    assert_eq!(
+        probe
+            .query(
+                "SELECT count(*)::text FROM workspaces WHERE id='advertised-only'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("0".into())]]
+    );
+    registration.name = "Updated worker".into();
+    registration.agents[0].insert("description".into(), Value::String("Updated agent".into()));
+    let updated = worker_registration::register(&config, &identity, &registration, now).unwrap();
+    assert_eq!(first["registered_at"], updated["registered_at"]);
+    assert_eq!(
+        probe
+            .query(
+                "SELECT description FROM agent_definitions WHERE id='native-registration-agent'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("Updated agent".into())]]
+    );
+    let foreign = WorkerIdentity {
+        id: identity.id.clone(),
+        tenant: "t2".into(),
+    };
+    assert_eq!(
+        worker_registration::register(&config, &foreign, &registration, now),
+        Err(Error::Forbidden)
+    );
+    probe
+        .query(
+            "UPDATE agent_definitions SET tenant_id='t2' WHERE id='native-registration-agent'",
+            &[],
+        )
+        .unwrap();
+    registration.name = "Must roll back".into();
+    assert_eq!(
+        worker_registration::register(&config, &identity, &registration, now),
+        Err(Error::Forbidden)
+    );
+    assert_eq!(
+        probe
+            .query(
+                "SELECT name FROM workers WHERE worker_id='native-registration'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("Updated worker".into())]]
+    );
+    probe
+        .query(
+            "UPDATE agent_definitions SET tenant_id='t1' WHERE id='native-registration-agent'",
+            &[],
+        )
+        .unwrap();
+    probe.batch("CREATE FUNCTION reject_native_registration() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.worker_id='native-registration' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_native_registration AFTER UPDATE ON workers DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_native_registration();").unwrap();
+    registration.agents[0].insert(
+        "description".into(),
+        Value::String("Must also roll back".into()),
+    );
+    assert_eq!(
+        worker_registration::register(&config, &identity, &registration, now),
+        Err(Error::OutcomeUnknown)
+    );
+    assert_eq!(
+        probe
+            .query(
+                "SELECT description FROM agent_definitions WHERE id='native-registration-agent'",
+                &[]
+            )
+            .unwrap()
+            .rows,
+        vec![vec![Some("Updated agent".into())]]
+    );
+    probe.batch("DROP TRIGGER reject_native_registration ON workers; DROP FUNCTION reject_native_registration();").unwrap();
+    registration.agents.push(registration.agents[0].clone());
+    assert_eq!(
+        worker_registration::register(&config, &identity, &registration, now),
+        Err(Error::Invalid)
+    );
 }

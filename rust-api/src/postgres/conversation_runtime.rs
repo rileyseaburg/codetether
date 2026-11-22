@@ -90,6 +90,14 @@ impl<A: Authenticate> Runtime<A> {
             Ok(identity) => identity,
             Err(error) => return Some(failure(error)),
         };
+        if path == "/v1/agent/workers/register" {
+            return super::worker_registration_http::handle(
+                request,
+                &identity,
+                &self.database,
+                now,
+            );
+        }
         if heartbeat {
             return super::worker_heartbeat::handle(request, &identity, &self.database, now);
         }

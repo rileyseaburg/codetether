@@ -1197,3 +1197,22 @@ scope, mismatched worker IDs, anonymous access, method rejection and tenant
 reassignment. A deferred database trigger failed at COMMIT: the endpoint returned
 `heartbeat_outcome_unknown` and the prior heartbeat remained intact. All-target
 Clippy passed. Production credential verification and CLI activation still remain.
+
+### Native atomic worker registration
+
+The shared runtime now dispatches `POST /v1/agent/workers/register` through
+verified worker identity to a native PostgreSQL registration transaction.
+Worker metadata, advertised workspace IDs and supplied agent definitions commit
+together. Worker ID conflicts cannot transfer tenant ownership, and conflicting
+agent-definition ownership rolls back the worker update. Re-registration retains
+the original registration timestamp. Capabilities are normalized and the existing
+harvester capability inference is preserved. Advertised workspace IDs are stored
+by migration 040 as routing hints; they do not assign workspace ownership.
+
+The HTTP/PostgreSQL integration test passed for registration, payload identity
+and tenant isolation, malformed requests and anonymous/method rejection. Native
+transaction checks cover updates, capability normalization, tenant conflicts,
+agent conflicts, duplicate definitions, and rollback of worker/agent changes when
+a deferred trigger fails at COMMIT. All-target Clippy passed. The new migration
+was applied by the isolated database fixture. Production credential verification,
+CLI activation and replacement of the remaining Python paths remain pending.
