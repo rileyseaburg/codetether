@@ -1,0 +1,841 @@
+[
+  {
+    "env": {},
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_QUICK_MAX_SCORE": ""
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_QUICK_MAX_SCORE": "1"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_QUICK_MAX_SCORE": "-10"
+    },
+    "expected": {
+      "quick": -10,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_QUICK_MAX_SCORE": "+12"
+    },
+    "expected": {
+      "quick": 12,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_QUICK_MAX_SCORE": "1_000"
+    },
+    "expected": {
+      "quick": 1000,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_QUICK_MAX_SCORE": " \u0662 "
+    },
+    "expected": {
+      "quick": 2,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_QUICK_MAX_SCORE": "1.5"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_QUICK_MAX_SCORE": "true"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_QUICK_MAX_SCORE": "not-an-int"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_DEEP_MIN_SCORE": ""
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_DEEP_MIN_SCORE": "1"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 1,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_DEEP_MIN_SCORE": "-10"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": -10,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_DEEP_MIN_SCORE": "+12"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 12,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_DEEP_MIN_SCORE": "1_000"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 1000,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_DEEP_MIN_SCORE": " \u0662 "
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 2,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_DEEP_MIN_SCORE": "1.5"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_DEEP_MIN_SCORE": "true"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_DEEP_MIN_SCORE": "not-an-int"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_AUTO_MODEL": ""
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_AUTO_MODEL": "true"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": true,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_AUTO_MODEL": "TRUE"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": true,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_AUTO_MODEL": "yes"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": true,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_AUTO_MODEL": " on "
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": true,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_AUTO_MODEL": "1"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": true,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_AUTO_MODEL": "0"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_AUTO_MODEL": "false"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_AUTO_MODEL": "enabled"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_AUTO_MODEL": "no"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_AUTO_MODEL": "\u001cTRUE\u001f"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": true,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_MODEL_FAST": " p/model:max "
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "p/model:max",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_MODEL_BALANCED": " p/model:max "
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "p/model:max",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_ROUTING_MODEL_HEAVY": " p/model:max "
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": "p/model:max"
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_PERSONALITY_MODEL_MAP": ""
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_PERSONALITY_MODEL_MAP": "{}"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_PERSONALITY_MODEL_MAP": "null"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_PERSONALITY_MODEL_MAP": "[]"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_PERSONALITY_MODEL_MAP": "false"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_PERSONALITY_MODEL_MAP": "invalid"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_PERSONALITY_MODEL_MAP": "{\" Reviewer \":\" p/model \",\"empty\":\" \",\"wrong\":7,\" \":\"ignored\"}"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {
+        "reviewer": "p/model"
+      },
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_PERSONALITY_MODEL_MAP": "{\"REVIEWER\":\"first\",\"reviewer\":\"second\"}"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {
+        "reviewer": "second"
+      },
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_PERSONALITY_AGENT_MAP": ""
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_PERSONALITY_AGENT_MAP": "{}"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_PERSONALITY_AGENT_MAP": "null"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_PERSONALITY_AGENT_MAP": "[]"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_PERSONALITY_AGENT_MAP": "false"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_PERSONALITY_AGENT_MAP": "invalid"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {}
+    }
+  },
+  {
+    "env": {
+      "A2A_PERSONALITY_AGENT_MAP": "{\" Reviewer \":\" p/model \",\"empty\":\" \",\"wrong\":7,\" \":\"ignored\"}"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {
+        "reviewer": "p/model"
+      }
+    }
+  },
+  {
+    "env": {
+      "A2A_PERSONALITY_AGENT_MAP": "{\"REVIEWER\":\"first\",\"reviewer\":\"second\"}"
+    },
+    "expected": {
+      "quick": 1,
+      "deep": 6,
+      "auto": false,
+      "tiers": {
+        "fast": "",
+        "balanced": "",
+        "heavy": ""
+      },
+      "models": {},
+      "agents": {
+        "reviewer": "second"
+      }
+    }
+  }
+]

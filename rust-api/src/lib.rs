@@ -4,6 +4,7 @@
 //! the running Python API. No third-party dependencies are permitted.
 pub mod app;
 pub mod broker;
+mod compat;
 pub mod dispatch;
 pub mod http;
 pub mod identity;

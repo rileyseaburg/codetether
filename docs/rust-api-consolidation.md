@@ -340,3 +340,10 @@ performing external writes. Tenant/user metadata is preserved for compatibility
 and is not trusted authorization context. Durable creation, run reservation,
 audit persistence, and worker notification are still required before this can
 replace Python scheduled execution.
+
+The routing environment loader now covers score thresholds, automatic model
+selection, tier models, and personality maps. It is validated against 49 Python
+configuration snapshots, with explicit native tests for redacted diagnostics,
+duplicate JSON keys, and large thresholds. Decimal input parsing is shared with
+scheduled dispatch. Candidate-server startup and authenticated dispatch still
+need to consume this configuration; no production execution path has switched.

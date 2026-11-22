@@ -155,3 +155,12 @@ Cases cover template field types, defaults, manual/cron/rule modes, preserved
 metadata, priorities including Unicode digits, and model selection. The native
 decimal digit table comes from Python Unicode 15.0.0. These fixtures do not prove
 that dispatch has committed a task or notified a worker.
+
+`routing_config.json` captures 49 configuration snapshots using the Python
+routing module's `_env_int`, `_env_bool`, `_tier_model_map`, and
+`_parse_json_env_dict` helpers (source blob
+`7db65e23ed6f01c89e3d2c331a205aef603c4dae`). Only the capture subprocess's routing
+settings were changed. Cases cover defaults, malformed values, Unicode decimal
+scores, map normalization, and normalized-key collisions. Additional native
+tests cover diagnostic redaction, large-score comparison behavior, and the
+intentional rejection of duplicate raw JSON keys.

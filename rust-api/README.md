@@ -404,3 +404,17 @@ Existing metadata fields, including tenant/user fields, retain Python's
 context must be checked separately before a task is committed. Preparation does
 not create a task, reserve a run, audit a decision, or notify a worker. Those
 execution steps and startup routing configuration remain unfinished.
+
+Routing configuration now has `Config::from_env` and an injectable
+`Config::from_lookup` loader for the existing `A2A_ROUTING_*` and
+`A2A_PERSONALITY_*` settings. It normalizes personality keys, trims model names,
+applies legacy boolean/default behavior, and returns diagnostics containing
+setting names only. Decimal score conversion shares the dispatch parser.
+Thresholds outside i64 saturate, which preserves comparisons with the bounded
+complexity score. Malformed maps fall back to empty maps as in Python. Native
+JSON limits also reject duplicate raw keys and oversized maps; normalized-key
+collisions still follow input order as Python does.
+
+Forty-nine captured Python snapshots and native edge tests pass, together with
+dispatch/routing regressions. The loader is ready for service startup integration;
+the candidate server still does not expose the task-dispatch path.
