@@ -87,6 +87,7 @@ impl<A: Authenticate> Runtime<A> {
         let execution = super::execution_rest::route(path).is_some();
         let claim = super::execution_claim_http::route(path).is_some();
         let finish = super::execution_finish_http::route(path).is_some();
+        let renew = super::execution_renew_http::route(path).is_some();
         if !sync
             && !resume
             && !read
@@ -98,6 +99,7 @@ impl<A: Authenticate> Runtime<A> {
             && !execution
             && !claim
             && !finish
+            && !renew
         {
             return None;
         }
@@ -105,6 +107,9 @@ impl<A: Authenticate> Runtime<A> {
             Ok(identity) => identity,
             Err(error) => return Some(failure(error)),
         };
+        if renew {
+            return super::execution_renew_http::handle(request, &identity, &self.database, now);
+        }
         if finish {
             return super::execution_finish_http::handle(request, &identity, &self.database, now,
                 &|task: &crate::execution::AgentTask| self.execution_publisher.publish(task));

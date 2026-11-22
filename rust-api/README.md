@@ -40,6 +40,14 @@ Publisher failure preserves HTTP 200 and adds `X-CodeTether-Publication-Errors: 
 it does not replay the transaction. Production notification delivery, durable
 delivery retries, and CLI activation remain to be wired.
 
+The shared runtime also exposes `POST /v1/agent/tasks/{id}/renew`. Supply the
+claimed `run_id` and optional `lease_seconds` (1–3600, default 600). Only the
+verified worker owning the running task and its unexpired run can renew. The
+transaction advances the heartbeat and expiry without shortening an existing
+lease; it never resurrects an expired or completed run. Failed commit confirmation
+returns `renewal_outcome_unknown` with HTTP 503. Renewal does not publish task
+completion events. Production worker integration remains part of the cutover.
+
 ```sh
 cargo test --manifest-path rust-api/Cargo.toml
 cargo clippy --manifest-path rust-api/Cargo.toml --all-targets -- -D warnings
