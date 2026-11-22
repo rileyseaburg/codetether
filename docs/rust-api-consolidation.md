@@ -102,5 +102,11 @@ third-party dependencies and no network listener yet. JSON decoding/encoding
 and the task-state transition matrix are implemented. The Python consumers
 still use the original modules and must be migrated before they are removed.
 
+The A2A error registry and formatters now have captured-Python fixture coverage
+for all 15 error categories (405 cases). Root JSON-RPC request/response models
+have a separate 52-case reference fixture. These preserve existing differences
+between detailed A2A errors and the root handler. Domain error constructors,
+exception adapters, HTTP dispatch, and security middleware remain outstanding.
+
 Validation commands are in `rust-api/README.md`. Passing these component tests
 does not establish runtime API, authentication, persistence, or worker parity.

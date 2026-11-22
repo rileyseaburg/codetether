@@ -2,6 +2,7 @@
 //!
 //! Duplicate object keys are rejected to avoid ambiguous authorization inputs.
 //! Errors contain positions and static descriptions, never request contents.
+mod convert;
 mod encode;
 mod number;
 mod parser;
