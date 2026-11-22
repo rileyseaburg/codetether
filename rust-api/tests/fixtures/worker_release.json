@@ -1,0 +1,831 @@
+{
+  "models": [
+    {
+      "input": {},
+      "invalid": true
+    },
+    {
+      "input": null,
+      "invalid": true
+    },
+    {
+      "input": [],
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "extra": "ignored"
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": null,
+        "error": null,
+        "session_id": null,
+        "diagnostics": null
+      }
+    },
+    {
+      "input": {
+        "task_id": null
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": false
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": true
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": 0
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": 1.5
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": ""
+      },
+      "expected": {
+        "task_id": "",
+        "status": "completed",
+        "result": null,
+        "error": null,
+        "session_id": null,
+        "diagnostics": null
+      }
+    },
+    {
+      "input": {
+        "task_id": "value"
+      },
+      "expected": {
+        "task_id": "value",
+        "status": "completed",
+        "result": null,
+        "error": null,
+        "session_id": null,
+        "diagnostics": null
+      }
+    },
+    {
+      "input": {
+        "task_id": []
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": {}
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": {
+          "data": [
+            "diagnostic"
+          ]
+        }
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "status": null
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "status": false
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "status": true
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "status": 0
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "status": 1.5
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "status": ""
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "",
+        "result": null,
+        "error": null,
+        "session_id": null,
+        "diagnostics": null
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "status": "value"
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "value",
+        "result": null,
+        "error": null,
+        "session_id": null,
+        "diagnostics": null
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "status": []
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "status": {}
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "status": {
+          "data": [
+            "diagnostic"
+          ]
+        }
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "result": null
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": null,
+        "error": null,
+        "session_id": null,
+        "diagnostics": null
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "result": false
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "result": true
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "result": 0
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "result": 1.5
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "result": ""
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": "",
+        "error": null,
+        "session_id": null,
+        "diagnostics": null
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "result": "value"
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": "value",
+        "error": null,
+        "session_id": null,
+        "diagnostics": null
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "result": []
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "result": {}
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "result": {
+          "data": [
+            "diagnostic"
+          ]
+        }
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "error": null
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": null,
+        "error": null,
+        "session_id": null,
+        "diagnostics": null
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "error": false
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "error": true
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "error": 0
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "error": 1.5
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "error": ""
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": null,
+        "error": "",
+        "session_id": null,
+        "diagnostics": null
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "error": "value"
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": null,
+        "error": "value",
+        "session_id": null,
+        "diagnostics": null
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "error": []
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "error": {}
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "error": {
+          "data": [
+            "diagnostic"
+          ]
+        }
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "session_id": null
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": null,
+        "error": null,
+        "session_id": null,
+        "diagnostics": null
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "session_id": false
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "session_id": true
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "session_id": 0
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "session_id": 1.5
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "session_id": ""
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": null,
+        "error": null,
+        "session_id": "",
+        "diagnostics": null
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "session_id": "value"
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": null,
+        "error": null,
+        "session_id": "value",
+        "diagnostics": null
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "session_id": []
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "session_id": {}
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "session_id": {
+          "data": [
+            "diagnostic"
+          ]
+        }
+      },
+      "invalid": true
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "diagnostics": null
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": null,
+        "error": null,
+        "session_id": null,
+        "diagnostics": null
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "diagnostics": false
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": null,
+        "error": null,
+        "session_id": null,
+        "diagnostics": false
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "diagnostics": true
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": null,
+        "error": null,
+        "session_id": null,
+        "diagnostics": true
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "diagnostics": 0
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": null,
+        "error": null,
+        "session_id": null,
+        "diagnostics": 0
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "diagnostics": 1.5
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": null,
+        "error": null,
+        "session_id": null,
+        "diagnostics": 1.5
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "diagnostics": ""
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": null,
+        "error": null,
+        "session_id": null,
+        "diagnostics": ""
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "diagnostics": "value"
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": null,
+        "error": null,
+        "session_id": null,
+        "diagnostics": "value"
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "diagnostics": []
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": null,
+        "error": null,
+        "session_id": null,
+        "diagnostics": []
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "diagnostics": {}
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": null,
+        "error": null,
+        "session_id": null,
+        "diagnostics": {}
+      }
+    },
+    {
+      "input": {
+        "task_id": "t",
+        "diagnostics": {
+          "data": [
+            "diagnostic"
+          ]
+        }
+      },
+      "expected": {
+        "task_id": "t",
+        "status": "completed",
+        "result": null,
+        "error": null,
+        "session_id": null,
+        "diagnostics": {
+          "data": [
+            "diagnostic"
+          ]
+        }
+      }
+    }
+  ],
+  "sessions": [
+    {
+      "existing": null,
+      "incoming": null,
+      "recorded": false,
+      "patch": {}
+    },
+    {
+      "existing": null,
+      "incoming": null,
+      "recorded": true,
+      "patch": {}
+    },
+    {
+      "existing": null,
+      "incoming": "",
+      "recorded": false,
+      "patch": {}
+    },
+    {
+      "existing": null,
+      "incoming": "",
+      "recorded": true,
+      "patch": {}
+    },
+    {
+      "existing": null,
+      "incoming": "new-session",
+      "recorded": false,
+      "patch": {
+        "session_id": "new-session"
+      }
+    },
+    {
+      "existing": null,
+      "incoming": "new-session",
+      "recorded": true,
+      "patch": {
+        "session_id": "new-session"
+      }
+    },
+    {
+      "existing": "",
+      "incoming": null,
+      "recorded": false,
+      "patch": {}
+    },
+    {
+      "existing": "",
+      "incoming": null,
+      "recorded": true,
+      "patch": {}
+    },
+    {
+      "existing": "",
+      "incoming": "",
+      "recorded": false,
+      "patch": {}
+    },
+    {
+      "existing": "",
+      "incoming": "",
+      "recorded": true,
+      "patch": {}
+    },
+    {
+      "existing": "",
+      "incoming": "new-session",
+      "recorded": false,
+      "patch": {
+        "session_id": "new-session"
+      }
+    },
+    {
+      "existing": "",
+      "incoming": "new-session",
+      "recorded": true,
+      "patch": {
+        "session_id": "new-session"
+      }
+    },
+    {
+      "existing": "task-t",
+      "incoming": null,
+      "recorded": false,
+      "patch": {}
+    },
+    {
+      "existing": "task-t",
+      "incoming": null,
+      "recorded": true,
+      "patch": {}
+    },
+    {
+      "existing": "task-t",
+      "incoming": "",
+      "recorded": false,
+      "patch": {}
+    },
+    {
+      "existing": "task-t",
+      "incoming": "",
+      "recorded": true,
+      "patch": {}
+    },
+    {
+      "existing": "task-t",
+      "incoming": "new-session",
+      "recorded": false,
+      "patch": {
+        "session_id": "new-session"
+      }
+    },
+    {
+      "existing": "task-t",
+      "incoming": "new-session",
+      "recorded": true,
+      "patch": {
+        "worker_session_id": "new-session"
+      }
+    },
+    {
+      "existing": "old-agent-session",
+      "incoming": null,
+      "recorded": false,
+      "patch": {}
+    },
+    {
+      "existing": "old-agent-session",
+      "incoming": null,
+      "recorded": true,
+      "patch": {}
+    },
+    {
+      "existing": "old-agent-session",
+      "incoming": "",
+      "recorded": false,
+      "patch": {}
+    },
+    {
+      "existing": "old-agent-session",
+      "incoming": "",
+      "recorded": true,
+      "patch": {}
+    },
+    {
+      "existing": "old-agent-session",
+      "incoming": "new-session",
+      "recorded": false,
+      "patch": {
+        "session_id": "new-session"
+      }
+    },
+    {
+      "existing": "old-agent-session",
+      "incoming": "new-session",
+      "recorded": true,
+      "patch": {
+        "worker_session_id": "new-session"
+      }
+    },
+    {
+      "existing": "new-session",
+      "incoming": null,
+      "recorded": false,
+      "patch": {}
+    },
+    {
+      "existing": "new-session",
+      "incoming": null,
+      "recorded": true,
+      "patch": {}
+    },
+    {
+      "existing": "new-session",
+      "incoming": "",
+      "recorded": false,
+      "patch": {}
+    },
+    {
+      "existing": "new-session",
+      "incoming": "",
+      "recorded": true,
+      "patch": {}
+    },
+    {
+      "existing": "new-session",
+      "incoming": "new-session",
+      "recorded": false,
+      "patch": {
+        "session_id": "new-session"
+      }
+    },
+    {
+      "existing": "new-session",
+      "incoming": "new-session",
+      "recorded": true,
+      "patch": {
+        "session_id": "new-session"
+      }
+    }
+  ]
+}

@@ -7,6 +7,7 @@ mod legacy;
 mod legacy_printable;
 mod message;
 mod part;
+mod release;
 mod status;
 mod task;
 use crate::json::Value;
@@ -15,6 +16,7 @@ pub use card::AgentCard;
 pub(crate) use legacy::text as python_text;
 pub use message::{Message, Role};
 pub use part::{FileContent, Part};
+pub use release::ReleaseRequest;
 pub use status::TaskStatusInfo;
 pub use task::{OperationalStatus, Progress, Task};
 

@@ -192,3 +192,12 @@ permanent precedence, statuses, numeric/string attempt counters, disabled and
 invalid limits, derived versus resumable sessions, and Unicode error summaries.
 No task was retried. Native tests additionally bound large backoff inputs and
 reject nonfinite attempt counters.
+
+`worker_release.json` contains 64 Pydantic `TaskReleaseRequest` cases and 30
+session-persistence branch cases from `worker_sse.py` (blob
+`683738eb5c9366fd250cb87a6b291adacca87a81`). Capture extracted the request class
+and `_persist_release_session_id` function, supplied synthetic transcript query
+results, and recorded requested metadata patches without executing SQL. It
+covers request defaults/types/extra fields and preservation of an existing
+transcript session when a worker reports a different session. Native tests
+add ownership, task binding, lookup failures, and release-to-retry composition.

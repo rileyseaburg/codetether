@@ -382,3 +382,11 @@ The native component produces a plan without changing a task. Atomic durable
 requeue, authoritative worker ownership checks, release-session persistence,
 and terminal hooks are still required. No Python release endpoint has been
 replaced, and the system-library/service boundary for PostgreSQL remains open.
+
+Worker release request parsing and transcript-preserving release/retry planning
+are implemented. Ninety-four Python reference cases plus native ownership,
+task-binding, lookup-failure, and composition tests verify the preparation logic.
+The plan retains the expected durable snapshot for conditional persistence;
+no release is committed by this component. PostgreSQL transaction integration,
+tenant authorization, revalidation of transcript state, claim release, and
+terminal hooks remain outstanding. Python release endpoints are still active.

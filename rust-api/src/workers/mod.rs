@@ -2,9 +2,11 @@
 //! authorization grant; durable claim-time checks remain mandatory.
 mod connected;
 mod persona;
+mod release;
 use crate::{json::Value, protocol::models::python_text};
 pub use connected::{ConnectedRegistry, ConnectedWorker, Connection, Error, Registration};
 pub use persona::{Profile, ScopeError, ScopedTask, scope_task};
+pub use release::{ReleaseError, ReleaseOutcome, ReleasePlan, ReleaseSnapshot, plan_release};
 pub struct Worker<'a> {
     pub id: &'a str,
     pub agent_name: &'a str,

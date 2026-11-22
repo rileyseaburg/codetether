@@ -484,3 +484,21 @@ A plan is not an executed retry. Before applying it, the persistence layer must
 atomically verify the worker owns the same running task and metadata snapshot,
 clear the claim, and schedule the next eligible time. That PostgreSQL transition,
 release-session persistence, and completion hooks remain outstanding.
+
+Worker release now has a request model preserving session IDs, results, errors,
+and arbitrary diagnostics, with unknown request fields ignored as in Python.
+`workers::plan_release` binds the request to a durable task snapshot and checks
+worker ownership plus running/working state. It preserves an existing session
+with transcript rows by recording the new ID as `worker_session_id`, then runs
+the retry policy against that updated metadata. The plan retains the original
+worker, status, and metadata for a future conditional commit.
+
+Tests match 94 Python model/session cases and cover ownership/task mismatches,
+transcript lookup failure, and retry using the new worker session while retaining
+the transcript. Release planning accepts only completed/failed/cancelled terminal
+reports and fails on malformed session metadata or failed transcript lookup,
+rather than silently continuing. Plans have no side effects. They still require
+authenticated tenant context, transactional transcript revalidation and commit,
+claim release, and completion hooks. Original result/error fields in the plan
+are reports for audit/hooks; a retry transition must clear the stored task error
+as specified by the Python path.
