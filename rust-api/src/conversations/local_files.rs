@@ -15,12 +15,38 @@ pub enum Error {
     UnsupportedPlatform,
 }
 pub fn history(session: &SessionBinding<'_>) -> Result<Option<Vec<Value>>, Error> {
+    messages(details(session)?)
+}
+#[cfg(test)]
+fn read(workspace: &Path, id: &str) -> Result<Option<Vec<Value>>, Error> {
+    messages(read_details(workspace, id)?)
+}
+fn messages(row: Option<Object>) -> Result<Option<Vec<Value>>, Error> {
+    let Some(mut data) = row else { return Ok(None) };
+    let messages = match data.remove("messages") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::Array(messages)) => messages,
+        _ => return Err(Error::InvalidHistory),
+    };
+    Ok((!messages.is_empty()).then_some(messages))
+}
+pub fn details(session: &SessionBinding<'_>) -> Result<Option<Object>, Error> {
     if !session.may_read() {
         return Err(Error::Forbidden);
     }
-    read(Path::new(session.workspace().path()), session.id())
+    let row = read_details(Path::new(session.workspace().path()), session.id())?;
+    if let Some(row) = &row {
+        let mut scoped = row.clone();
+        // Legacy files can omit the ID; their validated filename supplies it.
+        if !scoped.contains_key("id") {
+            scoped.insert("id".into(), Value::String(session.id().into()));
+        }
+        super::session_cache::validate(session.workspace(), &scoped)
+            .map_err(|_| Error::InvalidHistory)?;
+    }
+    Ok(row)
 }
-fn read(workspace: &Path, id: &str) -> Result<Option<Vec<Value>>, Error> {
+fn read_details(workspace: &Path, id: &str) -> Result<Option<Object>, Error> {
     if id.is_empty()
         || matches!(id, "." | "..")
         || id.contains(['/', '\\', '\0'])
@@ -33,7 +59,7 @@ fn read(workspace: &Path, id: &str) -> Result<Option<Vec<Value>>, Error> {
     };
     let value = json::parse(std::str::from_utf8(&raw).map_err(|_| Error::InvalidHistory)?)
         .map_err(|_| Error::InvalidHistory)?;
-    let Value::Object(mut data) = value else {
+    let Value::Object(data) = value else {
         return Err(Error::InvalidHistory);
     };
     if data
@@ -42,15 +68,18 @@ fn read(workspace: &Path, id: &str) -> Result<Option<Vec<Value>>, Error> {
     {
         return Err(Error::InvalidHistory);
     }
-    let messages = match data.remove("messages") {
-        None | Some(Value::Null) => return Ok(None),
-        Some(Value::Array(messages)) => messages,
-        _ => return Err(Error::InvalidHistory),
-    };
-    for message in &messages {
-        check_message(message, id).map_err(|_| Error::InvalidHistory)?;
+    if let Some(messages) = data.get("messages").filter(|value| **value != Value::Null) {
+        let Value::Array(messages) = messages else {
+            return Err(Error::InvalidHistory);
+        };
+        if messages.len() > 4096 {
+            return Err(Error::Limit);
+        }
+        for message in messages {
+            check_message(message, id).map_err(|_| Error::InvalidHistory)?;
+        }
     }
-    Ok((!messages.is_empty()).then_some(messages))
+    Ok(Some(data))
 }
 /// Local state is read only after the workspace's read permission is resolved.
 pub struct LocalFiles;
@@ -291,6 +320,20 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+    #[test]
+    fn details_preserve_legacy_fields_and_validate_embedded_messages() {
+        let f = Fixture::new();
+        assert_eq!(read_details(&f.0, "s"), Ok(None));
+        f.write(r#"{"title":"saved","custom":{"a":1}}"#);
+        let row = read_details(&f.0, "s").unwrap().unwrap();
+        assert_eq!(row.get("title"), Some(&Value::String("saved".into())));
+        assert!(row.contains_key("custom"));
+        assert!(!row.contains_key("id"));
+        f.write(r#"{"id":"s","messages":[{"sessionID":"foreign"}]}"#);
+        assert_eq!(read_details(&f.0, "s"), Err(Error::InvalidHistory));
+        f.write(r#"{"id":"wrong"}"#);
+        assert_eq!(read_details(&f.0, "s"), Err(Error::InvalidHistory));
     }
     #[test]
     fn lists_public_summaries_skipping_invalid_files_and_preserving_scope_validation() {

@@ -1710,6 +1710,10 @@ fn exercise_write_only_binding(
         local_files::history(session),
         Err(local_files::Error::Forbidden)
     );
+    assert_eq!(
+        local_files::details(session),
+        Err(local_files::Error::Forbidden)
+    );
     let agent =
         local_agent::LocalAgent::new("127.0.0.1:1".parse().unwrap(), Duration::from_millis(10))
             .unwrap();
@@ -1717,6 +1721,7 @@ fn exercise_write_only_binding(
         agent.history(session, 10),
         Err(local_agent::Error::Forbidden)
     );
+    assert_eq!(agent.details(session), Err(local_agent::Error::Forbidden));
     let memory = memory::MemoryHistory::new(1, 1024).unwrap();
     let message =
         json::parse(r#"{"id":"write-only","sessionID":"session","content":"new"}"#).unwrap();

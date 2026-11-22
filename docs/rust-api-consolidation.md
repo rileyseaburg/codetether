@@ -986,3 +986,13 @@ Tests cover routes, limits, memory-backed success, mismatch rejection, ordinary
 empty storage, and unavailable storage. The live Python history endpoint remains
 required until production identity, ownership resolution, and storage wiring are
 complete.
+
+The running-agent and legacy-file session-details readers now preserve session
+metadata while enforcing the authorized session boundary. Agent socket tests
+cover encoded GET requests, malformed or mismatched responses, embedded foreign
+messages, and non-success status codes. Local-file tests cover legacy omitted
+IDs and custom fields as well as mismatched IDs/messages. The authorization
+fixture verifies that write-only session bindings cannot invoke either reader.
+Local history shares the scoped file-details read, so explicit foreign scope
+cannot bypass validation through the history path. These are source adapters;
+the details fallback coordinator and HTTP cutover remain to be completed.

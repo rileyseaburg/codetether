@@ -880,3 +880,12 @@ unbounded/negative slicing behavior. Successful responses retain existing
 history fields and disable caching. Exhausted source failures return a redacted
 503, rather than a successful empty history. Production registration still
 requires the verified session resolver and database transport.
+
+Session-details reads are available through `LocalAgent::details` and
+`local_files::details`. Both require an authorized session read binding and
+validate explicit tenant/workspace fields. The agent request is an encoded
+`GET /session/{id}?directory=...`; a response must contain the expected ID.
+Legacy files may omit their ID, in which case the authorized filename identifies
+them without altering the returned object. Both reject foreign embedded
+messages. Local history now uses the same scope-checked file reader. The
+session-details fallback coordinator and production endpoint are not yet wired.

@@ -24,6 +24,49 @@ pub struct LocalAgent {
     client: LocalClient,
 }
 impl LocalAgent {
+    pub fn details(&self, session: &SessionBinding<'_>) -> Result<Object, Error> {
+        if !session.may_read() {
+            return Err(Error::Forbidden);
+        }
+        let row = self.details_at(session.id(), session.workspace().path())?;
+        super::session_cache::validate(session.workspace(), &row)
+            .map_err(|_| Error::InvalidHistory)?;
+        Ok(row)
+    }
+    fn details_at(&self, id: &str, directory: &str) -> Result<Object, Error> {
+        let response = self
+            .client
+            .get_json(&format!(
+                "/session/{}?directory={}",
+                component(id),
+                component(directory)
+            ))
+            .map_err(|_| Error::Unavailable)?;
+        if response.status != 200 {
+            return Err(Error::Status(response.status));
+        }
+        let Value::Object(row) =
+            json::parse(std::str::from_utf8(&response.body).map_err(|_| Error::InvalidHistory)?)
+                .map_err(|_| Error::InvalidHistory)?
+        else {
+            return Err(Error::InvalidHistory);
+        };
+        if row.get("id") != Some(&Value::String(id.into())) {
+            return Err(Error::InvalidHistory);
+        }
+        if let Some(messages) = row.get("messages").filter(|value| **value != Value::Null) {
+            let Value::Array(messages) = messages else {
+                return Err(Error::InvalidHistory);
+            };
+            if messages.len() > 4096 {
+                return Err(Error::InvalidHistory);
+            }
+            for message in messages {
+                super::history::check_message(message, id).map_err(|_| Error::InvalidHistory)?;
+            }
+        }
+        Ok(row)
+    }
     pub fn sessions(&self, workspace: &WorkspaceBinding) -> Result<Vec<Object>, Error> {
         if !workspace.may_read() {
             return Err(Error::Forbidden);
@@ -238,6 +281,33 @@ mod tests {
             panic!()
         };
         o
+    }
+    #[test]
+    fn details_use_encoded_read_only_request_and_validate_session() {
+        let (agent, server) = server(vec![Some((200, r#"{"id":"s/1","title":"continued"}"#))]);
+        let row = agent.details_at("s/1", "/work space").unwrap();
+        assert_eq!(row.get("title"), Some(&Value::String("continued".into())));
+        let requests = server.join().unwrap();
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(
+            requests[0].target,
+            "/session/s%2F1?directory=%2Fwork%20space"
+        );
+        assert!(requests[0].body.is_empty());
+        for body in [
+            "[]",
+            "{}",
+            "invalid",
+            r#"{"id":"other"}"#,
+            r#"{"id":"s","messages":[{"sessionID":"other"}]}"#,
+        ] {
+            let (agent, server) = self::server(vec![Some((200, body))]);
+            assert_eq!(agent.details_at("s", "/work"), Err(Error::InvalidHistory));
+            server.join().unwrap();
+        }
+        let (agent, server) = self::server(vec![Some((404, "private"))]);
+        assert_eq!(agent.details_at("s", "/work"), Err(Error::Status(404)));
+        server.join().unwrap();
     }
     #[test]
     fn session_listing_uses_encoded_directory_and_get_only() {
