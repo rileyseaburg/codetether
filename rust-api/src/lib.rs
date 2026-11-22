@@ -3,6 +3,7 @@
 //! This crate is being migrated incrementally; it is not yet a replacement for
 //! the running Python API. No third-party dependencies are permitted.
 pub mod app;
+pub mod broker;
 pub mod http;
 pub mod identity;
 pub mod json;

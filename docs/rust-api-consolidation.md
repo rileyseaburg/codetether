@@ -261,3 +261,15 @@ queue. Real-socket tests cover publication racing reconnect (events 51–150 in
 order, once), resync before new live events, overflow followed by replay, and
 cleanup after worker re-registration. This is a process-local delivery component;
 authenticated worker routes and cross-process broker integration are unfinished.
+
+Redis event transport is now implemented without third-party Rust crates:
+dedicated acknowledged subscriptions, bounded frame decoding, legacy event
+and task-update publication, and explicit disconnection. One Redis script
+publishes each event to the global and type-specific channel. Tests against an
+isolated Redis process verify both deliveries, Python-format input, malformed
+input recovery, idle waits, authentication, and restart. Shared Redis task and
+session regression suites also pass. Pub/sub remains non-durable and global
+across Redis databases; this is not a tenant boundary or proof of publisher
+identity. Missing envelope fields are rejected rather than defaulted. Worker
+stream integration, agent registry, message publication, and proactive-rule
+callbacks are still outstanding; the Python broker remains active.

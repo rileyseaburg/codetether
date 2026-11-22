@@ -273,3 +273,21 @@ API-key scopes, ownership, undefined decisions, and service failure.
 
 See [migration scope](../docs/rust-api-consolidation.md) for the remaining work
 and unresolved system-library/service boundary.
+
+The Redis event broker now publishes the legacy `type`/`data`/`timestamp`
+envelope to `events` and `events:{type}`, and supports task-update payloads.
+Both publications run in one Redis script without automatic retry after an
+uncertain outcome. Returned subscriber counts are not delivery acknowledgements.
+Subscriptions use dedicated connections with a confirmed subscription ACK,
+bounded RESP parsing, idle waits, and terminal disconnect/framing errors.
+Callers must explicitly replace a disconnected subscription. Malformed event
+JSON is rejected without corrupting the next framed message. Required envelope
+fields and matching channel/type are validated more strictly than Python's
+missing-field defaults.
+
+Redis pub/sub is live, non-durable delivery; database selection does not isolate
+its channels. It does not authenticate event authors. Tests use private Redis
+instances and cover legacy envelopes, global/specific delivery, credentials,
+idle waits, malformed messages, database behavior, and server restart. Agent
+registry, proactive-rule callbacks, message publication, and wiring to worker
+streams remain to be ported. No production route uses this broker yet.

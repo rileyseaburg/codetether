@@ -1,0 +1,139 @@
+//! Redis event channels compatible with message_broker.py. Delivery is live
+//! pub/sub, not durable messaging or authentication of publisher identity.
+use crate::{
+    json::{self, Object, Value},
+    redis::{Client, Reply, Subscription},
+    tasks::StatusEvent,
+    timestamp::Timestamp,
+};
+use std::time::Duration;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    Redis(crate::redis::Error),
+    InvalidEvent,
+}
+impl From<crate::redis::Error> for Error {
+    fn from(error: crate::redis::Error) -> Self {
+        Self::Redis(error)
+    }
+}
+pub struct BrokerEvent {
+    pub kind: String,
+    pub data: Value,
+    pub timestamp: String,
+}
+pub struct Broker {
+    client: Client,
+}
+pub struct EventSubscription {
+    subscription: Subscription,
+    expected: Option<String>,
+}
+/// Counts connected subscribers, not delivery acknowledgements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Subscribers {
+    pub global: i64,
+    pub specific: i64,
+}
+impl Broker {
+    pub fn new(client: Client) -> Self {
+        Self { client }
+    }
+    pub fn publish(&self, kind: &str, data: Value, now: &Timestamp) -> Result<Subscribers, Error> {
+        let channel = channel(kind)?;
+        let payload = json::encode(&Value::Object(Object::from([
+            ("type".into(), Value::String(kind.into())),
+            ("data".into(), data),
+            ("timestamp".into(), Value::String(now.isoformat())),
+        ])));
+        if payload.len() > 1024 * 1024 {
+            return Err(Error::InvalidEvent);
+        }
+        let reply = self.client.command(&[b"EVAL", b"return {redis.call('PUBLISH', KEYS[1], ARGV[1]), redis.call('PUBLISH', KEYS[2], ARGV[1])}", b"2", b"events", channel.as_bytes(), payload.as_bytes()])?;
+        match reply {
+            Reply::Array(Some(values)) if values.len() == 2 => match (&values[0], &values[1]) {
+                (Reply::Integer(global), Reply::Integer(specific))
+                    if *global >= 0 && *specific >= 0 =>
+                {
+                    Ok(Subscribers {
+                        global: *global,
+                        specific: *specific,
+                    })
+                }
+                _ => Err(Error::InvalidEvent),
+            },
+            _ => Err(Error::InvalidEvent),
+        }
+    }
+    pub fn publish_task_update(
+        &self,
+        agent: &str,
+        event: &StatusEvent,
+        now: &Timestamp,
+    ) -> Result<Subscribers, Error> {
+        self.publish(
+            "task.updated",
+            Value::Object(Object::from([
+                ("agent_name".into(), Value::String(agent.into())),
+                ("task_id".into(), Value::String(event.id.clone())),
+                ("status".into(), Value::String(event.state.as_str().into())),
+                ("final".into(), Value::Bool(event.final_event)),
+                ("timestamp".into(), Value::String(String::new())),
+            ])),
+            now,
+        )
+    }
+    pub fn subscribe(&self, kind: &str) -> Result<EventSubscription, Error> {
+        Ok(EventSubscription {
+            subscription: self.client.subscribe(&channel(kind)?)?,
+            expected: Some(kind.into()),
+        })
+    }
+    pub fn subscribe_all(&self) -> Result<EventSubscription, Error> {
+        Ok(EventSubscription {
+            subscription: self.client.subscribe("events")?,
+            expected: None,
+        })
+    }
+}
+impl EventSubscription {
+    pub fn receive(&mut self, wait: Duration) -> Result<Option<BrokerEvent>, Error> {
+        let Some(bytes) = self.subscription.receive(wait)? else {
+            return Ok(None);
+        };
+        let Value::Object(mut value) =
+            json::parse(std::str::from_utf8(&bytes).map_err(|_| Error::InvalidEvent)?)
+                .map_err(|_| Error::InvalidEvent)?
+        else {
+            return Err(Error::InvalidEvent);
+        };
+        let Some(Value::String(kind)) = value.remove("type") else {
+            return Err(Error::InvalidEvent);
+        };
+        if self
+            .expected
+            .as_ref()
+            .is_some_and(|expected| *expected != kind)
+        {
+            return Err(Error::InvalidEvent);
+        }
+        let Some(Value::String(timestamp)) = value.remove("timestamp") else {
+            return Err(Error::InvalidEvent);
+        };
+        let data = value.remove("data").ok_or(Error::InvalidEvent)?;
+        Ok(Some(BrokerEvent {
+            kind,
+            data,
+            timestamp,
+        }))
+    }
+    pub fn close(&mut self) {
+        self.subscription.close();
+    }
+}
+fn channel(kind: &str) -> Result<String, Error> {
+    if kind.is_empty() || kind.len() > 512 || kind.chars().any(char::is_control) {
+        return Err(Error::InvalidEvent);
+    }
+    Ok(format!("events:{kind}"))
+}

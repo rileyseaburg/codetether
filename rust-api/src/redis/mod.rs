@@ -1,7 +1,7 @@
 //! RESP2 client for local Redis endpoints. No third-party client or TLS library.
 mod connection;
 mod protocol;
-pub use connection::{Client, Endpoint};
+pub use connection::{Client, Endpoint, Subscription};
 pub use protocol::{Reply, encode_command, read_reply};
 
 /// Failures are redacted; commands, credentials and server payloads are omitted.

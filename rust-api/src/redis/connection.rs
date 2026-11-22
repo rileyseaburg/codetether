@@ -1,6 +1,6 @@
 use super::{Error, Reply, encode_command, read_reply};
 use std::{
-    io::{self, BufReader, Read, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     net::{SocketAddr, TcpStream},
     time::{Duration, Instant},
 };
@@ -49,6 +49,9 @@ impl Client {
     }
     /// Send once. Uncertain write/read outcomes are never transparently retried.
     pub fn command(&self, args: &[&[u8]]) -> Result<Reply, Error> {
+        execute(&mut self.connect()?, args)
+    }
+    fn connect(&self) -> Result<BufReader<Timed>, Error> {
         let socket = match &self.endpoint {
             Endpoint::Tcp(address) => Socket::Tcp(
                 TcpStream::connect_timeout(address, self.timeout)
@@ -77,7 +80,29 @@ impl Client {
                 &[b"SELECT", self.database.to_string().as_bytes()],
             )?;
         }
-        execute(&mut connection, args)
+        Ok(connection)
+    }
+    /// Dedicated RESP2 subscription connection; readiness is confirmed by ACK.
+    pub fn subscribe(&self, channel: &str) -> Result<Subscription, Error> {
+        if channel.is_empty() || channel.len() > 1024 {
+            return Err(Error::Configuration);
+        }
+        let mut connection = self.connect()?;
+        let reply = execute(&mut connection, &[b"SUBSCRIBE", channel.as_bytes()])?;
+        if reply
+            != Reply::Array(Some(vec![
+                Reply::Bulk(Some(b"subscribe".to_vec())),
+                Reply::Bulk(Some(channel.as_bytes().to_vec())),
+                Reply::Integer(1),
+            ]))
+        {
+            return Err(Error::Protocol);
+        }
+        Ok(Subscription {
+            connection: Some(connection),
+            channel: channel.as_bytes().to_vec(),
+            frame_timeout: self.timeout,
+        })
     }
     /// Verify the configured endpoint and credentials.
     pub fn ping(&self) -> Result<(), Error> {
@@ -86,6 +111,63 @@ impl Client {
         } else {
             Err(Error::Protocol)
         }
+    }
+}
+/// A dedicated subscription. Dropping it closes its Redis connection.
+/// Pub/sub channels are global across Redis databases, as in Redis itself.
+pub struct Subscription {
+    connection: Option<BufReader<Timed>>,
+    channel: Vec<u8>,
+    frame_timeout: Duration,
+}
+impl Subscription {
+    /// Wait for a message. Idle timeout is not a framing failure; once a frame
+    /// starts, it must complete within the client's bounded frame deadline.
+    /// Malformed, partial, or disconnected frames terminate this subscription.
+    pub fn receive(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, Error> {
+        if wait.is_zero() || wait > Duration::from_secs(60) {
+            return Err(Error::Configuration);
+        }
+        let result = self.read_next(wait);
+        if result.is_err() {
+            self.connection = None;
+        }
+        result
+    }
+    pub fn close(&mut self) {
+        self.connection = None;
+    }
+    fn read_next(&mut self, wait: Duration) -> Result<Option<Vec<u8>>, Error> {
+        let connection = self.connection.as_mut().ok_or(Error::Unavailable)?;
+        connection.get_mut().until = Instant::now() + wait;
+        match connection.fill_buf() {
+            Ok([]) => return Err(Error::Unavailable),
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(_) => return Err(Error::Unavailable),
+        }
+        connection.get_mut().until = Instant::now() + self.frame_timeout;
+        let Reply::Array(Some(parts)) = read_reply(connection)? else {
+            return Err(Error::Protocol);
+        };
+        if parts.len() != 3
+            || parts[0] != Reply::Bulk(Some(b"message".to_vec()))
+            || parts[1] != Reply::Bulk(Some(self.channel.clone()))
+        {
+            return Err(Error::Protocol);
+        }
+        let mut parts = parts.into_iter();
+        let Reply::Bulk(Some(payload)) = parts.nth(2).ok_or(Error::Protocol)? else {
+            return Err(Error::Protocol);
+        };
+        Ok(Some(payload))
     }
 }
 fn execute(connection: &mut BufReader<Timed>, args: &[&[u8]]) -> Result<Reply, Error> {

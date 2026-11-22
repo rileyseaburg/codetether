@@ -1,0 +1,107 @@
+#![cfg(unix)]
+#[path = "support/redis.rs"]
+mod support;
+use codetether_api::{
+    broker::{Broker, Error, Subscribers},
+    json::{self, Value},
+    redis::{Client, Endpoint, Error as RedisError},
+    task_state::TaskState,
+    tasks::StatusEvent,
+    timestamp::Timestamp,
+};
+use std::time::Duration;
+const WAIT: Duration = Duration::from_secs(2);
+fn now() -> Timestamp {
+    Timestamp::from_value(&Value::String("2026-11-22T12:00:00".into())).unwrap()
+}
+#[test]
+fn publishes_legacy_envelope_to_global_and_specific_channels() {
+    let redis = support::Redis::start(Some("synthetic-test-password"));
+    let broker = Broker::new(redis.client());
+    let mut all = broker.subscribe_all().unwrap();
+    let mut specific = broker.subscribe("task.updated").unwrap();
+    assert!(all.receive(Duration::from_millis(10)).unwrap().is_none());
+    let event = StatusEvent {
+        id: "task-1".into(),
+        state: TaskState::Completed,
+        final_event: true,
+    };
+    assert_eq!(
+        broker
+            .publish_task_update("worker-α", &event, &now())
+            .unwrap(),
+        Subscribers {
+            global: 1,
+            specific: 1
+        }
+    );
+    let a = all.receive(WAIT).unwrap().unwrap();
+    let b = specific.receive(WAIT).unwrap().unwrap();
+    assert_eq!(a.kind, "task.updated");
+    assert_eq!(a.timestamp, "2026-11-22T12:00:00");
+    assert_eq!(a.data, b.data);
+    assert_eq!(a.data, json::parse(r#"{"agent_name":"worker-α","task_id":"task-1","status":"completed","final":true,"timestamp":""}"#).unwrap());
+    let bad = Client::new(Endpoint::Unix(redis.directory.join("redis.sock")))
+        .unwrap()
+        .credentials(None, "wrong".into());
+    assert!(matches!(
+        bad.subscribe("events"),
+        Err(RedisError::Authentication)
+    ));
+}
+#[test]
+fn rejects_bad_envelopes_without_losing_next_framed_message() {
+    let redis = support::Redis::start(None);
+    let broker = Broker::new(redis.client());
+    let mut subscriber = broker.subscribe("task.updated").unwrap();
+    for bad in [
+        "not-json",
+        r#"{"type":"wrong","data":{},"timestamp":"now"}"#,
+        r#"{"type":"task.updated","data":{}}"#,
+    ] {
+        redis
+            .client()
+            .command(&[b"PUBLISH", b"events:task.updated", bad.as_bytes()])
+            .unwrap();
+        assert!(matches!(subscriber.receive(WAIT), Err(Error::InvalidEvent)));
+    }
+    redis.client().command(&[b"PUBLISH", b"events:task.updated", br#"{"type":"task.updated","data":{"task_id":"old-python"},"timestamp":"2026-11-22T12:00:00"}"#]).unwrap();
+    assert_eq!(
+        subscriber.receive(WAIT).unwrap().unwrap().data,
+        json::parse(r#"{"task_id":"old-python"}"#).unwrap()
+    );
+    subscriber.close();
+    assert!(matches!(
+        subscriber.receive(WAIT),
+        Err(Error::Redis(RedisError::Unavailable))
+    ));
+}
+#[test]
+fn pubsub_is_global_across_databases_and_disconnect_requires_new_subscription() {
+    let mut redis = support::Redis::start(None);
+    let mut subscriber = redis.client().database(1).subscribe("events").unwrap();
+    redis
+        .client()
+        .database(2)
+        .command(&[b"PUBLISH", b"events", b"before restart"])
+        .unwrap();
+    assert_eq!(
+        subscriber.receive(WAIT).unwrap(),
+        Some(b"before restart".to_vec())
+    );
+    redis.restart();
+    assert!(subscriber.receive(WAIT).is_err());
+    assert!(matches!(
+        subscriber.receive(WAIT),
+        Err(RedisError::Unavailable)
+    ));
+    let mut replacement = redis.client().subscribe("events").unwrap();
+    redis
+        .client()
+        .command(&[b"PUBLISH", b"events", b"after restart"])
+        .unwrap();
+    assert_eq!(
+        replacement.receive(WAIT).unwrap(),
+        Some(b"after restart".to_vec())
+    );
+}

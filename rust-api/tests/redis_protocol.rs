@@ -93,3 +93,34 @@ fn server_errors_do_not_echo_secrets() {
         Err(Error::Configuration)
     ));
 }
+
+#[test]
+fn subscription_framing_errors_are_terminal() {
+    for malformed in [
+        b"*3\r\n$7\r\nmessage\r\n$5\r\nother\r\n$1\r\nx\r\n".as_slice(),
+        b"*3\r\n$7\r\nmessage\r\n$6\r\nevents\r\n$20\r\npartial",
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut connection = BufReader::new(stream);
+            read_reply(&mut connection).unwrap();
+            connection
+                .get_mut()
+                .write_all(b"*3\r\n$9\r\nsubscribe\r\n$6\r\nevents\r\n:1\r\n")
+                .unwrap();
+            connection.get_mut().write_all(malformed).unwrap();
+        });
+        let mut sub = Client::new(Endpoint::Tcp(address))
+            .unwrap()
+            .subscribe("events")
+            .unwrap();
+        assert!(sub.receive(std::time::Duration::from_secs(1)).is_err());
+        assert!(matches!(
+            sub.receive(std::time::Duration::from_secs(1)),
+            Err(Error::Unavailable)
+        ));
+        server.join().unwrap();
+    }
+}
