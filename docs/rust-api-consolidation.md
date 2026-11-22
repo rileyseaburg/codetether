@@ -422,3 +422,11 @@ status, ownership, results, or execution timestamps. Creation also fills absent
 model metadata as the Python bridge does. The four execution-record tests pass,
 including a regression with injected stored-state fields. These factories still
 perform no persistence and do not establish production endpoint parity.
+
+Worker connection handles now retain a weak reference to their originating
+registry. Heartbeats, assignment updates, workspace updates, and progress reject
+handles from another registry even when worker IDs and generation counters
+coincide. Registry clones continue to accept the same handle. Nine connected
+worker tests pass, including socket-level checks for cross-registry progress
+injection and a reconnect during an in-flight ownership lookup. This verifies
+local lifecycle isolation; durable claims and authenticated routes remain pending.

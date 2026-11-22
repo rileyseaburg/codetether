@@ -271,3 +271,76 @@ fn tenant_binding_survives_disconnect_until_replay_is_explicitly_discarded() {
     registry.remove("foreign", "w").unwrap();
     assert!(!receive(clean).contains("private-progress"));
 }
+
+#[test]
+fn connection_handles_are_bound_to_their_registry() {
+    let first = ConnectedRegistry::new(1, 8).unwrap();
+    let second = ConnectedRegistry::new(1, 8).unwrap();
+    let (connection, _first_stream) = first.connect(registration(), &now(), None).unwrap();
+    let mut foreign = registration();
+    foreign.tenant = "other-tenant".into();
+    let (_, second_stream) = second.connect(foreign, &now(), None).unwrap();
+    // IDs and generation counters coincide, but these are different registries.
+    assert_eq!(
+        second.heartbeat(&connection, &now()),
+        Err(Error::StaleConnection)
+    );
+    assert_eq!(
+        second.set_task(&connection, Some("injected".into())),
+        Err(Error::StaleConnection)
+    );
+    assert_eq!(
+        second.set_codebases(&connection, vec!["private".into()]),
+        Err(Error::StaleConnection)
+    );
+    assert_eq!(
+        second.progress(&connection, &Value::String("injected".into())),
+        Err(Error::StaleConnection)
+    );
+    let snapshot = second.snapshot("other-tenant").unwrap();
+    assert!(!snapshot[0].busy);
+    assert_eq!(snapshot[0].registration.codebases, ["project"]);
+    first.clone().heartbeat(&connection, &now()).unwrap();
+    second.remove("other-tenant", "w").unwrap();
+    assert!(!receive(second_stream).contains("injected"));
+}
+
+#[test]
+fn reconnect_during_ownership_lookup_does_not_receive_stale_notification() {
+    let registry = ConnectedRegistry::new(1, 8).unwrap();
+    let (old, old_stream) = registry.connect(registration(), &now(), None).unwrap();
+    let replacement = Mutex::new(None);
+    let delivered = registry
+        .notify(
+            &task("other"),
+            &scoped(Value::String("stale-work".into())),
+            |_, _, _| {
+                *replacement.lock().unwrap() =
+                    Some(registry.connect(registration(), &now(), None).unwrap());
+                Ok(true)
+            },
+        )
+        .unwrap();
+    assert!(delivered.is_empty());
+    assert_eq!(
+        registry.heartbeat(&old, &now()),
+        Err(Error::StaleConnection)
+    );
+    let (current, new_stream) = replacement.into_inner().unwrap().unwrap();
+    drop(old_stream);
+    registry.heartbeat(&current, &now()).unwrap();
+    assert_eq!(
+        registry
+            .notify(
+                &task("other"),
+                &scoped(Value::String("fresh-work".into())),
+                |_, _, _| Ok(true)
+            )
+            .unwrap(),
+        ["w"]
+    );
+    registry.remove("tenant", "w").unwrap();
+    let output = receive(new_stream);
+    assert!(!output.contains("stale-work"));
+    assert!(output.contains("fresh-work"));
+}

@@ -49,6 +49,7 @@ pub struct ConnectedWorker {
 pub struct Connection {
     id: String,
     generation: u64,
+    registry: Weak<Mutex<State>>,
 }
 struct State {
     workers: BTreeMap<String, ConnectedWorker>,
@@ -129,6 +130,7 @@ impl ConnectedRegistry {
         let connection = Connection {
             id: registration.id.clone(),
             generation,
+            registry: Arc::downgrade(&self.state),
         };
         state
             .tenant_bindings
@@ -190,6 +192,7 @@ impl ConnectedRegistry {
         connection: &Connection,
         change: impl FnOnce(&mut ConnectedWorker),
     ) -> Result<(), Error> {
+        self.check_registry(connection)?;
         let mut state = self.state.lock().map_err(|_| Error::Unavailable)?;
         let worker = state
             .workers
@@ -266,6 +269,7 @@ impl ConnectedRegistry {
         Ok(notified)
     }
     pub fn progress(&self, connection: &Connection, payload: &Value) -> Result<usize, Error> {
+        self.check_registry(connection)?;
         let state = self.state.lock().map_err(|_| Error::Unavailable)?;
         if !state
             .workers
@@ -275,6 +279,13 @@ impl ConnectedRegistry {
             return Err(Error::StaleConnection);
         }
         Ok(self.streams.publish(&connection.id, "progress", payload)?)
+    }
+    fn check_registry(&self, connection: &Connection) -> Result<(), Error> {
+        if connection.registry.ptr_eq(&Arc::downgrade(&self.state)) {
+            Ok(())
+        } else {
+            Err(Error::StaleConnection)
+        }
     }
 }
 fn eligibility(worker: &ConnectedWorker, task: &Task<'_>, owns: Option<bool>) -> Eligibility {
