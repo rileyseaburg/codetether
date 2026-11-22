@@ -12,6 +12,7 @@ pub mod dispatch;
 pub mod execution;
 pub mod http;
 pub mod identity;
+pub mod ids;
 pub mod json;
 pub mod migrations;
 pub mod policy;

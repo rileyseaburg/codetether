@@ -916,3 +916,11 @@ The caller still supplies generated message/part IDs, selects the authorized
 agent endpoint, and updates active-session state after success. Remote task
 submission, on-demand startup, monitoring events, and the production resume HTTP
 route remain to be connected.
+
+`ids::Uuid` now generates UUID v4 identifiers from Unix OS entropy and exposes
+Python-compatible compact and hyphenated representations. It propagates entropy
+failures; non-Unix platforms currently return `Unsupported`. The local resume
+`run_with_generated_ids` entry point authorizes first, generates `msg_`/`prt_`
+identifiers only for supplied prompts, and then runs the persistence/agent
+sequence. Tests cover fixed version/variant bits, entropy failures, OS generation,
+and generated IDs reaching the scoped message write.

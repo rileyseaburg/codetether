@@ -24,6 +24,7 @@ pub struct Services<'a, D> {
 pub enum Error {
     Forbidden,
     WrongScope,
+    EntropyUnavailable,
     Preparation(super::Error),
     Message(message_write::Error),
     Persistence(message_write::CommitError),
@@ -42,6 +43,49 @@ pub struct Completed {
     pub prompt_committed: bool,
     pub cache_errors: usize,
 }
+/// Generate IDs internally after authorizing the operation.
+pub fn run_with_generated_ids(
+    session: &SessionBinding<'_>,
+    request: Resume<'_>,
+    config: &Config,
+    now: &Timestamp,
+    services: Services<'_, impl message_write::Database>,
+) -> Result<Completed, Failure> {
+    authorize(session, &request)?;
+    let ids = if request.prompt.is_some_and(|prompt| !prompt.is_empty()) {
+        let generate = || {
+            crate::ids::Uuid::generate()
+                .map(|id| id.simple())
+                .map_err(|_| before(Error::EntropyUnavailable))
+        };
+        Some((
+            format!("msg_{}", generate()?),
+            format!("prt_{}", generate()?),
+        ))
+    } else {
+        None
+    };
+    let borrowed = ids
+        .as_ref()
+        .map(|(message, part)| MessageIds { message, part });
+    run(session, request, borrowed, config, now, services)
+}
+fn before(error: Error) -> Failure {
+    Failure {
+        error,
+        prompt_committed: false,
+        cache_errors: 0,
+    }
+}
+fn authorize(session: &SessionBinding<'_>, request: &Resume<'_>) -> Result<(), Failure> {
+    if !session.may_write() {
+        return Err(before(Error::Forbidden));
+    }
+    if request.workspace_id != session.workspace().id() || request.session_id != session.id() {
+        return Err(before(Error::WrongScope));
+    }
+    Ok(())
+}
 pub fn run(
     session: &SessionBinding<'_>,
     request: Resume<'_>,
@@ -50,17 +94,7 @@ pub fn run(
     now: &Timestamp,
     services: Services<'_, impl message_write::Database>,
 ) -> Result<Completed, Failure> {
-    let before = |error| Failure {
-        error,
-        prompt_committed: false,
-        cache_errors: 0,
-    };
-    if !session.may_write() {
-        return Err(before(Error::Forbidden));
-    }
-    if request.workspace_id != session.workspace().id() || request.session_id != session.id() {
-        return Err(before(Error::WrongScope));
-    }
+    authorize(session, &request)?;
     let plan = super::prepare_resume(config, request, ids, now)
         .map_err(|e| before(Error::Preparation(e)))?;
     let mut prompt_committed = false;

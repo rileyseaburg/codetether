@@ -2401,6 +2401,7 @@ fn exercise_local_resume(session: &codetether_api::conversations::access::Sessio
         committed: Arc<AtomicBool>,
         fail: bool,
         calls: usize,
+        ids: Vec<String>,
     }
     impl message_write::Database for Store {
         fn commit_message(
@@ -2411,6 +2412,10 @@ fn exercise_local_resume(session: &codetether_api::conversations::access::Sessio
             assert_eq!(sql, message_write::UPSERT_SQL);
             assert_eq!(parameters[1], Value::String("session".into()));
             self.calls += 1;
+            let Value::String(id) = &parameters[0] else {
+                panic!()
+            };
+            self.ids.push(id.clone());
             if self.fail {
                 return Err(CommitError::OutcomeUnknown);
             }
@@ -2470,6 +2475,7 @@ fn exercise_local_resume(session: &codetether_api::conversations::access::Sessio
         committed,
         fail: true,
         calls: 0,
+        ids: vec![],
     };
     let failed = resume::run(
         session,
@@ -2518,13 +2524,9 @@ fn exercise_local_resume(session: &codetether_api::conversations::access::Sessio
     // The listener is now closed. A new operation commits its own prompt, then
     // reports the agent failure without retrying storage or hiding cache errors.
     let tiny = MemoryHistory::new(1, 1).unwrap();
-    let failure = resume::run(
+    let failure = resume::run_with_generated_ids(
         session,
         request(),
-        Some(MessageIds {
-            message: "second-resume",
-            part: "second-part",
-        }),
         &Config::default(),
         &now,
         resume::Services {
@@ -2543,4 +2545,8 @@ fn exercise_local_resume(session: &codetether_api::conversations::access::Sessio
         })
     ));
     assert_eq!(store.calls, 3);
+    assert_eq!(store.ids[2].len(), 36);
+    assert!(store.ids[2].starts_with("msg_"));
+    assert_eq!(&store.ids[2][16..17], "4");
+    assert_ne!(store.ids[2], store.ids[1]);
 }

@@ -1026,3 +1026,12 @@ an agent failure after a confirmed prompt commit with a failed cache update.
 Unlike Python's best-effort prompt write, durable failure cannot be reported as
 successful resume. This operation still requires active-session state updates,
 monitoring, generated IDs, remote/on-demand paths, and HTTP/runtime wiring.
+
+Native UUID v4 generation now removes externally supplied IDs from the normal
+local-resume call. The Unix implementation reads OS entropy with the standard
+library, preserves 122 random bits, and applies the UUID version/variant bits.
+Failure to read entropy stops before persistence or agent calls. The adapter
+returns an explicit unsupported error on non-Unix platforms. Local resume
+uses the existing Python `msg_` and `prt_` compact-ID formats after validating
+the session scope; the explicit-ID entry point remains for deterministic tests.
+Remote resume and the production HTTP/runtime wiring remain outstanding.
