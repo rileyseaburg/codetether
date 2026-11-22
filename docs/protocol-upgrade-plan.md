@@ -81,3 +81,14 @@ legacy database timestamp behavior. Nine focused tests pass, including date
 boundaries and malformed envelopes. These models are not yet connected to a
 live A2A 1.0 dispatcher; request models, version enforcement and runtime
 integration remain required before old handlers can be removed.
+
+Current request codecs now cover message submission, submission configuration,
+push callback configuration, and task lookup. History limits retain the semantic
+difference between omission and zero and accept exact ProtoJSON integer forms
+without floating-point rounding. A version gate rejects absent/legacy versions
+and ambiguous declarations while ignoring patch differences within 1.0. Twelve
+focused tests pass. The router must supply all header/query version occurrences
+and invoke this gate; these functions do not yet enforce a live endpoint.
+Decoded tenant and callback fields are untrusted input, not authorization or
+permission to contact a callback address. Authentication, scoped task services,
+and callback validation remain runtime responsibilities.

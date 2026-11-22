@@ -97,3 +97,9 @@ mod task;
 pub use task::{Task, TaskStatus};
 mod stream;
 pub use stream::{ArtifactUpdate, StatusUpdate, StreamResponse};
+mod integer;
+mod request;
+pub use request::{
+    Authentication, GetTaskRequest, PushConfiguration, SendConfiguration, SendMessageRequest,
+};
+pub mod version;

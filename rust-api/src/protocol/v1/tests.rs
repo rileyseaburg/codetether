@@ -198,3 +198,69 @@ fn protobuf_timestamps_preserve_nanoseconds_and_normalize_utc() {
         Value::String("2026-11-22T00:00:00.123456789Z".into())
     );
 }
+#[test]
+fn send_configuration_preserves_explicit_zero_and_push_credentials() {
+    let input = value(
+        r#"{"tenant":"t","message":{"messageId":"m","role":"ROLE_USER","parts":[{"text":"run"}]},"configuration":{"historyLength":0,"returnImmediately":true,"acceptedOutputModes":["text/plain"],"taskPushNotificationConfig":{"url":"https://example.test/callback","token":"test-token","authentication":{"scheme":"Bearer","credentials":"test-only"}}}}"#,
+    );
+    assert_eq!(
+        SendMessageRequest::from_value(&input).unwrap().to_value(),
+        input
+    );
+    let absent = SendConfiguration::from_value(&value("{}")).unwrap();
+    assert_eq!(absent.history_length, None);
+    assert!(!absent.return_immediately);
+    for input in [
+        r#"{"returnImmediately":"true"}"#,
+        r#"{"blocking":true}"#,
+        r#"{"taskPushNotificationConfig":{"authentication":{"scheme":"Bearer"}}}"#,
+    ] {
+        assert!(SendConfiguration::from_value(&value(input)).is_err());
+    }
+}
+#[test]
+fn history_limits_are_exact_nonnegative_int32_values() {
+    for (input, expected) in [
+        ("0", 0),
+        ("2147483647", 2147483647),
+        ("1e2", 100),
+        ("100e-2", 1),
+        ("1.00", 1),
+        ("-0", 0),
+    ] {
+        for limit in [value(input), Value::String(input.into())] {
+            let request = Value::Object(Object::from([
+                ("id".into(), Value::String("t".into())),
+                ("historyLength".into(), limit),
+            ]));
+            assert_eq!(
+                GetTaskRequest::from_value(&request).unwrap().history_length,
+                Some(expected)
+            );
+        }
+    }
+    for input in [
+        "-1",
+        "2147483648",
+        "1.00000000000000001",
+        "1e-100",
+        "true",
+        "[]",
+        "1e100",
+    ] {
+        let request = value(&format!(r#"{{"id":"t","historyLength":{input}}}"#));
+        assert!(GetTaskRequest::from_value(&request).is_err(), "{input}");
+    }
+}
+#[test]
+fn current_interface_rejects_legacy_and_ambiguous_versions() {
+    use version::{VersionError, require_current};
+    assert_eq!(require_current(&["1.0"]), Ok(()));
+    assert_eq!(require_current(&["1.0.9"]), Ok(()));
+    assert_eq!(require_current(&[]), Err(VersionError::Unsupported));
+    assert_eq!(require_current(&[""]), Err(VersionError::Unsupported));
+    assert_eq!(require_current(&["0.3"]), Err(VersionError::Unsupported));
+    assert_eq!(require_current(&["2.0"]), Err(VersionError::Unsupported));
+    assert_eq!(require_current(&["1.0", "0.3"]), Err(VersionError::Invalid));
+    assert_eq!(require_current(&["1.0,0.3"]), Err(VersionError::Invalid));
+}
