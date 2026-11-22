@@ -7,6 +7,14 @@ ready for cutover. The separate
 
 No third-party dependencies are used. `cargo tree` should show only this package.
 
+`postgres::execution_create::create` persists a routed task under an authorized
+writable workspace binding. It rechecks the stored workspace tenant/path while
+holding a shared lock, inserts a pending task without overwriting an existing ID,
+and publishes the committed snapshot. The caller supplies a stable generated ID
+for reconciliation after an unknown commit. The operation does not accept caller
+execution state or worker assignment. User task-create authorization, HTTP body
+validation/routing, and production submission wiring remain caller requirements.
+
 The shared runtime supports user-authorized `GET /v1/agent/tasks`, returning a
 JSON array from the tenant-scoped execution repository. Filters are `status`,
 `workspace_id` (or `codebase_id`), and `worker_id`; `limit` defaults to 100

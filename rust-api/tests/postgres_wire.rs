@@ -1128,6 +1128,11 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
     exercise_worker_unregistration(&db, &now);
     exercise_native_claim(&db, &now);
     exercise_timeout_worker(&db);
+    setup.batch("INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('create-workspace','Create','/create','t1');").unwrap();
+    let create_reads = Conversations::connect(&db.dir.join(".s.PGSQL.5432"), "postgres", "postgres", Duration::from_secs(5)).unwrap();
+    let create_binding = access::authorize_workspace("create-workspace", &identity, &create_reads, &opa, &RoleConfig::default()).unwrap();
+    let read_binding = access::authorize_history_workspace("create-workspace", &identity, &create_reads, &opa, &RoleConfig::default()).unwrap();
+    exercise_task_creation(&db, &create_binding, &read_binding, &now);
     {
         use codetether_api::{
             http::Request,
@@ -3707,4 +3712,35 @@ fn exercise_timeout_worker(db: &Database) {
     assert_eq!(calls.load(Ordering::SeqCst), 0);
     assert_eq!(probe.query("SELECT status FROM tasks WHERE id='service-uncertain'", &[]).unwrap().rows, vec![vec![Some("running".into())]]);
     probe.batch("DROP TRIGGER reject_service_timeout ON tasks; DROP FUNCTION reject_service_timeout();").unwrap();
+}
+
+fn exercise_task_creation(db: &Database, workspace: &codetether_api::conversations::access::WorkspaceBinding, read_only: &codetether_api::conversations::access::WorkspaceBinding, now: &codetether_api::timestamp::Timestamp) {
+    use codetether_api::{dispatch::{self, Job}, execution::AgentTask, json::{self, Value}, postgres::{execution_create::create, execution_claim::Error, usage::Config}, routing};
+    let config = Config { socket: db.dir.join(".s.PGSQL.5432"), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
+    let template = json::parse(r#"{"codebase_id":"create-workspace","title":"New task","prompt":"Build it","priority":3,"status":"completed","worker_id":"forged"}"#).unwrap();
+    let prepared = dispatch::prepare(&routing::Config::default(), Job { id: "schedule", run_id: "invocation", name: "Create", template: &template, tenant_id: Some("t1"), user_id: None, trigger_mode: "manual" }).unwrap();
+    let published = std::cell::Cell::new(0);
+    let publish = |task: &AgentTask| {
+        assert_eq!(db.connect().query("SELECT status,worker_id FROM tasks WHERE id=$1", &[Some(task.id())]).unwrap().rows, vec![vec![Some("pending".into()),None]]);
+        published.set(published.get() + 1);
+        Err::<(), ()>(())
+    };
+    assert!(matches!(create(&config, read_only, &prepared, "create-denied", now, &publish), Err(Error::Forbidden)));
+    let created = create(&config, workspace, &prepared, "create-new", now, &publish).unwrap();
+    assert_eq!(created.task.id(), "create-new");
+    assert_eq!(created.publication, Err(()));
+    assert_eq!(published.get(), 1);
+    assert!(matches!(create(&config, workspace, &prepared, "create-new", now, &publish), Err(Error::Conflict)));
+    let mut probe = db.connect();
+    probe.batch("CREATE FUNCTION reject_creation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='create-rollback' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_creation AFTER INSERT ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_creation();").unwrap();
+    assert!(matches!(create(&config, workspace, &prepared, "create-rollback", now, &publish), Err(Error::OutcomeUnknown)));
+    assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE id='create-rollback'", &[]).unwrap().rows, vec![vec![Some("0".into())]]);
+    assert_eq!(published.get(), 1);
+    probe.batch("DROP TRIGGER reject_creation ON tasks; DROP FUNCTION reject_creation(); UPDATE workspaces SET tenant_id='t2' WHERE id='create-workspace';").unwrap();
+    assert!(matches!(create(&config, workspace, &prepared, "create-stale", now, &publish), Err(Error::Forbidden)));
+    probe.query("UPDATE workspaces SET tenant_id='t1' WHERE id='create-workspace'", &[]).unwrap();
+    let mut invalid = prepared;
+    invalid.arguments.insert("codebase_id".into(), Value::String("foreign".into()));
+    assert!(matches!(create(&config, workspace, &invalid, "create-wrong", now, &publish), Err(Error::Invalid)));
+    assert_eq!(published.get(), 1);
 }
