@@ -1,7 +1,8 @@
 # Rust control-plane migration
 
 This is the standard-library-only replacement under construction for the
-Python control plane. It is not a runnable API server yet. The separate
+Python control plane. Its HTTP listener runs, but application services are not
+ready for cutover. The separate
 `codetether-agent` repository remains the agent/worker runtime.
 
 No third-party dependencies are used. `cargo tree` should show only this package.
@@ -10,6 +11,33 @@ No third-party dependencies are used. `cargo tree` should show only this package
 cargo test --manifest-path rust-api/Cargo.toml
 cargo clippy --manifest-path rust-api/Cargo.toml --all-targets -- -D warnings
 ```
+
+Run the native candidate on loopback (no Python process is involved):
+
+```sh
+cargo run --manifest-path rust-api/Cargo.toml -- --listen 127.0.0.1:8003
+curl http://127.0.0.1:8003/health/live
+curl -i http://127.0.0.1:8003/health/ready
+```
+
+`/health/live` returns 200. `/health` and `/health/ready` deliberately return 503
+until identity, persistence, and dispatch are connected. The root A2A endpoints
+also return 503 rather than claiming to execute work. The CLI refuses non-loopback
+addresses. The existing `make dev` remains the working Python + UI entry point.
+
+The initial transport supports HTTP/1.0 and HTTP/1.1 origin-form requests,
+Content-Length and chunked request bodies, separate trailers, and HEAD responses.
+It closes each connection after one response. It is not a general-purpose HTTP
+server or a complete replacement for the current streaming API yet: TLS,
+WebSocket upgrades, response streaming, persistent connections, and compressed
+transfer codings remain unimplemented. `Expect` requests return 417.
+
+Resource limits are 8 KiB per line, 32 KiB per header section, 100 fields, and
+1 MiB per body. Four worker threads and sixteen pending connections are the
+defaults; requests have a five-second total read deadline and responses have a
+separate write deadline. Saturated queues return 503. Framing choices are based
+on [RFC 9112](https://www.rfc-editor.org/rfc/rfc9112.html); the tests are targeted
+checks, not an HTTP conformance certification.
 
 Implemented foundations:
 

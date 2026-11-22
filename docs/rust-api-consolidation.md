@@ -98,7 +98,7 @@ in the completion audit scope.
 ## Implementation progress
 
 `rust-api/` is the control-plane implementation in this repository; it has no
-third-party dependencies and no network listener yet. JSON decoding/encoding
+third-party dependencies and now has a loopback HTTP listener. JSON decoding/encoding
 and the task-state transition matrix are implemented. The Python consumers
 still use the original modules and must be migrated before they are removed.
 
@@ -116,6 +116,13 @@ Task model and both its operational and A2A projections are now implemented
 with 177 reference cases. Timestamp conversion has 288 reference cases,
 including calendar boundaries and overflow. These models have not replaced
 Python route handlers, persistence, lifecycle services, or dispatch yet.
+
+The candidate binary now serves liveness and readiness probes without Python.
+Readiness and A2A entry points remain unavailable (503) until the actual services
+are connected; liveness alone is not evidence of API parity. The HTTP transport
+has bounded request framing, chunk decoding, deadlines and a bounded worker pool.
+Real-socket and executable tests cover the listener, overload, timeout, HEAD,
+and framing behavior. See `rust-api/README.md` for current limits and exclusions.
 
 Validation commands are in `rust-api/README.md`. Passing these component tests
 does not establish runtime API, authentication, persistence, or worker parity.
