@@ -2854,10 +2854,15 @@ fn exercise_conversation_runtime(
     let codetether_api::json::Value::Object(claimed) = codetether_api::json::parse(std::str::from_utf8(&claimed.body).unwrap()).unwrap() else { panic!("claim") };
     let release = codetether_api::json::encode(&codetether_api::json::Value::Object(codetether_api::json::Object::from([
         ("run_id".into(), claimed["run_id"].clone()), ("status".into(), codetether_api::json::Value::String("failed".into())), ("error".into(), codetether_api::json::Value::String("provider currently overloaded".into())),
+        ("session_id".into(), codetether_api::json::Value::String("s1".into())),
     ])));
+    let foreign_release = release.replace("s1", "conflicting");
+    assert_eq!(client.post_json("/v1/agent/tasks/http-release/release", foreign_release.as_bytes()).unwrap().status, 403);
     let released = client.post_json("/v1/agent/tasks/http-release/release", release.as_bytes()).unwrap();
     assert_eq!(released.status, 200);
     assert!(String::from_utf8(released.body).unwrap().contains("\"requeued\":true"));
+    assert_eq!(heartbeat_probe.query("SELECT metadata->>'session_id',metadata->>'resume_session_id' FROM tasks WHERE id='http-release'", &[]).unwrap().rows, vec![vec![Some("s1".into()),Some("s1".into())]]);
+
     assert_eq!(client.post_json("/v1/agent/tasks/http-release/claim", b"{}").unwrap().status, 409);
     assert_eq!(client.post_json("/v1/agent/tasks/http-release/release", release.as_bytes()).unwrap().status, 403);
 
@@ -4032,6 +4037,7 @@ fn exercise_transient_release(db: &Database, now: &codetether_api::timestamp::Ti
     let worker = WorkerIdentity { id: "release-worker".into(), tenant: "t1".into() };
     let mut probe = db.connect();
     probe.batch("INSERT INTO workers(worker_id,name,tenant_id,status,capabilities) VALUES ('release-worker','Release','t1','active','[]'); INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('release-own','Release','/release','t1','release-worker'); INSERT INTO tasks(id,title,prompt,tenant_id,workspace_id,status,metadata) VALUES ('release-task','Release','Prompt','t1','release-own','pending','{}');").unwrap();
+    probe.batch("INSERT INTO sessions(id,workspace_id,tenant_id) VALUES ('release-original','release-own','t1'),('release-new','release-own','t1'); INSERT INTO session_messages(id,session_id,role,content) VALUES ('release-message','release-original','user','Existing transcript'); UPDATE tasks SET metadata='{\"session_id\":\"release-original\"}' WHERE id='release-task';").unwrap();
     let claim = execution_claim::claim(&config, &worker, "release-task", 60, now).unwrap();
     let Value::String(run) = &claim["run_id"] else { panic!("run") };
     let completion = Completion { task: "release-task", run, status: "failed", result: None, error: Some("provider currently overloaded") };
@@ -4043,14 +4049,18 @@ fn exercise_transient_release(db: &Database, now: &codetether_api::timestamp::Ti
         Err(())
     };
     probe.batch("CREATE FUNCTION reject_release() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='release-task' AND NEW.status='pending' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_release AFTER UPDATE ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_release();").unwrap();
-    assert!(matches!(release_and_publish(&config,&worker,&completion,now,&Policy::from_setting(Some("1")),&publish), Err(execution_claim::Error::OutcomeUnknown)));
+    assert!(matches!(release_and_publish(&config,&worker,&completion,now,&Policy::from_setting(Some("1")),Some("release-new"),&publish), Err(execution_claim::Error::OutcomeUnknown)));
     assert_eq!(calls.get(),0);
+    assert_eq!(probe.query("SELECT metadata->>'session_id',metadata->>'worker_session_id' FROM tasks WHERE id='release-task'", &[]).unwrap().rows,vec![vec![Some("release-original".into()),None]]);
+
     assert_eq!(probe.query("SELECT t.status,r.status FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='release-task'", &[]).unwrap().rows,vec![vec![Some("running".into()),Some("running".into())]]);
     probe.batch("DROP TRIGGER reject_release ON tasks; DROP FUNCTION reject_release();").unwrap();
-    let released=release_and_publish(&config,&worker,&completion,now,&Policy::from_setting(Some("1")),&publish).unwrap();
+    let released=release_and_publish(&config,&worker,&completion,now,&Policy::from_setting(Some("1")),Some("release-new"),&publish).unwrap();
     assert!(released.publication.is_err());
     assert_eq!(released.receipt["requeued"],Value::Bool(true));
     assert_eq!(calls.get(),1);
+    assert_eq!(probe.query("SELECT metadata->>'session_id',metadata->>'worker_session_id',metadata->>'resume_session_id' FROM tasks WHERE id='release-task'", &[]).unwrap().rows,vec![vec![Some("release-original".into()),Some("release-new".into()),Some("release-new".into())]]);
+
     assert!(matches!(execution_claim::claim(&config,&worker,"release-task",60,now),Err(execution_claim::Error::Conflict)));
     assert!(!codetether_api::json::encode(&worker_pending::read(&config,&worker,now).unwrap()).contains("release-task"));
     let available=Timestamp::from_value(&released.receipt["retry_available_at"]).unwrap();
@@ -4060,7 +4070,7 @@ fn exercise_transient_release(db: &Database, now: &codetether_api::timestamp::Ti
     let Value::String(next_run)=&retry["run_id"] else { panic!("retry") };
     assert_ne!(next_run,run);
     let next=Completion { run:next_run, ..completion };
-    let done=release_and_publish(&config,&worker,&next,&available,&Policy::from_setting(Some("1")),&publish).unwrap();
+    let done=release_and_publish(&config,&worker,&next,&available,&Policy::from_setting(Some("1")),Some("release-new"),&publish).unwrap();
     assert_eq!(done.receipt["requeued"],Value::Bool(false));
     assert_eq!(probe.query("SELECT status,metadata->>'transient_retry_attempts' FROM tasks WHERE id='release-task'", &[]).unwrap().rows, vec![vec![Some("failed".into()),Some("1".into())]]);
 }

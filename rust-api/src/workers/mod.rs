@@ -4,7 +4,7 @@ mod connected;
 mod freshness;
 pub use freshness::worker_recent;
 mod persona;
-mod release;
+pub(crate) mod release;
 use crate::{json::Value, protocol::models::python_text};
 pub use connected::{ConnectedRegistry, ConnectedWorker, Connection, Error, Registration, Removal};
 pub use persona::{Profile, ScopeError, ScopedTask, scope_task};

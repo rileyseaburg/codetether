@@ -82,6 +82,10 @@ pub fn handle<P: crate::execution::store::Publisher>(
     let Ok(completion) = parsed else {
         return Some(failure(422, "invalid_completion"));
     };
+    let session = match string(&body, "session_id") {
+        Ok(value) => value,
+        Err(()) => return Some(failure(422, "invalid_session_id")),
+    };
     let result = if request.path().ends_with("/release") {
         execution_finish::release_and_publish(
             database,
@@ -89,6 +93,7 @@ pub fn handle<P: crate::execution::store::Publisher>(
             &completion,
             now,
             &crate::retry::Policy::from_env(),
+            session,
             publisher,
         )
     } else {

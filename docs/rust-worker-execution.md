@@ -214,5 +214,10 @@ Permanent failures and exhausted retries remain terminal with `requeued: false`.
 Publication happens only after the transaction commits; publication failure does
 not undo a release. An uncertain commit must be reconciled before retrying the
 request. Migration `041_task_retry_availability` adds the durable timestamp.
-Release-session updates, diagnostics processing, and terminal integration hooks
-are not yet connected to this endpoint.
+Release accepts an optional `session_id` after the worker has synchronized that
+session into the task workspace. Foreign, missing, or reassigned sessions are
+rejected. A prior session with a transcript stays in `session_id`, while the
+reported session is stored as `worker_session_id`; retry planning uses this
+metadata to preserve continuity. Session metadata changes commit or roll back
+with the release. Diagnostics processing and terminal integration hooks remain
+unconnected.

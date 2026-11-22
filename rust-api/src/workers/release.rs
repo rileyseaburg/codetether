@@ -63,26 +63,11 @@ pub fn plan_release(
         "cancelled" => ReleaseOutcome::Cancelled,
         _ => return Err(ReleaseError::InvalidStatus),
     };
-    let mut metadata = snapshot.metadata.clone();
-    if let Some(session) = request.session_id.as_deref().filter(|s| !s.is_empty()) {
-        let existing = match metadata.get("session_id") {
-            None | Some(Value::Null) => "",
-            Some(Value::String(s)) => s,
-            _ => return Err(ReleaseError::InvalidMetadata),
-        };
-        let keep = !existing.is_empty()
-            && existing != session
-            && has_transcript(existing).map_err(|_| ReleaseError::TranscriptUnavailable)?;
-        metadata.insert(
-            if keep {
-                "worker_session_id"
-            } else {
-                "session_id"
-            }
-            .into(),
-            Value::String(session.into()),
-        );
-    }
+    let mut metadata = session_metadata(
+        snapshot.metadata,
+        request.session_id.as_deref(),
+        has_transcript,
+    )?;
     if let Some(retry) = policy
         .plan(&request.status, request.error.as_deref(), &metadata)
         .map_err(|_| ReleaseError::RetryMetadata)?
@@ -103,4 +88,34 @@ pub fn plan_release(
         error: request.error.clone(),
         diagnostics: request.diagnostics.clone(),
     })
+}
+
+/// Preserve a prior transcript while recording the worker's actual session.
+/// Callers must authorize the reported session before using this helper.
+pub fn session_metadata(
+    metadata: &Object,
+    session: Option<&str>,
+    has_transcript: impl FnOnce(&str) -> Result<bool, ()>,
+) -> Result<Object, ReleaseError> {
+    let mut metadata = metadata.clone();
+    if let Some(session) = session.filter(|s| !s.is_empty()) {
+        let existing = match metadata.get("session_id") {
+            None | Some(Value::Null) => "",
+            Some(Value::String(s)) => s,
+            _ => return Err(ReleaseError::InvalidMetadata),
+        };
+        let keep = !existing.is_empty()
+            && existing != session
+            && has_transcript(existing).map_err(|_| ReleaseError::TranscriptUnavailable)?;
+        metadata.insert(
+            if keep {
+                "worker_session_id"
+            } else {
+                "session_id"
+            }
+            .into(),
+            Value::String(session.into()),
+        );
+    }
+    Ok(metadata)
 }

@@ -28,7 +28,7 @@ pub fn finish(
     completion: &Completion<'_>,
     now: &Timestamp,
 ) -> Result<Object, Error> {
-    finish_committed(config, worker, completion, now, None).map(|(receipt, _)| receipt)
+    finish_committed(config, worker, completion, now, None, None).map(|(receipt, _)| receipt)
 }
 
 pub struct Published<E> {
@@ -45,23 +45,24 @@ pub fn finish_and_publish<P: Publisher>(
     now: &Timestamp,
     publisher: &P,
 ) -> Result<Published<P::Error>, Error> {
-    let (receipt, task) = finish_committed(config, worker, completion, now, None)?;
+    let (receipt, task) = finish_committed(config, worker, completion, now, None, None)?;
     Ok(Published {
         receipt,
         publication: publisher.publish(&task),
     })
 }
 
-/// Report a release with bounded transient retry planning under the same locks.
+/// Release with a reported session already synchronized into this workspace.
 pub fn release_and_publish<P: Publisher>(
     config: &Config,
     worker: &WorkerIdentity,
     completion: &Completion<'_>,
     now: &Timestamp,
     policy: &Policy,
+    session: Option<&str>,
     publisher: &P,
 ) -> Result<Published<P::Error>, Error> {
-    let (receipt, task) = finish_committed(config, worker, completion, now, Some(policy))?;
+    let (receipt, task) = finish_committed(config, worker, completion, now, Some(policy), session)?;
     Ok(Published {
         receipt,
         publication: publisher.publish(&task),
@@ -74,6 +75,7 @@ fn finish_committed(
     completion: &Completion<'_>,
     now: &Timestamp,
     retry_policy: Option<&Policy>,
+    session: Option<&str>,
 ) -> Result<(Object, AgentTask), Error> {
     if completion.task.is_empty()
         || completion.run.is_empty()
@@ -104,7 +106,7 @@ fn finish_committed(
     if text(&registered, "status")? != Some("active") {
         return Err(Error::Forbidden);
     }
-    let task = one(
+    let mut task = one(
         &mut connection,
         "SELECT to_jsonb(t) FROM tasks t WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
         &[Some(completion.task), Some(&worker.tenant)],
@@ -116,6 +118,13 @@ fn finish_committed(
     if text(&task, "status")? != Some("running") {
         return Err(Error::Conflict);
     }
+    let session_metadata = if let Some(session) = session {
+        let metadata = super::release_session::metadata(&mut connection, &task, worker, session)?;
+        task.insert("metadata".into(), Value::Object(metadata.clone()));
+        Some(json::encode(&Value::Object(metadata)))
+    } else {
+        None
+    };
     let retry = if let Some(policy) = retry_policy {
         let metadata = match task.get("metadata") {
             Some(Value::Object(metadata)) => metadata.clone(),
@@ -180,8 +189,8 @@ fn finish_committed(
         receipt.insert("requeued".into(), Value::Bool(true));
         receipt.insert("task_status".into(), Value::String("pending".into()));
     } else {
-        let updated = connection.query("UPDATE tasks SET status=$3,result=$4,error=$5,completed_at=$6::timestamptz,updated_at=$6::timestamptz WHERE id=$1 AND tenant_id=$2", &[
-        Some(completion.task), Some(&worker.tenant), Some(completion.status), completion.result, completion.error, Some(&now),
+        let updated = connection.query("UPDATE tasks SET status=$3,result=$4,error=$5,completed_at=$6::timestamptz,updated_at=$6::timestamptz,metadata=COALESCE($7::jsonb,metadata) WHERE id=$1 AND tenant_id=$2", &[
+        Some(completion.task), Some(&worker.tenant), Some(completion.status), completion.result, completion.error, Some(&now), session_metadata.as_deref(),
     ]).map_err(|_| Error::Unavailable)?;
         if updated.command != "UPDATE 1" || updated.transaction != Transaction::InTransaction {
             return Err(Error::Unavailable);
