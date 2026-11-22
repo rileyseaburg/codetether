@@ -123,21 +123,29 @@ fn send(request: &Request, params: &Value, services: &mut impl Services) -> Resu
             )
         }
     };
-    if context.as_deref().is_none_or(str::is_empty)
+    validate_context(&input, context.as_deref(), task_id.as_deref())?;
+    Ok(Value::Object(Object::from([(key.into(), value)])))
+}
+pub(super) fn validate_context(
+    input: &SendMessageRequest,
+    context: Option<&str>,
+    task_id: Option<&str>,
+) -> Result<(), Error> {
+    if context.is_none_or(str::is_empty)
         || input
             .message
             .context_id
             .as_ref()
-            .is_some_and(|id| Some(id) != context.as_ref())
+            .is_some_and(|id| Some(id.as_str()) != context)
         || input
             .message
             .task_id
             .as_ref()
-            .is_some_and(|id| Some(id) != task_id.as_ref())
+            .is_some_and(|id| Some(id.as_str()) != task_id)
     {
         return Err(Error::InvalidResponse);
     }
-    Ok(Value::Object(Object::from([(key.into(), value)])))
+    Ok(())
 }
 fn get(request: &Request, params: &Value, services: &mut impl Services) -> Result<Value, Error> {
     let input = GetTaskRequest::from_value(params).map_err(|_| Error::InvalidParams)?;
@@ -158,7 +166,7 @@ fn cancel(request: &Request, params: &Value, services: &mut impl Services) -> Re
     }
     Ok(task.to_value())
 }
-fn limit_history(task: &mut Task, limit: Option<i32>) {
+pub(super) fn limit_history(task: &mut Task, limit: Option<i32>) {
     if let Some(limit) = limit {
         let remove = task.history.len().saturating_sub(limit as usize);
         task.history.drain(..remove);

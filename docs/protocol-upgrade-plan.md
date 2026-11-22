@@ -234,3 +234,23 @@ artifact delivery before terminal close, and withheld output after access
 revocation. Library Clippy passes. Notifications remain process-local and are
 triggered by task-service changes; cross-process artifact notifications and
 `SendStreamingMessage` submission wiring remain unfinished.
+
+`SendStreamingMessage` now dispatches through the shared request decoder and
+submission service. It authorizes the streaming method before submission,
+preserves request context and configuration, and requests immediate submission
+because A2A defines `returnImmediately` as having no effect on streaming.
+Direct agent replies produce exactly one message event and close. Task replies
+open the durable lifecycle stream, rechecking access and the submitted context
+against storage and applying the requested initial history limit.
+
+Stream setup distinguishes new submissions from ordinary subscriptions: a task
+that finishes between submission and stream setup returns its final snapshot and
+closes; `SubscribeToTask` continues to reject already-terminal tasks. The opener
+reloads committed storage instead of trusting a stale submission snapshot.
+
+Validation: 25 current-protocol unit tests, four real Redis/HTTP stream tests,
+and library Clippy pass. The HTTP submission test covers direct messages, live
+tasks, completion before stream setup, history suppression and subscription
+cleanup. Submission and identity fixtures are explicit test dependencies;
+production execution, verified identity and application registration are still
+required before replacing Python's live endpoint.

@@ -9,6 +9,16 @@ use crate::{
     tasks::{Repository, TaskService},
 };
 use std::sync::{Arc, Mutex};
+/// Submitted tasks may already have finished before stream setup. Ordinary
+/// subscriptions must still reject tasks that are terminal when opened.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Start {
+    Subscribe,
+    Submitted {
+        context_id: String,
+        history_length: Option<i32>,
+    },
+}
 pub fn subscribe<R, A>(
     tasks: Arc<TaskService<R>>,
     access: Arc<A>,
@@ -19,18 +29,46 @@ where
     R: Repository + 'static,
     A: TaskAccess + Send + Sync + 'static,
 {
+    open(tasks, access, id, rpc_id, Start::Subscribe)
+}
+pub fn open<R, A>(
+    tasks: Arc<TaskService<R>>,
+    access: Arc<A>,
+    id: &str,
+    rpc_id: Value,
+    start: Start,
+) -> Result<EventStream, Error>
+where
+    R: Repository + 'static,
+    A: TaskAccess + Send + Sync + 'static,
+{
     if id.is_empty() || !matches!(rpc_id, Value::Null | Value::String(_) | Value::Number(_)) {
         return Err(Error::InvalidParams);
     }
+    let (submitted_context, history_length) = match &start {
+        Start::Subscribe => (None, None),
+        Start::Submitted {
+            context_id,
+            history_length,
+        } => {
+            if context_id.is_empty() || history_length.is_some_and(|n| n < 0) {
+                return Err(Error::InvalidParams);
+            }
+            (Some(context_id.as_str()), *history_length)
+        }
+    };
     check(access.as_ref(), id)?;
     let first = load(&tasks, id)?;
-    if first.status.state.is_terminal() {
+    if first.status.state.is_terminal() && start == Start::Subscribe {
         return Err(Error::UnsupportedOperation);
     }
     let context = first
         .context_id
         .filter(|c| !c.is_empty())
         .ok_or(Error::InvalidResponse)?;
+    if submitted_context.is_some_and(|expected| expected != context) {
+        return Err(Error::InvalidResponse);
+    }
     let (sender, stream) = EventStream::channel(64).map_err(|_| Error::Unavailable)?;
     // Callbacks acquire this gate before reading storage. Holding it during
     // subscription/snapshot setup prevents a queued older snapshot following
@@ -72,11 +110,12 @@ where
             }
         })
         .map_err(|_| Error::Unavailable)?;
-    let initial = load(&tasks, id)?;
+    let mut initial = load(&tasks, id)?;
     check(access.as_ref(), id)?;
     if initial.context_id.as_deref() != Some(&context) {
         return Err(Error::InvalidResponse);
     }
+    super::dispatch::limit_history(&mut initial, history_length);
     let initial_event = snapshot(&rpc_id, &initial).map_err(|_| Error::InvalidResponse)?;
     *setup = initial.artifacts;
     let stream = stream
@@ -140,7 +179,10 @@ fn updates(id: &Value, task: &Task, previous: &[Artifact]) -> Result<Vec<Event>,
     });
     Ok(events)
 }
-fn event(id: &Value, result: StreamResponse) -> Result<Event, crate::http::events::EventError> {
+pub(super) fn event(
+    id: &Value,
+    result: StreamResponse,
+) -> Result<Event, crate::http::events::EventError> {
     Event::json(
         None,
         None,

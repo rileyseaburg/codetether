@@ -247,8 +247,8 @@ fn subscribe_jsonrpc_over_http_reaches_durable_task_stream() {
                     authorize_request: &mut authorize,
                     submit: &mut submit,
                 };
-                let result = http_dispatch::handle(&request, &mut services, |id, rpc_id| {
-                    subscription::subscribe(runtime_tasks.clone(), access.clone(), id, rpc_id)
+                let result = http_dispatch::handle(&request, &mut services, |id, rpc_id, start| {
+                    subscription::open(runtime_tasks.clone(), access.clone(), id, rpc_id, start)
                 });
                 opened.try_send(()).unwrap();
                 result
@@ -276,4 +276,94 @@ fn subscribe_jsonrpc_over_http_reaches_durable_task_stream() {
     assert_eq!(output.matches("\"statusUpdate\":").count(), 1);
     stop.store(true, Ordering::Release);
     thread.join().unwrap();
+}
+
+#[test]
+fn streaming_submission_over_http_handles_messages_live_tasks_and_finished_tasks() {
+    use codetether_api::{
+        json,
+        protocol::{
+            models::Task,
+            rpc::tasks::{AccessError, TaskAccess},
+            v1::{self, dispatch, http_dispatch, stored_services::StoredServices, subscription},
+        },
+        tasks::Repository,
+    };
+    struct Access;
+    impl TaskAccess for Access {
+        fn check(&self, permission: &str, id: &str) -> Result<(), AccessError> {
+            if permission == "tasks:read" && id == "stream-submission" { Ok(()) }
+            else { Err(AccessError::Forbidden) }
+        }
+    }
+    for mode in ["message", "live", "finished"] {
+        let redis = support::Redis::start(None);
+        let writer = RedisTaskStore::new(redis.client());
+        let tasks = Arc::new(TaskService::new(RedisTaskStore::new(redis.client())));
+        let runtime_tasks = tasks.clone();
+        let access = Arc::new(Access);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stop = Arc::new(AtomicBool::new(false));
+        let shutdown = stop.clone();
+        let (opened, ready) = std::sync::mpsc::sync_channel(1);
+        let thread = std::thread::spawn(move || {
+            http::serve(listener, ServerConfig::default(), shutdown, move |request| {
+                let now = Timestamp::now_naive_utc().unwrap();
+                let mut authorize = |_: &http::Request, method: &str, tenant: Option<&str>| {
+                    if method == "SendStreamingMessage" && tenant == Some("tenant") { Ok(()) }
+                    else { Err(dispatch::Error::Forbidden) }
+                };
+                let mut submit = |input: &v1::SendMessageRequest| {
+                    assert!(input.configuration.as_ref().unwrap().return_immediately);
+                    if mode == "message" {
+                        let mut reply = input.message.clone();
+                        reply.message_id = "reply".into();
+                        reply.role = v1::Role::Agent;
+                        return Ok(dispatch::Sent::Message(reply));
+                    }
+                    let stored = Task::from_value_at(&json::parse(r#"{"id":"stream-submission","contextId":"conversation","status":"pending","history":[{"messageId":"old","role":"user","parts":[{"text":"private history"}]}]}"#).unwrap(), &now).unwrap();
+                    writer.insert(&stored).unwrap();
+                    if mode == "finished" {
+                        runtime_tasks.cancel("stream-submission", &now).unwrap();
+                    }
+                    // Deliberately return the submission snapshot. Stream setup
+                    // must reload storage to observe completion before opening.
+                    Ok(dispatch::Sent::Task(v1::Task::try_from(&stored).unwrap()))
+                };
+                let mut services = StoredServices {
+                    tasks: runtime_tasks.as_ref(), access: access.as_ref(), now: &now,
+                    authorize_request: &mut authorize, submit: &mut submit,
+                };
+                let output = http_dispatch::handle(&request, &mut services, |id, rpc_id, start| {
+                    assert_ne!(mode, "message");
+                    subscription::open(runtime_tasks.clone(), access.clone(), id, rpc_id, start)
+                });
+                opened.try_send(()).unwrap();
+                output
+            }).unwrap();
+        });
+        let mut socket = TcpStream::connect(addr).unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let body = r#"{"jsonrpc":"2.0","id":"send-stream","method":"SendStreamingMessage","params":{"tenant":"tenant","message":{"messageId":"request","contextId":"conversation","role":"ROLE_USER","parts":[{"text":"run"}]},"configuration":{"returnImmediately":false,"historyLength":0}}}"#;
+        write!(socket, "POST /a2a/jsonrpc HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nA2A-Version: 1.0\r\nContent-Length: {}\r\n\r\n{}", body.len(), body).unwrap();
+        ready.recv_timeout(Duration::from_secs(3)).unwrap();
+        if mode == "live" { tasks.cancel("stream-submission", &Timestamp::now_naive_utc().unwrap()).unwrap(); }
+        let mut output = String::new();
+        socket.read_to_string(&mut output).unwrap();
+        assert!(output.contains("text/event-stream"), "{mode}: {output}");
+        assert!(!output.contains("private history"));
+        if mode == "message" {
+            assert_eq!(output.matches("data: ").count(), 1);
+            assert!(output.contains("\"messageId\":\"reply\""));
+            assert!(!output.contains("\"task\":"));
+        } else {
+            assert_eq!(output.matches("\"task\":").count(), 1);
+            assert!(output.contains("TASK_STATE_CANCELED"));
+            assert_eq!(output.matches("\"statusUpdate\":").count(), usize::from(mode == "live"));
+        }
+        stop.store(true, Ordering::Release);
+        thread.join().unwrap();
+        assert_eq!(Arc::strong_count(&tasks), 1);
+    }
 }

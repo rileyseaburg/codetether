@@ -9,6 +9,7 @@ struct Service {
     wrong_context: bool,
     working: bool,
     cancellation: Option<CancelTaskRequest>,
+    submission: Option<SendMessageRequest>,
 }
 impl Service {
     fn new() -> Self {
@@ -18,6 +19,7 @@ impl Service {
             wrong_context: false,
             working: false,
             cancellation: None,
+            submission: None,
         }
     }
     fn task(&self) -> Task {
@@ -55,8 +57,9 @@ impl Services for Service {
             Ok(())
         }
     }
-    fn send(&mut self, _: &SendMessageRequest) -> Result<Sent, Error> {
+    fn send(&mut self, request: &SendMessageRequest) -> Result<Sent, Error> {
         self.calls.push("send".into());
+        self.submission = Some(request.clone());
         Ok(Sent::Task(self.task()))
     }
     fn get(&mut self, _: &GetTaskRequest) -> Result<Task, Error> {
@@ -243,7 +246,7 @@ fn subscription_rejects_invalid_requests_before_opening_streams() {
         request("SubscribeToTask", r#"{"id":"t"}"#),
         request("SubscribeToTask", r#"{"id":42}"#),
     ] {
-        let result = http_dispatch::handle(&req, &mut service, |_, _| panic!("must not open"));
+        let result = http_dispatch::handle(&req, &mut service, |_, _, _| panic!("must not open"));
         let crate::http::Outgoing::Buffered(response) = result else {
             panic!()
         };
@@ -251,7 +254,7 @@ fn subscription_rejects_invalid_requests_before_opening_streams() {
     }
     let mut req = request("SubscribeToTask", r#"{"id":"t"}"#);
     req.headers.pop();
-    let result = http_dispatch::handle(&req, &mut service, |_, _| panic!("must not open"));
+    let result = http_dispatch::handle(&req, &mut service, |_, _, _| panic!("must not open"));
     let crate::http::Outgoing::Buffered(response) = result else {
         panic!()
     };
@@ -284,4 +287,62 @@ fn current_rpc_preserves_numeric_ids_and_rejects_invalid_envelopes() {
     let mut req = request("GetTask", "{}");
     req.body = vec![b' '; 1024 * 1024 + 1];
     assert!(body(&handle(&req, &mut service)).contains_key("error"));
+}
+
+#[test]
+fn streaming_authorizes_before_submit_and_preserves_context_and_configuration() {
+    let params = r#"{"tenant":"tenant","message":{"messageId":"m","role":"ROLE_USER","contextId":"c","parts":[{"text":"run"}]},"configuration":{"returnImmediately":false,"historyLength":0,"acceptedOutputModes":["text/plain"]},"metadata":{"trace":"trace"}}"#;
+    let req = request("SendStreamingMessage", params);
+    let mut service = Service::new();
+    service.deny = true;
+    let output = http_dispatch::handle(&req, &mut service, |_, _, _| panic!("denied"));
+    let crate::http::Outgoing::Buffered(response) = output else {
+        panic!()
+    };
+    assert_eq!(response.status, 403);
+    assert!(service.submission.is_none());
+
+    service = Service::new();
+    service.wrong_context = true;
+    let output = http_dispatch::handle(&req, &mut service, |_, _, _| panic!("wrong context"));
+    let crate::http::Outgoing::Buffered(response) = output else {
+        panic!()
+    };
+    assert_eq!(response.status, 502);
+
+    service = Service::new();
+    service.working = true;
+    let output = http_dispatch::handle(&req, &mut service, |id, rpc_id, start| {
+        assert_eq!(id, "t");
+        assert_eq!(rpc_id, Value::String("rpc".into()));
+        assert_eq!(
+            start,
+            subscription::Start::Submitted {
+                context_id: "c".into(),
+                history_length: Some(0)
+            }
+        );
+        Ok(crate::http::events::EventStream::channel(1).unwrap().1)
+    });
+    assert!(matches!(output, crate::http::Outgoing::Events(_)));
+    assert_eq!(
+        service.calls,
+        ["authorize:SendStreamingMessage:tenant", "send"]
+    );
+    let mut expected = SendMessageRequest::from_value(&json::parse(params).unwrap()).unwrap();
+    expected.configuration.as_mut().unwrap().return_immediately = true;
+    assert_eq!(service.submission, Some(expected));
+    for params in [
+        "{}",
+        r#"{"message":{"messageId":"m","role":"ROLE_AGENT","parts":[]}}"#,
+    ] {
+        let mut service = Service::new();
+        let output = http_dispatch::handle(
+            &request("SendStreamingMessage", params),
+            &mut service,
+            |_, _, _| panic!("invalid request"),
+        );
+        assert!(matches!(output, crate::http::Outgoing::Buffered(_)));
+        assert!(service.calls.is_empty());
+    }
 }
