@@ -243,3 +243,13 @@ socket test verifies normal health requests still work while the stream pool is
 full. Replay/reconnection and authenticated
 route integration remain incomplete. Existing Python streaming routes are not
 removed or replaced yet.
+
+Worker sequencing, bounded replay rings, per-worker state, and resume decisions
+are now ported from the existing Python stream modules. Canonical cursor handling
+matches 55 captured Python decisions. Tests replay a 50-event gap exactly and
+cover epoch/window resync plus unsequenced advisories. Native bounds count UTF-8
+bytes and reject noncanonical signed/coerced cursor numbers; these differences
+are documented. Epoch minting uses Unix OS entropy. The worker-store lifetime
+matches the Python process-local store; no durable replay guarantee is added.
+Atomic replay-to-live subscription, worker routes, non-Unix entropy, and the
+documented real-worker disconnect/restart acceptance experiments remain pending.

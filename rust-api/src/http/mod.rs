@@ -4,6 +4,7 @@ mod chunked;
 pub mod client;
 pub mod events;
 mod fields;
+pub mod replay;
 mod request;
 mod response;
 mod server;

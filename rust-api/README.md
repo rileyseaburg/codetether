@@ -236,6 +236,24 @@ available. Replay/reconnection semantics and
 authenticated streaming routes remain required before production cutover. The
 candidate binary still exposes no task or streaming endpoint.
 
+Worker replay components now mirror `stream_epoch.py`, `stream_emit.py`,
+`replay_ring.py`, and `sequencer_store.py`: advisory/control events stay
+unsequenced, state events get `epoch.sequence` IDs, and reconnect decisions
+return retained frames or an unsequenced `resync-required` event. Defaults retain
+1024 events within 4 MiB per worker. The worker-store bound is explicit; reaching
+it rejects a new registration instead of evicting another worker's replay state.
+State survives connections within the process; restart requires a new epoch.
+Epoch minting currently uses Unix OS entropy and has no non-Unix adapter yet.
+
+The native replay bound counts UTF-8 bytes rather than Python character counts.
+Cursors must use canonical unsigned decimal sequence numbers. JSON whitespace
+and SSE field order may differ from Python, while event names, IDs, and payloads
+retain their meaning; replay within the native ring returns identical frames.
+Tests cover 55 Python resume decisions, gap replay, advisory classification,
+window/epoch resync, byte bounds, and worker-state retention. Live subscription
+must be registered under the same lock as the replay snapshot; that integration
+and the worker-client acceptance experiments are still outstanding.
+
 The HTTP client supports bounded Content-Length, chunked, and connection-close
 responses with a total request deadline. It does not use proxies, follow redirects,
 retry requests, or connect beyond loopback. TLS and remote service support remain

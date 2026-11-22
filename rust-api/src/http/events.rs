@@ -16,6 +16,7 @@ pub enum EventError {
     Closed,
     Overflow,
 }
+#[derive(Clone)]
 pub struct Event(Vec<u8>, bool);
 impl Event {
     pub fn json(name: Option<&str>, id: Option<&str>, value: &Value) -> Result<Self, EventError> {

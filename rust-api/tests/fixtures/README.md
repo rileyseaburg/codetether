@@ -88,3 +88,8 @@ claims, and public JWKS. A temporary 2048-bit RSA key was generated with OpenSSL
 the token was signed and independently verified with `openssl dgst -sha256`
 before capture. The private key was discarded and is not in the fixture. These
 tests verify parsing and key selection only, not a native signature verifier.
+
+`resume.json` captures 55 `stream_epoch.decide_resume` decisions for canonical
+unsigned cursor IDs and empty/invalid inputs, against five replay-window states.
+The native implementation intentionally does not reproduce Python integer
+coercion of signed, whitespace-padded, or underscore-separated sequence values.
