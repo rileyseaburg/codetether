@@ -4,7 +4,16 @@ use super::{
     execution_claim::{Error, command, one, text},
     usage::Config,
 };
-use crate::{conversations::worker_sync::WorkerIdentity, json::Object, timestamp::Timestamp};
+use crate::{
+    conversations::worker_sync::WorkerIdentity,
+    json::{self, Object, Value},
+    timestamp::Timestamp,
+};
+
+pub struct Checkpoint<'a> {
+    pub sequence: i32,
+    pub data: &'a Object,
+}
 
 pub fn renew(
     config: &Config,
@@ -13,6 +22,18 @@ pub fn renew(
     run: &str,
     seconds: u32,
     now: &Timestamp,
+) -> Result<Object, Error> {
+    renew_with_checkpoint(config, worker, task, run, seconds, now, None)
+}
+
+pub fn renew_with_checkpoint(
+    config: &Config,
+    worker: &WorkerIdentity,
+    task: &str,
+    run: &str,
+    seconds: u32,
+    now: &Timestamp,
+    checkpoint: Option<&Checkpoint<'_>>,
 ) -> Result<Object, Error> {
     if worker.id.is_empty()
         || worker.tenant.is_empty()
@@ -24,6 +45,16 @@ pub fn renew(
     {
         return Err(Error::Invalid);
     }
+    let data = if let Some(checkpoint) = checkpoint {
+        let encoded = json::encode(&Value::Object(checkpoint.data.clone()));
+        if checkpoint.sequence <= 0 || encoded.len() > 512 * 1024 {
+            return Err(Error::Invalid);
+        }
+        Some(encoded)
+    } else {
+        None
+    };
+    let sequence = checkpoint.map(|checkpoint| checkpoint.sequence.to_string());
     let mut connection = Session::connect(
         &config.socket,
         &config.user,
@@ -65,6 +96,8 @@ pub fn renew(
             Some(&worker.id),
             Some(&now),
             Some(&seconds),
+            sequence.as_deref(),
+            data.as_deref(),
         ],
     )?
     .ok_or(Error::Conflict)?;

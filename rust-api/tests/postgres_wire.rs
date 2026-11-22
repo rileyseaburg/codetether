@@ -2620,7 +2620,7 @@ fn exercise_conversation_runtime(
     let run_id = heartbeat_probe.query("SELECT id FROM task_runs WHERE task_id='http-claim'", &[]).unwrap().rows[0][0].clone().unwrap();
     let completion = format!(r#"{{"run_id":"{run_id}","status":"completed","result":"finished over HTTP","tenant_id":"t2"}}"#);
     let renew_path = "/v1/agent/tasks/http-claim/renew";
-    let renewal = format!(r#"{{"run_id":"{run_id}","lease_seconds":3600}}"#);
+    let renewal = format!(r#"{{"run_id":"{run_id}","lease_seconds":3600,"checkpoint_seq":1,"checkpoint":{{"cursor":7}}}}"#);
     assert_eq!(anonymous.post_json(renew_path, renewal.as_bytes()).unwrap().status, 401);
     assert_eq!(client.get_json(renew_path).unwrap().status, 405);
     assert_eq!(client.post_json(renew_path, b"{}").unwrap().status, 422);
@@ -2633,11 +2633,22 @@ fn exercise_conversation_runtime(
     assert_eq!(uncertain_renewal.status, 503);
     assert!(String::from_utf8(uncertain_renewal.body).unwrap().contains("renewal_outcome_unknown"));
     assert_eq!(heartbeat_probe.query("SELECT lease_expires_at::text FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, old_expiry);
+    assert_eq!(heartbeat_probe.query("SELECT checkpoint_seq::text,checkpoint::text FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, vec![vec![Some("0".into()),None]]);
     heartbeat_probe.batch("DROP TRIGGER reject_http_renewal ON task_runs; DROP FUNCTION reject_http_renewal();").unwrap();
     assert_eq!(client.post_json(renew_path, renewal.as_bytes()).unwrap().status, 200);
+    assert_eq!(heartbeat_probe.query("SELECT checkpoint_seq::text,checkpoint->>'cursor' FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, vec![vec![Some("1".into()),Some("7".into())]]);
+    assert_eq!(client.post_json(renew_path, renewal.as_bytes()).unwrap().status, 409);
+    for checkpoint in [r#""checkpoint_seq":2"#, r#""checkpoint":{}"#, r#""checkpoint_seq":0,"checkpoint":{}"#, r#""checkpoint_seq":2147483648,"checkpoint":{}"#, r#""checkpoint_seq":2,"checkpoint":[]"#] {
+        let invalid = format!(r#"{{"run_id":"{run_id}",{checkpoint}}}"#);
+        assert_eq!(client.post_json(renew_path, invalid.as_bytes()).unwrap().status, 422);
+    }
+    let newer = format!(r#"{{"run_id":"{run_id}","checkpoint_seq":2,"checkpoint":{{"cursor":9}}}}"#);
+    assert_eq!(client.post_json(renew_path, newer.as_bytes()).unwrap().status, 200);
+    assert_eq!(client.post_json(renew_path, renewal.as_bytes()).unwrap().status, 409);
     assert_eq!(heartbeat_probe.query("SELECT (lease_expires_at-last_heartbeat_at = interval '3600 seconds')::text FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, vec![vec![Some("true".into())]]);
     let short_renewal = format!(r#"{{"run_id":"{run_id}","lease_seconds":1}}"#);
     assert_eq!(client.post_json(renew_path, short_renewal.as_bytes()).unwrap().status, 200);
+    assert_eq!(heartbeat_probe.query("SELECT checkpoint_seq::text,checkpoint->>'cursor' FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, vec![vec![Some("2".into()),Some("9".into())]]);
     assert_eq!(heartbeat_probe.query("SELECT (lease_expires_at-last_heartbeat_at = interval '3600 seconds')::text FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, vec![vec![Some("true".into())]]);
     assert_eq!(anonymous.post_json(finish_path, completion.as_bytes()).unwrap().status, 401);
     assert_eq!(client.get_json(finish_path).unwrap().status, 405);
@@ -3393,6 +3404,11 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
     assert!(
         matches!(&checkpoint["checkpoint"],Value::Object(v) if v["cursor"]==Value::from(7_u64))
     );
+    let Value::String(checkpoint_run) = &checkpoint["run_id"] else { panic!("run id"); };
+    let saved_progress = codetether_api::json::Object::from([("cursor".into(), Value::from(8_u64))]);
+    let save = codetether_api::postgres::execution_renew::Checkpoint { sequence: 4, data: &saved_progress };
+    codetether_api::postgres::execution_renew::renew_with_checkpoint(&config, &a, "claim-checkpoint", checkpoint_run, 600, now, Some(&save)).unwrap();
+    assert_eq!(codetether_api::postgres::execution_renew::renew_with_checkpoint(&config, &b, "claim-checkpoint", checkpoint_run, 600, now, Some(&save)), Err(Error::Forbidden));
     probe
         .query(
             "UPDATE task_runs SET lease_expires_at='2025-01-01' WHERE task_id='claim-checkpoint'",
@@ -3403,6 +3419,9 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
         claim(&config, &b, "claim-checkpoint", 600, now).unwrap()["run_id"],
         checkpoint["run_id"]
     );
+    let reclaimed = claim(&config, &b, "claim-checkpoint", 600, now).unwrap();
+    assert_eq!(reclaimed["checkpoint_seq"], Value::from(4_u64));
+    assert_eq!(reclaimed["checkpoint"], Value::Object(saved_progress));
     let barrier = std::sync::Barrier::new(2);
     let outcomes = std::thread::scope(|scope| {
         let first = scope.spawn(|| {

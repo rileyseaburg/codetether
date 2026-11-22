@@ -32,7 +32,7 @@ pub fn handle(
         response.headers.push(("Allow".into(), "POST".into()));
         return Some(response);
     }
-    if request.body.len() > 4096 {
+    if request.body.len() > 1024 * 1024 {
         return Some(failure(413, "renewal_too_large"));
     }
     let types: Vec<_> = request.header_values("content-type").collect();
@@ -76,8 +76,26 @@ pub fn handle(
     let Some(Value::String(run)) = body.get("run_id") else {
         return Some(failure(422, "run_id_required"));
     };
+    let checkpoint = match (body.get("checkpoint_seq"), body.get("checkpoint")) {
+        (None, None) => None,
+        (Some(Value::Number(sequence)), Some(Value::Object(data))) => {
+            let Ok(sequence) = sequence.as_str().parse::<i32>() else {
+                return Some(failure(422, "invalid_checkpoint"));
+            };
+            Some(execution_renew::Checkpoint { sequence, data })
+        }
+        _ => return Some(failure(422, "invalid_checkpoint")),
+    };
     Some(
-        match execution_renew::renew(database, &worker, &task, run, lease, now) {
+        match execution_renew::renew_with_checkpoint(
+            database,
+            &worker,
+            &task,
+            run,
+            lease,
+            now,
+            checkpoint.as_ref(),
+        ) {
             Ok(receipt) => no_store(Response::json(200, &Value::Object(receipt))),
             Err(Error::Invalid) => failure(422, "invalid_renewal"),
             Err(Error::Forbidden) => failure(403, "forbidden"),

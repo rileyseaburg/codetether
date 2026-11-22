@@ -48,6 +48,14 @@ lease; it never resurrects an expired or completed run. Failed commit confirmati
 returns `renewal_outcome_unknown` with HTTP 503. Renewal does not publish task
 completion events. Production worker integration remains part of the cutover.
 
+Renewal optionally accepts `checkpoint` (a JSON object, at most 512 KiB when
+encoded) together with `checkpoint_seq` (1–2147483647). Both fields are required
+when saving progress. The sequence must exceed the stored sequence; duplicate or
+older writes return 409 without changing the checkpoint or lease. Progress and
+lease updates commit together. Renewal without these fields preserves the last
+checkpoint, and the next successful claim returns it for resumption. After an
+unknown commit outcome, reconcile the stored sequence before retrying a write.
+
 ```sh
 cargo test --manifest-path rust-api/Cargo.toml
 cargo clippy --manifest-path rust-api/Cargo.toml --all-targets -- -D warnings
