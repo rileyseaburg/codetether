@@ -34,8 +34,11 @@ requires `run_id` and terminal `status` (`completed`, `failed`, or `cancelled`),
 with optional string/null `result` and `error`. A supplied `worker_id` must match
 the verified credential. It returns the committed run receipt; stale leases or
 repeated completion return 409. PostgreSQL-backed HTTP tests cover completion
-and commit failure. Post-commit notification hooks and production CLI activation
-remain to be wired.
+and commit failure. Completion calls the shared execution publisher only after a
+confirmed commit, using the task snapshot captured inside that transaction.
+Publisher failure preserves HTTP 200 and adds `X-CodeTether-Publication-Errors: 1`;
+it does not replay the transaction. Production notification delivery, durable
+delivery retries, and CLI activation remain to be wired.
 
 ```sh
 cargo test --manifest-path rust-api/Cargo.toml

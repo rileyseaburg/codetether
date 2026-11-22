@@ -2091,8 +2091,13 @@ fn exercise_conversation_runtime(
         }
     }
     let calls = Arc::new(AtomicUsize::new(0));
+    let published = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let events = published.clone();
     let runtime = Runtime {
-        execution_publisher: Box::new(|_: &codetether_api::execution::AgentTask| Err(())),
+        execution_publisher: Box::new(move |task: &codetether_api::execution::AgentTask| {
+            events.lock().unwrap().push(task.clone());
+            Err(())
+        }),
         mcp: Some(codetether_api::postgres::conversation_runtime::McpConfig {
             discovery: codetether_api::mcp::Discovery {
                 name: "CodeTether".into(),
@@ -2131,9 +2136,13 @@ fn exercise_conversation_runtime(
             http::ServerConfig::default(),
             stopped,
             move |request| {
-                runtime
+                let response = runtime
                     .handle(&request, &now)
-                    .unwrap_or_else(|| Response::json(404, &codetether_api::json::Value::Null))
+                    .unwrap_or_else(|| Response::json(404, &codetether_api::json::Value::Null));
+                if request.path().ends_with("/complete") && response.status == 200 {
+                    assert!(response.headers.contains(&("X-CodeTether-Publication-Errors".into(), "1".into())));
+                }
+                response
             },
         )
         .unwrap()
@@ -2622,6 +2631,7 @@ fn exercise_conversation_runtime(
     let uncertain = client.post_json(finish_path, completion.as_bytes()).unwrap();
     assert_eq!(uncertain.status, 503);
     assert!(String::from_utf8(uncertain.body).unwrap().contains("completion_outcome_unknown"));
+    assert!(!published.lock().unwrap().iter().any(|task| task.id() == "http-claim"));
     assert_eq!(heartbeat_probe.query("SELECT t.status,r.status FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='http-claim'", &[]).unwrap().rows, vec![vec![Some("running".into()),Some("running".into())]]);
     heartbeat_probe.batch("DROP TRIGGER reject_http_finish ON tasks; DROP FUNCTION reject_http_finish();").unwrap();
     let finished = client.post_json(finish_path, completion.as_bytes()).unwrap();
@@ -2629,6 +2639,14 @@ fn exercise_conversation_runtime(
     assert!(String::from_utf8(finished.body).unwrap().contains("completed"));
     assert_eq!(heartbeat_probe.query("SELECT t.status,t.result,r.status,r.result_summary FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='http-claim'", &[]).unwrap().rows, vec![vec![Some("completed".into()),Some("finished over HTTP".into()),Some("completed".into()),Some("finished over HTTP".into())]]);
     assert_eq!(client.post_json(finish_path, completion.as_bytes()).unwrap().status, 409);
+    let events = published.lock().unwrap();
+    let completion_events: Vec<_> = events.iter().filter(|task| task.id() == "http-claim").collect();
+    assert_eq!(completion_events.len(), 1);
+    let event = completion_events[0].to_value();
+    let codetether_api::json::Value::Object(event) = event else { panic!("task event"); };
+    assert_eq!(event["status"], codetether_api::json::Value::String("completed".into()));
+    assert_eq!(event["result"], codetether_api::json::Value::String("finished over HTTP".into()));
+    drop(events);
     let registered = client.post_json("/v1/agent/workers/register", br#"{"worker_id":"worker-two","name":"Native HTTP worker","workspaces":["untrusted-advertisement"],"agents":[{"name":"http-builder","description":"HTTP registered agent"}],"tenant_id":"t2"}"#).unwrap();
     assert_eq!(registered.status, 200);
     assert_eq!(db.connect().query("SELECT tenant_id FROM agent_definitions WHERE worker_id='worker-two' AND name='http-builder'",&[]).unwrap().rows,vec![vec![Some("t1".into())]]);
@@ -3436,7 +3454,18 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
     assert_eq!(finish(&config, &a, &completion, now), Err(Error::OutcomeUnknown));
     assert_eq!(probe.query("SELECT t.status,r.status FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='claim-first'", &[]).unwrap().rows, vec![vec![Some("running".into()),Some("running".into())]]);
     probe.batch("DROP TRIGGER reject_native_finish ON tasks; DROP FUNCTION reject_native_finish();").unwrap();
-    let finished = finish(&config, &a, &completion, now).unwrap();
+    let publication_count = std::cell::Cell::new(0);
+    let outcome = codetether_api::postgres::execution_finish::finish_and_publish(
+        &config, &a, &completion, now, &|task: &codetether_api::execution::AgentTask| {
+            // A separate connection sees completion: publication is after COMMIT.
+            assert_eq!(db.connect().query("SELECT status FROM tasks WHERE id=$1", &[Some(task.id())]).unwrap().rows, vec![vec![Some("completed".into())]]);
+            publication_count.set(publication_count.get() + 1);
+            Ok::<(), ()>(())
+        },
+    ).unwrap();
+    assert_eq!(publication_count.get(), 1);
+    assert_eq!(outcome.publication, Ok(()));
+    let finished = outcome.receipt;
     assert_eq!(finished["status"], Value::String("completed".into()));
     assert_eq!(probe.query("SELECT t.status,t.result,r.status,r.result_summary,r.lease_expires_at::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='claim-first'", &[]).unwrap().rows, vec![vec![Some("completed".into()),Some("done".into()),Some("completed".into()),Some("done".into()),None]]);
     assert_eq!(finish(&config, &a, &completion, now), Err(Error::Conflict));

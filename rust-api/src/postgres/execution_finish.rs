@@ -4,7 +4,12 @@ use super::{
     execution_claim::{Error, command, one, text},
     usage::Config,
 };
-use crate::{conversations::worker_sync::WorkerIdentity, json::Object, timestamp::Timestamp};
+use crate::{
+    conversations::worker_sync::WorkerIdentity,
+    execution::{AgentTask, store::Publisher},
+    json::Object,
+    timestamp::Timestamp,
+};
 
 pub struct Completion<'a> {
     pub task: &'a str,
@@ -22,6 +27,36 @@ pub fn finish(
     completion: &Completion<'_>,
     now: &Timestamp,
 ) -> Result<Object, Error> {
+    finish_committed(config, worker, completion, now).map(|(receipt, _)| receipt)
+}
+
+pub struct Published<E> {
+    pub receipt: Object,
+    pub publication: Result<(), E>,
+}
+
+/// Publishes the exact committed task snapshot. Never re-read after commit:
+/// a concurrent update must not change the completion event being delivered.
+pub fn finish_and_publish<P: Publisher>(
+    config: &Config,
+    worker: &WorkerIdentity,
+    completion: &Completion<'_>,
+    now: &Timestamp,
+    publisher: &P,
+) -> Result<Published<P::Error>, Error> {
+    let (receipt, task) = finish_committed(config, worker, completion, now)?;
+    Ok(Published {
+        receipt,
+        publication: publisher.publish(&task),
+    })
+}
+
+fn finish_committed(
+    config: &Config,
+    worker: &WorkerIdentity,
+    completion: &Completion<'_>,
+    now: &Timestamp,
+) -> Result<(Object, AgentTask), Error> {
     if completion.task.is_empty()
         || completion.run.is_empty()
         || completion.task.len() > 1024
@@ -85,6 +120,15 @@ pub fn finish(
     if updated.command != "UPDATE 1" || updated.transaction != Transaction::InTransaction {
         return Err(Error::Unavailable);
     }
+    let row = one(
+        &mut connection,
+        crate::execution::read::GET_SQL,
+        &[Some(&worker.tenant), Some(completion.task)],
+    )?
+    .ok_or(Error::Unavailable)?;
+    let created = Timestamp::from_value(row.get("created_at").ok_or(Error::Unavailable)?)
+        .map_err(|_| Error::Unavailable)?;
+    let task = AgentTask::from_row(&row, &created).map_err(|_| Error::Unavailable)?;
     command(&mut connection, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
-    Ok(receipt)
+    Ok((receipt, task))
 }

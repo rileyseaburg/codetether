@@ -106,7 +106,8 @@ impl<A: Authenticate> Runtime<A> {
             Err(error) => return Some(failure(error)),
         };
         if finish {
-            return super::execution_finish_http::handle(request, &identity, &self.database, now);
+            return super::execution_finish_http::handle(request, &identity, &self.database, now,
+                &|task: &crate::execution::AgentTask| self.execution_publisher.publish(task));
         }
         if claim {
             return super::execution_claim_http::handle(request, &identity, &self.database, now);

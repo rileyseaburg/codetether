@@ -16,11 +16,12 @@ pub fn route(path: &str) -> Option<String> {
             .strip_suffix("/complete")?,
     )
 }
-pub fn handle(
+pub fn handle<P: crate::execution::store::Publisher>(
     request: &Request,
     identity: &impl IdentityVerifier,
     database: &Config,
     now: &Timestamp,
+    publisher: &P,
 ) -> Option<Response> {
     let task = route(request.path())?;
     let worker = match identity.verify_worker() {
@@ -78,8 +79,16 @@ pub fn handle(
         return Some(failure(422, "invalid_completion"));
     };
     Some(
-        match execution_finish::finish(database, &worker, &completion, now) {
-            Ok(receipt) => no_store(Response::json(200, &Value::Object(receipt))),
+        match execution_finish::finish_and_publish(database, &worker, &completion, now, publisher) {
+            Ok(outcome) => {
+                let mut response = no_store(Response::json(200, &Value::Object(outcome.receipt)));
+                if outcome.publication.is_err() {
+                    response
+                        .headers
+                        .push(("X-CodeTether-Publication-Errors".into(), "1".into()));
+                }
+                response
+            }
             Err(Error::Invalid) => failure(422, "invalid_completion"),
             Err(Error::Forbidden) => failure(403, "forbidden"),
             Err(Error::Conflict) => failure(409, "completion_conflict"),
