@@ -114,3 +114,25 @@ resubmit the task. A failed or uncertain commit emits no notification.
 This connects task creation to the in-process registry. Production identity
 verification and activation of the worker event HTTP endpoint remain required
 before the standalone binary can serve this flow.
+
+### Worker event subscription
+
+Use `Runtime::handle_outgoing` when serving native routes. It serves the existing
+`GET /v1/worker/tasks/stream` SSE path as well as the buffered API routes. The
+worker must first have an active PostgreSQL registration. Its ID and tenant come
+from the credential verifier; its name and capabilities come from that row.
+Query parameters and request bodies are rejected, and browser Origin headers
+are not accepted on this worker endpoint. `Last-Event-ID` resumes the existing
+bounded replay protocol. A `connected` announcement precedes replay and live
+notifications without replacing replayed frames.
+
+Before every frame (including keep-alives), the stream checks that the durable
+worker still belongs to the same tenant, is active, and retains its original
+name and capabilities. A deletion, change, or database failure closes delivery.
+The client must reconnect after updating its registration. The stream does not
+hold a database connection or transaction between frames. Task notifications
+remain hints; claims and leases are authoritative.
+
+This endpoint is exercised through the shared runtime with a supplied test
+identity verifier. Production credential verification, credential-expiry-driven
+stream termination, and standalone binary activation remain unfinished.

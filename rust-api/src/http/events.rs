@@ -127,6 +127,12 @@ impl EventStream {
         self.prefix = prefix;
         Ok(self)
     }
+    /// Add a connection announcement without discarding replay frames.
+    pub fn prepend_event(mut self, event: Event) -> Result<Self, EventError> {
+        let mut prefix = std::mem::take(&mut self.prefix);
+        prefix.insert(0, event);
+        self.with_prefix(prefix)
+    }
     pub(super) fn drive(
         &self,
         shutdown: &AtomicBool,

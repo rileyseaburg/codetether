@@ -42,6 +42,18 @@ pub struct Runtime<A> {
 }
 
 impl<A: Authenticate> Runtime<A> {
+    /// Streaming and buffered routes share the same authentication provider.
+    pub fn handle_outgoing(&self, request: &Request, now: &Timestamp) -> Option<crate::http::Outgoing> {
+        if request.path() == super::worker_events::PATH {
+            let identity = match self.authentication.authenticate(request) {
+                Ok(identity) => identity,
+                Err(error) => return Some(failure(error).into()),
+            };
+            return Some(super::worker_events::handle(request, &identity, &self.database, &self.workers, now));
+        }
+        self.handle(request, now).map(Into::into)
+    }
+
     /// Unrelated routes return None without authentication or database access.
     /// Known routes fail closed on identity or dependency failures.
     pub fn handle(&self, request: &Request, now: &Timestamp) -> Option<Response> {

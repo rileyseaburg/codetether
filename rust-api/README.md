@@ -1144,3 +1144,9 @@ commit using the existing `task_available` event. Notification and publication
 failures are reported separately from successful persistence; see
 [the worker contract](../docs/rust-worker-execution.md#task-submission-notifications).
 This is exercised through the shared runtime, not yet activated by the probe CLI.
+
+The shared runtime's `handle_outgoing` entry point now serves the existing worker
+SSE endpoint (`/v1/worker/tasks/stream`). Durable worker registration controls
+subscription and is rechecked before delivery. The integration test connects
+over HTTP, submits a task, and receives its notification over that socket;
+additional checks cover registration revocation and replay preservation.

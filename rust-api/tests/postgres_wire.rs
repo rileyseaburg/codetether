@@ -2171,6 +2171,9 @@ fn exercise_conversation_runtime(
             http::ServerConfig::default(),
             stopped,
             move |request| {
+                if request.path() == codetether_api::postgres::worker_events::PATH {
+                    return runtime.handle_outgoing(&request, &now).unwrap();
+                }
                 let response = runtime
                     .handle(&request, &now)
                     .unwrap_or_else(|| Response::json(404, &codetether_api::json::Value::Null));
@@ -2183,7 +2186,7 @@ fn exercise_conversation_runtime(
                     }
 
                 }
-                response
+                codetether_api::http::Outgoing::Buffered(response)
             },
         )
         .unwrap()
@@ -2576,13 +2579,26 @@ fn exercise_conversation_runtime(
     for query in ["status=invalid", "limit=0", "offset=-1", "status=pending&status=running", "workspace_id=x&codebase_id=y", "worker_id=%ff", "tenant_id=t2"] {
         assert_eq!(client.get_json(&format!("/v1/agent/tasks?{query}")).unwrap().status, 422);
     }
-    let (_, _submission_stream) = worker_connections.connect(
-        codetether_api::workers::Registration {
-            tenant: "t1".into(), id: "worker-two".into(),
-            agent_name: "codetether-agent".into(), codebases: vec!["w1".into()],
-            capabilities: vec!["persistent".into()],
-        }, &connected_now, None,
-    ).unwrap();
+    exercise_worker_event_revocation(db, &connected_now);
+    let event_path = codetether_api::postgres::worker_events::PATH;
+    assert_eq!(anonymous.get_json(event_path).unwrap().status, 401);
+    assert_eq!(client.post_json(event_path, b"{}").unwrap().status, 405);
+    assert_eq!(client.get_json(&format!("{event_path}?worker_id=other")).unwrap().status, 422);
+    heartbeat_probe.query("UPDATE workers SET capabilities='[\"persistent\"]'::jsonb WHERE worker_id='worker-two'", &[]).unwrap();
+    let mut event_socket = std::net::TcpStream::connect(address).unwrap();
+    event_socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    use std::io::BufRead;
+    event_socket.write_all(format!("GET {event_path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer synthetic-test-credential\r\n\r\n").as_bytes()).unwrap();
+    let mut event_reader = std::io::BufReader::new(event_socket);
+    let mut connected = String::new();
+    loop {
+        let mut line = String::new();
+        assert!(event_reader.read_line(&mut line).unwrap() > 0);
+        connected.push_str(&line);
+        if connected.contains("event: connected") && line == "\n" { break; }
+    }
+    assert!(connected.contains("200 OK"));
+    assert!(connected.contains("worker-two"));
     let (_, foreign_submission_stream) = worker_connections.connect(
         codetether_api::workers::Registration {
             tenant: "t2".into(), id: "foreign-submission".into(),
@@ -2613,10 +2629,16 @@ fn exercise_conversation_runtime(
     worker_connections.remove("t1", "worker-two").unwrap();
     worker_connections.remove("t1", "listing-stale").unwrap();
     worker_connections.remove("t2", "foreign-submission").unwrap();
-    let delivered = receive_submission_stream(_submission_stream);
-    assert!(delivered.contains("event: task_available"));
+    let mut delivered = String::new();
+    loop {
+        let mut line = String::new();
+        assert!(event_reader.read_line(&mut line).unwrap() > 0);
+        delivered.push_str(&line);
+        if delivered.contains("event: task_available") && line == "\n" { break; }
+    }
     assert!(delivered.contains(created_id));
     assert!(!delivered.contains(uncertain_id));
+    drop(event_reader);
     assert!(!receive_submission_stream(_connected_stream).contains("event: task_available"));
     assert!(!receive_submission_stream(foreign_submission_stream).contains("event: task_available"));
 
@@ -3828,4 +3850,30 @@ fn receive_submission_stream(stream: codetether_api::http::events::EventStream) 
     stop.store(true, Ordering::Release);
     server.join().unwrap();
     output
+}
+
+fn exercise_worker_event_revocation(db: &Database, now: &codetether_api::timestamp::Timestamp) {
+    use codetether_api::{conversations::worker_sync, http::{Outgoing, Request}, postgres::{usage, worker_events}, workers::ConnectedRegistry};
+    struct Identity;
+    impl worker_sync::IdentityVerifier for Identity {
+        fn verify_worker(&self) -> Result<worker_sync::WorkerIdentity, worker_sync::Error> {
+            Ok(worker_sync::WorkerIdentity { id: "event-worker".into(), tenant: "t1".into() })
+        }
+    }
+    let config = usage::Config { socket: db.dir.join(".s.PGSQL.5432"), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
+    let request = Request { method: "GET".into(), target: worker_events::PATH.into(), headers: vec![], trailers: vec![], body: vec![] };
+    let mut probe = db.connect();
+    for change in ["DELETE FROM workers WHERE worker_id='event-worker'", "UPDATE workers SET status='inactive' WHERE worker_id='event-worker'", "UPDATE workers SET tenant_id='t2' WHERE worker_id='event-worker'", "UPDATE workers SET capabilities='[\"changed\"]' WHERE worker_id='event-worker'"] {
+        probe.batch("DELETE FROM workers WHERE worker_id='event-worker'; INSERT INTO workers(worker_id,name,tenant_id,status,capabilities) VALUES ('event-worker','Events','t1','active','[]');").unwrap();
+        let registry = ConnectedRegistry::new(1, 8).unwrap();
+        let Outgoing::Events(stream) = worker_events::handle(&request, &Identity, &config, &registry, now) else { panic!("expected authorized stream") };
+        probe.batch(change).unwrap();
+        let output = receive_submission_stream(stream);
+        assert!(!output.contains("event: connected"), "revoked stream delivered payload");
+        assert!(registry.snapshot("t1").unwrap().is_empty());
+    }
+    probe.batch("DELETE FROM workers WHERE worker_id='event-worker';").unwrap();
+    let registry = ConnectedRegistry::new(1, 8).unwrap();
+    let Outgoing::Buffered(response) = worker_events::handle(&request, &Identity, &config, &registry, now) else { panic!("unregistered stream") };
+    assert_eq!(response.status, 403);
 }

@@ -143,3 +143,16 @@ fn overflowing_live_subscriber_disconnects_but_retains_replay_for_reconnect() {
     assert!(output.contains("data: 1\n"));
     assert!(output.contains("data: 2\n"));
 }
+
+#[test]
+fn connection_announcement_preserves_replay_order() {
+    let hub = WorkerStreams::new(1, 1, 8).unwrap();
+    let epoch = hub.register("worker").unwrap();
+    hub.publish("worker", "progress", &Value::from(1_u64)).unwrap();
+    let stream = hub.subscribe("worker", Some(&format!("{epoch}.0"))).unwrap()
+        .prepend_event(codetether_api::http::events::Event::json(Some("connected"), None, &Value::Null).unwrap()).unwrap();
+    hub.unregister("worker").unwrap();
+    let output = receive(stream);
+    assert!(output.find("event: connected").unwrap() < output.find("event: progress").unwrap());
+    assert_eq!(output.matches("event: progress").count(), 1);
+}

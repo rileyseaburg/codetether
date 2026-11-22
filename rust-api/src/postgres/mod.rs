@@ -319,3 +319,5 @@ fn parameter(body: &[u8]) -> Result<bool, Error> {
     }
     Ok(key == "client_encoding")
 }
+
+pub mod worker_events;
