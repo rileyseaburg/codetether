@@ -1,0 +1,68 @@
+# Native worker execution contract
+
+The standard-library-only API in `rust-api/` implements this contract in its
+shared HTTP runtime. The production executable does not yet activate these
+routes: credential verification, real worker integration, and end-to-end UI
+validation remain cutover requirements. This document describes implemented
+behavior, not a deployed endpoint or a replacement for A2A/MCP.
+
+## Identity and storage
+
+Every request requires a verified worker identity and tenant. Body fields do
+not establish either. An optional `worker_id` must match the verified identity.
+A task must belong to that tenant, and its worker registration must be active.
+State changes use native PostgreSQL transactions over an explicitly configured
+Unix socket. They never reconnect and replay a failed write automatically.
+
+## Claim, checkpoint, complete
+
+| Request | JSON body | Successful result |
+| --- | --- | --- |
+| `POST /v1/agent/tasks/{id}/claim` | Optional `lease_seconds`, integer 1–3600, default 600 | Run receipt including `run_id`, lease owner/expiry, checkpoint and sequence |
+| `POST /v1/agent/tasks/{id}/renew` | Required `run_id`; optional `lease_seconds`; optional paired `checkpoint_seq` and `checkpoint` | Lease receipt including expiry, heartbeat time, checkpoint sequence/time |
+| `POST /v1/agent/tasks/{id}/complete` | Required `run_id` and `status`; optional string/null `result` and `error` | Terminal run receipt including status, completion time and runtime |
+
+Claim checks durable workspace ownership, targeting and capabilities. Concurrent
+workers cannot claim the same task while its lease is held. An expired lease
+can transfer to another eligible worker without losing its checkpoint. A
+same-worker claim may return the existing run; it is not evidence that a second
+executor should start. Worker-side duplicate-delivery handling remains required.
+
+Renewal requires the exact running run and current, unexpired lease. It cannot
+shorten the lease or resurrect an expired/completed run. A checkpoint is a JSON
+object bounded to 512 KiB when encoded, paired with a positive 32-bit integer
+sequence. Its sequence must strictly exceed the stored sequence. Duplicate or
+older checkpoint writes reject the entire renewal, leaving both lease and
+checkpoint unchanged. Renewal without checkpoint fields preserves saved progress.
+
+Completion accepts `completed`, `failed`, or `cancelled`. The current worker
+must own both the running task and its unexpired run lease. Task and run terminal
+updates commit together. Duplicate completion conflicts rather than overwriting
+results. Completion publishes the exact task snapshot captured in the transaction
+only after commit confirmation. Publication failure preserves HTTP 200 and adds
+`X-CodeTether-Publication-Errors: 1`. Delivery is not yet durable or retried.
+
+## Failure handling
+
+All responses use `Cache-Control: no-store`.
+
+- 401: missing or invalid identity.
+- 403: worker mismatch, foreign tenant, or ineligible ownership/routing.
+- 405: unsupported method; `Allow: POST` is returned.
+- 409: lease/state conflict, stale checkpoint sequence, or repeated completion.
+- 413/415/422: oversized body, unsupported content type, or invalid fields.
+- 503: unavailable dependency or an explicitly named unknown commit outcome.
+
+An unknown commit outcome does not prove rollback. Reconcile durable state before
+retrying a write. The production worker reconciliation/read path remains to be
+connected; do not infer a safe retry from an error response alone. These task
+operations do not yet enforce total execution timeouts, supply worker polling,
+or replace notification delivery and retry services.
+
+## Verification
+
+`./rust-api/check.sh` runs dependency checks, strict Clippy and the regular suite.
+`./rust-api/check.sh postgres` exercises disposable PostgreSQL databases, including
+native HTTP requests with synthetic test-only credentials, competing claims,
+checkpoint recovery, stale leases, tenant isolation and deferred commit failures.
+Real Keycloak/SPIFFE verification and a real worker execution are separate gates.

@@ -3,9 +3,11 @@ use std::{
     fs::{self, OpenOptions},
     path::PathBuf,
     process::{Child, Command, Stdio},
+    sync::atomic::{AtomicU64, Ordering},
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+static NEXT_DIRECTORY: AtomicU64 = AtomicU64::new(0);
 
 pub struct Redis {
     pub directory: PathBuf,
@@ -18,8 +20,16 @@ impl Redis {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let directory = std::env::temp_dir().join(format!("ct-rs-{}-{unique}", std::process::id()));
-        fs::create_dir(&directory).unwrap();
+        let directory = loop {
+            let sequence = NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed);
+            let candidate = std::env::temp_dir()
+                .join(format!("ct-rs-{}-{unique}-{sequence}", std::process::id()));
+            match fs::create_dir(&candidate) {
+                Ok(()) => break candidate,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("could not create isolated Redis directory: {error}"),
+            }
+        };
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
         eprintln!("Isolated Redis test evidence: {}", directory.display());

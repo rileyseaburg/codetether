@@ -15,7 +15,26 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
-## Verification checkpoint (2026-11-22)
+## Current worker lifecycle checkpoint (2026-11-22)
+
+The implementation through `98699214`, with the Redis fixture directory fix,
+passes `./rust-api/check.sh`: 287 regular tests passed, 12 PostgreSQL tests
+intentionally ignored, strict all-target Clippy passed, and the dependency guard
+confirmed no third-party Rust dependencies. `./rust-api/check.sh postgres` then
+passed all 12 isolated PostgreSQL tests (5 schema and 7 native transport/runtime
+tests). A parallel-test collision found during this check was fixed by adding a
+per-process counter and collision retry to Redis fixture directory creation.
+
+The [worker execution contract](rust-worker-execution.md) describes native claim,
+renewal, checkpoint and completion behavior. Those operations are wired into the
+shared HTTP runtime and tested with synthetic credentials. They are not yet
+activated in the production executable. Source inspection still finds probe-only
+CLI routing, Python startup in `make dev`, and 251 Python application files.
+Production identity, real worker/UI integration, remaining services, and Python
+retirement remain incomplete. The checks establish component integration, not
+completion of the migration or production readiness.
+
+## Historical verification checkpoint (2026-11-22)
 
 At implementation commit `b87c2fae`, the complete default Rust test suite passes:
 173 tests passed, none failed, and the two opt-in PostgreSQL tests were skipped.
