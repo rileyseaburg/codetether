@@ -327,3 +327,43 @@ fn encoded(s: &str) -> bool {
 }
 #[cfg(test)]
 mod tests;
+
+/// Operator configuration contains references, never copied credential values.
+pub struct Copy {
+    pub source_namespace: String,
+    pub source_name: String,
+    pub source_uid: String,
+    pub source_version: String,
+    pub target: String,
+    pub kind: Kind,
+}
+pub fn prepare_copies(
+    copies: &[Copy],
+    scope: Scope<'_>,
+    operation: &str,
+) -> Result<Vec<Plan>, Error> {
+    if copies.len() > 16 {
+        return Err(Error::Invalid);
+    }
+    let mut names = std::collections::BTreeSet::new();
+    copies
+        .iter()
+        .map(|copy| {
+            if !names.insert(&copy.target) {
+                return Err(Error::Invalid);
+            }
+            Plan::new(
+                Source {
+                    namespace: &copy.source_namespace,
+                    name: &copy.source_name,
+                    uid: &copy.source_uid,
+                    resource_version: &copy.source_version,
+                    kind: copy.kind,
+                },
+                scope,
+                &copy.target,
+                operation,
+            )
+        })
+        .collect()
+}

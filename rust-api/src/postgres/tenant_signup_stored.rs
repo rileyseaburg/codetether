@@ -30,6 +30,7 @@ pub struct Instance<'a> {
     pub cluster: &'a str,
     pub config: crate::tenant_instance::Config<'a>,
     pub gateway_controller: Option<&'a str>,
+    pub secret_copies: &'a [crate::tenant_instance::secret::Copy],
 }
 fn vault_error(error: vault::Error) -> Error {
     match error {
@@ -155,6 +156,7 @@ pub fn run(
                 },
                 operation: &attempt.operation_id,
                 gateway_controller: instance.gateway_controller,
+                secret_copies: instance.secret_copies,
             },
             &mut allowed,
         )?;

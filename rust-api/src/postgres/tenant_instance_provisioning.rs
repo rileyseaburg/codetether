@@ -23,12 +23,14 @@ pub struct Request<'a> {
     pub operation: &'a str,
     /// Required for Gateway routing and absent for Ingress routing.
     pub gateway_controller: Option<&'a str>,
+    pub secret_copies: &'a [crate::tenant_instance::secret::Copy],
 }
 #[derive(Debug, PartialEq, Eq)]
 pub struct Observation {
     pub namespace: String,
     pub hostname: String,
     pub resources: Vec<Receipt>,
+    pub secrets: Vec<Receipt>,
     pub rollout: State,
     /// None for Ingress, whose reachability must be established separately.
     pub route_acceptance: Option<State>,
@@ -61,6 +63,7 @@ pub fn run(
         tier,
         operation,
         gateway_controller,
+        secret_copies,
     } = request;
     if cluster.is_empty()
         || cluster.len() > 255
@@ -83,6 +86,8 @@ pub fn run(
     let hostname = format!("{}.{}", scope.slug, config.domain);
     let external_url = format!("https://{hostname}");
     let internal_url = format!("http://a2a-{tenant}-svc.{namespace}:{}", config.port);
+    let copies = crate::tenant_instance::secret::prepare_copies(secret_copies, scope, operation)
+        .map_err(tenant_instance_resources::remote)?;
     let resources =
         api::prepare(scope, config, tier, operation).map_err(tenant_instance_resources::remote)?;
     let mut plan = Object::new();
@@ -106,6 +111,12 @@ pub fn run(
                 .collect(),
         ),
     );
+    if !copies.is_empty() {
+        plan.insert(
+            "secret_copies".into(),
+            Value::Array(copies.iter().map(|p| p.intent()).collect()),
+        );
+    }
     let intent = json::encode(&Value::Object(plan));
     let key = json::encode(&Value::Array(vec![
         Value::String(cluster.into()),
@@ -144,7 +155,8 @@ pub fn run(
     }
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     let mut receipts = Vec::with_capacity(resources.len());
-    for resource in &resources {
+    let mut secret_receipts = Vec::with_capacity(copies.len());
+    for (index, resource) in resources.iter().enumerate() {
         receipts.push(tenant_instance_resources::ensure(
             database,
             client,
@@ -153,6 +165,18 @@ pub fn run(
             resource,
             &mut authorize,
         )?);
+        if index == 0 {
+            for copy in &copies {
+                secret_receipts.push(tenant_instance_resources::ensure_secret(
+                    database,
+                    client,
+                    cluster,
+                    tenant,
+                    copy,
+                    &mut authorize,
+                )?);
+            }
+        }
     }
     let rollout = resources[1]
         .rollout(client, &mut authorize)
@@ -180,6 +204,7 @@ pub fn run(
         namespace,
         hostname,
         resources: receipts,
+        secrets: secret_receipts,
         rollout: rollout.state,
         route_acceptance,
     };

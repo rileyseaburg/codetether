@@ -11,6 +11,7 @@ pub(super) struct Instance {
     pod: Object,
     port: u16,
     routing: Route,
+    secret_copies: Vec<crate::tenant_instance::secret::Copy>,
 }
 enum Route {
     Gateway {
@@ -41,7 +42,10 @@ impl Instance {
             "port",
             "routing",
         ];
-        if o.len() != fields.len() || fields.iter().any(|k| !o.contains_key(*k)) {
+        if fields.iter().any(|k| !o.contains_key(*k))
+            || o.keys()
+                .any(|k| !fields.contains(&k.as_str()) && k != "secret_copies")
+        {
             return Err(());
         }
         let text = |k| string(o, k).map(str::to_owned);
@@ -95,7 +99,48 @@ impl Instance {
             },
             _ => return Err(()),
         };
+        let secret_copies = match o.get("secret_copies") {
+            None => Vec::new(),
+            Some(Value::Array(copies)) if copies.len() <= 16 => copies
+                .iter()
+                .map(|v| {
+                    use crate::tenant_instance::secret::{Copy, Kind};
+                    let Value::Object(o) = v else {
+                        return Err(());
+                    };
+                    if o.len() != 6 {
+                        return Err(());
+                    }
+                    let kind = match string(o, "type")? {
+                        "Opaque" => Kind::Opaque,
+                        "kubernetes.io/dockerconfigjson" => Kind::DockerConfigJson,
+                        "kubernetes.io/dockercfg" => Kind::DockerConfig,
+                        _ => return Err(()),
+                    };
+                    Ok(Copy {
+                        source_namespace: string(o, "source_namespace")?.into(),
+                        source_name: string(o, "source_name")?.into(),
+                        source_uid: string(o, "source_uid")?.into(),
+                        source_version: string(o, "source_version")?.into(),
+                        target: string(o, "target")?.into(),
+                        kind,
+                    })
+                })
+                .collect::<Result<Vec<_>, ()>>()?,
+            _ => return Err(()),
+        };
+        crate::tenant_instance::secret::prepare_copies(
+            &secret_copies,
+            Scope {
+                tenant: "validate",
+                user: "validate",
+                slug: "validate",
+            },
+            "validate",
+        )
+        .map_err(|_| ())?;
         let result = Self {
+            secret_copies,
             client,
             cluster,
             domain: text("domain")?,
@@ -143,6 +188,7 @@ impl Instance {
                 routing,
             },
             gateway_controller,
+            secret_copies: &self.secret_copies,
         }
     }
     pub(super) fn intent(&self, attempt: &crate::tenant_signup::Attempt) -> Result<Value, ()> {
@@ -163,7 +209,7 @@ impl Instance {
             &attempt.operation_id,
         )
         .map_err(|_| ())?;
-        Ok(Value::Object(Object::from([
+        let mut intent = Object::from([
             ("cluster".into(), Value::String(self.cluster.clone())),
             (
                 "controller".into(),
@@ -176,7 +222,24 @@ impl Instance {
                 "resources".into(),
                 Value::Array(resources.iter().map(|r| r.intent().clone()).collect()),
             ),
-        ])))
+        ]);
+        let copies = crate::tenant_instance::secret::prepare_copies(
+            &self.secret_copies,
+            Scope {
+                tenant: &attempt.tenant_id,
+                user: &attempt.user_id,
+                slug: &attempt.slug,
+            },
+            &attempt.operation_id,
+        )
+        .map_err(|_| ())?;
+        if !copies.is_empty() {
+            intent.insert(
+                "secret_copies".into(),
+                Value::Array(copies.iter().map(|p| p.intent()).collect()),
+            );
+        }
+        Ok(Value::Object(intent))
     }
 }
 fn string<'a>(o: &'a Object, key: &str) -> Result<&'a str, ()> {
@@ -233,5 +296,54 @@ mod tests {
                 .gateway_controller
                 .is_none()
         );
+    }
+}
+
+#[cfg(test)]
+mod secret_tests {
+    use super::*;
+    use crate::json;
+    #[test]
+    fn configured_copies_are_bounded_unique_and_reference_only() {
+        let Value::Object(mut root)=json::parse(r#"{"address":"127.0.0.1:8090","token_file":"/fixture/kube","cluster":"cluster-1","domain":"example.test","port":8000,"pod":{"containers":[{"name":"a2a-server","image":"example/native:test"}]},"routing":{"kind":"ingress","class":"nginx","issuer":"letsencrypt"}}"#).unwrap() else {panic!()};
+        let copy=json::parse(r#"{"source_namespace":"operators","source_name":"registry","source_uid":"source-1","source_version":"42","target":"pull-secret","type":"kubernetes.io/dockerconfigjson"}"#).unwrap();
+        root.insert("secret_copies".into(), Value::Array(vec![copy.clone()]));
+        let configured = Instance::parse(&Value::Object(root.clone()), |_| {
+            Ok("synthetic-token".into())
+        })
+        .unwrap();
+        assert_eq!(configured.borrow().secret_copies.len(), 1);
+        for copies in [vec![copy.clone(), copy.clone()], vec![copy.clone(); 17]] {
+            root.insert("secret_copies".into(), Value::Array(copies));
+            assert!(
+                Instance::parse(&Value::Object(root.clone()), |_| Ok(
+                    "synthetic-token".into()
+                ))
+                .is_err()
+            );
+        }
+        for (key, value) in [
+            ("source_namespace", "../escape"),
+            ("source_version", ""),
+            ("target", "bad/name"),
+            ("type", "kubernetes.io/service-account-token"),
+            ("data", "credential"),
+        ] {
+            let Value::Object(mut bad) = copy.clone() else {
+                panic!()
+            };
+            bad.insert(key.into(), Value::String(value.into()));
+            root.insert(
+                "secret_copies".into(),
+                Value::Array(vec![Value::Object(bad)]),
+            );
+            assert!(
+                Instance::parse(&Value::Object(root.clone()), |_| Ok(
+                    "synthetic-token".into()
+                ))
+                .is_err(),
+                "{key}"
+            );
+        }
     }
 }

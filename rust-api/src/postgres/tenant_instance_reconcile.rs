@@ -94,6 +94,7 @@ pub fn page(
                     tier: candidate.tier,
                     operation: &candidate.operation,
                     gateway_controller: instance.gateway_controller,
+                    secret_copies: instance.secret_copies,
                 },
                 &mut allowed,
             )
@@ -237,6 +238,23 @@ pub fn authorized_page(
             ) else {
                 return false;
             };
+            let Ok(copies) = crate::tenant_instance::secret::prepare_copies(
+                instance.secret_copies,
+                Scope {
+                    tenant: &candidate.tenant,
+                    user: &candidate.user,
+                    slug: &candidate.slug,
+                },
+                &candidate.operation,
+            ) else {
+                return false;
+            };
+            if !copies.is_empty() {
+                resource.insert(
+                    "secret_copies".into(),
+                    Value::Array(copies.iter().map(|p| p.intent()).collect()),
+                );
+            }
             resource.insert(
                 "resources".into(),
                 Value::Array(resources.iter().map(|r| r.intent().clone()).collect()),

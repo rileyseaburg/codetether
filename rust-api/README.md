@@ -6797,6 +6797,38 @@ copy. An absent target does not authorize another write. Changed source versions
 or target UIDs conflict. Permission loss before the target POST releases the
 reservation, allowing a later authorized attempt without stranding a copy that
 was never made. The PostgreSQL integration test checks these cases and inspects
-the stored journal to prove fixture credentials are absent. Wiring configured
-secret copies into signup and namespace ordering remains the next integration
-step.
+the stored journal to prove fixture credentials are absent. Configured secret copies are integrated into signup and namespace ordering
+as described below.
+
+Native signup and background reconciliation now accept `secret_copies` inside
+the configured `instance` object. Each entry contains exactly these references:
+
+```json
+{
+  "source_namespace": "operators",
+  "source_name": "registry-credentials",
+  "source_uid": "the-source-secret-uid",
+  "source_version": "the-source-resource-version",
+  "target": "pull-secret",
+  "type": "kubernetes.io/dockerconfigjson"
+}
+```
+
+Up to 16 copies are permitted, with unique target names. Supported types are
+`Opaque`, `kubernetes.io/dockerconfigjson`, and `kubernetes.io/dockercfg`.
+Credential values are not accepted in this configuration. The supplied pod spec
+must refer to the target Secret where needed, for example through
+`imagePullSecrets`, `secretKeyRef`, or a Secret volume.
+
+The complete instance plan includes these references before any cluster write.
+The coordinator creates the namespace, journals and verifies every Secret copy,
+and only then creates the Deployment, Service, and external route. Failed or
+uncertain copies stop dependent creation. Signup and background OPA requests
+include the same reference-only copy intents. Reconciliation uses those same
+configured references; changing a pinned source or target conflicts with an
+existing plan. Existing plans without copies retain their original format.
+
+The combined signup test verifies namespace/Secret/Deployment ordering, one
+creation per resource across signup retries and background reconciliation, and
+absence of credential data in both policy requests and persisted plans. Explicit
+service-account setup and final public reachability validation remain unfinished.
