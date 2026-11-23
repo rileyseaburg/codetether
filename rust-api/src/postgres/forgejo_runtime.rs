@@ -21,13 +21,25 @@ impl<A: Authenticate> Runtime<A> {
         token: &str,
         credential: &Request,
     ) -> Result<usize, Error> {
+        self.publish_forgejo_task(binding, address, token, credential, false)
+    }
+    /// A trusted standalone-task binding may also publish terminal lifecycle.
+    pub fn publish_forgejo_task(
+        &self,
+        binding: &Binding<'_>,
+        address: SocketAddr,
+        token: &str,
+        credential: &Request,
+        terminal_lifecycle: bool,
+    ) -> Result<usize, Error> {
         let initial = verified(self, credential, binding.tenant)?;
         let subject = initial.get("user_id").cloned().ok_or(Error::Forbidden)?;
-        forgejo_transcript::publish_http(
+        forgejo_transcript::publish_http_with_lifecycle(
             &self.database,
             binding,
             address,
             token,
+            terminal_lifecycle,
             |action, resource| {
                 let user = verified(self, credential, binding.tenant)?;
                 if user.get("user_id") != Some(&subject) {

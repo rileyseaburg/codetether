@@ -7433,6 +7433,53 @@ fn forgejo_publication_pages_and_rechecks_authority() {
     assert_eq!(result,if revoke_before_link {Err(Error::Forbidden)} else {Ok(1)});
     server.join().unwrap();
     }
+    // Terminal lifecycle is separately authorized and never takes ownership
+    // from Temporal, even when the operator enables it for this binding.
+    for (status, enabled, temporal, denied) in [
+        ("failed",true,false,false), ("completed",true,false,false),
+        ("cancelled",true,false,false), ("running",true,false,false),
+        ("failed",false,false,false), ("failed",true,true,false),
+        ("failed",true,false,true),
+    ] {
+        setup.query("UPDATE tasks SET status=$1,result='done',error='failure detail',metadata=jsonb_set(metadata,'{temporal_orchestrated}',$2::jsonb) WHERE id='task'", &[Some(status),Some(if temporal {"true"} else {"false"})]).unwrap();
+        let lifecycle = enabled && !temporal && status != "running";
+        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address=listener.local_addr().unwrap();
+        let server=std::thread::spawn(move || {
+            for method in ["GET","POST","PATCH"].into_iter().take(if denied {2} else {3}) {
+                let (socket,_)=listener.accept().unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut reader=std::io::BufReader::new(socket);
+                let request=codetether_api::http::read_request(&mut reader).unwrap();
+                assert_eq!(request.method,method);
+                let body=match method {
+                    "GET"=>r#"{"events":[]}"#.to_owned(),
+                    "POST"=>r#"{"id":1,"sequence":1}"#.to_owned(),
+                    _=> {
+                        let codetether_api::json::Value::Object(payload)=codetether_api::json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
+                        assert_eq!(payload.contains_key("status"),lifecycle);
+                        if lifecycle {
+                            assert_eq!(payload["status"],codetether_api::json::Value::String(status.into()));
+                            assert_eq!(payload["error"],codetether_api::json::Value::String("failure detail".into()));
+                        }
+                        let mut receipt=payload;
+                        receipt.insert("id".into(),7_u64.into());
+                        codetether_api::json::encode(&codetether_api::json::Value::Object(receipt))
+                    }
+                };
+                write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        let mut writes=0;
+        let result=forgejo_transcript::publish_http_with_lifecycle(&config,&binding,address,"synthetic-token",enabled,|action,_| {
+            if action == "tasks:write" {writes+=1;if denied {return Err(Error::Forbidden)}}
+            Ok(())
+        });
+        assert_eq!(writes,usize::from(lifecycle));
+        assert_eq!(result,if denied {Err(Error::Forbidden)} else {Ok(1)});
+        server.join().unwrap();
+    }
+
 }
 
 fn exercise_forgejo_worker<A: codetether_api::postgres::conversation_runtime::Authenticate + Send + Sync + 'static>(

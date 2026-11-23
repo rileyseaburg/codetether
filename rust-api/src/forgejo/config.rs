@@ -13,6 +13,7 @@ pub(crate) struct Binding {
     pub(crate) task: String,
     pub(crate) repository: String,
     pub(crate) remote_task: u64,
+    pub(crate) terminal_lifecycle: bool,
 }
 pub struct Config {
     pub(crate) address: SocketAddr,
@@ -74,8 +75,14 @@ impl Config {
             let Value::Object(row) = row else {
                 return Err(());
             };
+            let mut required = row.clone();
+            let terminal_lifecycle = match required.remove("terminal_lifecycle") {
+                None | Some(Value::Bool(false)) => false,
+                Some(Value::Bool(true)) => true,
+                _ => return Err(()),
+            };
             fields(
-                row,
+                &required,
                 &["tenant_id", "task_id", "repository", "remote_task_id"],
             )?;
             let tenant = string(row, "tenant_id")?.to_owned();
@@ -94,6 +101,7 @@ impl Config {
                 task,
                 repository,
                 remote_task,
+                terminal_lifecycle,
             });
         }
         Ok(Self {
@@ -154,6 +162,10 @@ mod tests {
     fn strict_configuration_requires_unique_trusted_destinations() {
         let config = Config::parse(VALID).unwrap();
         assert_eq!(config.bindings.len(), 1);
+        assert!(!config.bindings[0].terminal_lifecycle);
+        let enabled = VALID.replace("\"remote_task_id\":1", "\"remote_task_id\":1,\"terminal_lifecycle\":true");
+        assert!(Config::parse(&enabled).unwrap().bindings[0].terminal_lifecycle);
+        assert!(Config::parse(&enabled.replace("true", "\"true\"")).is_err());
         assert_eq!(config.interval, Duration::from_secs(20));
         for invalid in [
             VALID.replace("127.0.0.1", "192.0.2.1"),

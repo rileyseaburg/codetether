@@ -3543,3 +3543,16 @@ from earlier needs-input events. Existing destinations are preserved, missing
 email destinations fall back to task metadata, and legacy null tenant IDs are
 bound to the locked task's tenant. GitHub/Forgejo completion hooks remain to be
 migrated.
+
+
+Forgejo publication bindings can opt into standalone terminal lifecycle with
+`"terminal_lifecycle": true` alongside `tenant_id`, `task_id`, `repository`, and
+`remote_task_id` in `CODETETHER_FORGEJO_PUBLICATION_FILE`. It defaults to false.
+After publishing the transcript, the Rust worker rechecks current ownership and
+requires `tasks:write` before PATCHing completed, failed, or cancelled status,
+result, and error to the bound Forgejo task. Nonterminal tasks still publish only
+session linkage. Tasks marked `temporal_orchestrated` retain workflow-owned
+status even when this option is enabled. Only an absent or boolean false marker
+permits standalone lifecycle publication; malformed markers fail closed.
+This implements lifecycle projection, not the remaining review/fix handoffs,
+Temporal terminal signals, or issue comments.

@@ -71,11 +71,12 @@ impl Worker {
                             repository: &job.repository,
                             remote_task: job.remote_task,
                         };
-                        match host.publish_forgejo_transcript(
+                        match host.publish_forgejo_task(
                             &binding,
                             config.address,
                             &token,
                             &request,
+                            job.terminal_lifecycle,
                         ) {
                             Ok(count) => {
                                 if count > 0 {

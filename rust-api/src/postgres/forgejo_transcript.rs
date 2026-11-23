@@ -190,6 +190,18 @@ pub fn publish_http(
     binding: &Binding<'_>,
     address: std::net::SocketAddr,
     token: &str,
+    authorize: impl FnMut(&str, &Object) -> Result<(), Error>,
+) -> Result<usize, Error> {
+    publish_http_with_lifecycle(config, binding, address, token, false, authorize)
+}
+/// Terminal lifecycle publication is opt-in from trusted binding configuration.
+/// Temporal-owned tasks always retain their workflow-owned lifecycle.
+pub fn publish_http_with_lifecycle(
+    config: &Config,
+    binding: &Binding<'_>,
+    address: std::net::SocketAddr,
+    token: &str,
+    terminal_lifecycle: bool,
     mut authorize: impl FnMut(&str, &Object) -> Result<(), Error>,
 ) -> Result<usize, Error> {
     let mut client = crate::forgejo::client::Client::new(
@@ -200,10 +212,28 @@ pub fn publish_http(
     )
     .map_err(Error::Remote)?;
     let (count, session) = publish_snapshot(config, binding, &mut client, &mut authorize)?;
-    check_current(config, binding, &session, &mut authorize)?;
-    client
-        .link_session(binding.task, &session)
-        .map_err(Error::Remote)?;
+    let task = current_task(config, binding, &session, &mut authorize)?;
+    let state = if terminal_lifecycle {
+        terminal_state(&task)?
+    } else {
+        None
+    };
+    if let Some(state) = state {
+        authorize("tasks:write", &task)?;
+        client
+            .set_workflow_state(
+                binding.task,
+                &session,
+                state,
+                text(&task, "result")?,
+                text(&task, "error")?,
+            )
+            .map_err(Error::Remote)?;
+    } else {
+        client
+            .link_session(binding.task, &session)
+            .map_err(Error::Remote)?;
+    }
     Ok(count)
 }
 
@@ -213,6 +243,14 @@ fn check_current(
     session_id: &str,
     authorize: &mut impl FnMut(&str, &Object) -> Result<(), Error>,
 ) -> Result<(), Error> {
+    current_task(config, binding, session_id, authorize).map(|_| ())
+}
+fn current_task(
+    config: &Config,
+    binding: &Binding<'_>,
+    session_id: &str,
+    authorize: &mut impl FnMut(&str, &Object) -> Result<(), Error>,
+) -> Result<Object, Error> {
     let mut current = config.connect().map_err(|_| Error::Unavailable)?;
     execution_claim::command(&mut current, "BEGIN", Transaction::InTransaction)?;
     let authority = one(
@@ -235,5 +273,26 @@ fn check_current(
     authorize("tasks:read", current_task)?;
     authorize("sessions:read", current_session)?;
     execution_claim::command(&mut current, "ROLLBACK", Transaction::Idle)?;
-    Ok(())
+    Ok(current_task.clone())
+}
+
+fn terminal_state(task: &Object) -> Result<Option<crate::forgejo::lifecycle::State>, Error> {
+    use crate::forgejo::lifecycle::State;
+    let Some(Value::Object(metadata)) = task.get("metadata") else {
+        return Err(Error::Invalid);
+    };
+    // Refuse ambiguous legacy values as well as true: only explicit false or
+    // absence permits standalone ownership.
+    if !matches!(
+        metadata.get("temporal_orchestrated"),
+        None | Some(Value::Bool(false))
+    ) {
+        return Ok(None);
+    }
+    Ok(match text(task, "status")? {
+        Some("completed") => Some(State::Completed),
+        Some("failed") => Some(State::Failed),
+        Some("cancelled") => Some(State::Cancelled),
+        _ => None,
+    })
 }
