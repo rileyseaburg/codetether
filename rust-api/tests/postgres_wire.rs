@@ -3199,6 +3199,36 @@ fn exercise_conversation_runtime(
     let codetether_api::json::Value::String(workspace)=&created["workspace_id"] else{panic!("workspace ID")};let codetether_api::json::Value::String(task)=&created["task_id"] else{panic!("task ID")};
     assert_eq!(registration.query("SELECT tenant_id,worker_id,status,description FROM workspaces WHERE id=$1",&[Some(workspace)]).unwrap().rows,vec![vec![Some("t1".into()),Some("mcp-register".into()),Some("pending_registration".into()),Some("Register remotely".into())]]);
     assert_eq!(registration.query("SELECT workspace_id,agent_type,metadata->>'target_worker_id' FROM tasks WHERE id=$1",&[Some(task)]).unwrap().rows,vec![vec![Some(workspace.clone()),Some("register_workspace".into()),Some("mcp-register".into())]]);
+    {
+        use codetether_api::json::{self,Value};
+        let body=br#"{"name":"Native Git","workspace_id":"native-git-registration","git_url":"https://forgejo.example/owner/repo.git","git_branch":"dev","target_worker_id":"mcp-register"}"#;
+        let path="/v1/agent/workspaces";
+        assert_eq!(anonymous.post_json(path,body).unwrap().status,401);
+        assert_eq!(client.post_json(path,body).unwrap().status,403); // lacks clone capability
+        registration.batch(r#"UPDATE workers SET capabilities='["persistent","git-clone"]' WHERE worker_id='mcp-register';"#).unwrap();
+        let response=client.post_json(path,body).unwrap();assert_eq!(response.status,202,"{}",String::from_utf8_lossy(&response.body));
+        let Value::Object(response)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else {panic!()};
+        let Value::String(task)=&response["task_id"] else {panic!()};
+        assert_eq!(registration.query("SELECT tenant_id,status,git_url,git_branch FROM workspaces WHERE id='native-git-registration'",&[]).unwrap().rows,
+            vec![vec![Some("t1".into()),Some("cloning".into()),Some("https://forgejo.example/owner/repo.git".into()),Some("dev".into())]]);
+        let rows=registration.query("SELECT t.agent_type,t.metadata->>'workspace_id',t.metadata->>'git_branch',r.dispatch_mode,r.task_timeout_seconds::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(task)]).unwrap().rows;
+        assert_eq!(rows,vec![vec![Some("clone_repo".into()),Some("native-git-registration".into()),Some("dev".into()),Some("fire_and_forget".into()),Some("604800".into())]]);
+        let target=registration.query("SELECT path FROM workspaces WHERE id='native-git-registration'",&[]).unwrap().rows[0][0].clone().unwrap();
+        assert!(target.starts_with("/repos/") && target.len()==71);
+        assert_eq!(client.post_json(path,body).unwrap().status,409);
+        for invalid in [
+            br#"{"name":"Invalid Git","git_url":"https://token@forgejo.example/owner/repo.git"}"#.as_slice(),
+            br#"{"name":"Invalid Git","path":"/repo","git_branch":"main"}"#.as_slice(),
+            br#"{"name":"Invalid Git","git_url":"https://forgejo.example/repo","git_token":"secret"}"#.as_slice(),
+            br#"{"name":"Invalid Git","git_url":"https://forgejo.example/repo","git_branch":"--bad"}"#.as_slice(),
+        ] {assert_eq!(client.post_json(path,invalid).unwrap().status,422);}
+        registration.batch("CREATE FUNCTION reject_git_registration() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.title='Clone repository: Git rollback' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_git_registration AFTER INSERT ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_git_registration();").unwrap();
+        let failed=client.post_json(path,br#"{"name":"Git rollback","workspace_id":"git-rollback","git_url":"https://forgejo.example/owner/repo.git","target_worker_id":"mcp-register"}"#).unwrap();
+        assert_eq!(failed.status,503);
+        assert_eq!(registration.query("SELECT count(*)::text FROM workspaces WHERE id='git-rollback'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+        assert_eq!(registration.query("SELECT count(*)::text FROM tasks WHERE workspace_id='git-rollback'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+        registration.batch("DROP TRIGGER reject_git_registration ON tasks; DROP FUNCTION reject_git_registration();").unwrap();
+    }
     registration.batch("CREATE FUNCTION reject_mcp_registration() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.title='Register workspace: MCP rollback' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_mcp_registration AFTER INSERT ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_mcp_registration();").unwrap();
     let failed=mcp("tools/call",Some("create_codebase"),r#"{"name":"MCP rollback","path":"/mcp/rollback","worker_id":"mcp-register"}"#,true,false);assert_eq!(failed.status,200);
     let failed=String::from_utf8(failed.body).unwrap();for expected in ["registration_outcome_unknown","workspace_id","task_id","\"isError\":true"]{assert!(failed.contains(expected),"{failed}");}

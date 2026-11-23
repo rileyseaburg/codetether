@@ -99,14 +99,18 @@ pub fn handle<P: Publisher>(
                 matches!(v,Value::String(s) if !s.trim().is_empty() && s.len()<=255 && !s.chars().any(char::is_control))
             }
             "path" => {
-                matches!(v,Value::String(s) if !s.trim().is_empty() && s.len()<=4096 && !s.chars().any(char::is_control))
+                matches!(v,Value::String(s) if s.len()<=4096 && !s.chars().any(char::is_control))
             }
             "workspace_id" => {
                 matches!(v,Value::String(s) if !s.is_empty() && s.len()<=512 && !s.chars().any(char::is_control))
             }
+            "git_url" | "git_branch" => {
+                *v == Value::Null
+                    || matches!(v,Value::String(s) if s.len()<=4096 && !s.chars().any(char::is_control))
+            }
             "description" => matches!(v,Value::String(s) if !s.contains('\0')),
             "agent_config" => matches!(v, Value::Object(_)),
-            "worker_id" => {
+            "worker_id" | "target_worker_id" => {
                 v == &Value::Null
                     || matches!(v, Value::String(s) if !s.is_empty() && s.len() <= 512 && !s.chars().any(char::is_control))
             }
@@ -121,15 +125,40 @@ pub fn handle<P: Publisher>(
         Some(Value::String(s)) => Some(s.as_str()),
         _ => None,
     };
-    let (Some(name), Some(path)) = (string("name"), string("path")) else {
-        return failure(422, "name_and_path_required");
+    if string("worker_id").is_some() && string("target_worker_id").is_some() {
+        return failure(422, "ambiguous_worker_target");
+    }
+    let Some(name) = string("name") else {
+        return failure(422, "name_required");
     };
+    let cloning = string("git_url").is_some();
+    if !cloning && string("git_branch").is_some() {
+        return failure(422, "git_url_required");
+    }
+    if cloning
+        && super::execution_clone::enrich(&body, "clone_repo", "validation", &mut Object::new())
+            .is_err()
+    {
+        return failure(422, "invalid_git_registration");
+    }
     let workspace_id = match string("workspace_id") {
         Some(s) => s.to_owned(),
         None => match Uuid::generate() {
             Ok(id) => id.hyphenated(),
             Err(_) => return failure(503, "id_unavailable"),
         },
+    };
+    let default_path = format!(
+        "/repos/{}",
+        crate::hash::sha256(workspace_id.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    );
+    let path = match string("path").filter(|p| !p.trim().is_empty()) {
+        Some(path) => path,
+        None if cloning => &default_path,
+        None => return failure(422, "name_and_path_required"),
     };
     let task_id = match Uuid::generate() {
         Ok(id) => id.hyphenated(),
@@ -141,7 +170,7 @@ pub fn handle<P: Publisher>(
             .connect()
             .map_err(|_| Error::Unavailable)?;
         command(&mut connection, "BEGIN", Transaction::InTransaction)?;
-        let worker=one(&mut connection,"SELECT jsonb_build_object('id',worker_id) FROM workers WHERE tenant_id=$1 AND status='active' AND last_seen>=$2::timestamptz-interval '300 seconds' AND ($3::text IS NULL OR worker_id=$3) ORDER BY last_seen DESC,worker_id LIMIT 1 FOR SHARE",&[Some(tenant),Some(&now.isoformat()),string("worker_id")])?.ok_or(Error::Forbidden)?;
+        let worker=one(&mut connection,"SELECT jsonb_build_object('id',worker_id) FROM workers WHERE tenant_id=$1 AND status='active' AND last_seen>=$2::timestamptz-interval '300 seconds' AND ($3::text IS NULL OR worker_id=$3) AND (NOT $4::boolean OR capabilities @> '[\"persistent\",\"git-clone\"]'::jsonb) ORDER BY last_seen DESC,worker_id LIMIT 1 FOR SHARE",&[Some(tenant),Some(&now.isoformat()),string("target_worker_id").or_else(|| string("worker_id")),Some(if cloning {"true"} else {"false"})])?.ok_or(Error::Forbidden)?;
         let Some(Value::String(worker)) = worker.get("id") else {
             return Err(Error::Unavailable);
         };
@@ -150,6 +179,10 @@ pub fn handle<P: Publisher>(
             .cloned()
             .unwrap_or(Value::Object(Object::new()));
         let stored=one(&mut connection,"WITH saved AS (INSERT INTO workspaces(id,tenant_id,worker_id,name,path,description,agent_config,status,created_at,updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,'pending_registration',$8::timestamptz,$8::timestamptz) ON CONFLICT(id) DO NOTHING RETURNING id,tenant_id,path) SELECT to_jsonb(saved) FROM saved",&[Some(&workspace_id),Some(tenant),Some(worker),Some(name),Some(path),Some(string("description").unwrap_or("")),Some(&json::encode(&config)),Some(&now.isoformat())])?.ok_or(Error::Conflict)?;
+        if cloning {
+            one(&mut connection, "WITH changed AS (UPDATE workspaces SET git_url=$2,git_branch=$3,status='cloning' WHERE id=$1 RETURNING id) SELECT to_jsonb(changed) FROM changed",
+                &[Some(&workspace_id),string("git_url"),Some(string("git_branch").unwrap_or("main"))])?.ok_or(Error::Unavailable)?;
+        }
         let text = |key: &str| match stored.get(key) {
             Some(Value::String(s)) => Ok(s.clone()),
             _ => Err(Error::Unavailable),
@@ -170,7 +203,7 @@ pub fn handle<P: Publisher>(
             access::Error::Forbidden => Error::Forbidden,
             _ => Error::Unavailable,
         })?;
-        let submission = Object::from([
+        let mut submission = Object::from([
             ("workspace_id".into(), Value::String(workspace_id.clone())),
             (
                 "title".into(),
@@ -185,6 +218,22 @@ pub fn handle<P: Publisher>(
                 Value::String("register_workspace".into()),
             ),
         ]);
+        if cloning {
+            submission.insert("agent_type".into(), Value::String("clone_repo".into()));
+            submission.insert(
+                "title".into(),
+                Value::String(format!("Clone repository: {name}")),
+            );
+            submission.insert(
+                "prompt".into(),
+                Value::String(format!("Clone repository into workspace {workspace_id}")),
+            );
+            submission.insert("git_url".into(), body["git_url"].clone());
+            submission.insert(
+                "git_branch".into(),
+                Value::String(string("git_branch").unwrap_or("main").into()),
+            );
+        }
         let (_, mut prepared) =
             super::execution_create_http::prepare(&submission, &user, services.routing)
                 .map_err(|_| Error::Invalid)?;

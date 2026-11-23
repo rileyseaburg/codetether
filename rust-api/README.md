@@ -8856,3 +8856,30 @@ This does not remove a working provisioner: no `vm_workspace_provisioner` module
 exists in this repository. Git registration and credential delivery remain
 separate migration work; the surviving Python registration handler still serves
 those paths while the native equivalents are completed.
+
+### Git workspace admission
+
+The user-authenticated `POST /v1/agent/workspaces` accepts `git_url` and optional
+`git_branch` (default `main`) to reserve a repository workspace and queue its
+clone task. URLs and branches use the same strict validation as typed clone
+task submission. `git_token` and `git_auth` are not accepted by this endpoint;
+native credential provisioning remains separate migration work.
+
+A supplied `path` is a worker-side destination. When omitted or empty for a Git
+registration, it defaults to `/repos/<SHA-256 of workspace ID>`. The API never
+opens or validates that path on its own host. A generated workspace ID is a UUID;
+a caller-supplied ID must be unused. Repeated IDs return 409 and never overwrite
+an existing workspace.
+
+Admission selects a recently active worker in the caller's tenant with both
+`persistent` and `git-clone` capabilities. An optional `target_worker_id` must meet those same
+checks. `worker_id` is reserved for the worker-confirmation HTTP endpoint. The workspace's Git fields and `cloning` status, clone task, queued run,
+seven-day deadline, and execution timeout commit atomically. Success returns 202
+with `workspace_id`, `task_id`, and `pending:true`; it does not claim Git ran or
+succeeded. Post-commit notification failures are reported in response headers.
+An uncertain commit returns the allocated IDs for reconciliation.
+
+Integration tests verify admission, capability filtering, duplicate IDs, invalid
+inputs, and rollback after deferred commit failure. They do not exercise a real
+Git server or private-repository credentials. Python Git registration remains
+until the remaining credential path has migrated.
