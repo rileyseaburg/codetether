@@ -206,3 +206,5 @@ fn observe(scope: &Scope<'_>, document: &Value) -> Result<Observation, Error> {
 
 #[cfg(test)]
 mod tests;
+
+pub mod template;

@@ -3006,3 +3006,25 @@ pending. This follows the [Knative Serving API](https://github.com/knative/servi
 It does not infer pod count or scale-to-zero from Ready. Service/Trigger creation,
 PVC handling, and agent-trigger endpoint integration still need migration;
 this lookup alone does not replace `knative_spawner.py`.
+
+The worker-template ConfigMap now emits `service-template.json` and
+`trigger-template.json` alongside the legacy YAML entries. All four entries use
+shared Helm templates. `knative_worker::template::render` consumes the JSON
+entries, substitutes only string values in one pass, and validates the resulting
+namespace, names, ownership labels, session/tenant event filters, and subscriber
+Service reference. Replacement text is never parsed as JSON or substituted a
+second time. Templates are trusted deployment configuration; authorization must
+supply the scope, and rendering does not itself provision resources. Persistent
+volume placeholders require an explicit claim name. The existing Python path
+can continue consuming YAML while the native provisioning lifecycle is wired.
+Both formats now filter session task events by tenant as well as session.
+
+Run the chart/native integration check without contacting a cluster:
+
+```sh
+cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test knative_templates -- --ignored
+```
+
+This requires Helm and covers persistence on/off, Vault configuration,
+one-pass substitution, namespace rejection, and missing claims. The Rust
+runtime still has no YAML or other third-party dependencies.
