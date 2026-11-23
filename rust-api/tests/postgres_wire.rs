@@ -16360,6 +16360,7 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
     let wrong=Binding{tenant:"t2",..binding};
     let error=runtime.tick_github_workflow(&wrong,&cycle_gateway,&credential,&options).unwrap_err();
     assert_eq!(error.phase,"review_recovery");assert_eq!(error.cause,Error::Forbidden);
+    exercise_github_session_authorization(runtime,&binding,&credential,&options);
     let report=runtime.tick_github_workflow(&binding,&cycle_gateway,&credential,&options).unwrap();
     assert!(report.recovered_reviews.is_empty() && report.recovered_merges.is_empty() && report.fixes.is_empty());
     assert!(report.merges.is_none());
@@ -17263,4 +17264,28 @@ fn exercise_github_merge_reconcile<A:codetether_api::postgres::conversation_runt
     assert!(matches!(runtime.reconcile_github_merge(binding,&gateway,message,"codetether",credential),Err(Error::Conflict)));
     assert_eq!(runtime.execute_github_merge_checked(binding,&gateway,message,credential,||Ok(())).unwrap(),Outcome::Existing("merged".into()));
     server.join().unwrap();
+}
+
+fn exercise_github_session_authorization<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,
+    binding:&codetether_api::postgres::github_inbox::Binding<'_>,credential:&codetether_api::http::Request,
+    options:&codetether_api::postgres::github_workflow::Options,
+) {
+    use codetether_api::{github::session::{Session,Config},identity::jwt::UnverifiedToken,json::{self,Value},postgres::{execution_claim::Error,github_inbox::Binding}};
+    let Value::Object(fixture)=json::parse(include_str!("fixtures/github-app-session.json")).unwrap() else{panic!()};
+    let Value::Array(samples)=&fixture["samples"] else{panic!()};let Value::Object(sample)=&samples[0] else{panic!()};let Value::String(jwt)=&sample["token"] else{panic!()};
+    let key=UnverifiedToken::parse_svid(jwt).unwrap().select_key(&json::encode(&fixture["jwks"])).unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
+    let mut session=Session::new(Config{address:listener.local_addr().unwrap(),client_id:"Iv1.example",key:&key,installation:binding.installation,repository:binding.repository}).unwrap();
+    for wrong in [Binding{installation:8,..*binding},Binding{repository:"other/repo",..*binding}] {
+        let error=runtime.tick_github_session(&mut session,&wrong,credential,options,|_|panic!("wrong binding reached signer")).unwrap_err();
+        assert_eq!(error.phase,"token_binding");assert_eq!(error.cause,Error::Forbidden);
+    }
+    for wrong in [Binding{tenant:"t2",..*binding},Binding{workspace:"w2",..*binding}] {
+        let error=runtime.tick_github_session(&mut session,&wrong,credential,options,|_|panic!("unauthorized token mint")).unwrap_err();
+        assert_eq!(error.phase,"token_authorization");assert_eq!(error.cause,Error::Forbidden);
+    }
+    let error=runtime.tick_github_session(&mut session,binding,credential,options,|_|Err(codetether_api::github::installation_token::Error::Unavailable)).unwrap_err();
+    assert_eq!(error.phase,"token_refresh");assert_eq!(error.cause,Error::Unavailable);
+    assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
 }

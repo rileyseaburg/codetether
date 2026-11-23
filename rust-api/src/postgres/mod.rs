@@ -888,3 +888,5 @@ pub mod github_merge_reconcile;
 pub mod github_merge_recovery;
 
 pub mod github_workflow;
+
+pub mod github_session;

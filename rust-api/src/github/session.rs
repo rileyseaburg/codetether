@@ -20,6 +20,15 @@ pub struct Session<'a> {
     cached: Option<Token>,
 }
 impl<'a> Session<'a> {
+    pub fn repository(&self) -> &str {
+        self.config.repository
+    }
+    pub fn installation(&self) -> u64 {
+        self.config.installation
+    }
+    pub fn address(&self) -> SocketAddr {
+        self.config.address
+    }
     pub fn new(config: Config<'a>) -> Result<Self, Error> {
         super::checkout::repository(config.repository).map_err(|_| Error::Invalid)?;
         if config.installation == 0

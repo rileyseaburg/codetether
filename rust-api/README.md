@@ -339,7 +339,7 @@ fixes and optionally approved merges. Automatic merging requires an explicit
 `auto_merge` option. Stage-level errors stop the cycle with a named phase;
 per-item recovery/fix/merge results remain available in the report. This entrypoint
 does not mint credentials or launch a thread. The service host still needs an
-approved GitHub App signing backend, token-session integration, and startup wiring.
+approved GitHub App signing backend and startup wiring.
 `github::session::Session` supplies the token refresh lifecycle for a fixed
 app, public key, gateway, installation, and repository. It accepts a signing
 callback, verifies its signature locally, exchanges the App JWT for a token
@@ -348,7 +348,14 @@ the 30-second expiry margin. Cached access is reauthorized, expired tokens are
 discarded before refresh, and refresh failure never returns stale credentials.
 Configuration rotation must create a new session; `invalidate` discards its
 cached token explicitly. Selecting the signing backend and connecting sessions
-to the service host remain unfinished.
+to service startup remain unfinished. `Runtime::tick_github_session` connects a
+session to the workflow cycle, requiring its immutable repository/installation
+to match the workflow binding. It verifies the service identity and workspace
+before signing or refreshing, repeats those checks during token acquisition,
+and then invokes the independently authorized workflow stages. Binding errors,
+authorization failures, and refresh failures have separate phase labels. It
+still receives a signing callback; it does not select or implement a private-key
+backend.
 GitHub branch protection remains authoritative.
 
 ## Agent provenance verifier
