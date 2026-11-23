@@ -1,9 +1,11 @@
 # A2A SDK Migration Guide
 
-> Historical guide to the Python SDK migration. The Rust migration is tracked
-> in [rust-api/README.md](../../rust-api/README.md). The unused Python
-> `a2a_errors.py` module has been removed; its captured error-format contracts
-> are preserved in Rust under `rust-api/src/protocol/errors/`.
+> Historical guide to the retired Python SDK integration. The Python
+> `a2a_router.py`, `a2a_executor.py`, and `a2a_errors.py` modules and A2A SDK
+> dependency have been removed. Use the native Rust API at `/v1/a2a` or
+> `/a2a/jsonrpc` with its 1.0 wire format; the Python `/a2a/rest/*` binding is
+> retired. See [the active migration guide](../../rust-api/README.md).
+> The examples below describe the former implementation, not current setup.
 
 ## Overview
 

@@ -78,18 +78,7 @@ except ImportError:
 
 # OAuth is handled by Keycloak - no custom OAuth server needed
 
-# Import A2A protocol router for standards-compliant agent communication
-try:
-    from .a2a_router import create_a2a_router
-    from .a2a_executor import CodetetherExecutor, create_codetether_executor
-
-    A2A_ROUTER_AVAILABLE = True
-except ImportError as e:
-    A2A_ROUTER_AVAILABLE = False
-    create_a2a_router = None
-    CodetetherExecutor = None
-    create_codetether_executor = None
-    logging.getLogger(__name__).warning(f'A2A router not available: {e}')
+# A2A protocol transport is owned by the native Rust API.
 
 logger = logging.getLogger(__name__)
 
@@ -287,25 +276,6 @@ class A2AServer:
                 '/static', StaticFiles(directory=static_dir), name='static'
             )
             logger.info(f'Static files mounted at /static from {static_dir}')
-
-        # Include A2A protocol router for standards-compliant agent communication
-        # This provides JSON-RPC and REST bindings at /a2a/*
-        if A2A_ROUTER_AVAILABLE and create_a2a_router:
-            try:
-                a2a_router = create_a2a_router(
-                    executor=create_codetether_executor(
-                        task_queue=None,  # Will be initialized lazily
-                        database=None,
-                    )
-                    if create_codetether_executor
-                    else None,
-                    database_url=DATABASE_URL,
-                    require_authentication=False,  # Allow public access, auth per-endpoint
-                )
-                self.app.include_router(a2a_router)
-                logger.info('A2A protocol router mounted at /a2a')
-            except Exception as e:
-                logger.warning(f'Failed to mount A2A router: {e}')
 
     async def _handle_jsonrpc_request(
         self,

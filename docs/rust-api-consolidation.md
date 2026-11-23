@@ -2816,3 +2816,21 @@ explicit token exchange, mismatched issuers, malformed JSON, redirects,
 invalid configuration, form encoding and redacted output. The diagnostic
 reports unverified token-issuer inspection as such; it does not claim to test
 signature validity or browser login. No live identity provider was contacted.
+
+## Python A2A router and SDK executor retired
+
+Removed the legacy `a2a_router.py` and `a2a_executor.py` implementations and
+their registration/imports in the Python server. The executor was the final
+application importer of the Python A2A SDK, so that dependency is removed
+from both runtime and documentation requirements. The SDK migration guide
+is explicitly marked historical.
+
+The native runtime handles A2A JSON-RPC at `/v1/a2a` and `/a2a/jsonrpc`, using
+its 1.0 models and authenticated PostgreSQL execution store. This is a wire
+migration: the removed Python REST binding and old method/payload format are
+not compatibility aliases. Clients must use the native binding. The native
+protocol tests cover validation and dispatch; runtime integration tests cover
+authorized task operations, asynchronous/streaming submission and subscription.
+The remaining Python root JSON-RPC server, agent wrappers and worker systems
+are separate migration work. This removal does not claim completion of all
+A2A features or of the overall application cutover.
