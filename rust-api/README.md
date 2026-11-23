@@ -176,7 +176,8 @@ the verified PR/commit through the durable terminal-comment path. Missing or
 inconsistent proof returns an unverified outcome and sends no success comment.
 Confirmed publications leave pending discovery. Missing-PR and unchanged-head outcomes now atomically fail the task and its
 recorded run with the same explanatory error. Other unverified outcomes leave
-status unchanged; merge admission and background scheduling remain unfinished.
+status unchanged. Review and merge continuation are described below; background
+startup wiring remains unfinished.
 
 Fix completion reconstructs the branch, base branch, and original commit from
 the immutable fix admission, not worker-edited metadata. New fix plans persist
@@ -213,8 +214,8 @@ or a failed commit rolls back the entire handoff. Replaying the same proof
 returns the recorded task/run; changed proof conflicts. The successful-build
 runtime admits the review before publishing its terminal comment. A build
 already handed to review cannot subsequently be rewritten as a failed proof.
-Review publication, merge continuation, and background scheduling remain
-unfinished.
+Review publication and merge continuation use the durable paths described below.
+Background startup wiring remains unfinished.
 
 `github::fix_plan::build` prepares a fix continuation for a review with a
 `CHANGES_REQUESTED` or `BLOCKED` verdict. It requires matching repository,
@@ -282,7 +283,7 @@ mandatory workflow callback runs before reservation and before submission; the
 caller must use it to verify review approval, provenance, and current remote
 evidence. This is an internal primitive, not a public HTTP endpoint. A denied
 pre-send gate keeps the reservation; an uncertain final database commit cannot
-cause a resend. Background scheduling and remote outcome reconciliation remain
+cause a resend. Background startup wiring and remote outcome reconciliation remain
 before the Python merge path can be removed.
 `github::merge_plan` builds the merge-only provenance envelope from trusted
 review admission metadata and fresh PR proof. It requires a matching repository,
@@ -307,8 +308,14 @@ explicitly enabled repository merge method from live evidence. Before reserving
 and before submitting, it refetches the PR, reviews, checks, and settings while
 rechecking the local approval, authenticated subject, workspace, and token.
 Changed proof, changed approval, blocked CI, or a disabled method prevents the
-write. This is an internal entrypoint; background scheduling, remote outcome
+write. This is an internal entrypoint; background startup wiring, remote outcome
 reconciliation, and the remaining Python automation paths are still pending.
+`Runtime::process_github_merges` evaluates up to 32 approved reviews per batch.
+Discovery requires completed task/run records and matching confirmed approval
+publications, and excludes every PR that already has a merge intent regardless
+of its state. Migration 115 records the last merge check to rotate blocked
+candidates; this cursor cannot authorize a retry. Each result is returned
+separately, so one stale or blocked PR does not stop the rest of the batch.
 GitHub branch protection remains authoritative.
 
 ## Agent provenance verifier

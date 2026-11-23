@@ -117,7 +117,7 @@ pub fn build(
 
 // The legacy display classifier accepts "approved" anywhere in prose. A merge
 // plan requires a deliberate verdict line, never a phrase like "not approved".
-fn explicit_approval(summary: &str) -> bool {
+pub(crate) fn explicit_approval(summary: &str) -> bool {
     summary.lines().any(|line| {
         let line = line.trim().trim_matches('*').trim().to_ascii_uppercase();
         if line == "APPROVED" || line.starts_with("APPROVED:") {

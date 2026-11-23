@@ -880,3 +880,5 @@ pub mod github_merge_execute;
 pub mod github_merge_review;
 
 pub mod github_merge_runtime;
+
+pub mod github_merge_scheduler;

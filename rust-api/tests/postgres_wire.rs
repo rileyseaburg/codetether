@@ -17188,10 +17188,20 @@ fn exercise_github_merge_runtime<A:codetether_api::postgres::conversation_runtim
     });
     let gateway=Gateway{address,token};let mut c=runtime.database.connect().unwrap();
     for _ in 0..2 {
-        assert!(matches!(runtime.merge_github_review(binding,&gateway,&completed.task,55,credential),Err(Error::Conflict)));
+        let batch=runtime.process_github_merges(binding,&gateway,credential,1).unwrap();
+        assert_eq!(batch.len(),1);assert_eq!(batch[0].review_task,completed.task);
+        assert!(matches!(batch[0].result,Err(Error::Conflict)));
         assert_eq!(c.query("SELECT count(*)::text FROM github_merge_intents WHERE pr_number=55",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     }
-    assert!(matches!(runtime.merge_github_review(binding,&gateway,&completed.task,55,credential).unwrap(),Outcome::Merged(r) if r.commit=="e".repeat(40)));
+    let batch=runtime.process_github_merges(binding,&gateway,credential,1).unwrap();
+    assert_eq!(batch.len(),1);assert_eq!(batch[0].review_task,completed.task);
+    assert!(matches!(&batch[0].result,Ok(Outcome::Merged(r)) if r.commit=="e".repeat(40)));
+    assert!(runtime.process_github_merges(binding,&gateway,credential,32).unwrap().is_empty());
+    use codetether_api::postgres::github_merge_scheduler::pending;
+    assert!(matches!(pending(&runtime.database,binding,0,|_|Ok(())),Err(Error::Invalid)));
+    assert!(matches!(pending(&runtime.database,binding,33,|_|Ok(())),Err(Error::Invalid)));
+    assert!(matches!(pending(&runtime.database,binding,1,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT (last_merge_check_at IS NOT NULL)::text FROM github_review_admissions WHERE task_id=$1",&[Some(&completed.task)]).unwrap().rows,vec![vec![Some("true".into())]]);
     server.join().unwrap();
     assert_eq!(c.query("SELECT state,head_sha,method,merge_sha FROM github_merge_intents WHERE pr_number=55",&[]).unwrap().rows,vec![vec![Some("merged".into()),Some(completed.head.clone()),Some("squash".into()),Some("e".repeat(40))]]);
 }
