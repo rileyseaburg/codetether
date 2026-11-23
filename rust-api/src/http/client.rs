@@ -82,6 +82,13 @@ impl LocalClient {
     pub fn put_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         self.request("PUT", path, body, &[])
     }
+    /// Vault KV calls use a dedicated credential header, separate from gateway auth.
+    pub(crate) fn vault_json(&self, method: &str, path: &str, body: &[u8], token: &str) -> Result<ClientResponse, Error> {
+        if !matches!(method, "GET" | "POST") || token.is_empty() || token.len()>4096 || !token.bytes().all(|b| (33..=126).contains(&b)) {
+            return Err(Error::BadRequest);
+        }
+        self.request(method, path, body, &[("X-Vault-Token", token.into())])
+    }
     /// Explicit OAuth form exchange. No redirects, retries or ambient credentials.
     pub(crate) fn post_oauth_form(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         self.request_typed("POST", path, body, &[], "application/x-www-form-urlencoded")

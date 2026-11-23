@@ -6218,3 +6218,37 @@ Obtaining a fresh service-account token before recovery resolved this without
 weakening inspection or broadening the client's role scopes. The coordinator
 wrapper obtains a fresh token for each invocation for this reason as well as
 normal token expiry.
+
+## Versioned provisioning secrets
+
+`vault::Store` implements the existing [Vault KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2)
+through an explicitly configured loopback TLS gateway. The operator supplies a
+Vault token and mount; it does not read ambient credentials. Vault authentication
+uses `X-Vault-Token`, separately from any gateway bearer. The caller's authorization
+callback must bind the requested key/version and check token validity as needed.
+
+Writes always include compare-and-set: version zero creates a previously absent
+key, and a positive version requires that exact current version. Success must
+return the expected next version. A transport error or malformed receipt is an
+unknown outcome, never an invitation to overwrite without CAS. Reads require an
+exact version and reject mismatched metadata; missing or deleted versions never
+fall back to the newest value. Version references are canonical Vault read paths
+and can be stored in the provisioning journal without their secret contents.
+Deletion soft-deletes only the selected version, preserving other history.
+
+Secret data is bounded to 64 KiB. Secret/token containers have no Debug or
+serialization implementation; the application accesses secret data explicitly.
+Read authorization is checked before the request and before exposing the result.
+The adapter performs no automatic credential refresh, retries, or key listing.
+Vault authentication lifecycle, provider-key endpoints, signup configuration,
+and secret retention/cleanup remain to be connected before replacing the Python
+Vault client. Existing version retention must preserve secrets needed by active
+provisioning attempts.
+
+`cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test vault`
+runs loopback transport/error tests. Add `-- --include-ignored` to run the live
+KV test with a local Vault binary (optionally selected by
+`CODETETHER_VAULT_TEST_BINARY`). It starts an isolated in-memory server on a random
+loopback port, disables writing the development token to the user's token file,
+and stops the process afterward. Verified with Vault 1.15.4; no live deployment
+or existing Vault data is used.

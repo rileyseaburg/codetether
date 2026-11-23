@@ -1,0 +1,251 @@
+use codetether_api::{
+    http::{self, client::LocalClient},
+    json::{self, Object, Value},
+    vault::{Error, Store},
+};
+use std::{
+    io::{BufReader, Write},
+    net::TcpListener,
+    time::Duration,
+};
+fn secret(value: &str) -> Object {
+    Object::from([("password".into(), Value::String(value.into()))])
+}
+fn client(address: std::net::SocketAddr) -> LocalClient {
+    LocalClient::new(address, Duration::from_secs(2)).unwrap()
+}
+fn store(client: LocalClient) -> Store {
+    Store::new(client, "synthetic-vault-token".into(), "secret".into()).unwrap()
+}
+#[test]
+fn writes_are_compare_and_set_and_version_references_are_canonical() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let store = store(client(listener.local_addr().unwrap()));
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let req = http::read_request(&mut BufReader::new(&mut stream)).unwrap();
+        assert_eq!(req.method, "POST");
+        assert_eq!(req.target, "/v1/secret/data/signup/operation");
+        assert!(
+            req.headers
+                .iter()
+                .any(|h| h.name.eq_ignore_ascii_case("x-vault-token")
+                    && h.value == b"synthetic-vault-token")
+        );
+        assert_eq!(
+            json::parse(std::str::from_utf8(&req.body).unwrap()).unwrap(),
+            json::parse(r#"{"data":{"password":"value"},"options":{"cas":0}}"#).unwrap()
+        );
+        let body = r#"{"data":{"version":1}}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    let version = store
+        .write("signup/operation", &secret("value"), 0, || true)
+        .unwrap();
+    assert_eq!(version.number(), 1);
+    assert_eq!(
+        version.reference(),
+        "/v1/secret/data/signup/operation?version=1"
+    );
+    assert_eq!(store.resolve(&version.reference()).unwrap(), version);
+    server.join().unwrap();
+    for reference in [
+        "/v1/other/data/key?version=1",
+        "/v1/secret/data/../key?version=1",
+        "/v1/secret/data/key?version=0",
+        "/v1/secret/data/key?version=01",
+        "/v1/secret/data/key?version=1&extra=1",
+    ] {
+        assert_eq!(store.resolve(reference), Err(Error::Invalid));
+    }
+}
+#[test]
+fn missing_mismatched_or_revoked_reads_never_expose_a_secret() {
+    for (status, body, revoke, expected) in [
+        (404, "", false, None),
+        (
+            200,
+            r#"{"data":{"data":{"password":"hidden"},"metadata":{"version":2,"destroyed":false,"deletion_time":""}}}"#,
+            false,
+            Some(Error::Unknown),
+        ),
+        (
+            200,
+            r#"{"data":{"data":{"password":"hidden"},"metadata":{"version":1,"destroyed":true,"deletion_time":""}}}"#,
+            false,
+            None,
+        ),
+        (
+            200,
+            r#"{"data":{"data":{"password":"hidden"},"metadata":{"version":1,"destroyed":false,"deletion_time":"deleted"}}}"#,
+            false,
+            None,
+        ),
+        (
+            200,
+            r#"{"data":{"data":{"password":"hidden"},"metadata":{"version":1,"destroyed":false,"deletion_time":""}}}"#,
+            true,
+            Some(Error::Forbidden),
+        ),
+        (403, "", false, Some(Error::Rejected(403))),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let store = store(client(listener.local_addr().unwrap()));
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let req = http::read_request(&mut BufReader::new(&mut stream)).unwrap();
+            assert_eq!(req.method, "GET");
+            assert_eq!(req.target, "/v1/secret/data/key?version=1");
+            assert!(req.body.is_empty());
+            write!(
+                stream,
+                "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            drop(stream);
+            std::thread::sleep(Duration::from_millis(20));
+            listener.set_nonblocking(true).unwrap();
+            assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+        });
+        let mut checks = 0;
+        let result = store.read(&store.version("key", 1).unwrap(), || {
+            checks += 1;
+            !revoke || checks == 1
+        });
+        match expected {
+            Some(e) => assert!(matches!(result,Err(actual) if actual==e)),
+            None => assert!(matches!(result, Ok(None))),
+        };
+        server.join().unwrap();
+    }
+}
+#[test]
+fn uncertain_write_is_not_retried_and_invalid_scope_never_connects() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let store = store(client(listener.local_addr().unwrap()));
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        http::read_request(&mut BufReader::new(&mut stream)).unwrap();
+        drop(stream);
+        std::thread::sleep(Duration::from_millis(20));
+        listener.set_nonblocking(true).unwrap();
+        assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+    });
+    assert_eq!(
+        store.write("key", &secret("hidden"), 0, || true),
+        Err(Error::Unknown)
+    );
+    server.join().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let http = client(listener.local_addr().unwrap());
+    let other = Store::new(http, "token".into(), "other".into()).unwrap();
+    let version = other.version("key", 1).unwrap();
+    assert!(matches!(
+        store.read(&version, || panic!()),
+        Err(Error::Invalid)
+    ));
+    assert_eq!(store.delete(&version, || panic!()), Err(Error::Invalid));
+    assert_eq!(
+        other.write("key", &secret("hidden"), 0, || false),
+        Err(Error::Forbidden)
+    );
+    assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+}
+#[test]
+#[ignore = "requires local Vault binary; starts an isolated in-memory dev server"]
+fn real_vault_preserves_versions_rejects_stale_writes_and_deletes_only_selected_version() {
+    use std::process::{Command, Stdio};
+    struct Server(std::process::Child);
+    impl Drop for Server {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    let mut server = Server(
+        Command::new(
+            std::env::var_os("CODETETHER_VAULT_TEST_BINARY").unwrap_or_else(|| "vault".into()),
+        )
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .args([
+            "server",
+            "-dev",
+            "-dev-no-store-token",
+            "-dev-root-token-id=synthetic-vault-token",
+            &format!("-dev-listen-address={address}"),
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap(),
+    );
+    let http = client(address);
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        if http
+            .get_json("/v1/sys/health")
+            .is_ok_and(|r| r.status == 200)
+        {
+            break;
+        }
+        assert!(
+            server.0.try_wait().unwrap().is_none(),
+            "Vault exited during startup"
+        );
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let store = store(http);
+    let first = store
+        .write("signup/test", &secret("first"), 0, || true)
+        .unwrap();
+    assert_eq!(first.number(), 1);
+    let second = store
+        .write("signup/test", &secret("second"), 1, || true)
+        .unwrap();
+    assert_eq!(second.number(), 2);
+    assert_eq!(
+        store.read(&first, || true).unwrap().unwrap().data(),
+        &secret("first")
+    );
+    assert_eq!(
+        store.read(&second, || true).unwrap().unwrap().data(),
+        &secret("second")
+    );
+    assert_eq!(
+        store.write("signup/test", &secret("stale"), 1, || true),
+        Err(Error::Rejected(400))
+    );
+    assert!(
+        store
+            .read(&store.version("signup/test", 3).unwrap(), || true)
+            .unwrap()
+            .is_none()
+    );
+    store.delete(&first, || true).unwrap();
+    assert!(store.read(&first, || true).unwrap().is_none());
+    assert_eq!(
+        store.read(&second, || true).unwrap().unwrap().data(),
+        &secret("second")
+    );
+}
