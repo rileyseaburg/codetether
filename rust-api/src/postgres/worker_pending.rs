@@ -16,13 +16,28 @@ use crate::{
 pub const PATH: &str = "/v1/worker/tasks/pending";
 
 pub fn read(config: &Config, worker: &WorkerIdentity, now: &Timestamp) -> Result<Value, Error> {
-    read_named(config, worker, now, None)
+    read_named(config, worker, now, None, None)
+}
+pub fn read_task(
+    config: &Config,
+    worker: &WorkerIdentity,
+    now: &Timestamp,
+    task: &str,
+) -> Result<Option<Value>, Error> {
+    let Value::Object(mut page) = read_named(config, worker, now, None, Some(task))? else {
+        return Err(Error::Unavailable);
+    };
+    let Some(Value::Array(mut tasks)) = page.remove("tasks") else {
+        return Err(Error::Unavailable);
+    };
+    Ok(tasks.pop())
 }
 fn read_named(
     config: &Config,
     worker: &WorkerIdentity,
     now: &Timestamp,
     name: Option<&str>,
+    task: Option<&str>,
 ) -> Result<Value, Error> {
     if worker.id.is_empty() || worker.tenant.is_empty() {
         return Err(Error::Invalid);
@@ -39,6 +54,7 @@ fn read_named(
             Some(&worker.id),
             Some(&worker.tenant),
             Some(&now.isoformat()),
+            task,
         ],
     )?;
     let mut more = candidates.len() > 100;
@@ -139,7 +155,7 @@ pub fn handle(
         }
         None
     };
-    match read_named(config, &worker, now, name.as_deref()) {
+    match read_named(config, &worker, now, name.as_deref(), None) {
         Ok(value) => no_store(Response::json(200, &value)),
         Err(Error::Invalid) => failure(401, "invalid_worker_identity"),
         Err(Error::Forbidden) => failure(403, "worker_not_registered"),

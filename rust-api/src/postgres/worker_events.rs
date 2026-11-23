@@ -109,6 +109,24 @@ pub fn handle(
         Ok(stream) => stream,
         Err(_) => return failure(401, "worker_credential_expired"),
     };
+    let stream = if super::worker_discovery::enabled(&expected_capabilities) {
+        let discovery = std::sync::Mutex::new(super::worker_discovery::Discovery::new());
+        let config = config.clone();
+        let worker = WorkerIdentity {
+            id: worker.id.clone(),
+            tenant: worker.tenant.clone(),
+        };
+        stream.with_source(move || {
+            let now = Timestamp::now_naive_utc().map_err(|_| std::io::ErrorKind::Other)?;
+            discovery
+                .lock()
+                .map_err(|_| std::io::ErrorKind::Other)?
+                .poll(&config, &worker, &now, std::time::Instant::now())
+                .map_err(|_| std::io::ErrorKind::PermissionDenied.into())
+        })
+    } else {
+        stream
+    };
     let config = config.clone();
     let connected = match Event::json(
         Some("connected"),

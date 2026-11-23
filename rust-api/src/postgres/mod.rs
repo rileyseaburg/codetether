@@ -824,3 +824,5 @@ pub mod task_progress;
 pub mod silent_runs;
 
 pub mod extended_claim;
+
+pub mod worker_discovery;

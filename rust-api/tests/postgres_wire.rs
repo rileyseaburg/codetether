@@ -3060,17 +3060,19 @@ fn exercise_conversation_runtime(
     assert_eq!(heartbeat_probe.query("SELECT count(*)::text FROM tasks WHERE id=$1", &[Some(uncertain_id)]).unwrap().rows, vec![vec![Some("0".into())]]);
     assert!(!published.lock().unwrap().iter().any(|task| task.id() == uncertain_id));
     heartbeat_probe.batch("DROP TRIGGER reject_http_creation ON tasks; DROP FUNCTION reject_http_creation();").unwrap();
-    worker_connections.remove("t1", "worker-two").unwrap();
-    worker_connections.remove("t1", "listing-stale").unwrap();
-    worker_connections.remove("t2", "foreign-submission").unwrap();
     let mut delivered = String::new();
     loop {
         let mut line = String::new();
         assert!(event_reader.read_line(&mut line).unwrap() > 0);
         delivered.push_str(&line);
-        if delivered.contains("event: task_available") && line == "\n" { break; }
+        assert!(delivered.len() <= 2 * 1024 * 1024, "unbounded discovery before submitted task");
+        if delivered.contains(created_id) && line == "\n" { break; }
     }
     assert!(delivered.contains(created_id));
+    worker_connections.remove("t1", "worker-two").unwrap();
+    worker_connections.remove("t1", "listing-stale").unwrap();
+    worker_connections.remove("t2", "foreign-submission").unwrap();
+
     let pending_path = codetether_api::postgres::worker_pending::PATH;
     assert_eq!(anonymous.get_json(pending_path).unwrap().status, 401);
     assert_eq!(client.post_json(pending_path, b"{}").unwrap().status, 405);
@@ -4602,7 +4604,14 @@ fn exercise_worker_event_revocation(db: &Database, now: &codetether_api::timesta
         assert!(!output.contains("event: connected"), "revoked stream delivered payload");
         assert!(registry.snapshot("t1").unwrap().is_empty());
     }
-    probe.batch("DELETE FROM workers WHERE worker_id='event-worker';").unwrap();
+    probe.batch("DELETE FROM workers WHERE worker_id='event-worker'; INSERT INTO workers(worker_id,name,tenant_id,status,capabilities) VALUES ('event-worker','Events','t1','active','[\"persistent\"]'); INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('event-workspace','Events','/events','t1','event-worker'); INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,priority) VALUES ('event-durable','t1','event-workspace','Durable','Discovered after restart','pending',1000); INSERT INTO task_runs(id,task_id,tenant_id,status) VALUES ('event-durable-run','event-durable','t1','queued')").unwrap();
+    let registry=ConnectedRegistry::new(1,8).unwrap();
+    let Outgoing::Events(stream)=worker_events::handle(&request,&Identity,&config,&registry,now) else {panic!("persistent stream")};
+    let stream=stream.with_deadline(std::time::SystemTime::now()+Duration::from_secs(1)).unwrap();
+    let output=receive_submission_stream(stream);
+    assert!(output.contains("event: task_available") && output.contains("event-durable"),"{output}");
+    assert_eq!(probe.query("SELECT status,lease_owner FROM task_runs WHERE id='event-durable-run'",&[]).unwrap().rows,vec![vec![Some("queued".into()),None]]);
+    probe.batch("DELETE FROM task_runs WHERE id='event-durable-run'; DELETE FROM tasks WHERE id='event-durable'; DELETE FROM workspaces WHERE id='event-workspace'; DELETE FROM workers WHERE worker_id='event-worker'").unwrap();
     let registry = ConnectedRegistry::new(1, 8).unwrap();
     let Outgoing::Buffered(response) = worker_events::handle(&request, &Identity, &config, &registry, now) else { panic!("unregistered stream") };
     assert_eq!(response.status, 403);
@@ -4637,6 +4646,17 @@ fn exercise_pending_queue(db: &Database, now: &codetether_api::timestamp::Timest
         }).collect()
     };
     assert_eq!(ids(worker_pending::read(&config, &worker, now).unwrap()), vec!["queue-run", "queue-first", "queue-second"]);
+    let mut discovery=codetether_api::postgres::worker_discovery::Discovery::new();
+    let tick=std::time::Instant::now();
+    let event=discovery.poll(&config,&worker,now,tick).unwrap().unwrap();
+    assert!(std::str::from_utf8(event.as_bytes()).unwrap().contains("queue-run"));
+    probe.batch("UPDATE tasks SET metadata=metadata || '{\"target_worker_id\":\"other\"}'::jsonb WHERE id='queue-first'").unwrap();
+    assert!(discovery.poll(&config,&worker,now,tick).unwrap().is_none());
+    probe.batch("UPDATE tasks SET metadata=metadata-'target_worker_id' WHERE id='queue-first'").unwrap();
+    let event=discovery.poll(&config,&worker,now,tick).unwrap().unwrap();
+    assert!(std::str::from_utf8(event.as_bytes()).unwrap().contains("queue-second"));
+    assert!(discovery.poll(&config,&worker,now,tick).unwrap().is_none());
+    assert_eq!(probe.query("SELECT status,lease_owner FROM task_runs WHERE id='queue-active'",&[]).unwrap().rows,vec![vec![Some("queued".into()),None]]);
     // Durable run routing is authoritative over task metadata.
     probe.batch("UPDATE task_runs SET required_capabilities='[\"gpu\"]'::jsonb WHERE id='queue-active'").unwrap();
     assert_eq!(ids(worker_pending::read(&config, &worker, now).unwrap()), vec!["queue-first", "queue-second"]);

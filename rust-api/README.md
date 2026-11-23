@@ -46,8 +46,18 @@ running leases after a notification gap or server restart. Run-level agent,
 capability, and model routing takes precedence over task metadata. Discovery
 excludes foreign or ambiguous active runs, live leases, expired execution
 deadlines, and broker-dispatched work. It remains a read: workers must claim
-the task before executing it. This polling path is a prerequisite for replacing
-the remaining Python SSE claim loop, which is still present.
+the task before executing it. The same discovery query supplies the persistent-worker SSE stream.
+
+Persistent workers on `GET /v1/worker/tasks/stream` receive advisory
+`task_available` events from durable discovery immediately on connection and
+every 15 seconds. Each cycle is bounded by the pending-task page limits.
+Only task IDs are retained between deliveries; each payload is re-read and
+re-scoped before emission. The stream's registration checks and credential
+deadline still apply. Discovery does not acquire a lease or change task status:
+workers claim the task through the normal claim API. These repeatable advisory
+events carry no replay cursor; the database and claim receipt remain authoritative.
+The Python SSE claim loop, startup hooks, and unused internal claim helper are
+removed.
 
 ## Extended run claims
 
@@ -69,8 +79,7 @@ An exhausted full candidate page returns 503 for reconciliation rather than
 claiming that the queue is empty. Empty results contain null task/run IDs and
 `success: false`; successful results contain the durable run receipt.
 
-The Python worker-progress route module is removed. Its remaining internal
-persistent-claim loop will be replaced separately.
+The Python worker-progress route module is removed. The Python persistent-claim loop and its claim helper have also been removed.
 
 ## Resume existing executions
 

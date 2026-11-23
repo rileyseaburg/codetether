@@ -44,10 +44,7 @@ from .worker_task_run_claims import (
     claim_task_run_for_worker as _claim_task_run_for_worker,
     mirror_release_to_task_run as _mirror_release_to_task_run,
 )
-from .worker_persistent_claim_loop import (
-    start_persistent_claim_loop as _start_persistent_claim_loop,
-    stop_persistent_claim_loop,
-)
+
 from .worker_auth import verify_auth as _verify_auth
 from .worker_auth import verify_worker_or_user_auth as _verify_worker_or_user_auth
 from .stream_emit import format_event
@@ -648,35 +645,6 @@ class WorkerRegistry:
         async with self._lock:
             return self._workers.get(worker_id)
 
-    async def list_idle_persistent_workers(self) -> List[ConnectedWorker]:
-        """Return connected, idle workers eligible for durable FF claims.
-
-        Some deployed Rust workers register capabilities through the durable
-        /v1/agent/workers/register endpoint but do not repeat them on the SSE
-        stream headers. Fall back to the persisted worker row so the durable
-        claim bridge can still recognize harvester/persistent workers.
-        """
-        async with self._lock:
-            workers = [worker for worker in self._workers.values() if not worker.is_busy]
-
-        eligible: List[ConnectedWorker] = []
-        for worker in workers:
-            capabilities = list(worker.capabilities or [])
-            if not capabilities:
-                capabilities = await _db_worker_capabilities(worker.worker_id)
-                if capabilities:
-                    worker.capabilities = capabilities
-            if 'knative' in capabilities:
-                continue
-            if (
-                'persistent' in capabilities
-                or 'persistent-workspace' in capabilities
-                or 'persistent_workspace' in capabilities
-                or 'harvester' in capabilities
-            ):
-                eligible.append(worker)
-        return eligible
-
     async def claimed_task_ids(self) -> Set[str]:
         """Return task IDs currently held by the in-memory claim registry."""
         async with self._lock:
@@ -954,9 +922,6 @@ def get_worker_registry() -> WorkerRegistry:
         _worker_registry = WorkerRegistry()
     return _worker_registry
 
-
-def start_persistent_claim_loop() -> None:
-    _start_persistent_claim_loop(get_worker_registry)
 
 
 class TaskClaimRequest(BaseModel):
