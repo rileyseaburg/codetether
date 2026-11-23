@@ -443,10 +443,10 @@ Unrelated task-run updates do not extend native claim leases.
 This is retryable, at-least-once delivery, not exactly-once delivery: a provider
 may accept a request before its response or the database receipt is lost. A
 revoked credential cannot record a receipt even if delivery already occurred.
-The email transport, external HTTPS support, and scheduling integration remain
-to be connected; Python notification code is still present. Do not run legacy Python and native
+The email transport and external HTTPS support remain to be connected; Python
+notification code is still present. Do not run legacy Python and native
 notification senders against the same runs: legacy receipts have no claim-token
-fencing. No email or webhook is emitted merely by enabling the Rust API today.
+fencing. Background webhook delivery is disabled unless explicitly configured below.
 
 The native `notification_webhook::Webhook` sender and
 `Runtime::deliver_webhook` support an explicitly configured literal loopback HTTP
@@ -462,3 +462,34 @@ body timestamp (and its agreement with the header) for replay protection; the
 header alone is not covered by the legacy body-signature format. Only 2xx
 responses count as accepted delivery. HTTP errors, redirects, transport errors,
 and malformed responses feed the existing failed-attempt/retry path.
+
+### Automatic webhook delivery
+
+Set `CODETETHER_WEBHOOK_DELIVERY_FILE` to an absolute JSON configuration path:
+
+```json
+{
+  "tenant_id": "tenant-id",
+  "destination": "http://127.0.0.1:9000/hooks/completion",
+  "service_token_file": "/run/codetether/service-token",
+  "signing_secret_file": "/run/codetether/webhook-secret",
+  "interval_seconds": 20,
+  "batch_size": 10
+}
+```
+
+The runtime owns one serial worker for this binding and joins it on shutdown.
+It scans eligible first deliveries, due retries and recoverable pending claims
+only for the configured tenant and exact destination. It never sends to another
+URL found in a task. The batch size is 1–100 and interval is 1–3600 seconds.
+Startup validates credentials, permissions, signing configuration and database
+access before serving requests.
+
+The service bearer token and signing secret are reloaded from bounded files;
+trailing CR/LF bytes in the secret file are removed. The verified service subject
+is pinned at startup. Missing credentials, identity changes, authorization denial
+and uncertain delivery commits stop the worker. Temporary discovery failures
+are retried on the next interval. Config changes require a restart; credential
+and signing-secret rotation do not. Stopping interrupts the polling wait and
+finishes any active delivery before joining the worker. External HTTPS and
+automatic email delivery are not enabled by this setting.

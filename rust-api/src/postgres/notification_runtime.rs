@@ -80,7 +80,11 @@ impl<A: Authenticate> Runtime<A> {
             Delivery::Failed
         })
     }
-    fn notification_identity(&self, credential: &Request, tenant: &str) -> Result<Object, Error> {
+    pub(super) fn notification_identity(
+        &self,
+        credential: &Request,
+        tenant: &str,
+    ) -> Result<Object, Error> {
         let identity = self
             .authentication
             .authenticate(credential)
@@ -109,5 +113,54 @@ impl<A: Authenticate> Runtime<A> {
         self.deliver_notification(tenant, run, Channel::Webhook, credential, |claim| {
             webhook.send(claim).map_err(|_| ())
         })
+    }
+}
+
+impl<A: Authenticate> Runtime<A> {
+    /// Read a bounded candidate page for one operator-configured destination.
+    /// Every delivery still performs its own fresh credential, policy and claim checks.
+    pub fn pending_webhooks(
+        &self,
+        tenant: &str,
+        destination: &str,
+        limit: u32,
+        credential: &Request,
+    ) -> Result<Vec<String>, Error> {
+        use super::{
+            Transaction,
+            execution_claim::{command, rows},
+        };
+        if !(1..=100).contains(&limit) || destination.is_empty() || destination.len() > 4096 {
+            return Err(Error::Invalid);
+        }
+        let user = self.notification_identity(credential, tenant)?;
+        let resource = Object::from([
+            ("type".into(), Value::String("task_run".into())),
+            ("tenant_id".into(), Value::String(tenant.into())),
+        ]);
+        for action in ["queue:write", "tasks:read"] {
+            let input =
+                build_input(&user, action, &resource, &self.roles).map_err(|_| Error::Forbidden)?;
+            match self.opa.evaluate(Rule::Access, &input) {
+                Ok(true) => (),
+                Ok(false) => return Err(Error::Forbidden),
+                Err(_) => return Err(Error::Unavailable),
+            }
+        }
+        let mut conn = self.database.connect().map_err(|_| Error::Unavailable)?;
+        command(&mut conn, "BEGIN", Transaction::InTransaction)?;
+        let result = rows(
+            &mut conn,
+            include_str!("../../sql/pending_webhooks.sql"),
+            &[Some(tenant), Some(destination), Some(&limit.to_string())],
+        )?;
+        command(&mut conn, "ROLLBACK", Transaction::Idle)?;
+        result
+            .into_iter()
+            .map(|row| match row.get("id") {
+                Some(Value::String(id)) => Ok(id.clone()),
+                _ => Err(Error::Unavailable),
+            })
+            .collect()
     }
 }

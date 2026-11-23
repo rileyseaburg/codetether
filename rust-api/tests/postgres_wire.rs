@@ -7165,4 +7165,53 @@ fn exercise_notification_dispatch(db: &Database, config: &codetether_api::postgr
     assert_eq!(setup.query("SELECT id,webhook_status FROM task_runs WHERE id LIKE 'webhook-%' ORDER BY id",&[]).unwrap().rows,
         vec![vec![Some("webhook-fail".into()),Some("failed".into())],vec![Some("webhook-ok".into()),Some("sent".into())]]);
 
+    assert!(runtime.pending_webhooks("nt",&destination,10,&request).unwrap().is_empty());
+    setup.query("UPDATE task_runs SET webhook_next_retry_at=NOW()-INTERVAL '1 minute' WHERE id='webhook-fail'",&[]).unwrap();
+    assert_eq!(runtime.pending_webhooks("nt",&destination,10,&request).unwrap(),vec!["webhook-fail"]);
+    // Startup-owned worker discovers only its configured tenant/destination.
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let destination=format!("http://{}/scheduled",listener.local_addr().unwrap());
+    let receiver=std::thread::spawn(move || {
+        let (mut stream,_)=listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let received=codetether_api::http::read_request(&mut std::io::BufReader::new(&mut stream)).unwrap();
+        assert_eq!(received.target,"/scheduled");
+        assert!(String::from_utf8(received.body).unwrap().contains("scheduled-run"));
+        use std::io::Write;
+        stream.write_all(b"HTTP/1.1 204 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+    });
+    setup.query("INSERT INTO task_runs(id,task_id,tenant_id,status,notify_webhook_url) VALUES('scheduled-run','notification-task','nt','completed',$1),('wrong-tenant','foreign-task','foreign','completed',$1)",&[Some(&destination)]).unwrap();
+    setup.query("INSERT INTO task_runs(id,task_id,tenant_id,status,notify_webhook_url) VALUES('wrong-destination','notification-task','nt','completed','http://127.0.0.1:1/other')",&[]).unwrap();
+    assert_eq!(runtime.pending_webhooks("nt",&destination,10,&request).unwrap(),vec!["scheduled-run"]);
+    let token_file=db.dir.join("webhook-service-token");
+    let secret_file=db.dir.join("webhook-signing-secret");
+    let config_file=db.dir.join("webhook-worker.json");
+    std::fs::write(&token_file,"synthetic-token").unwrap();
+    std::fs::write(&secret_file,"synthetic-signing-secret").unwrap();
+    let configuration=|interval| format!(r#"{{"tenant_id":"nt","destination":"{destination}","service_token_file":"{}","signing_secret_file":"{}","interval_seconds":{interval},"batch_size":10}}"#,token_file.display(),secret_file.display());
+    std::fs::write(&config_file,configuration(1)).unwrap();
+    let runtime=Arc::new(runtime);
+    let config=codetether_api::postgres::webhook_config::Config::load(&config_file).unwrap();
+    let mut worker=codetether_api::postgres::webhook_worker::Worker::start(Arc::downgrade(&runtime),config).unwrap();
+    let deadline=Instant::now()+Duration::from_secs(10);
+    loop {
+        let result=setup.query("SELECT webhook_status FROM task_runs WHERE id='scheduled-run'",&[]).unwrap();
+        if result.rows==vec![vec![Some("sent".into())]] {break;}
+        assert!(Instant::now()<deadline); assert!(!worker.is_finished());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    receiver.join().unwrap();
+    assert_eq!(setup.query("SELECT webhook_status FROM task_runs WHERE id IN ('wrong-tenant','wrong-destination')",&[]).unwrap().rows,vec![vec![Some("none".into())],vec![Some("none".into())]]);
+    std::fs::write(&token_file,"").unwrap();
+    let deadline=Instant::now()+Duration::from_secs(5);
+    while !worker.is_finished() { assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(20)); }
+    worker.shutdown();
+    let config=codetether_api::postgres::webhook_config::Config::load(&config_file).unwrap();
+    assert!(codetether_api::postgres::webhook_worker::Worker::start(Arc::downgrade(&runtime),config).is_err());
+    std::fs::write(&token_file,"rotated-token").unwrap();
+    std::fs::write(&config_file,configuration(3600)).unwrap();
+    let config=codetether_api::postgres::webhook_config::Config::load(&config_file).unwrap();
+    let mut worker=codetether_api::postgres::webhook_worker::Worker::start(Arc::downgrade(&runtime),config).unwrap();
+    let started=Instant::now();worker.shutdown();assert!(started.elapsed()<Duration::from_secs(3));
+
 }

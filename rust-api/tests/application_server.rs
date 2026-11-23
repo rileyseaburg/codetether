@@ -180,3 +180,24 @@ fn configured_publisher_rejects_invalid_credentials_before_serving() {
     assert!(!error.to_string().contains("invalid-credential"));
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn configured_webhook_worker_rejects_credentials_before_serving() {
+    let folder=std::env::temp_dir().join(format!("ct-webhook-start-{}",codetether_api::ids::Uuid::generate().unwrap().simple()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let service=folder.join("service");
+    let config=folder.join("config.json");
+    std::fs::write(&service,"invalid-webhook-credential").unwrap();
+    std::fs::write(&config,format!(r#"{{"tenant_id":"t","destination":"http://127.0.0.1:1/hook","service_token_file":"{}","signing_secret_file":"{}","interval_seconds":10,"batch_size":10}}"#,service.display(),folder.join("secret").display())).unwrap();
+    let config=codetether_api::postgres::webhook_config::Config::load(&config).unwrap();
+    let calls=Arc::new(AtomicUsize::new(0));
+    let dropped=Arc::new(AtomicBool::new(false));
+    let host=runtime(calls.clone(),dropped.clone());
+    let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+    let error=host.serve_with_workers(listener,ServerConfig::default(),Arc::new(AtomicBool::new(false)),None,Some(config)).unwrap_err();
+    assert_eq!(error.kind(),std::io::ErrorKind::InvalidInput);
+    assert_eq!(calls.load(Ordering::SeqCst),1);
+    assert!(dropped.load(Ordering::SeqCst));
+    assert!(!error.to_string().contains("invalid-webhook-credential"));
+    std::fs::remove_dir_all(folder).unwrap();
+}

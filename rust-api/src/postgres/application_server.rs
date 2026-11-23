@@ -61,6 +61,18 @@ impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
         shutdown: Arc<AtomicBool>,
         publication: Option<crate::forgejo::config::Config>,
     ) -> io::Result<()> {
+        self.serve_with_workers(listener, config, shutdown, publication, None)
+    }
+
+    /// Serve with optional owned publication and webhook workers.
+    pub fn serve_with_workers(
+        self,
+        listener: TcpListener,
+        config: ServerConfig,
+        shutdown: Arc<AtomicBool>,
+        publication: Option<crate::forgejo::config::Config>,
+        webhooks: Option<super::webhook_config::Config>,
+    ) -> io::Result<()> {
         if !listener.local_addr()?.ip().is_loopback() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -70,6 +82,10 @@ impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
         let runtime = Arc::new(self);
         let mut worker = publication
             .map(|config| super::forgejo_worker::Worker::start(Arc::downgrade(&runtime), config))
+            .transpose()
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        let mut webhook_worker = webhooks
+            .map(|config| super::webhook_worker::Worker::start(Arc::downgrade(&runtime), config))
             .transpose()
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
         let result =
@@ -94,6 +110,7 @@ impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
         if let Some(worker) = &mut worker {
             worker.shutdown();
         }
+        if let Some(worker) = &mut webhook_worker { worker.shutdown(); }
         result
     }
 }
