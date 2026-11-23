@@ -6038,3 +6038,37 @@ The Python `marketing_tools.py` implementation and its legacy MCP registration
 have been removed after native request, authorization, transport, journal, and
 MCP integration checks. The captured Python fixtures remain as static JSON;
 there is no Python dependency in the native marketing implementation.
+
+## Tenant DNS and tunnel provisioning
+
+`cloudflare::{setup,remove}` implements the tenant CNAME and ingress operations
+through an explicitly configured loopback HTTPS gateway. `Config::new` requires
+zone, account, tunnel, base domain, origin service, and origin TLS-verification
+settings; it has no built-in production account IDs or ambient credentials.
+The caller supplies the gateway's `LocalClient` and a live authorization callback
+that runs before every request. The gateway forwards `/client/v4` to Cloudflare
+and handles remote TLS using the deployment's normal trust configuration.
+
+The implementation uses the existing [DNS records API](https://developers.cloudflare.com/api/resources/dns/subresources/records/)
+and [tunnel configuration API](https://developers.cloudflare.com/api/go/resources/zero_trust/subresources/tunnels/subresources/cloudflared/subresources/configurations/methods/update/).
+No custom protocol or third-party Rust crate is needed. Setup reads the exact
+hostname first and reuses only a proxied CNAME with the expected target and
+`Tenant: <id>` comment. Conflicting records and ingress rules are rejected.
+Unrelated tunnel configuration fields and ingress ordering are preserved, and
+the final catch-all is required. Removal updates ingress before deleting the
+matching tenant-owned record; an uncertain ingress write stops deletion.
+
+Results distinguish invalid configuration, denied authorization, conflicting
+ownership, HTTP rejection, and unknown outcomes. A tunnel failure retains the
+confirmed DNS record ID. HTTP rejection is not proof that an upstream write had
+no effect. Nothing is retried automatically, including connection failures or
+malformed success receipts.
+
+**Not yet connected to tenant provisioning startup.** The calling workflow must
+journal attempts and serialize every writer to a shared tunnel: Cloudflare's
+configuration update replaces the configuration and this adapter provides no
+cross-process lock or compare-and-set guarantee. Unknown outcomes require
+reconciliation before another write. The existing Python provisioning caller
+and DNS module remain until that workflow is migrated. The native loopback
+integration tests cover setup, record reuse, removal, ownership conflicts,
+permission revocation, uncertain writes, and preservation of unrelated settings.
