@@ -35,6 +35,7 @@ pub mod worker_registration_http;
 pub mod conversations;
 pub mod conversation_http;
 pub mod conversation_runtime;
+mod application_server;
 use std::{
     io::{Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},

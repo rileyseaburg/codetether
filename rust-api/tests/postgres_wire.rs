@@ -2102,7 +2102,7 @@ fn exercise_conversation_runtime(
 ) {
     use codetether_api::{
         conversations::worker_sync,
-        http::{self, Request, Response, client::LocalClient},
+        http::{self, Request, client::LocalClient},
         json::Object,
         policy::{self, access::IdentityVerifier},
         postgres::{
@@ -2207,14 +2207,13 @@ fn exercise_conversation_runtime(
             http::ServerConfig::default(),
             stopped,
             move |request| {
-                if request.path() == codetether_api::postgres::worker_events::PATH {
-                    return runtime.handle_outgoing(&request, &now).unwrap();
-                }
-                let response = runtime
-                    .handle(&request, &now)
-                    .unwrap_or_else(|| Response::json(404, &codetether_api::json::Value::Null));
-                if (request.path().ends_with("/complete") && response.status == 200)
-                    || (request.path() == "/v1/agent/tasks" && response.status == 201) {
+                let path = request.path().to_owned();
+                let outgoing = runtime.respond(request, &now);
+                let codetether_api::http::Outgoing::Buffered(response) = outgoing else {
+                    return outgoing;
+                };
+                if (path.ends_with("/complete") && response.status == 200)
+                    || (path == "/v1/agent/tasks" && response.status == 201) {
                     assert!(response.headers.contains(&("X-CodeTether-Publication-Errors".into(), "1".into())));
                     if response.status == 201 {
                         assert!(response.headers.contains(&("X-CodeTether-Workers-Notified".into(), "1".into())));

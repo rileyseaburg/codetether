@@ -1973,3 +1973,26 @@ and reclaims its task with the required receipt fields; malformed/missing
 task IDs, conflicting path IDs, foreign-tenant tasks, mismatched worker
 headers/body fields, unexpected query parameters, and anonymous requests
 are rejected. Existing renewal and completion tests still pass.
+
+## Shared application HTTP host (2026-11-23)
+
+`Runtime::serve` now owns the shared application dispatcher and serves buffered
+API responses and worker SSE streams through the bounded HTTP server. It reads
+the server clock for each request, rejects non-loopback cleartext listeners,
+and drains HTTP and SSE handlers on shutdown before dropping runtime services.
+`Runtime::respond` supplies the same dispatcher for deterministic integration
+tests. Unmatched requests use the executable's existing probe/404 handling;
+readiness remains 503 rather than claiming that missing services are available.
+
+Listener tests cover probes, unknown routes, authentication failures on ordinary
+and streaming APIs, public-listener rejection, and runtime disposal on shutdown.
+The PostgreSQL runtime integration test now exercises this shared dispatcher
+instead of maintaining separate SSE routing in its test harness.
+
+The binary still requires production credential-provider wiring before it can
+construct this host. This change does not switch `make dev`, authenticate an
+unsigned identity, remove Python endpoints, or establish complete API cutover.
+
+Validation: application host listener tests 2 passed; the real PostgreSQL
+conversation/runtime integration test passed (21.75 seconds); strict all-target
+Clippy passed with warnings denied. Scoped whitespace checks passed.
