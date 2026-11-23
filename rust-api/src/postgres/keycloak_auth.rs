@@ -81,6 +81,29 @@ impl Authenticate for KeycloakAuthentication {
     }
 }
 impl KeycloakAuthentication {
+    /// Bind the ID token and access credential from one code exchange. The
+    /// client and nonce must come from the consumed authorization transaction.
+    pub fn authenticate_login(
+        &self,
+        response: &crate::identity::keycloak_code::Response,
+        client_id: &str,
+        nonce: &str,
+    ) -> Result<AuthenticatedUser, AccessError> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| AccessError::Unavailable)?.as_secs();
+        let access = response.tokens().access_token().map_err(|_| AccessError::Unauthenticated)?;
+        let id = self.issuer.verify_id(
+            response.id_token().map_err(|_| AccessError::Unauthenticated)?,
+            i64::try_from(now).map_err(|_| AccessError::Unavailable)?,
+            client_id, nonce, access,
+        ).map_err(|_| AccessError::Unauthenticated)?;
+        let user = self.authenticate_token(access)?;
+        if user.context.get("user_id") != Some(&Value::String(id.subject().into())) {
+            return Err(AccessError::Unauthenticated);
+        }
+        Ok(user)
+    }
     /// Verify a compact credential with the current clock and tenant mapping.
     /// Background callers must call again for every authorization check.
     pub fn authenticate_token(&self, compact: &str) -> Result<AuthenticatedUser, AccessError> {

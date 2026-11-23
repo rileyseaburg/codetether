@@ -20242,6 +20242,7 @@ fn native_user_profile_checks_owner_tenant_and_live_authority() {
     exercise_auth_session_reads(&db,&config,&opa);
     exercise_auth_logout(&db,&config,&opa);
     exercise_auth_refresh(&db,&config,&opa);
+    auth_enrollment_test::exercise(&db,&config,&opa);
     exercise_local_password(&db,&config);
     exercise_local_login(&db,&config,&opa);
     exercise_atomic_password_reset(&db,&config);
@@ -20696,3 +20697,6 @@ fn exercise_auth_refresh(db:&Database,config:&codetether_api::postgres::usage::C
     }
     c.batch("DELETE FROM users WHERE tenant_id='refresh-tenant'; DELETE FROM tenants WHERE id='refresh-tenant'").unwrap();
 }
+
+#[path = "support/auth_enrollment.rs"]
+mod auth_enrollment_test;

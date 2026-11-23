@@ -7710,3 +7710,35 @@ tokens or create authenticated sessions; that coordinator remains migration
 work. Real Redis tests cover browser round trips across restart, cookie mismatch,
 replay, duplicate parameters/cookies, issuer mismatch, provider errors and
 configuration injection.
+
+## Native code-login session enrollment
+
+`postgres::auth_enrollment::enroll` joins the code-exchange credentials to a
+Redis login session for an existing active account. `KeycloakAuthentication`
+first verifies the ID token using the consumed transaction's client ID and
+nonce, verifies the access token with its configured issuer and API audience,
+and requires both tokens to identify the same subject. Tenant authority comes
+from the existing database realm mapping rather than callback or token fields.
+
+Enrollment requires OPA `auth:login` authorization and locks the matching active
+user and tenant rows, including the realm mapping, through the session write.
+It generates a new UUID in PostgreSQL, copies only verified user metadata,
+and bounds session expiry by both the access-token expiry and the remaining
+provider response lifetime. Token revocation and policy are checked again before
+persistence. `SessionStore::create` atomically creates the record and access-token
+index without replacing an existing session or another token owner. The returned
+`Session` contains secrets; only `public_value` is appropriate for public metadata.
+
+PostgreSQL and Redis do not share a transaction. An uncertain Redis write or
+final read-transaction commit is reported as an unknown outcome, without retrying
+or returning credentials. A session may exist after such an outcome. There is no
+account provisioning in this method: missing, suspended, or mismatched accounts
+fail closed. Executable callback routing and delivery of the resulting login to
+the browser remain to be connected.
+
+The PostgreSQL profile integration test now also exercises enrollment with real
+PostgreSQL, Redis and OPA plus a local token endpoint. Independently signed RSA
+fixtures cover successful persistence across restart, subject/client/nonce/hash
+mismatch, forged access tokens, duplicate token ownership, account status and
+tenant mismatches, missing accounts and revoked credentials. Fixture private keys
+are not retained. Redis session tests cover create-only collision behavior.

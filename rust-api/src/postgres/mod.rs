@@ -60,6 +60,7 @@ pub mod authentication;
 pub mod auth_session_reads;
 pub mod auth_logout;
 pub mod auth_refresh;
+pub mod auth_enrollment;
 pub mod retired_password_login;
 use std::{
     io::{Read, Write},

@@ -253,6 +253,18 @@ impl SessionStore {
         // Reject legacy stale indexes after token rotation.
         Ok(self.get(&id, now)?.filter(|s| s.access_token() == token))
     }
+    /// Create a new login without replacing an existing session or token index.
+    /// A collision or uncertain Redis response must not be retried as a write.
+    pub fn create(&self, session: &Session, now: &Timestamp) -> Result<(), Error> {
+        if session.access_token().is_empty() || !session.valid_at(now)? {
+            return Err(Error::InvalidRecord);
+        }
+        match self.commit(session.id(), None, None, Some(session))? {
+            Reply::Integer(1) => Ok(()),
+            Reply::Integer(0 | -1) => Err(Error::Conflict),
+            _ => Err(Error::InvalidRecord),
+        }
+    }
     /// Store a login result. Refresh callers must use the conditional ticket API.
     pub fn store(&self, session: &Session, now: &Timestamp) -> Result<(), Error> {
         if session.access_token().is_empty() {

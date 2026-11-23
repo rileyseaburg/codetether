@@ -317,3 +317,16 @@ fn refresh_lookup_requires_one_session_and_keeps_the_observed_snapshot() {
     assert!(matches!(store.begin_refresh_token("synthetic-refresh",&now()),Err(Error::Conflict)));
     assert!(matches!(store.begin_refresh_token("unknown",&now()),Err(Error::Conflict)));
 }
+
+#[test]
+fn creating_login_never_replaces_a_session_or_token_owner() {
+    let server = support::Redis::start(None);
+    let store = SessionStore::new(server.client());
+    store.create(&session("one", "original"), &now()).unwrap();
+    assert_eq!(store.create(&session("one", "replacement"), &now()), Err(Error::Conflict));
+    assert_eq!(store.create(&session("two", "original"), &now()), Err(Error::Conflict));
+    assert_eq!(store.get("one", &now()).unwrap().unwrap().access_token(), "original");
+    assert!(store.get("two", &now()).unwrap().is_none());
+    assert!(store.by_token("replacement", &now()).unwrap().is_none());
+    assert_eq!(store.create(&session("expired", "expired-token"), &time("2027-01-01T00:00:00")), Err(Error::InvalidRecord));
+}
