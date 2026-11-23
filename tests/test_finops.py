@@ -401,69 +401,6 @@ async def test_list_budget_policies():
 
 
 # =========================================================================
-# Async Tests: Alert Management
-# =========================================================================
-
-
-@pytest.mark.asyncio
-async def test_get_alerts():
-    """Should return alert list."""
-    async with _mock_pool() as (pool, conn):
-        conn.fetch.return_value = [
-            {
-                'id': 1, 'alert_type': 'budget_threshold', 'severity': 'warning',
-                'title': 'Limit reached', 'message': 'Spending at $50',
-                'threshold_value': 50.0, 'actual_value': 51.0,
-                'metadata': '{}', 'acknowledged': False, 'notified': False,
-                'created_at': datetime.now(tz=timezone.utc),
-            }
-        ]
-        with patch('a2a_server.finops.get_pool', return_value=pool):
-            svc = FinOpsService()
-            alerts = await svc.get_alerts('tenant-1')
-            assert len(alerts) == 1
-            assert alerts[0]['title'] == 'Limit reached'
-
-
-@pytest.mark.asyncio
-async def test_acknowledge_alert():
-    """Should update alert as acknowledged."""
-    async with _mock_pool() as (pool, conn):
-        conn.execute.return_value = 'UPDATE 1'
-        with patch('a2a_server.finops.get_pool', return_value=pool):
-            svc = FinOpsService()
-            result = await svc.acknowledge_alert('tenant-1', 1, 'user-1')
-            assert result is True
-
-
-@pytest.mark.asyncio
-async def test_acknowledge_alert_not_found():
-    """Should return False when alert not found."""
-    async with _mock_pool() as (pool, conn):
-        conn.execute.return_value = 'UPDATE 0'
-        with patch('a2a_server.finops.get_pool', return_value=pool):
-            svc = FinOpsService()
-            result = await svc.acknowledge_alert('tenant-1', 999)
-            assert result is False
-
-
-@pytest.mark.asyncio
-async def test_alert_summary():
-    """Should return counts by severity."""
-    async with _mock_pool() as (pool, conn):
-        conn.fetch.return_value = [
-            {'severity': 'critical', 'count': 2},
-            {'severity': 'warning', 'count': 5},
-        ]
-        with patch('a2a_server.finops.get_pool', return_value=pool):
-            svc = FinOpsService()
-            summary = await svc.get_alert_summary('tenant-1')
-            assert summary['critical'] == 2
-            assert summary['warning'] == 5
-            assert summary['total'] == 7
-
-
-# =========================================================================
 # Async Tests: Daily Snapshots
 # =========================================================================
 

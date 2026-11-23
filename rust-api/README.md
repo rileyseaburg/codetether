@@ -1039,3 +1039,15 @@ return 503 rather than silently appearing as zero spending. Each report uses a
 read-only snapshot, a 15-second statement timeout, and the native JSON budget.
 Python forecast, anomaly, budget, alert, and recommendation services remain
 pending migration; the two superseded report routes and methods are removed.
+
+FinOps alert management is native: `GET /v1/finops/alerts`,
+`GET /v1/finops/alerts/summary`, and
+`POST /v1/finops/alerts/{alert_id}/acknowledge`. Reads require OPA
+`billing:read`; acknowledgement requires `billing:write`. All operations use
+the verified tenant, and acknowledgement records the verified user ID.
+Lists accept `unacknowledged_only` and `limit` (default 50, range 1–500),
+ordered newest first with an ID tie-breaker. Summaries count all unacknowledged
+alerts regardless of the list limit. Foreign and missing alert IDs return 404;
+malformed IDs/filters return 422, and storage failures return 503. The Python
+alert-generation logic remains until its migration; its API read and
+acknowledgement methods have been removed.

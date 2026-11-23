@@ -51,27 +51,6 @@ class CostAnomalyResponse(BaseModel):
     deviation_factor: float
 
 
-class AlertResponse(BaseModel):
-    id: int
-    alert_type: str
-    severity: str
-    title: str
-    message: str
-    threshold_value: Optional[float] = None
-    actual_value: Optional[float] = None
-    metadata: Optional[dict] = None
-    acknowledged: bool
-    notified: bool
-    created_at: Optional[str] = None
-
-
-class AlertSummaryResponse(BaseModel):
-    total: int = 0
-    critical: int = 0
-    warning: int = 0
-    info: int = 0
-
-
 class BudgetPolicyRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     soft_limit_cents: Optional[int] = Field(None, ge=0, description='Warning threshold in cents')
@@ -261,54 +240,6 @@ async def evaluate_policies(
             for r in results
         ],
     }
-
-
-# ========================================
-# Alerts
-# ========================================
-
-
-@router.get('/alerts', response_model=List[AlertResponse])
-async def get_alerts(
-    unacknowledged_only: bool = Query(default=False),
-    limit: int = Query(default=50, ge=1, le=500),
-    user: UserSession = Depends(require_auth),
-    finops: FinOpsService = Depends(get_finops_service),
-):
-    """Get cost alerts for the tenant."""
-    tenant_id = _get_tenant_id(user)
-    return await finops.get_alerts(tenant_id, unacknowledged_only=unacknowledged_only, limit=limit)
-
-
-@router.get('/alerts/summary', response_model=AlertSummaryResponse)
-async def get_alert_summary(
-    user: UserSession = Depends(require_auth),
-    finops: FinOpsService = Depends(get_finops_service),
-):
-    """Get unacknowledged alert counts by severity."""
-    tenant_id = _get_tenant_id(user)
-    summary = await finops.get_alert_summary(tenant_id)
-    return AlertSummaryResponse(
-        total=summary.get('total', 0),
-        critical=summary.get('critical', 0),
-        warning=summary.get('warning', 0),
-        info=summary.get('info', 0),
-    )
-
-
-@router.post('/alerts/{alert_id}/acknowledge')
-async def acknowledge_alert(
-    alert_id: int,
-    user: UserSession = Depends(require_auth),
-    finops: FinOpsService = Depends(get_finops_service),
-):
-    """Acknowledge a cost alert."""
-    tenant_id = _get_tenant_id(user)
-    user_id = getattr(user, 'user_id', None) or getattr(user, 'sub', None)
-    success = await finops.acknowledge_alert(tenant_id, alert_id, user_id)
-    if not success:
-        raise HTTPException(status_code=404, detail='Alert not found')
-    return {'status': 'acknowledged'}
 
 
 # ========================================

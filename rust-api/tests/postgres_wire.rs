@@ -8149,4 +8149,50 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
     connection.batch("DELETE FROM token_usage WHERE provider='finops-test'; DELETE FROM daily_cost_snapshots WHERE provider='finops-test';").unwrap();
     assert!(read("/v1/finops/cost-breakdown").is_empty());
     assert!(read("/v1/finops/cost-trend").is_empty());
+    connection.batch("INSERT INTO cost_alerts(id,tenant_id,alert_type,severity,title,message) VALUES (900001,'t1','test','critical','alert-test','own'),(900002,'t1','test','warning','alert-test','own'),(900003,'t2','test','critical','alert-test','foreign')").unwrap();
+    let summary = |runtime: &codetether_api::postgres::conversation_runtime::Runtime<A>| {
+        let response = runtime
+            .handle(&request("/v1/finops/alerts/summary"), now)
+            .unwrap();
+        assert_eq!(response.status, 200);
+        let Value::Object(row) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        row
+    };
+    let counts = summary(runtime);
+    assert_eq!(counts["total"], Value::from(2_u64));
+    assert_eq!(counts["critical"], Value::from(1_u64));
+    assert_eq!(counts["warning"], Value::from(1_u64));
+    assert_eq!(counts["info"], Value::from(0_u64));
+    assert_eq!(read("/v1/finops/alerts?limit=1").len(), 1);
+    assert_eq!(read("/v1/finops/alerts?unacknowledged_only=true").len(), 2);
+    let mut ack = request("/v1/finops/alerts/900001/acknowledge");
+    ack.method = "POST".into();
+    assert_eq!(runtime.handle(&ack, now).unwrap().status, 200);
+    let stored=connection.query("SELECT acknowledged::text,acknowledged_by,(acknowledged_at IS NOT NULL)::text FROM cost_alerts WHERE id=900001",&[]).unwrap();
+    assert_eq!(stored.rows[0][0].as_deref(), Some("true"));
+    assert!(stored.rows[0][1].as_deref().is_some_and(|s| !s.is_empty()));
+    assert_eq!(stored.rows[0][2].as_deref(), Some("true"));
+    assert_eq!(summary(runtime)["total"], Value::from(1_u64));
+    assert_eq!(read("/v1/finops/alerts?unacknowledged_only=true").len(), 1);
+    assert_eq!(read("/v1/finops/alerts").len(), 2);
+    ack.target = "/v1/finops/alerts/900003/acknowledge".into();
+    assert_eq!(runtime.handle(&ack, now).unwrap().status, 404);
+    ack.target = "/v1/finops/alerts/not-an-id/acknowledge".into();
+    assert_eq!(runtime.handle(&ack, now).unwrap().status, 422);
+    assert_eq!(
+        runtime
+            .handle(&request("/v1/finops/alerts?limit=501"), now)
+            .unwrap()
+            .status,
+        422
+    );
+    ack.headers.clear();
+    assert_eq!(runtime.handle(&ack, now).unwrap().status, 401);
+    connection
+        .batch("DELETE FROM cost_alerts WHERE title='alert-test'")
+        .unwrap();
+    assert_eq!(summary(runtime)["total"], Value::from(0_u64));
 }
