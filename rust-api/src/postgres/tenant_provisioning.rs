@@ -17,6 +17,7 @@ use crate::{
 pub struct Request<'a> {
     pub user: &'a str,
     pub display_name: &'a str,
+    pub plan: crate::tenant_signup::Plan,
     pub password_version: &'a str,
     pub api_secret_version: &'a str,
 }
@@ -26,6 +27,7 @@ pub(super) struct Intent {
     pub(super) realm: String,
     pub(super) key: String,
     pub(super) display_name: String,
+    plan: crate::tenant_signup::Plan,
     pub(super) payload: String,
 }
 fn valid(s: &str) -> bool {
@@ -56,6 +58,7 @@ impl Intent {
             .to_owned();
         let payload = json::encode(&Value::Object(Object::from([
             ("realm_import".into(), Value::Object(manifest)),
+            ("plan".into(), Value::String(request.plan.as_str().into())),
             (
                 "display_name".into(),
                 Value::String(request.display_name.into()),
@@ -75,6 +78,7 @@ impl Intent {
             realm: import.realm().into(),
             key,
             display_name: request.display_name.into(),
+            plan: request.plan,
             payload,
         })
     }
@@ -235,6 +239,7 @@ pub fn run(
             tenant: &intent.tenant,
             realm: &intent.realm,
             display_name: &intent.display_name,
+            plan: intent.plan,
         },
         &mut authorize,
     )?;

@@ -56,6 +56,7 @@ pub struct Services<'a> {
 pub struct Request<'a> {
     pub user: &'a str,
     pub display_name: &'a str,
+    pub plan: crate::tenant_signup::Plan,
     pub profile: Profile<'a>,
     pub password: &'a Version,
     pub api_secret: &'a Version,
@@ -159,6 +160,7 @@ fn run_inner(
             tenant_provisioning::Request {
                 user: request.user,
                 display_name: request.display_name,
+                plan: request.plan,
                 password_version: &password_version,
                 api_secret_version: &api_secret_version,
             },
@@ -171,6 +173,7 @@ fn run_inner(
         tenant_provisioning::Request {
             user: request.user,
             display_name: request.display_name,
+            plan: request.plan,
             password_version: &password_version,
             api_secret_version: &api_secret_version,
         },

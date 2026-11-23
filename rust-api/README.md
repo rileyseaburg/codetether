@@ -6075,11 +6075,11 @@ permission revocation, uncertain writes, and preservation of unrelated settings.
 
 `postgres::tenant_provision::create_and_link` provides the database stage of
 instance provisioning. Given an existing active/pending user, a stable tenant
-ID, confirmed realm name, and display name, it creates the free tenant and links
+ID, confirmed realm name, display name, and authorized plan, it creates the tenant and links
 the user in one transaction. It locks the user first, rejects reassignment or
 adoption of another existing tenant, and checks authorization before admission
 and commit. A concurrent/repeated identical call returns the existing tenant
-with `created=false`; a changed tenant, realm, or display name conflicts.
+with `created=false`; a changed tenant, realm, display name, or plan conflicts.
 Suspended/deleted users and missing users cannot create tenants.
 
 The orchestrator must authorize the complete user/tenant/realm binding and
@@ -6296,3 +6296,24 @@ initial Vault writes, and deployment configuration. The existing Python signup
 route remains until that wiring and the optional DNS/instance stages are migrated.
 The focused PostgreSQL provisioning test covers enrollment rollback, concurrent
 replay, account conflicts, and the complete Vault-backed signup service flow.
+
+### Signup request preparation
+
+`tenant_signup::Input::parse` accepts the registration UI's JSON fields
+`org_name`, `admin_email`, `admin_password`, and optional `plan`. It bounds the
+payload and credential sizes, validates the organization/email, and accepts
+`free`, `pro`, or `enterprise` (missing/null defaults to `free`). Calling
+`new_attempt` creates stable operation, user, and tenant IDs, the organization
+slug, and an API client secret from OS entropy. Failure to obtain entropy returns
+an error. Credential-bearing input and attempt types do not implement Debug or
+serialization; access to their secrets is explicit.
+
+The attempt must be retained durably, with credentials in Vault, before starting
+external provisioning. Reconstructing a new attempt is not a retry. HTTP mounting,
+that persistence step, and rate limiting remain unfinished.
+
+Provisioning requests now carry a typed plan through enrollment, the operation
+journal, and tenant creation. The authorization callback must authorize that
+plan as part of the full intent. Parsing a plan does not establish payment or
+entitlement. A retry cannot change the plan. Migration 128 adds `free` to older
+native operation intents, matching the behavior they originally used.

@@ -65,6 +65,7 @@ fn denied_or_invalid_requests_never_fetch_credentials() {
             Request {
                 user: "user",
                 display_name: "Workspace",
+                plan: codetether_api::tenant_signup::Plan::Free,
                 profile: p,
                 password: &password,
                 api_secret: &api,
@@ -125,6 +126,7 @@ fn missing_or_revoked_versions_stop_before_keycloak_or_database() {
             Request {
                 user: "user",
                 display_name: "Workspace",
+                plan: codetether_api::tenant_signup::Plan::Free,
                 profile: profile(),
                 password: &password,
                 api_secret: &api,
@@ -173,6 +175,7 @@ fn signup_rejects_verified_email_and_mismatched_subject_before_io() {
                 Request {
                     user: if verified { "admin" } else { "different" },
                     display_name: "Workspace",
+                    plan: codetether_api::tenant_signup::Plan::Free,
                     profile: p,
                     password: &password,
                     api_secret: &api

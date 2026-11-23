@@ -14,6 +14,7 @@ pub struct Intent<'a> {
     pub tenant: &'a str,
     pub realm: &'a str,
     pub display_name: &'a str,
+    pub plan: crate::tenant_signup::Plan,
 }
 #[derive(Debug, PartialEq)]
 pub struct Receipt {
@@ -23,7 +24,7 @@ pub struct Receipt {
 fn valid(s: &str) -> bool {
     !s.is_empty() && s.len() <= 255 && !s.chars().any(char::is_control)
 }
-/// Only an unassigned active/pending user can create a new free tenant. An
+/// Only an unassigned active/pending user can create a new tenant with the authorized plan. An
 /// existing tenant can be returned only when this same user is already linked
 /// and its realm/display name match the immutable provisioning intent.
 /// A commit error has an unknown outcome; replay the same intent to reconcile.
@@ -60,12 +61,12 @@ pub fn create_and_link(
         Some(_) => return Err(Error::Conflict),
         None => {
             // Never adopt an existing tenant merely because an ID/realm matches.
-            one(&mut c,"WITH added AS (INSERT INTO tenants(id,realm_name,display_name,plan) VALUES($1,$2,$3,'free') ON CONFLICT DO NOTHING RETURNING id) SELECT to_jsonb(added) FROM added",&[Some(intent.tenant),Some(intent.realm),Some(intent.display_name)])?.ok_or(Error::Conflict)?;
+            one(&mut c,"WITH added AS (INSERT INTO tenants(id,realm_name,display_name,plan) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id) SELECT to_jsonb(added) FROM added",&[Some(intent.tenant),Some(intent.realm),Some(intent.display_name),Some(intent.plan.as_str())])?.ok_or(Error::Conflict)?;
             one(&mut c,"WITH linked AS (UPDATE users SET tenant_id=$2,updated_at=NOW() WHERE id=$1 AND tenant_id IS NULL RETURNING id) SELECT to_jsonb(linked) FROM linked",&[Some(intent.user),Some(intent.tenant)])?.ok_or(Error::Conflict)?;
             true
         }
     };
-    let tenant=one(&mut c,"SELECT to_jsonb(t) FROM tenants t WHERE id=$1 AND realm_name=$2 AND display_name=$3 FOR UPDATE",&[Some(intent.tenant),Some(intent.realm),Some(intent.display_name)])?.ok_or(Error::Conflict)?;
+    let tenant=one(&mut c,"SELECT to_jsonb(t) FROM tenants t WHERE id=$1 AND realm_name=$2 AND display_name=$3 AND plan=$4 FOR UPDATE",&[Some(intent.tenant),Some(intent.realm),Some(intent.display_name),Some(intent.plan.as_str())])?.ok_or(Error::Conflict)?;
     if !authorize() {
         return Err(Error::Forbidden);
     }

@@ -70,3 +70,5 @@ pub mod task_jobs;
 pub mod provenance;
 
 pub mod vault;
+
+pub mod tenant_signup;
