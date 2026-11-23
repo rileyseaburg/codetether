@@ -2,10 +2,8 @@
 FinOps Service for Multi-Tenant AI Cost Management.
 
 Provides:
-- Budget enforcement middleware (pre-request block/throttle)
 - Cost anomaly detection (statistical + threshold-based)
-- Budget policy evaluation and alerting
-- Auto top-up trigger logic
+- Anomaly alert generation
 
 All monetary values are in micro-cents (10,000 micro-cents = 1 cent)
 unless otherwise noted.
@@ -15,14 +13,11 @@ import logging
 import math
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from .database import get_pool
 from .token_billing import (
-    MICRO_CENTS_PER_CENT,
     MICRO_CENTS_PER_DOLLAR,
-    TokenBillingService,
-    get_token_billing_service,
 )
 
 logger = logging.getLogger(__name__)
@@ -63,124 +58,9 @@ class FinOpsService:
     Core FinOps engine for multi-tenant AI cost management.
 
     Responsibilities:
-    - Pre-request budget enforcement
     - Cost anomaly detection
-    - Spending forecasting
-    - Optimization recommendations
-    - Budget policy evaluation
-    - Daily snapshot building
     - Alert generation
     """
-
-    # =========================================================================
-    # Budget Enforcement (Pre-Request)
-    # =========================================================================
-
-    async def enforce_budget(
-        self,
-        tenant_id: str,
-        estimated_tokens: int = 10000,
-    ) -> Tuple[bool, Optional[str]]:
-        """
-        Pre-request budget enforcement check.
-
-        Returns:
-            (allowed, reason) - True if request should proceed
-        """
-        pool = await get_pool()
-        if not pool:
-            return True, None  # Fail open if DB unavailable
-
-        try:
-            async with pool.acquire() as conn:
-                # 1. Check tenant balance (prepaid model)
-                tenant = await conn.fetchrow(
-                    """
-                    SELECT billing_model, token_balance_micro_cents,
-                           monthly_spend_limit_cents, monthly_spend_alert_cents,
-                           auto_topup_enabled, auto_topup_threshold_cents
-                    FROM tenants WHERE id = $1
-                    """,
-                    tenant_id,
-                )
-
-                if not tenant:
-                    return False, 'Tenant not found'
-
-                billing_model = tenant['billing_model'] or 'subscription'
-
-                # For prepaid: check balance
-                if billing_model == 'prepaid':
-                    balance = tenant['token_balance_micro_cents'] or 0
-                    if balance <= 0:
-                        return False, 'Prepaid balance exhausted. Add credits to continue.'
-
-                    # Check auto-top-up trigger
-                    if tenant['auto_topup_enabled']:
-                        threshold = (tenant['auto_topup_threshold_cents'] or 500) * MICRO_CENTS_PER_CENT
-                        if balance < threshold:
-                            # Fire and forget auto-top-up (handled async)
-                            logger.info(f'Auto top-up triggered for tenant {tenant_id} (balance below threshold)')
-
-                # 2. Check monthly spending limit
-                if tenant['monthly_spend_limit_cents']:
-                    monthly_spend = await conn.fetchval(
-                        """
-                        SELECT COALESCE(SUM(cost_micro_cents), 0)
-                        FROM token_usage
-                        WHERE tenant_id = $1
-                          AND created_at >= date_trunc('month', NOW())
-                        """,
-                        tenant_id,
-                    )
-                    limit_mc = tenant['monthly_spend_limit_cents'] * MICRO_CENTS_PER_CENT
-                    if monthly_spend >= limit_mc:
-                        return False, f'Monthly spending limit of ${tenant["monthly_spend_limit_cents"] / 100:.0f} reached.'
-
-                    # Check alert threshold
-                    if tenant['monthly_spend_alert_cents']:
-                        alert_mc = tenant['monthly_spend_alert_cents'] * MICRO_CENTS_PER_CENT
-                        if monthly_spend >= alert_mc and monthly_spend - estimated_tokens * 50 < alert_mc:
-                            # Just crossed the alert threshold
-                            await self._create_alert(
-                                conn, tenant_id,
-                                alert_type='budget_threshold',
-                                severity='warning',
-                                title='Spending alert threshold reached',
-                                message=f'Monthly spend has reached ${monthly_spend / MICRO_CENTS_PER_DOLLAR:.2f}, '
-                                        f'alert threshold is ${tenant["monthly_spend_alert_cents"] / 100:.2f}.',
-                                threshold_value=tenant['monthly_spend_alert_cents'] / 100,
-                                actual_value=monthly_spend / MICRO_CENTS_PER_DOLLAR,
-                            )
-
-                # 3. Evaluate budget policies
-                policies = await conn.fetch(
-                    """
-                    SELECT id, name, hard_limit_cents, action_on_hard
-                    FROM budget_policies
-                    WHERE tenant_id = $1 AND is_active = TRUE AND hard_limit_cents IS NOT NULL
-                    """,
-                    tenant_id,
-                )
-                for policy in policies:
-                    if 'block' in (policy['action_on_hard'] or ''):
-                        period_spend = await conn.fetchval(
-                            """
-                            SELECT COALESCE(SUM(cost_micro_cents), 0)
-                            FROM token_usage
-                            WHERE tenant_id = $1
-                              AND created_at >= date_trunc('month', NOW())
-                            """,
-                            tenant_id,
-                        )
-                        if period_spend >= policy['hard_limit_cents'] * MICRO_CENTS_PER_CENT:
-                            return False, f'Budget policy "{policy["name"]}" hard limit reached.'
-
-            return True, None
-
-        except Exception as e:
-            logger.error(f'Budget enforcement error: {e}')
-            return True, None  # Fail open
 
     # =========================================================================
     # Cost Anomaly Detection

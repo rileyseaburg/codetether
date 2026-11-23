@@ -8527,4 +8527,57 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
     evaluate.headers.clear();
     assert_eq!(runtime.handle(&evaluate, now).unwrap().status, 401);
     connection.batch("DELETE FROM cost_alerts WHERE title LIKE 'Budget policy \"eval-%'; DELETE FROM budget_policies WHERE name LIKE 'eval-%'; DELETE FROM token_usage WHERE provider='evaluate-test'").unwrap();
+    let budget_time = codetether_api::timestamp::Timestamp::from_value(&Value::String(
+        "2025-05-15T12:00:00Z".into(),
+    ))
+    .unwrap();
+    let check = || {
+        let response = runtime
+            .handle(&request("/v1/finops/budget-check"), &budget_time)
+            .unwrap();
+        assert_eq!(
+            response.status,
+            200,
+            "{}",
+            String::from_utf8_lossy(&response.body)
+        );
+        let Value::Object(report) =
+            json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        report
+    };
+    connection
+        .batch(
+            "UPDATE tenants SET billing_model='prepaid',token_balance_micro_cents=0 WHERE id='t1'",
+        )
+        .unwrap();
+    assert_eq!(check()["allowed"], Value::Bool(false));
+    let mut blocked = request("/v1/agent/tasks");
+    blocked.method = "POST".into();
+    blocked.body = br#"{"title":"must not start"}"#.to_vec();
+    assert_eq!(runtime.handle(&blocked, &budget_time).unwrap().status, 402);
+    connection
+        .batch("UPDATE tenants SET token_balance_micro_cents=1 WHERE id='t1'")
+        .unwrap();
+    assert_eq!(check()["allowed"], Value::Bool(true));
+    connection.batch("UPDATE tenants SET billing_model='subscription',monthly_spend_limit_cents=1000,monthly_spend_alert_cents=375 WHERE id='t1'; INSERT INTO token_usage(tenant_id,provider,model,project_id,cost_micro_cents,created_at) VALUES ('t1','guard-test','model','project-a',3000000,'2025-05-14T12:00:00Z'),('t1','guard-test','model','project-a',1000000,'2025-05-15T11:00:00Z');").unwrap();
+    assert_eq!(check()["allowed"], Value::Bool(true));
+    assert_eq!(check()["allowed"], Value::Bool(true));
+    let alerts=connection.query("SELECT COUNT(*)::text FROM cost_alerts WHERE tenant_id='t1' AND title='Spending alert threshold reached'",&[]).unwrap();
+    assert_eq!(alerts.rows[0][0].as_deref(), Some("1"));
+    connection.batch("INSERT INTO budget_policies(tenant_id,name,period,hard_limit_cents,action_on_hard) VALUES ('t1','guard-policy','daily',200,'block')").unwrap();
+    assert_eq!(check()["allowed"], Value::Bool(true));
+    connection
+        .batch("UPDATE budget_policies SET period='monthly' WHERE name='guard-policy'")
+        .unwrap();
+    assert_eq!(check()["allowed"], Value::Bool(false));
+    connection.batch("UPDATE budget_policies SET scope='project',scope_filter='other' WHERE name='guard-policy'").unwrap();
+    assert_eq!(check()["allowed"], Value::Bool(true));
+    connection
+        .batch("UPDATE tenants SET monthly_spend_limit_cents=400 WHERE id='t1'")
+        .unwrap();
+    assert_eq!(check()["allowed"], Value::Bool(false));
+    connection.batch("DELETE FROM budget_policies WHERE name='guard-policy'; DELETE FROM token_usage WHERE provider='guard-test'; DELETE FROM cost_alerts WHERE tenant_id='t1' AND title='Spending alert threshold reached'; UPDATE tenants SET monthly_spend_limit_cents=NULL,monthly_spend_alert_cents=NULL,token_balance_micro_cents=0,billing_model='subscription' WHERE id='t1'").unwrap();
 }

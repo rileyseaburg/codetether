@@ -38,11 +38,6 @@ class CostAnomalyResponse(BaseModel):
     deviation_factor: float
 
 
-class EnforceBudgetResponse(BaseModel):
-    allowed: bool
-    reason: Optional[str] = None
-
-
 # ========================================
 # Helper
 # ========================================
@@ -82,19 +77,3 @@ async def detect_anomalies(
         )
         for a in anomalies
     ]
-
-
-# ========================================
-# Budget Check (Public for UI)
-# ========================================
-
-
-@router.get('/budget-check', response_model=EnforceBudgetResponse)
-async def check_budget(
-    user: UserSession = Depends(require_auth),
-    finops: FinOpsService = Depends(get_finops_service),
-):
-    """Check if the tenant's budget allows new AI operations."""
-    tenant_id = _get_tenant_id(user)
-    allowed, reason = await finops.enforce_budget(tenant_id)
-    return EnforceBudgetResponse(allowed=allowed, reason=reason)

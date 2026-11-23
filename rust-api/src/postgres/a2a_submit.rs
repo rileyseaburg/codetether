@@ -55,6 +55,11 @@ pub fn send<A: Authenticate>(
         Ok(false) => return Err(Error::Forbidden),
         Err(_) => return Err(Error::Unavailable),
     }
+    let budget = super::finops_guard::check(&runtime.database, binding.tenant_id(), now)
+        .map_err(|_| Error::Unavailable)?;
+    if budget.get("allowed") != Some(&Value::Bool(true)) {
+        return Err(Error::Forbidden);
+    }
     let created = submission::prepare(request, &binding, &runtime.routing, now)?
         .commit(&mut database, |task| {
             runtime.execution_publisher.publish(task)

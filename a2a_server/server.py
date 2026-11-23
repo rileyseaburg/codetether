@@ -254,15 +254,6 @@ class A2AServer:
         # Runs after tenant extraction in the request lifecycle.
         self.app.add_middleware(PolicyAuthorizationMiddleware)
 
-        # Add budget enforcement middleware (checks token budgets before AI ops)
-        # Runs after tenant extraction.
-        try:
-            from .budget_middleware import BudgetEnforcementMiddleware
-
-            self.app.add_middleware(BudgetEnforcementMiddleware)
-        except Exception as e:
-            logger.warning(f'Budget enforcement middleware not loaded: {e}')
-
         # Add tenant context middleware (extracts tenant from JWT)
         self.app.add_middleware(TenantContextMiddleware)
 

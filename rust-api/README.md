@@ -1118,3 +1118,18 @@ checking the existing one-hour alert deduplication window. Alert insertion
 failure rolls back evaluation timestamps as well. This operation reports policy
 actions; it does not execute webhooks or enforce request-time blocks. The Python
 evaluation endpoint, service method, and result model have been removed.
+
+Native request-time budget admission checks prepaid balances, monthly limits,
+and blocking policies before task creation or session resume. A2A normal and
+streaming submission use the same check after workspace authorization.
+`GET /v1/finops/budget-check` exposes the decision to the authenticated tenant.
+Policy windows and user/model/project filters are honored; calculations use
+UTC and decimal arithmetic. Rejected HTTP operations return 402 with
+`BUDGET_EXCEEDED`; A2A reports a protocol permission error. Dependency failures
+return unavailability rather than allowing work. Tenant IDs in request headers
+cannot select the budget. Threshold alerts retain the previous crossing
+heuristic and are deduplicated under a per-tenant lock. Native MCP currently
+exposes only read/cancel tools, so discovery, inspection, and cancellation stay
+available when a balance is exhausted. These checks do not reserve funds for
+future usage or initiate automatic top-ups. The Python budget middleware and
+FinOps enforcement method have been removed.

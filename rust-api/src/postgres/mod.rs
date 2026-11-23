@@ -540,3 +540,5 @@ pub mod finops_forecast;
 pub mod finops_policies;
 
 pub mod finops_evaluate;
+
+pub mod finops_guard;
