@@ -66,6 +66,7 @@ pub fn admit(
     journal::admit(
         config,
         Plan {
+            kube_address: &gateway.address().to_string(),
             scope: s,
             namespace: c.namespace,
             service_uid: &service.uid,

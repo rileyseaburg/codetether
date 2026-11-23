@@ -69,7 +69,9 @@ pub fn run(
             session: get("session_id")?,
             key: get("operation_key")?,
         };
+        let address=gateway.address().to_string();
         let plan = Plan {
+            kube_address: &address,
             scope,
             namespace: get("namespace")?,
             service_uid: get("service_uid")?,

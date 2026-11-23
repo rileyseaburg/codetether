@@ -39,6 +39,7 @@ pub fn execute(
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
     one(&mut c,"SELECT jsonb_build_object('id',id) FROM workspaces WHERE id=$1 AND tenant_id=$2 FOR UPDATE",&[Some(s.workspace),Some(s.tenant)])?.ok_or(Error::Forbidden)?;
     let row=one(&mut c,"SELECT to_jsonb(o) FROM knative_cleanup_operations o WHERE tenant_id=$1 AND workspace_id=$2 AND session_id=$3 AND operation_key=$4",&[Some(s.tenant),Some(s.workspace),Some(s.session),Some(s.key)])?.ok_or(Error::Conflict)?;
+    if text(&row,"kube_address")? != Some(client.address().to_string().as_str()) {return Err(Error::Conflict);}
     let phase = text(&row, "phase")?.ok_or(Error::Invalid)?;
     if phase == "completed" {
         return Ok(Outcome::Completed);

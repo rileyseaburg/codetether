@@ -3487,6 +3487,18 @@ again checks eligibility under the workspace lock and records the observed UIDs.
 
 A missing Service or Trigger is not replaced with a synthetic UID; it returns a
 conflict for reconciliation. Missing sessions, orphaned workspaces, and active
-sessions are not adopted by this path. Automatic inventory-to-admission wiring,
-recovery selection for adopted records, and partial/orphan resource cleanup
-remain unfinished. Existing Python GC therefore remains in place.
+sessions are not adopted by this path. Automatic inventory-to-admission wiring and partial/orphan resource cleanup
+remain unfinished. Recovery selection for adopted records is described below. Existing Python GC therefore remains in place.
+
+Migration 076 binds cleanup records to `kube_address`. Every new admission stores
+an explicit canonical loopback gateway address; replay with a changed address
+conflicts. The executor checks this binding before querying Kubernetes. Older
+unbound records require explicit reconciliation and cannot execute automatically.
+
+The cleanup cycle now selects unfinished bound journal records independently
+of native provisioning history, so an adopted legacy pair can resume after a
+restart. It retains tenant, namespace, gateway, ownership, and idle-work checks.
+Native provisioning receipts are still used to discover new candidates, but are
+not required to resume an already-admitted cleanup. A record for another gateway
+is neither selected nor executed. Automatic legacy inventory scanning and
+partial/orphan resource handling remain unfinished.

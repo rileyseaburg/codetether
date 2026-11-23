@@ -12908,8 +12908,10 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
  use codetether_api::{json::{Object,Value},postgres::{knative_cleanup::{self as gc,Scope,Plan,Phase},agent_trigger_operation as trigger,execution_claim::Error}};
  let mut c=db.connect();
  c.batch("INSERT INTO users(id,email,password_hash,tenant_id) VALUES('gc-user','gc@example.invalid','unused','t1'); INSERT INTO workspaces(id,name,path,tenant_id) VALUES('gc-workspace','GC','/gc','t1'); INSERT INTO sessions(id,workspace_id,tenant_id,created_at,updated_at,last_activity_at) VALUES('gc-session','gc-workspace','t1','2000-01-01','2000-01-01','2000-01-01')").unwrap();
+ let gc_listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+ let gc_address=gc_listener.local_addr().unwrap().to_string();
  let scope=||Scope{tenant:"t1",workspace:"gc-workspace",session:"gc-session",key:"gc-key"};
- let plan=||Plan{scope:scope(),namespace:"workers",service_uid:"service-uid",trigger_uid:"trigger-uid",idle_before:now};
+ let plan=||Plan{kube_address:&gc_address,scope:scope(),namespace:"workers",service_uid:"service-uid",trigger_uid:"trigger-uid",idle_before:now};
  let empty=Object::new();
  let trigger_plan=||trigger::Plan{scope:trigger::Scope{tenant:"t1",workspace:"gc-workspace",user:"gc-user",key:"gc-trigger"},task:"gc-task",session:"gc-session",intent:&empty,plan:&empty};
  c.batch("BEGIN").unwrap();trigger::admit(&mut c,trigger_plan()).unwrap();c.batch("COMMIT").unwrap();
@@ -12925,9 +12927,9 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
  assert!(matches!(gc::admit(&runtime.database,plan(),||true),Err(Error::Conflict)));
  c.batch("UPDATE interactive_session_operations SET status='completed' WHERE id='gc-interactive'").unwrap();
  {
-  use std::{net::TcpListener,io::{BufReader,Write}};
+  use std::{io::{BufReader,Write}};
   use codetether_api::{http::{self,client::LocalClient},postgres::knative_cleanup_legacy::{self as legacy,Candidate}};
-  let listener=TcpListener::bind("127.0.0.1:0").unwrap();let gateway=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap();
+  let listener=gc_listener.try_clone().unwrap();let gateway=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap();
   let server=std::thread::spawn(move||{
    for (group,kind,name,uid) in [("serving.knative.dev","Service","codetether-session-gc-session","service-uid"),("eventing.knative.dev","Trigger","trigger-session-gc-session","trigger-uid")] {
     let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();let req=http::read_request(&mut BufReader::new(&stream)).unwrap();assert_eq!(req.method,"GET");assert!(req.target.ends_with(name));
@@ -12955,14 +12957,14 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
  c.batch("DELETE FROM agent_trigger_operations WHERE task_id='gc-task'; DELETE FROM knative_cleanup_operations WHERE workspace_id='gc-workspace'").unwrap();
  gc::admit(&runtime.database,plan(),||true).unwrap();
  use codetether_api::{http::{self,client::LocalClient},postgres::knative_cleanup_execute::{execute,Outcome}};
- use std::{net::TcpListener,io::{BufReader,Write}};
+ use std::{io::{BufReader,Write}};
  let resource=|trigger:bool| {
   let (group,kind,name,uid)=if trigger {("eventing.knative.dev","Trigger","trigger-session-gc-session","trigger-uid")} else {("serving.knative.dev","Service","codetether-session-gc-session","service-uid")};
   format!(r#"{{"apiVersion":"{group}/v1","kind":"{kind}","metadata":{{"name":"{name}","namespace":"workers","uid":"{uid}","resourceVersion":"42","labels":{{"codetether.run/session":"gc-session","codetether.run/tenant":"t1","codetether.run/codebase":"gc-workspace"}}}}}}"#)
  };
  let missing=|trigger:bool|format!(r#"{{"kind":"Status","reason":"NotFound","details":{{"name":"{}"}}}}"#,if trigger {"trigger-session-gc-session"} else {"codetether-session-gc-session"});
  let attempt=|trigger:bool,steps:Vec<(&'static str,u16,String)>| {
-  let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+  let listener=gc_listener.try_clone().unwrap();
   let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap();
   let server=std::thread::spawn(move||{
    for (method,status,body) in steps {
@@ -13007,6 +13009,11 @@ fn exercise_knative_cleanup_cycle<A>(db:&Database,runtime:&mut codetether_api::p
   }
  });
  let first=run(&runtime.database,&gateway,options("t1"),||true).unwrap();assert_eq!(first.admitted,1);assert_eq!(first.progressed,1);
+ let other=LocalClient::new("127.0.0.1:1".parse().unwrap(),Duration::from_secs(1)).unwrap();
+ assert_eq!(run(&runtime.database,&other,options("t1"),||true).unwrap().considered,0);
+ assert!(matches!(codetether_api::postgres::knative_cleanup_execute::execute(&runtime.database,&other,codetether_api::postgres::knative_cleanup::Scope{tenant:"t1",workspace:"cycle-workspace",session:"cycle-session",key:"gc-cycle-task"},now,||true),Err(codetether_api::postgres::execution_claim::Error::Conflict)));
+ // Recovery must use the durable cleanup record even without provisioning history.
+ c.batch("DELETE FROM agent_trigger_operations WHERE task_id='cycle-task'").unwrap();
  let second=run(&runtime.database,&gateway,options("t1"),||true).unwrap();assert_eq!(second.admitted,0);assert_eq!(second.completed,1);
  server.join().unwrap();
  assert_eq!(run(&runtime.database,&gateway,options("t1"),||true).unwrap().considered,0);
