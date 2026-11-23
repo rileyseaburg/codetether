@@ -1,4 +1,4 @@
-//! JSON ingress for authenticated email continuations. Multipart provider
+//! JSON and text-form ingress for authenticated email continuations. Provider
 //! webhooks require a separate verified identity adapter, not a trust bypass.
 use super::{
     conversation_runtime::{Authenticate, Runtime},
@@ -88,22 +88,35 @@ fn parse(request: &Request) -> Result<Object, (u16, &'static str)> {
         return Err((413, "email_too_large"));
     }
     let types: Vec<_> = request.header_values("content-type").collect();
-    if types.len() != 1
-        || !std::str::from_utf8(types[0]).is_ok_and(|s| {
-            s.split(';')
-                .next()
-                .unwrap_or("")
-                .trim()
-                .eq_ignore_ascii_case("application/json")
-        })
-    {
-        return Err((415, "json_required"));
+    if types.len() != 1 {
+        return Err((415, "unsupported_email_media_type"));
     }
-    let Value::Object(fields) =
-        json::parse(std::str::from_utf8(&request.body).map_err(|_| (422, "invalid_email"))?)
-            .map_err(|_| (422, "invalid_email"))?
-    else {
-        return Err((422, "invalid_email"));
+    let content_type =
+        std::str::from_utf8(types[0]).map_err(|_| (415, "unsupported_email_media_type"))?;
+    let media = content_type.split(';').next().unwrap_or("").trim();
+    let fields = if media.eq_ignore_ascii_case("application/json") {
+        let Value::Object(fields) =
+            json::parse(std::str::from_utf8(&request.body).map_err(|_| (422, "invalid_email"))?)
+                .map_err(|_| (422, "invalid_email"))?
+        else {
+            return Err((422, "invalid_email"));
+        };
+        fields
+    } else if media.eq_ignore_ascii_case("multipart/form-data") {
+        let fields =
+            crate::http::form::decode(content_type, &request.body).map_err(
+                |error| match error {
+                    crate::http::form::Error::TooLarge => (413, "email_too_large"),
+                    crate::http::form::Error::Unsupported => (415, "unsupported_email_form"),
+                    crate::http::form::Error::Malformed => (422, "invalid_email_form"),
+                },
+            )?;
+        fields
+            .into_iter()
+            .map(|(key, value)| (key, Value::String(value)))
+            .collect::<Object>()
+    } else {
+        return Err((415, "unsupported_email_media_type"));
     };
     let expected = ["delivery_id", "from", "to", "subject", "text"];
     if fields.len() != expected.len()

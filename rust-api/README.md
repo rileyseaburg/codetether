@@ -606,11 +606,11 @@ record is rejected; it never falls back to a global workspace. Legacy sessions
 with no tenant field inherit only their authoritative workspace ownership.
 The subsequent authorization and atomic insert recheck ownership.
 
-The Rust HTTP host exposes the authenticated JSON form at `/v1/email/inbound`.
-This is not a direct SendGrid multipart webhook adapter. Provider ingress must verify
+The Rust HTTP host exposes authenticated JSON and multipart text forms at
+`/v1/email/inbound`. This is not a direct SendGrid webhook adapter. Provider ingress must verify
 its transport and map sender identity to an authorized user before submitting a
 reply; neither an email From header nor a provider service identity alone grants
-user session access. The HTTP form/MIME adapter and provider identity mapping
+user session access. The raw MIME adapter and provider identity mapping
 remain unfinished, so the Python inbound handler is still present.
 
 
@@ -641,3 +641,18 @@ A committed task returns 202 with `success`, `task_id`, `status: "queued"` and
 `published: false`. Duplicate receipt or changed scope returns 409; an uncertain
 commit returns 503 with `email_commit_unknown`. Preserve the delivery identifier
 on retries. No response implies that a worker has executed the task.
+
+
+The same endpoint accepts a bounded text-only subset of
+[multipart/form-data (RFC 7578)](https://www.rfc-editor.org/rfc/rfc7578.html).
+Submit the same five fields using `Content-Disposition: form-data; name="..."`
+parts. Boundaries may be quoted; field values use UTF-8, with optional
+`Content-Type: text/plain; charset=utf-8`. The parser bounds boundaries to 70
+bytes, each part's headers to 8 KiB and eight headers, total fields to 32, and the
+whole body to 1 MiB. The email endpoint still requires exactly its five fields.
+
+Duplicate fields, file parts, transfer encodings, non-UTF-8 values, preambles and
+epilogues are rejected. No attachment is written to disk. Multipart decoding
+uses the same verified-sender, OPA and receipt checks as JSON; accepting this
+media type does not authorize a provider to impersonate a user. Provider-specific
+extra fields and raw MIME messages still require the remaining ingress adapter.

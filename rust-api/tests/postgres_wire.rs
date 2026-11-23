@@ -7374,6 +7374,13 @@ fn exercise_notification_dispatch(db: &Database, config: &codetether_api::postgr
     assert_eq!(accepted.get("status"),Some(&Value::String("queued".into())));
     assert_eq!(accepted.get("published"),Some(&Value::Bool(false)));
     assert_eq!(handle(&http_request).status,409);
+    let multipart=[("delivery_id","multipart-email-one"),("from","sender@example.test"),("to","task+email-session@inbound.example.test"),("subject","Re: résumé"),("text","Please continue")].into_iter().map(|(name,value)|format!("--mail-boundary\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n")).collect::<String>()+"--mail-boundary--\r\n";
+    http_request.body=multipart.as_bytes().to_vec();
+    http_request.headers=vec![codetether_api::http::Header {name:"content-type".into(),value:b"multipart/form-data; boundary=\"mail-boundary\"".to_vec()}];
+    assert_eq!(handle(&http_request).status,202);
+    assert_eq!(handle(&http_request).status,409);
+    http_request.body=multipart.replace("sender@example.test","impostor@example.test").into_bytes();
+    assert_eq!(handle(&http_request).status,403);
     http_request.method="GET".into();
     assert_eq!(handle(&http_request).status,405);
     assert!(runtime.handle(&http_request,&now).is_some());
