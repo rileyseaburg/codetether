@@ -51,6 +51,7 @@ pub fn reject(
         Some(binding.repository),
         Some(binding.workspace),
         Some(expected.task.as_str()),
+        Some("false"),
     ];
     let row = one(
         &mut c,
@@ -61,6 +62,7 @@ pub fn reject(
     if github_success::candidate(&row, binding)? != *expected {
         return Err(Error::Conflict);
     }
+    if one(&mut c,"SELECT to_jsonb(j) FROM github_review_admissions j WHERE tenant_id=$1 AND parent_task_id=$2 FOR SHARE",&[Some(binding.tenant),Some(&expected.task)])?.is_some() {return Err(Error::Conflict)}
     let operation = format!("terminal:{}", expected.task);
     // The successful publisher locks this same task before reserving. Whichever
     // wins prevents the other from sending or rewriting contradictory evidence.

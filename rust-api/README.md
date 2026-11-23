@@ -72,7 +72,7 @@ from the intake record, not editable task metadata. Error text is preferred over
 result text and is bounded at a UTF-8 boundary to keep the comment within its
 size limit. The `terminal:<task_id>` publication key prevents repeat sends.
 Confirmed reports disappear from pending discovery; uncertain sends remain
-fenced for reconciliation. Review admission and the background startup loop are still pending.
+fenced for reconciliation. The background startup loop is still pending.
 
 `github::Client::verify_completion` checks remote proof for a completed build.
 The caller supplies the issue/PR number, branch, base branch, and original commit
@@ -82,7 +82,7 @@ have a matching open PR. In both cases the branch ref must resolve to a commit
 matching the PR head. Missing PRs, unchanged commits, foreign/retargeted PRs,
 inconsistent snapshots, and revoked authorization produce no proof. The result
 contains the verified PR number, canonical URL, and commit. The runtime uses this proof for durable successful-task reporting; review
-admission is still pending.
+admission now runs before the success comment.
 
 `Runtime::report_github_success` discovers completed native build continuations
 whose recorded run also completed. It reconstructs verification inputs from the
@@ -93,8 +93,7 @@ the verified PR/commit through the durable terminal-comment path. Missing or
 inconsistent proof returns an unverified outcome and sends no success comment.
 Confirmed publications leave pending discovery. Missing-PR and unchanged-head outcomes now atomically fail the task and its
 recorded run with the same explanatory error. Other unverified outcomes leave
-status unchanged; automatic review/merge admission and background scheduling
-remain unfinished.
+status unchanged; merge admission and background scheduling remain unfinished.
 
 Completion rejection rechecks the exact admitted candidate, including its run
 and result, while holding task/run locks. Revoked access or a failed commit rolls
@@ -113,8 +112,18 @@ hash matches the existing Python canonical JSON format, including Unicode
 escaping. The reviewer's delegated capability permits `github:review_pr` only;
 merge remains a separate, narrower stage. The plan requires complete, allowed
 local provenance and preserves the Issue DoD checklist and terminal-verdict
-contract. Database admission, review publication, and merge continuation remain
-to be connected; building a plan does not dispatch work.
+contract.
+
+`postgres::github_review_admission::admit` commits a pending review task, its
+queued run, and a unique parent-task receipt together. It rechecks the immutable
+completion candidate and workspace authorization under database locks, and
+checks cleanup and budget gates before creating work. Authorization revocation
+or a failed commit rolls back the entire handoff. Replaying the same proof
+returns the recorded task/run; changed proof conflicts. The successful-build
+runtime admits the review before publishing its terminal comment. A build
+already handed to review cannot subsequently be rewritten as a failed proof.
+Review publication, merge continuation, and background scheduling remain
+unfinished.
 
 ## Agent provenance verifier
 
@@ -137,8 +146,8 @@ The OPA client now derives `native_provenance_allowed` from the authenticated
 policy input on every evaluation, replacing any caller-supplied verdict. The
 canonical and chart-bundled Rego policies require that verdict alongside their
 existing provenance checks. Public authorization routes retain their existing
-exception. The GitHub review handoff still needs the verifier before the Python
-implementation can be removed.
+exception. The GitHub review handoff uses the verifier; remaining Python
+provenance callers still need migration before that implementation can be removed.
 
 ## Worker release contract
 

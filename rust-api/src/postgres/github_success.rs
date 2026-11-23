@@ -19,6 +19,7 @@ pub struct Candidate {
     pub base_branch: String,
     pub original_head: String,
     pub result: String,
+    pub actor: String,
 }
 impl Candidate {
     pub fn expected(&self) -> Expected<'_> {
@@ -56,6 +57,7 @@ pub fn next(
             Some(binding.repository),
             Some(binding.workspace),
             None,
+            Some("false"),
         ],
     )?;
     let result = row.map(|row| candidate(&row, binding)).transpose()?;
@@ -148,5 +150,6 @@ pub(super) fn candidate(row: &Object, binding: &Binding<'_>) -> Result<Candidate
         )?,
         original_head: required(plan, "github_check_head_sha")?,
         result: text(row, "result")?.unwrap_or("").into(),
+        actor: text(context, "actor")?.unwrap_or("").into(),
     })
 }

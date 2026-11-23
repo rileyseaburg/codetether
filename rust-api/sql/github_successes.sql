@@ -11,10 +11,10 @@ WHERE i.tenant_id=$1 AND i.installation_id=$2::bigint AND i.repository=$3
   AND i.workspace_id=$4 AND i.admission_metadata IS NOT NULL AND i.consumed_at IS NOT NULL
   AND ($5::text IS NULL OR t.id=$5)
   AND t.status='completed' AND r.status='completed'
-  AND NOT EXISTS (
+  AND ($6::boolean OR NOT EXISTS (
       SELECT 1 FROM github_comment_publications p
       WHERE p.tenant_id=i.tenant_id AND p.installation_id=i.installation_id
         AND p.repository=i.repository AND p.operation='terminal:'||t.id AND p.state='sent'
-  )
+  ))
 ORDER BY t.completed_at NULLS LAST,t.id
 LIMIT 1

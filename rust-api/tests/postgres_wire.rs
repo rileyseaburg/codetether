@@ -16638,8 +16638,26 @@ fn exercise_github_success<A:codetether_api::postgres::conversation_runtime::Aut
     assert!(failure.body.contains("missing-pull-request"));
     // Re-arm this fixture as a fresh successful completion for the proof test.
     c.batch("UPDATE tasks SET status='completed',error=NULL WHERE id='native-github-build-failed'; UPDATE task_runs SET status='completed',last_error=NULL WHERE id='native-github-build-run'").unwrap();
+    use codetether_api::{github::completion::Proof,postgres::github_review_admission::admit,timestamp::Timestamp};
+    let proof=Proof{number:55,url:"https://github.com/owner/repo/pull/55".into(),head:sha.clone(),base_head:"c".repeat(40),branch:candidate.branch.clone(),base_branch:candidate.base_branch.clone()};
+    let now=Timestamp::now_naive_utc().unwrap();
+    let mut checks=0;
+    assert!(matches!(admit(&runtime.database,binding,&candidate,&proof,&now,|_|{checks+=1;if checks==2 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM github_review_admissions",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.batch("CREATE FUNCTION reject_review_admission() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER reject_review_admission AFTER INSERT ON github_review_admissions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_review_admission();").unwrap();
+    assert!(matches!(admit(&runtime.database,binding,&candidate,&proof,&now,|_|Ok(())),Err(Error::OutcomeUnknown)));
+    c.batch("DROP TRIGGER reject_review_admission ON github_review_admissions; DROP FUNCTION reject_review_admission();").unwrap();
+    assert_eq!(c.query("SELECT count(*)::text FROM github_review_admissions",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     let outcome=runtime.report_github_success(binding,&gateway,credential).unwrap();
     assert!(matches!(outcome,Outcome::Reported{task,proof} if task==child && proof.number==55 && proof.head==sha));
     server.join().unwrap();
+    let replay=admit(&runtime.database,binding,&candidate,&proof,&now,|_|Ok(())).unwrap();
+    assert!(!replay.created);
+    let again=admit(&runtime.database,binding,&candidate,&proof,&now,|_|Ok(())).unwrap();
+    assert_eq!(again.task,replay.task);assert_eq!(again.run,replay.run);
+    let changed=Proof{head:"d".repeat(40),..proof};
+    assert!(matches!(admit(&runtime.database,binding,&candidate,&changed,&now,|_|Ok(())),Err(Error::Conflict)));
+    assert!(matches!(reject(&runtime.database,binding,&candidate,Reason::UnchangedHead,|_|Ok(())),Err(Error::Conflict)));
+    assert_eq!(c.query("SELECT t.status,r.status,t.agent_type FROM github_review_admissions j JOIN tasks t ON t.id=j.task_id JOIN task_runs r ON r.id=j.run_id",&[]).unwrap().rows,vec![vec![Some("pending".into()),Some("queued".into()),Some("review".into())]]);
     assert_eq!(runtime.report_github_success(binding,&gateway,credential).unwrap(),Outcome::Idle);
 }

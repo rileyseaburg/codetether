@@ -113,6 +113,14 @@ impl<A: Authenticate> Runtime<A> {
             }
         };
         check()?;
+        super::github_review_admission::admit(
+            &self.database,
+            binding,
+            &candidate,
+            &proof,
+            &now()?,
+            |w| self.authorize_github_workspace(binding, credential, subject, w),
+        )?;
         let mut end = candidate.result.len().min(40_000);
         while !candidate.result.is_char_boundary(end) {
             end -= 1
