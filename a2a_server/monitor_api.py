@@ -5262,16 +5262,6 @@ async def _verify_workspace_ownership(
     return workspace
 
 
-class WorkspaceSyncRequest(BaseModel):
-    """Request model for workspace sync from worker."""
-
-    size_bytes: int
-    files_changed: int = 0
-    worker_id: Optional[str] = None
-
-
-
-
 @agent_router_alias.post('/workspaces/{workspace_id}/upload')
 async def upload_workspace_tarball(
     workspace_id: str,
@@ -5377,70 +5367,6 @@ async def upload_workspace_tarball(
     except Exception as e:
         logger.error(f'Failed to upload workspace {workspace_id}: {e}')
         raise HTTPException(status_code=500, detail=f'Upload failed: {str(e)}')
-
-
-@agent_router_alias.post('/workspaces/{workspace_id}/sync')
-async def sync_workspace_from_worker(
-    workspace_id: str,
-    sync_request: WorkspaceSyncRequest,
-):
-    """Receive sync notification from a worker (webhook).
-
-    Workers call this endpoint after syncing their local workspace to MinIO.
-    This updates the last_sync_at timestamp in the database.
-
-    Args:
-        workspace_id: The workspace ID being synced
-        sync_request: Sync details (size_bytes, files_changed)
-
-    Returns:
-        JSON acknowledgment
-    """
-    # Verify workspace exists (no tenant validation for worker sync)
-    workspace = await db.db_get_workspace(workspace_id)
-    if not workspace:
-        raise HTTPException(
-            status_code=404, detail=f'Workspace {workspace_id} not found'
-        )
-
-    # Update the workspace record
-    pool = await db.get_pool()
-    if not pool:
-        raise HTTPException(status_code=503, detail='Database not available')
-
-    try:
-        async with pool.acquire() as conn:
-            await conn.execute(
-                """
-                UPDATE workspaces
-                SET last_sync_at = NOW(), updated_at = NOW()
-                WHERE id = $1
-                """,
-                workspace_id,
-            )
-
-        logger.info(
-            f'Workspace {workspace_id} synced from worker {sync_request.worker_id}: '
-            f'{sync_request.size_bytes} bytes, {sync_request.files_changed} files changed'
-        )
-
-        # Update worker last-seen if provided
-        if sync_request.worker_id:
-            await db.db_update_worker_heartbeat(sync_request.worker_id)
-
-        return {
-            'acknowledged': True,
-            'workspace_id': workspace_id,
-            'size_bytes': sync_request.size_bytes,
-            'files_changed': sync_request.files_changed,
-            'synced_at': datetime.utcnow().isoformat(),
-        }
-
-    except Exception as e:
-        logger.error(f'Failed to update sync status for {workspace_id}: {e}')
-        raise HTTPException(status_code=500, detail=f'Sync failed: {str(e)}')
-
-
 
 
 AVAILABLE_VOICES = [

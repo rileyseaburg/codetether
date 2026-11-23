@@ -452,5 +452,118 @@ pub(super) fn exercise(db: &Database, config: &Config, opa: &Opa) {
     let rejected = download(path, "GET", false);
     assert_eq!(rejected.status, 409);
     assert!(!decode(&rejected).contains_key("url"));
+
+    c.batch("UPDATE workspaces SET minio_path=NULL,last_sync_at=NULL WHERE id='runtime-workspace'")
+        .unwrap();
+    let sync = |path: &str, body: &str, reply: Option<&'static str>, revoke: bool| {
+        use std::{
+            io::{BufRead, BufReader, Write},
+            net::TcpListener,
+            time::Duration,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let gateway = codetether_api::http::client::object_head::Gateway::new(
+            listener.local_addr().unwrap(),
+            "https://storage.example.test",
+            "test-gateway",
+        )
+        .unwrap();
+        let thread=reply.map(|reply| std::thread::spawn(move || {
+            listener.set_nonblocking(true).unwrap();
+            let deadline=std::time::Instant::now()+Duration::from_secs(10);
+            let mut stream=loop {
+                match listener.accept() {
+                    Ok((s,_))=>break s,
+                    Err(e) if e.kind()==std::io::ErrorKind::WouldBlock && std::time::Instant::now()<deadline=>std::thread::sleep(Duration::from_millis(10)),
+                    Err(e)=>panic!("missing HEAD: {e}"),
+                }
+            };
+            stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut reader=BufReader::new(&mut stream);
+            let mut first=String::new(); reader.read_line(&mut first).unwrap();
+            assert!(first.starts_with("HEAD https://storage.example.test/workspace-bucket/workspaces/runtime-workspace.tar.gz?"));
+            loop { let mut line=String::new(); assert!(reader.read_line(&mut line).unwrap()>0); if line=="\r\n" {break;} }
+            stream.write_all(reply.as_bytes()).unwrap();
+        }));
+        let response = codetether_api::postgres::workspace_sync::handle(
+            &Request {
+                method: "POST".into(),
+                target: path.into(),
+                headers: vec![codetether_api::http::Header {
+                    name: "content-type".into(),
+                    value: b"application/json".to_vec(),
+                }],
+                trailers: vec![],
+                body: body.as_bytes().to_vec(),
+            },
+            &CredentialReader(Identity {
+                tenant: "runtime-tenant",
+                revoke,
+                calls: Cell::new(0),
+            }),
+            Services {
+                database: config,
+                opa,
+                roles: &roles,
+            },
+            Some(&storage),
+            Some(&gateway),
+            &signing_time,
+        );
+        if let Some(thread) = thread {
+            thread.join().unwrap();
+        }
+        response
+    };
+    let path = "/v1/agent/workspaces/runtime-workspace/sync";
+    let body = r#"{"size_bytes":123,"etag":"\"fixture\"","files_changed":2}"#;
+    const GOOD: &str = "HTTP/1.1 200 OK\r\nContent-Length: 123\r\nETag: \"fixture\"\r\n\r\n";
+    assert_eq!(sync(path, body, Some(GOOD), true).status, 403);
+    assert_eq!(
+        sync(
+            path,
+            body,
+            Some("HTTP/1.1 200 OK\r\nContent-Length: 122\r\nETag: \"fixture\"\r\n\r\n"),
+            false
+        )
+        .status,
+        409
+    );
+    assert_eq!(
+        sync(
+            path,
+            body,
+            Some("HTTP/1.1 200 OK\r\nContent-Length: 123\r\nETag: \"different\"\r\n\r\n"),
+            false
+        )
+        .status,
+        409
+    );
+    assert_eq!(
+        sync(
+            path,
+            body,
+            Some("HTTP/1.1 404 Missing\r\nContent-Length: 0\r\n\r\n"),
+            false
+        )
+        .status,
+        409
+    );
+    assert_eq!(
+        sync(
+            "/v1/agent/workspaces/runtime-foreign/sync",
+            body,
+            None,
+            false
+        )
+        .status,
+        404
+    );
+    assert_eq!(sync(path, r#"{"size_bytes":123}"#, None, false).status, 422);
+    c.batch("DO $$ BEGIN IF EXISTS(SELECT 1 FROM workspaces WHERE id='runtime-workspace' AND last_sync_at IS NOT NULL) THEN RAISE EXCEPTION 'failed sync changed timestamp'; END IF; END $$").unwrap();
+    let response = sync(path, body, Some(GOOD), false);
+    assert_eq!(response.status, 200, "{:?}", decode(&response));
+    assert_eq!(decode(&response)["acknowledged"], Value::Bool(true));
+    c.batch("DO $$ BEGIN IF NOT EXISTS(SELECT 1 FROM workspaces WHERE id='runtime-workspace' AND last_sync_at IS NOT NULL AND minio_path='workspaces/runtime-workspace.tar.gz') THEN RAISE EXCEPTION 'sync not persisted'; END IF; END $$").unwrap();
     c.batch("DELETE FROM workspaces WHERE id IN ('runtime-workspace','runtime-foreign'); DELETE FROM tenants WHERE id IN ('runtime-tenant','runtime-other')").unwrap();
 }

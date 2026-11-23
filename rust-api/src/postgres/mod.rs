@@ -1046,3 +1046,5 @@ pub mod runtime_sessions;
 pub mod agent_status;
 
 pub mod workspace_download;
+
+pub mod workspace_sync;

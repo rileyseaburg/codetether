@@ -18,8 +18,8 @@ use crate::{
 };
 use std::path::Path;
 pub struct Config {
-    signer: Signer,
-    bucket: String,
+    pub(crate) signer: Signer,
+    pub(crate) bucket: String,
     expires: u32,
 }
 impl Config {
@@ -104,11 +104,12 @@ pub fn route(path: &str) -> Option<String> {
             .strip_suffix("/download")?,
     )
 }
-fn authorize(
+pub(crate) fn authorize(
     identity: &impl IdentityVerifier,
     opa: &Opa,
     roles: &RoleConfig,
     id: &str,
+    permission: &str,
 ) -> Result<(String, String), Error> {
     let user = identity.verify().map_err(|_| Error::Forbidden)?;
     let tenant = text(&user, "tenant_id")?
@@ -119,7 +120,7 @@ fn authorize(
         .ok_or(Error::Forbidden)?;
     let input = build_input(
         &user,
-        "codebases:read",
+        permission,
         &Object::from([
             ("tenant_id".into(), Value::String(tenant.into())),
             ("id".into(), Value::String(id.into())),
@@ -145,7 +146,13 @@ pub fn handle(
 ) -> Response {
     let result = (|| -> Result<Response, Error> {
         let id = route(request.path()).ok_or(Error::Invalid)?;
-        let owner = authorize(identity, services.opa, services.roles, &id)?;
+        let owner = authorize(
+            identity,
+            services.opa,
+            services.roles,
+            &id,
+            "codebases:read",
+        )?;
         if request.method != "GET" {
             return Ok(failure(405, "method_not_allowed"));
         }
@@ -171,7 +178,14 @@ pub fn handle(
         )?;
         let row=one(&mut c,"SELECT jsonb_build_object('minio_path',w.minio_path) FROM workspaces w WHERE w.id=$1 AND w.tenant_id=$2 AND w.status IS DISTINCT FROM 'pending_registration' FOR SHARE",&[Some(&id),Some(&owner.0)])?.ok_or(Error::Conflict)?;
         if stream {
-            if authorize(identity, services.opa, services.roles, &id)? != owner {
+            if authorize(
+                identity,
+                services.opa,
+                services.roles,
+                &id,
+                "codebases:read",
+            )? != owner
+            {
                 return Err(Error::Forbidden);
             }
             command(&mut c, "ROLLBACK", Transaction::Idle)?;
@@ -183,12 +197,7 @@ pub fn handle(
         if key != expected {
             return Ok(failure(409, "workspace_object_requires_explicit_migration"));
         }
-        let epoch = Timestamp::from_value(&Value::String("1970-01-01T00:00:00Z".into()))
-            .map_err(|_| Error::Invalid)?;
-        let seconds = now.elapsed_utc_micros(&epoch).div_euclid(1_000_000);
-        let utc = Timestamp::from_epoch_seconds(seconds as f64).map_err(|_| Error::Invalid)?;
-        let [y, m, d, h, min, s] = utc.calendar_parts();
-        let stamp = format!("{y:04}{m:02}{d:02}T{h:02}{min:02}{s:02}Z");
+        let stamp = signing_time(now)?;
         let url = config
             .signer
             .presign(
@@ -199,7 +208,14 @@ pub fn handle(
                 config.expires,
             )
             .map_err(|_| Error::Invalid)?;
-        if authorize(identity, services.opa, services.roles, &id)? != owner {
+        if authorize(
+            identity,
+            services.opa,
+            services.roles,
+            &id,
+            "codebases:read",
+        )? != owner
+        {
             return Err(Error::Forbidden);
         }
         command(&mut c, "COMMIT", Transaction::Idle)?;
@@ -220,6 +236,14 @@ pub fn handle(
         Err(Error::Forbidden) => failure(403, "workspace_download_forbidden"),
         Err(_) => failure(503, "workspace_download_unavailable"),
     }
+}
+pub(crate) fn signing_time(now: &Timestamp) -> Result<String, Error> {
+    let epoch = Timestamp::from_value(&Value::String("1970-01-01T00:00:00Z".into()))
+        .map_err(|_| Error::Invalid)?;
+    let seconds = now.elapsed_utc_micros(&epoch).div_euclid(1_000_000);
+    let utc = Timestamp::from_epoch_seconds(seconds as f64).map_err(|_| Error::Invalid)?;
+    let [y, m, d, h, min, s] = utc.calendar_parts();
+    Ok(format!("{y:04}{m:02}{d:02}T{h:02}{min:02}{s:02}Z"))
 }
 #[cfg(test)]
 mod tests {

@@ -8536,6 +8536,40 @@ response must include a valid length. Callers must still validate status and
 expected size/checksum/version before accepting an upload; metadata alone is not
 an upload-completion policy.
 
-This transport is groundwork for workspace upload completion. The Python upload
-and sync routes remain until that workflow is wired and verified. Protocol basis:
+This transport is groundwork for workspace upload completion. The Python upload route remains until direct upload is wired and verified.
+Sync acknowledgment is implemented below. Protocol basis:
 [HTTP HEAD semantics, RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#name-head).
+
+### Workspace sync acknowledgment
+
+`POST /v1/agent/workspaces/{id}/sync` now requires a verified tenant identity
+and OPA `codebases:write`. Send `application/json` with `size_bytes` (1 through
+524288000), `etag` (the quoted strong ETag from the object upload), and optional
+nonnegative `files_changed`. Arbitrary `worker_id` claims are rejected; heartbeat
+updates belong to the authenticated worker heartbeat endpoint.
+
+Alongside `CODETETHER_OBJECT_STORAGE_FILE`, configure
+`CODETETHER_OBJECT_GATEWAY_FILE` to reference a JSON file such as:
+
+```json
+{"address":"127.0.0.1:9084","origin":"https://storage.example.test","token_file":"/run/secrets/object-gateway-token"}
+```
+
+The gateway must accept absolute-form HTTPS HEAD requests, authenticate
+`Proxy-Authorization`, restrict forwarding to the configured storage origin,
+and verify upstream TLS. It must preserve S3 response headers. The API signs a
+30-second HEAD request for `workspaces/{id}.tar.gz`; the gateway never receives
+the storage signing secret. Missing configuration fails closed.
+
+While holding the tenant workspace row lock, the API compares the observed
+object size and ETag, rechecks authorization, and commits the object path and
+sync timestamp. Mismatched or missing objects return 409 without updating the
+workspace. Foreign workspaces return 404. A 503 means the outcome is unavailable;
+check workspace state before retrying. `files_changed` is caller metadata, not
+an inspected archive count. Acknowledgment records an observation of the mutable
+object at HEAD time; it does not pin a version or guarantee future content, and
+an ETag is not asserted to be a cryptographic content checksum.
+
+The unauthenticated Python sync handler has been removed. Direct multipart
+upload migration is still pending; this endpoint acknowledges an object already
+uploaded to storage and does not itself transfer archive bytes.
