@@ -68,6 +68,10 @@ impl<A: Authenticate> Runtime<A> {
     /// Known routes fail closed on identity or dependency failures.
     pub fn handle(&self, request: &Request, now: &Timestamp) -> Option<Response> {
         let path = request.path();
+        if super::ralph_cancel::route(path).is_some() {
+            let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
+            return Some(super::ralph_cancel::handle(self,request,&identity,now));
+        }
         if path==super::ralph_runs::PATH && request.method=="POST" {
             let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
             return Some(super::ralph_create::handle(self,request,&identity,now));

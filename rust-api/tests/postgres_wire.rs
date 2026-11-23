@@ -7202,7 +7202,7 @@ fn exercise_executable_service(mode: &str) {
     rotate("valid");
     let auth=Arc::new(KeycloakAuthentication::new(TrustedIssuer::new(
         "https://keycloak.example/realms/test".into(),"test".into(),["test-api".into()].into(),json::encode(&fixture["jwks"]),4102444800,
-    ).unwrap(),config));
+    ).unwrap(),config.clone()));
     let identity=ServiceIdentity::new(auth.clone(),token_path.clone()).unwrap();
     assert_eq!(identity.verify().unwrap()["tenant_id"],Value::String("cron-tenant".into()));
     rotate("viewer");
@@ -7347,6 +7347,7 @@ fn exercise_executable_service(mode: &str) {
     let listening=receive.recv_timeout(Duration::from_secs(10)).unwrap();
     assert!(listening.starts_with("Rust API listening"));
     let mut ralph_client=None;
+    let mut ralph_created=None;
     if ralph {
         let addr=listening.strip_prefix("Rust API listening on http://").unwrap().split(';').next().unwrap().parse().unwrap();
         let client=codetether_api::http::client::LocalClient::new(addr,Duration::from_secs(5)).unwrap();
@@ -7373,6 +7374,7 @@ fn exercise_executable_service(mode: &str) {
         assert_eq!(body["codebase_id"],Value::String("cron-space".into()));
         let Value::String(id)=&body["id"]else{panic!()};
         assert_eq!(setup.query("SELECT tenant_id FROM ralph_runs WHERE id=$1",&[Some(id)]).unwrap().rows[0][0].as_deref(),Some("cron-tenant"));
+        ralph_created=Some(id.clone());
         ralph_client=Some(client);
     }
     let deadline=Instant::now()+Duration::from_secs(10);
@@ -7401,6 +7403,27 @@ fn exercise_executable_service(mode: &str) {
     if cronjobs {
         assert_eq!(setup.query("SELECT count(*)::text FROM cronjob_runs WHERE tenant_id='cron-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
         setup.batch("UPDATE cronjobs SET next_run_at='2000-01-01' WHERE tenant_id='cron-tenant';").unwrap();
+    }
+    if let (Some(client),Some(id))=(&ralph_client,&ralph_created) {
+        let cancel_path=format!("/v1/ralph/runs/{id}/cancel");
+        let task=setup.query("SELECT id FROM tasks WHERE metadata->>'ralph_run_id'=$1",&[Some(id)]).unwrap().rows[0][0].clone().unwrap();
+        setup.batch("INSERT INTO workers(worker_id,name,tenant_id,status) VALUES ('ralph-cancel-worker','Worker','cron-tenant','active')").unwrap();
+        setup.query("UPDATE tasks SET status='running',worker_id='ralph-cancel-worker' WHERE id=$1",&[Some(&task)]).unwrap();
+        setup.query("INSERT INTO task_runs(id,task_id,tenant_id,status,lease_owner,lease_expires_at,started_at) VALUES ('ralph-cancel-lease',$1,'cron-tenant','running','ralph-cancel-worker',NOW()+interval '1 minute',NOW())",&[Some(&task)]).unwrap();
+        setup.batch("CREATE FUNCTION fail_ralph_cancel() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER fail_ralph_cancel AFTER UPDATE ON ralph_runs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.id<>'ralph-startup') EXECUTE FUNCTION fail_ralph_cancel()").unwrap();
+        assert_eq!(client.post_json(&cancel_path,b"").unwrap().status,503);
+        assert_eq!(setup.query("SELECT status FROM tasks WHERE id=$1",&[Some(&task)]).unwrap().rows[0][0].as_deref(),Some("running"));
+        assert_eq!(setup.query("SELECT lease_owner FROM task_runs WHERE id='ralph-cancel-lease'",&[]).unwrap().rows[0][0].as_deref(),Some("ralph-cancel-worker"));
+        setup.batch("DROP TRIGGER fail_ralph_cancel ON ralph_runs; DROP FUNCTION fail_ralph_cancel()").unwrap();
+        assert_eq!(client.post_json(&cancel_path,b"").unwrap().status,200);
+        assert_eq!(client.post_json(&cancel_path,b"").unwrap().status,200);
+        assert_eq!(setup.query("SELECT status FROM tasks WHERE id=$1",&[Some(&task)]).unwrap().rows[0][0].as_deref(),Some("cancelled"));
+        assert_eq!(setup.query("SELECT status,lease_owner,lease_expires_at::text FROM task_runs WHERE id='ralph-cancel-lease'",&[]).unwrap().rows[0],vec![Some("cancelled".into()),None,None]);
+        assert_eq!(setup.query("SELECT count(*)::text FROM ralph_runs r CROSS JOIN LATERAL jsonb_array_elements(r.logs) l WHERE r.id=$1 AND l->>'message'='Run cancelled by user'",&[Some(id)]).unwrap().rows[0][0].as_deref(),Some("1"));
+        use codetether_api::{postgres::{execution_finish,execution_claim::Error},conversations::worker_sync::WorkerIdentity,timestamp::Timestamp};
+        assert!(matches!(execution_finish::finish(&config,&WorkerIdentity{id:"ralph-cancel-worker".into(),tenant:"cron-tenant".into()},&execution_finish::Completion{task:&task,run:"ralph-cancel-lease",status:"completed",result:Some("late result"),error:None},&Timestamp::now_naive_utc().unwrap()),Err(Error::Conflict)));
+        assert_eq!(client.post_json("/v1/ralph/runs/missing/cancel",b"").unwrap().status,404);
+        assert_eq!(client.post_json(&format!("{cancel_path}?extra=1"),b"").unwrap().status,422);
     }
     if ralph {
         setup.batch("UPDATE tasks SET status='completed',result='STORY_COMPLETE' WHERE metadata->>'ralph_run_id'='ralph-startup'").unwrap();

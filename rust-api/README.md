@@ -5399,7 +5399,7 @@ work and before commit. Only confirmed commits publish worker notifications.
 Concurrent ticks and restart reconciliation reuse recorded tasks; a missing or
 unbound active attempt fails closed rather than dispatching a duplicate.
 
-Native cancellation and deletion still need wiring before the remaining
+Native deletion and manual recovery still need wiring before the remaining
 Python execution loop can be removed. Startup can now run the managed worker
 for explicitly configured workspaces, as described below.
 
@@ -5464,3 +5464,21 @@ story IDs must be unique, and unknown top-level fields are rejected.
 Creation is not automatically retried. If commit acknowledgement is uncertain,
 the 503 response contains `error: run_commit_unknown` and the generated
 `run_id`; reconcile it with the run-detail endpoint before submitting again.
+
+### Cancelling Ralph runs
+
+`POST /v1/ralph/runs/{run_id}/cancel` requires live Ralph, task, automation,
+and workspace write authority. It works even when the managed worker has
+stopped. Cancellation locks the run against dispatch, verifies each child's
+tenant/workspace/run/story association, then cancels active child tasks and
+revokes their active execution leases in the same transaction. Completed and
+failed child tasks retain their results. Missing historical child records do
+not prevent stopping the run; conflicting ownership or multiple active leases
+abort the transaction.
+
+The response remains `{"status":"cancelled","run_id":"..."}`. Repeating
+cancellation is safe and does not append another cancellation log. A completed
+or failed run returns 400; missing or foreign runs return 404. Requests with
+bodies or query parameters return 422. No cancellation event is published
+before confirmed commit. This fences later worker completion in storage;
+process termination still follows the worker's cancellation contract.

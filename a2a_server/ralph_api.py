@@ -867,36 +867,6 @@ async def trigger_recovery():
     return {'status': 'recovery_complete'}
 
 
-@ralph_router.post('/runs/{run_id}/cancel')
-async def cancel_ralph_run(run_id: str):
-    """Cancel a running Ralph run."""
-    db_run = await db.db_get_ralph_run(run_id)
-    if not db_run:
-        raise HTTPException(status_code=404, detail='Ralph run not found')
-
-    status = db_run.get('status')
-    if status not in ['pending', 'running']:
-        raise HTTPException(
-            status_code=400,
-            detail=f'Cannot cancel run with status {status}',
-        )
-
-    # Cancel the background task
-    task = _ralph_tasks.get(run_id)
-    if task and not task.done():
-        task.cancel()
-
-    # Update in database
-    await db.db_update_ralph_run(
-        run_id,
-        status='cancelled',
-        completed_at=datetime.now(timezone.utc),
-    )
-    await add_log_to_db(run_id, 'info', 'Run cancelled by user')
-
-    return {'status': 'cancelled', 'run_id': run_id}
-
-
 @ralph_router.delete('/runs/{run_id}')
 async def delete_ralph_run(run_id: str):
     """Delete a Ralph run from history."""
