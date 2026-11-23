@@ -962,3 +962,5 @@ mod mcp_workspaces;
 mod mcp_queue;
 
 mod mcp_registry;
+
+mod mcp_agent_discovery;

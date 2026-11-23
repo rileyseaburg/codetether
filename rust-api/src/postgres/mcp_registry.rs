@@ -31,29 +31,8 @@ pub fn invoke(
     } else {
         "agent:write"
     };
-    let user = identity.verify().map_err(|e| match e {
-        AccessError::Unauthenticated => HandlerError::Unauthorized,
-        AccessError::Forbidden => HandlerError::Forbidden,
-        AccessError::Unavailable => HandlerError::Unavailable,
-    })?;
-    let Some(Value::String(tenant)) = user
-        .get("tenant_id")
-        .filter(|v| matches!(v,Value::String(s) if !s.is_empty()))
-    else {
-        return Err(HandlerError::Forbidden);
-    };
-    let resource = Object::from([
-        ("tenant_id".into(), Value::String(tenant.clone())),
-        ("type".into(), Value::String("agent".into())),
-    ]);
-    let input = build_input(&user, permission, &resource, services.roles)
-        .map_err(|_| HandlerError::Unauthorized)?;
-    match services.opa.evaluate(Rule::Access, &input) {
-        Ok(true) => (),
-        Ok(false) => return Err(HandlerError::Forbidden),
-        Err(_) => return Err(HandlerError::Unavailable),
-    }
-    let registry = Registry::for_tenant(client.ok_or(HandlerError::Unavailable)?.clone(), tenant)
+    let tenant = authorize(identity, &services, permission)?;
+    let registry = Registry::for_tenant(client.ok_or(HandlerError::Unavailable)?.clone(), &tenant)
         .map_err(|_| HandlerError::Unavailable)?;
     match name {
         "register_agent" => {
@@ -185,7 +164,7 @@ fn write_error(error: Error, name: &str) -> Result<Object, HandlerError> {
         ]),
     )
 }
-fn output(error: bool, body: Object) -> Result<Object, HandlerError> {
+pub(super) fn output(error: bool, body: Object) -> Result<Object, HandlerError> {
     let body = Value::Object(body);
     let text = json::encode(&body);
     if text.len() > 900000 {
@@ -203,4 +182,34 @@ fn output(error: bool, body: Object) -> Result<Object, HandlerError> {
             ]))]),
         ),
     ]))
+}
+
+pub(super) fn authorize(
+    identity: &impl IdentityVerifier,
+    services: &Services<'_>,
+    permission: &str,
+) -> Result<String, HandlerError> {
+    let user = identity.verify().map_err(|e| match e {
+        AccessError::Unauthenticated => HandlerError::Unauthorized,
+        AccessError::Forbidden => HandlerError::Forbidden,
+        AccessError::Unavailable => HandlerError::Unavailable,
+    })?;
+    let Some(Value::String(tenant)) = user
+        .get("tenant_id")
+        .filter(|v| matches!(v,Value::String(s) if !s.is_empty()))
+    else {
+        return Err(HandlerError::Forbidden);
+    };
+    let resource = Object::from([
+        ("tenant_id".into(), Value::String(tenant.clone())),
+        ("type".into(), Value::String("agent".into())),
+    ]);
+    let input = build_input(&user, permission, &resource, services.roles)
+        .map_err(|_| HandlerError::Unauthorized)?;
+    match services.opa.evaluate(Rule::Access, &input) {
+        Ok(true) => (),
+        Ok(false) => return Err(HandlerError::Forbidden),
+        Err(_) => return Err(HandlerError::Unavailable),
+    }
+    Ok(tenant.clone())
 }

@@ -49,6 +49,7 @@ pub fn invoke<A>(
             | "register_agent"
             | "get_agent"
             | "refresh_agent_heartbeat"
+            | "discover_agents"
     ) {
         return None;
     }
@@ -120,6 +121,9 @@ pub fn invoke<A>(
                     .and_then(|config| config.registry.as_ref()),
                 now,
             );
+        }
+        if name == "discover_agents" {
+            return super::mcp_agent_discovery::invoke(args, runtime, &Verified(user), now);
         }
         if name == "list_models" {
             return super::mcp_models::invoke(
@@ -385,6 +389,7 @@ fn definitions() -> Value {
         entries.extend(crate::mcp::catalog::definitions());
         entries.push(crate::mcp::agent_card::definition());
         entries.extend(super::mcp_registry::definitions());
+        entries.push(super::mcp_agent_discovery::definition());
     }
     tools
 }

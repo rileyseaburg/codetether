@@ -479,3 +479,28 @@ fn tenant_namespaces_are_stable_and_do_not_collide_on_delimiters_or_unicode() {
             .is_empty()
     );
 }
+
+#[test]
+fn bounded_discovery_rejects_large_indexes_before_cleanup() {
+    let redis=support::Redis::start(None);
+    let registry=Registry::for_tenant(redis.client(),"bounded").unwrap();
+    let old=at("2020-01-01T00:00:00");
+    for name in ["first","second"] {registry.register(&current_card(name),None,None,&[],&old).unwrap();}
+    assert!(matches!(registry.discover_bounded(120,true,&now(),1),Err(Error::InvalidRecord)));
+    assert_eq!(registry.candidates(None).unwrap(),["first","second"]);
+    assert!(registry.discover_bounded(120,false,&now(),2).unwrap().is_empty());
+    assert_eq!(registry.candidates(None).unwrap().len(),2);
+}
+
+#[test]
+fn bounded_discovery_rejects_excess_stored_bytes_without_cleanup() {
+    let redis = support::Redis::start(None);
+    let registry = Registry::for_tenant(redis.client(), "byte-limit").unwrap();
+    for index in 0..9 {
+        let Value::Object(mut card) = current_card(&format!("large-{index}")) else { panic!() };
+        card.insert("description".into(), Value::String("x".repeat(950000)));
+        registry.register(&Value::Object(card), None, None, &[], &now()).unwrap();
+    }
+    assert!(matches!(registry.discover_bounded(120, true, &now(), 10), Err(Error::InvalidRecord)));
+    assert_eq!(registry.candidates(None).unwrap().len(), 9);
+}

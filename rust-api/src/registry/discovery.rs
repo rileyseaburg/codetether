@@ -17,13 +17,39 @@ impl Registry {
     /// Missing/unparseable heartbeats remain candidates, as in the legacy broker.
     /// A nonpositive limit disables age filtering, but missing hashes are stale.
     pub fn scan(&self, max_age_seconds: i64, now: &Timestamp) -> Result<DiscoverySnapshot, Error> {
+        self.scan_bounded(max_age_seconds, now, usize::MAX)
+    }
+    pub fn scan_bounded(
+        &self,
+        max_age_seconds: i64,
+        now: &Timestamp,
+        limit: usize,
+    ) -> Result<DiscoverySnapshot, Error> {
         now.compare_naive(now).map_err(|_| Error::InvalidRecord)?;
         let mut snapshot = DiscoverySnapshot {
             live: Vec::new(),
             stale: Vec::new(),
         };
-        for name in self.candidates(None)? {
+        let candidates = self.candidates(None)?;
+        if candidates.len() > limit {
+            return Err(Error::InvalidRecord);
+        }
+        let mut stored_bytes = 0usize;
+        for name in candidates {
             let record = self.get(&name)?;
+            if limit != usize::MAX
+                && let Some(record) = &record
+            {
+                for (key, value) in &record.fields {
+                    stored_bytes = stored_bytes
+                        .checked_add(key.len())
+                        .and_then(|n| n.checked_add(value.len()))
+                        .ok_or(Error::InvalidRecord)?;
+                }
+                if stored_bytes > 8 * 1024 * 1024 {
+                    return Err(Error::InvalidRecord);
+                }
+            }
             let stale = match &record {
                 None => true,
                 Some(record) => record
@@ -94,11 +120,20 @@ impl Registry {
         cleanup: bool,
         now: &Timestamp,
     ) -> Result<Vec<Value>, Error> {
+        self.discover_bounded(max_age_seconds, cleanup, now, usize::MAX)
+    }
+    pub fn discover_bounded(
+        &self,
+        max_age_seconds: i64,
+        cleanup: bool,
+        now: &Timestamp,
+        limit: usize,
+    ) -> Result<Vec<Value>, Error> {
         use crate::{
             json::{self, Object},
             protocol::v1::{AgentCard, WireModel},
         };
-        let snapshot = self.scan(max_age_seconds, now)?;
+        let snapshot = self.scan_bounded(max_age_seconds, now, limit)?;
         let mut agents = vec![];
         for (name, record) in snapshot.live {
             let Some(card) = record

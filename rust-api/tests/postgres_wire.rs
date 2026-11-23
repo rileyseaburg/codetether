@@ -2306,6 +2306,7 @@ fn exercise_conversation_runtime(
             Err(())
         }),
         mcp: Some(codetether_api::postgres::conversation_runtime::McpConfig {
+            agent_max_age_seconds: 120,
             registry: None,
             agent_card: Some(codetether_api::protocol::v1::discovery::Discovery::new("https://api.example.test").unwrap().card().clone()),
             discovery: codetether_api::mcp::Discovery {
@@ -7227,6 +7228,7 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
 
 fn configure_application(command: &mut Command, directory: &std::path::Path) {
     command.env_remove("SPIFFE_BUNDLE_FILE");
+    command.env_remove("A2A_AGENT_DISCOVERY_MAX_AGE");
     command.env_remove("CODETETHER_REGISTRY_REDIS_ADDR").env_remove("CODETETHER_REGISTRY_REDIS_SOCKET").env_remove("CODETETHER_REGISTRY_REDIS_DATABASE");
     command.env_remove("CODETETHER_RALPH_WORKSPACES");
     command.env_remove("CODETETHER_BILLING_WORKER_ENABLED").env_remove("CODETETHER_BILLING_SCALING_ENABLED");
@@ -7547,8 +7549,23 @@ fn exercise_executable_service(mode: &str) {
             assert_eq!(mcp_call("get_agent",get,"invalid-credential").status,401);
             redis.stop();
             let uncertain=mcp_call("refresh_agent_heartbeat",get,token("valid"));assert_eq!(uncertain.status,200);let uncertain=String::from_utf8(uncertain.body).unwrap();assert!(uncertain.contains("agent_registry_write_unconfirmed"));assert!(uncertain.contains("registry-agent"));
+            assert_eq!(mcp_call("discover_agents","{}",token("valid")).status,503);
             redis.restart();
             let restored=mcp_call("get_agent",get,token("valid"));assert_eq!(restored.status,200);assert!(String::from_utf8(restored.body).unwrap().contains("Owned registration"));
+            setup.batch("INSERT INTO tenants(id,realm_name) VALUES ('registry-foreign','registry-foreign'); INSERT INTO workers(worker_id,name,tenant_id,status,last_seen) VALUES ('registry-pool','Visible pool','cron-tenant','active',now()),('registry-dup','Duplicate pool','cron-tenant','active',now()),('registry-stale','Stale pool','cron-tenant','active',now()-interval '1 hour'),('registry-private','Private pool','registry-foreign','active',now())").unwrap();
+            let Value::Object(mut duplicate)=owned.get_card("registry-agent").unwrap().unwrap().to_value() else{panic!()};duplicate.insert("name".into(),Value::String("duplicate-agent".into()));
+            owned.register_card(&AgentCard::from_value(&Value::Object(duplicate.clone())).unwrap(),Some("reviewer"),Some("registry-dup"),&[],&Timestamp::now_naive_utc().unwrap()).unwrap();
+            duplicate.insert("name".into(),Value::String("stale-registry-agent".into()));owned.register_card(&AgentCard::from_value(&Value::Object(duplicate)).unwrap(),None,None,&[],&old).unwrap();
+            let discovery=mcp_call("discover_agents","{}",token("valid"));assert_eq!(discovery.status,200,"{}",String::from_utf8_lossy(&discovery.body));
+            let text=String::from_utf8(discovery.body).unwrap();for excluded in ["Foreign registration","Private pool","Stale pool","stale-registry-agent","Duplicate pool"] {assert!(!text.contains(excluded),"{text}");}
+            let Value::Object(discovery)=json::parse(&text).unwrap() else{panic!()};let Value::Object(result)=&discovery["result"] else{panic!()};let Value::Object(content)=&result["structuredContent"] else{panic!()};let Value::Array(agents)=&content["agents"] else{panic!()};
+            assert_eq!(agents.iter().filter(|a|matches!(a,Value::Object(a) if a.get("instance_id")==Some(&Value::String("registry-dup".into())))).count(),1);
+            assert!(agents.iter().any(|a|matches!(a,Value::Object(a) if a.get("instance_id")==Some(&Value::String("registry-pool".into())))));
+            assert!(agents.iter().any(|a|matches!(a,Value::Object(a) if a.get("name")==Some(&Value::String("registry-agent".into())))));
+            assert_eq!(mcp_call("discover_agents","{}","invalid-credential").status,401);
+            assert_eq!(mcp_call("discover_agents",r#"{"tenant_id":"registry-foreign"}"#,token("valid")).status,400);
+            setup.batch("DELETE FROM workers WHERE worker_id IN ('registry-pool','registry-dup','registry-stale','registry-private'); DELETE FROM tenants WHERE id='registry-foreign'").unwrap();
+
 
         }
         let mcp_arguments=r#"{"project":"MCP","branch_name":"feature/mcp","codebase_id":"cron-space","user_stories":[{"title":"One","description":"Implement","acceptance_criteria":["Works"]}]}"#;

@@ -165,7 +165,11 @@ fn category(name: &str) -> &'static str {
         "tasks"
     } else if matches!(
         name,
-        "get_agent_card" | "get_agent" | "register_agent" | "refresh_agent_heartbeat"
+        "get_agent_card"
+            | "get_agent"
+            | "register_agent"
+            | "refresh_agent_heartbeat"
+            | "discover_agents"
     ) {
         "agents"
     } else if name == "list_models" {

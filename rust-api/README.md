@@ -5673,9 +5673,8 @@ Stale-cleanup evidence is bound to its originating tenant namespace, and a newer
 heartbeat still wins over an older scan. `Registry::new` retains the legacy
 global namespace for migration compatibility; scoped reads never fall back to
 it. Existing global records therefore require an explicit ownership-aware
-migration before becoming tenant-visible. This storage change prepares the
-remaining MCP agent registration/discovery APIs; those Python adapters remain
-until their Rust request handlers and runtime configuration are connected.
+migration before becoming tenant-visible. The native MCP registration and discovery handlers described below use this
+verified tenant scope.
 
 MCP `register_agent`, `get_agent`, and `refresh_agent_heartbeat` now use the
 native tenant-scoped Redis registry. Configure exactly one of
@@ -5702,5 +5701,25 @@ and full-card format as `get_agent_card`. Registration and heartbeat require
 tenant. Missing agents return tool errors; heartbeats never create records or
 reactivate inactive registrations. Write failures return
 `agent_registry_write_unconfirmed` with the agent name for reconciliation,
-without retrying. The three Python adapters are removed. Combined agent/worker
-discovery remains to be connected to the native registry.
+without retrying. The three Python adapters are removed.
+
+MCP `discover_agents` now combines the caller's scoped Redis registrations,
+connected-worker snapshot, and durable worker rows. It requires both `agent:read`
+and `workers:read`; all sources use the verified tenant. Entries retain the
+legacy `agent_registry`, `sse_worker_registry`, and `workers_table` source labels,
+with `agents`, `count`, and `routing_note` in the result. Registered agents retain
+their full A2A card. Connected workers expose their role and current workload;
+database-only pools have no direct URL or role and explicitly report
+`routing_supported: false`.
+
+Deduplication uses registered role/instance pairs for connected workers and
+instance IDs for database pools. `A2A_AGENT_DISCOVERY_MAX_AGE` defaults to 120
+seconds; nonpositive values disable age filtering. Known-stale agent registrations
+and stale/inactive database pools are excluded, while live connected workers
+remain visible. Discovery does not mutate stale registry entries.
+
+Registry scans reject more than 4,096 candidates or 8 MiB of stored fields;
+worker reads retain their 4,096-row bound and the combined encoded result is
+limited to 900,000 bytes. Missing configuration, unavailable dependencies, and
+oversized results fail explicitly rather than returning a partial list. The
+Python combined-discovery adapter and tool registration are removed.
