@@ -2352,6 +2352,7 @@ fn exercise_conversation_runtime(
     exercise_automation_creation(db,&runtime,now);
     exercise_dispatch_reads(db,&runtime,now);
     exercise_dispatch_journal(db,&runtime,now);
+    exercise_dispatch_post(db,&runtime,now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -12033,7 +12034,13 @@ fn exercise_automation_creation<A: Sync>(
         .rows,
         vec![vec![Some("4".into())]]
     );
-    c.batch("DELETE FROM automation_creation_operations WHERE tenant_id='automation-create-tenant'; DELETE FROM task_runs WHERE tenant_id='automation-create-tenant'; DELETE FROM tasks WHERE tenant_id='automation-create-tenant'; DELETE FROM workspaces WHERE tenant_id='automation-create-tenant'; DELETE FROM users WHERE tenant_id='automation-create-tenant'; DELETE FROM tenants WHERE id='automation-create-tenant'").unwrap();
+    c.batch("INSERT INTO workers(worker_id,name,tenant_id,status) VALUES ('automation-create-worker','Creator','automation-create-tenant','active')").unwrap();
+    let worker=codetether_api::conversations::worker_sync::WorkerIdentity{id:"automation-create-worker".into(),tenant:"automation-create-tenant".into()};
+    let pending_count=||{let Value::Object(v)=codetether_api::postgres::worker_pending::read(&runtime.database,&worker,now).unwrap()else{panic!()};let Value::Array(tasks)=&v["tasks"]else{panic!()};tasks.len()};
+    assert_eq!(pending_count(),3); // the named workspace is not owned by this worker
+    c.batch("UPDATE workspaces SET worker_id='automation-create-worker' WHERE id='automation-create-workspace'").unwrap();
+    assert_eq!(pending_count(),4);
+    c.batch("DELETE FROM automation_creation_operations WHERE tenant_id='automation-create-tenant'; DELETE FROM task_runs WHERE tenant_id='automation-create-tenant'; DELETE FROM tasks WHERE tenant_id='automation-create-tenant'; DELETE FROM workspaces WHERE tenant_id='automation-create-tenant'; DELETE FROM workers WHERE worker_id='automation-create-worker'; DELETE FROM users WHERE tenant_id='automation-create-tenant'; DELETE FROM tenants WHERE id='automation-create-tenant'").unwrap();
 }
 
 fn exercise_dispatch_reads<A: codetether_api::postgres::conversation_runtime::Authenticate>(
@@ -12353,4 +12360,205 @@ fn exercise_dispatch_journal<A>(
     assert_eq!(body["event_id"], Value::String(delivery.event_id));
     assert_eq!(body["task_timeout_seconds"], Value::from(900_u64));
     c.batch("DELETE FROM dispatch_operations WHERE user_id='dispatch-journal-user'; DELETE FROM task_runs WHERE id='journal-run'; DELETE FROM tasks WHERE id LIKE 'journal-%'; DELETE FROM users WHERE id='dispatch-journal-user'").unwrap();
+}
+
+fn exercise_dispatch_post<A: Sync>(
+    db: &Database,
+    runtime: &codetether_api::postgres::conversation_runtime::Runtime<A>,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{
+        conversations::worker_sync::WorkerIdentity,
+        http::{Header, Request, client::LocalClient},
+        json::{self, Object, Value},
+        policy::access::IdentityVerifier,
+        postgres::{
+            dispatch_create::{Backend, PATH, handle},
+            dispatch_operation::{self, Scope, State},
+            worker_pending,
+        },
+        protocol::rpc::tasks::AccessError,
+    };
+    struct Identity(&'static str);
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> {
+            Ok(Object::from([
+                ("user_id".into(), Value::String("dispatch-http-user".into())),
+                (
+                    "tenant_id".into(),
+                    Value::String("dispatch-http-tenant".into()),
+                ),
+                ("auth_source".into(), Value::String("keycloak".into())),
+                (
+                    "roles".into(),
+                    Value::Array(vec![Value::String(self.0.into())]),
+                ),
+            ]))
+        }
+    }
+    let mut c = db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name,billing_model) VALUES ('dispatch-http-tenant','dispatch-http-realm','subscription'); INSERT INTO users(id,email,password_hash,tenant_id,tasks_limit,concurrency_limit) VALUES ('dispatch-http-user','dispatch-http@example.invalid','unused','dispatch-http-tenant',100,100); INSERT INTO workers(worker_id,name,tenant_id,status) VALUES ('dispatch-http-worker','Dispatch worker','dispatch-http-tenant','active')").unwrap();
+    let input = r#"{"title":"PR Review","description":"Review this pull request","agent_type":"code-review","model":"provider:model","task_timeout_seconds":86400,"metadata":{"source":"github-actions","tenant_id":"forged","user_id":"forged"}}"#;
+    let request = |key: &str, body: &str| Request {
+        method: "POST".into(),
+        target: PATH.into(),
+        body: body.as_bytes().to_vec(),
+        headers: vec![
+            Header {
+                name: "content-type".into(),
+                value: b"application/json".to_vec(),
+            },
+            Header {
+                name: "idempotency-key".into(),
+                value: key.as_bytes().to_vec(),
+            },
+        ],
+        trailers: vec![],
+    };
+    let call = |key: &str, body: &str, backend: &Backend| {
+        handle(
+            runtime,
+            &request(key, body),
+            &Identity("admin"),
+            now,
+            backend,
+        )
+    };
+    let decode = |r: &codetether_api::http::Response| {
+        let Value::Object(v) = json::parse(std::str::from_utf8(&r.body).unwrap()).unwrap() else {
+            panic!()
+        };
+        v
+    };
+    assert_eq!(
+        handle(
+            runtime,
+            &request("denied", input),
+            &Identity("viewer"),
+            now,
+            &Backend::Queue
+        )
+        .status,
+        403
+    );
+    let queued = call("queued", input, &Backend::Queue);
+    assert_eq!(
+        queued.status,
+        201,
+        "{}",
+        String::from_utf8_lossy(&queued.body)
+    );
+    let queue = decode(&queued);
+    assert_eq!(queue["dispatched_via_knative"], Value::Bool(false));
+    assert_eq!(queue["task_timeout_seconds"], Value::from(86400_u64));
+    let Value::String(queue_id) = &queue["task_id"] else {
+        panic!()
+    };
+    assert_eq!(c.query("SELECT t.workspace_id,r.task_timeout_seconds::text,r.model_ref,t.metadata->>'tenant_id',t.metadata->>'user_id' FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(queue_id)]).unwrap().rows,vec![vec![None,Some("86400".into()),Some("provider:model".into()),Some("dispatch-http-tenant".into()),Some("dispatch-http-user".into())]]);
+    assert_eq!(call("queued", input, &Backend::Queue).status, 200);
+    assert_eq!(
+        call(
+            "queued",
+            &input.replace("PR Review", "Changed"),
+            &Backend::Queue
+        )
+        .status,
+        409
+    );
+    let statuses = std::thread::scope(|s| {
+        let a = s.spawn(|| call("race", input, &Backend::Queue).status);
+        let b = s.spawn(|| call("race", input, &Backend::Queue).status);
+        let mut v = [a.join().unwrap(), b.join().unwrap()];
+        v.sort();
+        v
+    });
+    assert_eq!(statuses, [200, 201]);
+    for lost in [false, true] {
+        let key = if lost { "lost" } else { "broker" };
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let client =
+            LocalClient::new(listener.local_addr().unwrap(), Duration::from_secs(2)).unwrap();
+        let backend = Backend::Broker {
+            client,
+            path: "/broker".into(),
+        };
+        std::thread::scope(|s| {
+            let server=s.spawn(||{let deadline=Instant::now()+Duration::from_secs(10);let(mut stream,_)=loop{match listener.accept(){Ok(v)=>break v,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline,"missing broker request");std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
+    stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();let received=codetether_api::http::read_request(&mut std::io::BufReader::new(&stream)).unwrap();assert_eq!(received.target,"/broker");assert_eq!(received.header_values("content-type").collect::<Vec<_>>(),vec![b"application/cloudevents+json".as_slice()]);
+    let mut probe=db.connect();assert_eq!(probe.query("SELECT phase FROM dispatch_operations WHERE user_id='dispatch-http-user' AND operation_key=$1",&[Some(key)]).unwrap().rows,vec![vec![Some("sending".into())]]);
+    if !lost{use std::io::Write;stream.write_all(b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();}
+   });
+            let response = call(key, input, &backend);
+            assert_eq!(
+                response.status,
+                if lost { 503 } else { 201 },
+                "{}",
+                String::from_utf8_lossy(&response.body)
+            );
+            server.join().unwrap();
+        });
+        let retry = call(key, input, &backend);
+        assert_eq!(retry.status, if lost { 503 } else { 200 });
+        assert!(listener.accept().is_err());
+        let scope = Scope {
+            tenant: "dispatch-http-tenant",
+            user: "dispatch-http-user",
+            key,
+        };
+        if lost {
+            assert_eq!(
+                dispatch_operation::inspect(&runtime.database, scope).unwrap(),
+                Some(State::Unknown)
+            );
+        } else {
+            assert!(matches!(
+                dispatch_operation::inspect(&runtime.database, scope).unwrap(),
+                Some(State::Accepted(_))
+            ));
+        }
+    }
+    let pending = worker_pending::read(
+        &runtime.database,
+        &WorkerIdentity {
+            id: "dispatch-http-worker".into(),
+            tenant: "dispatch-http-tenant".into(),
+        },
+        now,
+    )
+    .unwrap();
+    let Value::Object(pending) = pending else {
+        panic!()
+    };
+    let Value::Array(tasks) = &pending["tasks"] else {
+        panic!()
+    };
+    assert_eq!(tasks.len(), 2);
+    assert!(tasks.iter().all(|t| {
+        let Value::Object(t) = t else { panic!() };
+        c.query(
+            "SELECT backend FROM dispatch_operations WHERE task_id=$1",
+            &[if let Value::String(id) = &t["id"] {
+                Some(id)
+            } else {
+                None
+            }],
+        )
+        .unwrap()
+        .rows
+            == vec![vec![Some("queue".into())]]
+    }));
+    c.batch("CREATE FUNCTION reject_dispatch_http_run() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.user_id='dispatch-http-user' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_dispatch_http_run BEFORE INSERT ON task_runs FOR EACH ROW EXECUTE FUNCTION reject_dispatch_http_run()").unwrap();
+    assert_eq!(call("rollback", input, &Backend::Queue).status, 503);
+    assert_eq!(c.query("SELECT count(*)::text FROM dispatch_operations WHERE operation_key='rollback' AND user_id='dispatch-http-user'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(
+        c.query(
+            "SELECT count(*)::text FROM tasks WHERE tenant_id='dispatch-http-tenant'",
+            &[]
+        )
+        .unwrap()
+        .rows,
+        vec![vec![Some("4".into())]]
+    );
+    c.batch("DROP TRIGGER reject_dispatch_http_run ON task_runs; DROP FUNCTION reject_dispatch_http_run(); DELETE FROM dispatch_operations WHERE tenant_id='dispatch-http-tenant'; DELETE FROM task_runs WHERE tenant_id='dispatch-http-tenant'; DELETE FROM tasks WHERE tenant_id='dispatch-http-tenant'; DELETE FROM workers WHERE worker_id='dispatch-http-worker'; DELETE FROM users WHERE id='dispatch-http-user'; DELETE FROM tenants WHERE id='dispatch-http-tenant'").unwrap();
 }

@@ -65,7 +65,10 @@ pub fn handle<A>(
         );
         let mut response = match result {
             Ok((response, Some(task))) => {
-                let failed = runtime.execution_publisher.publish(&task).is_err();
+                let notification_failed = workspace.is_none()
+                    && super::dispatch_create::notify(runtime, &tenant, &task).is_err();
+                let failed =
+                    runtime.execution_publisher.publish(&task).is_err() || notification_failed;
                 let mut r = no_store(Response::json(201, &Value::Object(response)));
                 if failed {
                     r.headers

@@ -2862,8 +2862,8 @@ These reads enforce 60 requests per rolling minute per verified tenant/user,
 with `X-RateLimit-*` and `Retry-After` headers. The limiter is process-local,
 bounded to 4,096 active subjects, and fails closed at capacity. Multiple API
 instances need a shared gateway limit for a deployment-wide quota. The replaced
-Python read handlers and list model are removed; Knative dispatch remains to
-be migrated.
+Python read handlers and list model are removed. Task dispatch is also native,
+as described below.
 
 `DELETE /v1/automation/tasks/{task_id}` now uses native cancellation. It requires
 `tasks:write`, matching tenant and ownership of the latest run, and exactly one
@@ -2909,54 +2909,62 @@ Callback addresses are validated as bounded ASCII HTTP(S) URLs without userinfo
 or fragments, and email uses the native notification address validator. Creation
 stores callback settings; delivery uses the notification subsystem. The Python
 creation models, global in-memory replay/rate stores, dead signing helpers, and
-legacy automation router mounts are removed. `automation_api.py` now contains
-only the remaining Knative dispatch routes.
+legacy automation router mounts are removed.
 
-The native Knative publisher (`knative_event`) uses the released
-[CloudEvents v1.0.2 HTTP binding](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/bindings/http-protocol-binding.md)
-in structured JSON mode: `Content-Type: application/cloudevents+json`, wire
-`specversion: "1.0"`, and UTC RFC 3339 timestamps. It retains the existing
-`codetether.task.created` type and `codetether:a2a-server` source. Caller-supplied
-stable event IDs and the exact serialized event can be persisted before sending.
-The builder overrides tenant/user/callback/timeout metadata with the explicit
-validated dispatch context; arbitrary metadata cannot select the execution owner.
+Task dispatch is native at `POST /v1/tasks/dispatch` and
+`GET /v1/tasks/dispatch/{task_id}`. It preserves custom agent/model names, review
+prompts up to 100,000 characters, metadata, priority, callback URLs, and a timeout
+of 60–604,800 seconds. Timeout is now persisted on the run and event rather than
+only echoed in the creation response. Global tasks store a null workspace.
+Verified tenant/user context replaces any conflicting ownership metadata.
 
-Publication uses an explicitly configured loopback gateway and its service
-credential, with permission checked immediately before sending. HTTP 2xx means
-broker acceptance only. Errors, missing acknowledgements, and non-2xx responses
-are uncertain outcomes: the publisher never redirects, retries, or falls back to
-a second executor. Knative itself can retry delivery as described in its
-[event-delivery contract](https://knative.dev/docs/eventing/event-delivery/), so
-consumer execution must continue to use task/run ownership fencing. The dispatch
-POST integration and durable publication state remain to be migrated; the
-Python publisher remains until that replacement is complete.
+Set `KNATIVE_DISPATCH_ENABLED=false` for the local queue. Creation, quota/budget
+checks, the queued run, and the replay response commit atomically. Eligible
+connected workers receive the task after commit. Worker polling also discovers
+queued global dispatches and automation tasks after a notification gap; named
+workspaces still require the polling worker's ownership. Broker-owned tasks are
+excluded from this ordinary polling path.
 
-`GET /v1/tasks/dispatch/{task_id}` is now native and requires `tasks:read` plus
-matching task tenancy. It retains the nine-field response. Tasks without a native dispatch journal
-retain the legacy default timeout and unavailable publication metadata. Missing, foreign,
-and tenantless tasks return 404. Task metadata is not exposed. The replaced
-Python read handler is removed.
+Broker mode remains the default (`KNATIVE_DISPATCH_ENABLED=true`) and requires
+`CODETETHER_KNATIVE_GATEWAY_ADDR`, an explicit loopback address. Optionally set
+`CODETETHER_KNATIVE_GATEWAY_TOKEN` for its bearer credential and
+`CODETETHER_KNATIVE_BROKER_PATH` (default `/a2a-server/task-broker`). The gateway
+handles upstream TLS/routing; missing or invalid configuration returns 503 before
+admission. The native client has a five-second deadline and does not redirect or
+retry. The requester's credential is never forwarded to the broker.
 
-Migration `070_dispatch_operations.sql` adds the native dispatch journal.
-Admission runs inside the task-creation transaction and binds the tenant/user/key
-scope to intent, backend, destination, task/event IDs, exact event bytes, and
-timeout. An autocommit admission is rejected before any write. Concurrent
-admissions return the original IDs; changed intent or destination conflicts.
-The caller must authorize the exact scope before journal access and commit task
-creation together with admission.
+Broker publication follows the released
+[CloudEvents v1.0.2 HTTP binding](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/bindings/http-protocol-binding.md):
+structured `application/cloudevents+json`, wire `specversion: "1.0"`, UTC RFC 3339
+time, `codetether.task.created` type, and `codetether:a2a-server` source. No new
+protocol was introduced. Consumers still must enforce task/run leases because
+[Knative delivery can retry](https://knative.dev/docs/eventing/event-delivery/).
 
-Broker dispatch claims `prepared -> sending` durably before returning the stored
-body and destination to one sender. A pending task in the same tenant must exist.
-A 2xx acknowledgement with matching task/event IDs records `accepted` and its
-response; failures can record `unknown`. Neither `sending` nor `unknown` grants a
-new send claim. Queue completion requires a matching queued run and records its
-response in that same transaction. These records survive process restarts and
-provide the state needed by the remaining POST integration; there is no automatic
-resend or expiration of an uncertain operation.
+Migration `070_dispatch_operations.sql` journals the verified tenant/user/key,
+canonical request, backend/destination, exact event bytes, task/event IDs, timeout,
+and result. Admission and task/run creation share one transaction. Supply a
+stable `Idempotency-Key`; a generated key is otherwise returned in
+`X-CodeTether-Operation-Id`. Equivalent completed retries return 200 with the
+saved result; changed input or destination conflicts. Replays do not enqueue,
+notify, or send again.
 
-Dispatch-status reads now use the journal when present: confirmed broker event
-IDs, the recorded timeout, and `X-CodeTether-Dispatch-State` distinguish prepared,
-sending, accepted, queued, and unknown work. Legacy tasks keep their existing
-response defaults. `dispatched_via_knative` means acknowledged broker acceptance,
-not successful execution. The POST route and production sender still await
-integration with this journal.
+A broker send requires a committed `prepared -> sending` claim. Exactly one
+caller receives that claim. A confirmed 2xx records `accepted`; a lost response
+or unsuccessful send records `unknown` and returns 503. Neither `sending` nor
+`unknown` grants another send or falls back to a second executor. These states
+require reconciliation with the broker/worker before any operator-directed
+recovery. Queue mode records `queued` with a matching persisted run. Existing
+prepared broker operations can resume without creating another task.
+
+Status reads require `tasks:read` and matching tenancy. They expose confirmed
+broker event IDs, recorded timeout, and `X-CodeTether-Dispatch-State`, while keeping
+internal task metadata private. `dispatched_via_knative` means broker acceptance,
+not execution success. Legacy tasks retain the old defaults; missing, foreign,
+and tenantless tasks return 404.
+
+Native tests cover queue and broker POSTs, null workspaces, custom agents/models,
+owner metadata, persistent timeout, concurrent replay, cross-tenant isolation,
+acknowledgement loss without fallback, queue polling, and rollback on enqueue
+failure. The Python automation/dispatch module, its obsolete broker publisher,
+legacy router mount, and replaced dispatch tests are removed. Other Python
+application areas and the overall runtime cutover remain under migration.

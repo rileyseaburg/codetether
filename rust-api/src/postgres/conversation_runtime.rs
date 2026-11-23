@@ -167,6 +167,7 @@ impl<A: Authenticate> Runtime<A> {
         let worker_input = super::worker_input::route(path).is_some();
         let pending = path == super::worker_pending::PATH;
         let runs = path == super::worker_runs::PATH;
+        let dispatch_create = path == super::dispatch_create::PATH;
         let dispatch_read = path.starts_with(super::dispatch_read::PREFIX);
         let automation_me = path == super::automation_info::ME;
         let automation_read = super::automation_read::recognizes(path);
@@ -251,6 +252,7 @@ impl<A: Authenticate> Runtime<A> {
             && !runs
             && !queue_admin
             && !queue_summary
+            && !dispatch_create
             && !dispatch_read
             && !automation_me
             && !automation_read
@@ -576,6 +578,7 @@ impl<A: Authenticate> Runtime<A> {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
             }));
         }
+        if dispatch_create {return Some(super::dispatch_create::from_environment(self,request,&identity,now));}
         if dispatch_read {return Some(super::dispatch_read::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));}
         if automation_me {return Some(super::automation_info::me(request,&identity));}
         if path == super::automation_read::PATH && request.method == "POST" {return Some(super::automation_create::handle(self,request,&identity,now));}

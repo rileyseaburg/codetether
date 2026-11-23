@@ -97,7 +97,7 @@ pub(super) fn parse(request: &Request) -> Result<Object, Error> {
     }
     Ok(v)
 }
-fn callback(s: &str) -> bool {
+pub(super) fn callback(s: &str) -> bool {
     if s.len() > 2048
         || !s.is_ascii()
         || s.bytes().any(|b| b <= 32 || b == 127)

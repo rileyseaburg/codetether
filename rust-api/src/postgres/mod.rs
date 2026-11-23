@@ -703,3 +703,6 @@ pub mod automation_create;
 pub mod dispatch_read;
 
 pub mod dispatch_operation;
+
+mod dispatch_input;
+pub mod dispatch_create;

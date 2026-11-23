@@ -111,15 +111,6 @@ except ImportError:
     create_mcp_router = None
     MCPToolHandler = None
 
-# Import task dispatch API for Knative integration
-try:
-    from .automation_api import dispatch_router as task_dispatch_router
-
-    TASK_DISPATCH_AVAILABLE = True
-except ImportError:
-    TASK_DISPATCH_AVAILABLE = False
-    task_dispatch_router = None
-
 # OAuth is handled by Keycloak - no custom OAuth server needed
 
 # Import A2A protocol router for standards-compliant agent communication
@@ -586,11 +577,6 @@ class A2AServer:
             logger.info(
                 'OAuth 2.1 provider mounted (/.well-known/oauth-*, /oauth/*)'
             )
-
-        # Include task dispatch API for Knative Eventing
-        if TASK_DISPATCH_AVAILABLE and task_dispatch_router:
-            self.app.include_router(task_dispatch_router)
-            logger.info('Task dispatch API mounted at /v1/tasks')
 
         # Mount static files for analytics.js and other assets
         import os
