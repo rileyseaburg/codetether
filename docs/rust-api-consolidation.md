@@ -1,7 +1,7 @@
 # Rust API consolidation
 
-Status: Rust implementation started; security/persistence boundary under
-clarification; no runtime cutover yet.
+Status: Rust is the local development API; full application cutover remains
+incomplete. See `rust-api/README.md` for executable startup limitations.
 
 The owner authorizes a complete lift-and-shift: there are no current users
 requiring a rolling migration. Target a single Rust application cutover, not a
@@ -30,6 +30,20 @@ been removed along with their obsolete test references. The live worker release
 check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
+
+## Remaining shared dispatch callers
+
+The Python ordinary task-claim endpoint and its separate task/run lease writers
+have been retired in favor of Rust execution claims. Extended claims, heartbeat,
+resume, progress reads, and durable SSE discovery are also Rust-owned.
+
+The Python `persistent_worker_pool` module still serves task producers in
+`monitor_api`, Forgejo automation/webhooks/controls, post-clone follow-ups,
+GitHub App and comment workflows, and Temporal activities. GitHub App automation
+has no corresponding Rust implementation yet. These callers must be ported or
+explicitly retired before deleting the shared admission/dispatch module.
+Python release mirroring and its completion hooks also remain. Do not equate
+removing the claim path with completing the worker lifecycle cutover.
 
 ## Persona catalog reads (2026-11-23)
 

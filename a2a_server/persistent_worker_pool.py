@@ -1,19 +1,8 @@
-"""
-Persistent Worker Pool — 7-Day Task Execution Infrastructure.
+"""Legacy durable task admission and dispatch during the Rust cutover.
 
-Replaces Knative-based ephemeral model with persistent worker pool:
-- StatefulSets (not Knative) — workers stay running 24/7
-- PVC-backed workspaces surviving pod restarts
-- Fire-and-forget dispatch — returns immediately, no polling
-- Heartbeat-based monitoring with configurable lease renewal
-- GitHub comment progress reporting every 5 minutes
-- Task resumption from checkpoint on worker failure
-
-Configuration:
-    PERSISTENT_WORKER_ENABLED: Enable (default: false)
-    PERSISTENT_WORKER_LEASE_SECONDS: Lease per heartbeat (default: 3600)
-    PERSISTENT_WORKER_MAX_TIMEOUT: Max timeout in seconds (default: 604800 = 7d)
-    GITHUB_PROGRESS_INTERVAL_SECONDS: GitHub comment frequency (default: 300)
+Worker claims, leases, heartbeats, and resume are owned by the Rust API.
+This module remains for Python task producers until they are migrated.
+PERSISTENT_WORKER_MAX_TIMEOUT caps admitted run timeouts (default: 7 days).
 """
 
 import json
@@ -24,19 +13,9 @@ from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
-PERSISTENT_WORKER_ENABLED = (
-    os.environ.get('PERSISTENT_WORKER_ENABLED', 'false').lower() == 'true'
-)
-PERSISTENT_WORKER_LEASE_SECONDS = int(
-    os.environ.get('PERSISTENT_WORKER_LEASE_SECONDS', '3600')
-)
 PERSISTENT_WORKER_MAX_TIMEOUT = int(
     os.environ.get('PERSISTENT_WORKER_MAX_TIMEOUT', '604800')
 )
-GITHUB_PROGRESS_INTERVAL_SECONDS = int(
-    os.environ.get('GITHUB_PROGRESS_INTERVAL_SECONDS', '300')
-)
-
 DEFAULT_TASK_TIMEOUT = 604800  # 7 days
 
 

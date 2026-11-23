@@ -41,7 +41,6 @@ from .worker_claim_routing import (
     normalize_capabilities as _normalize_capabilities,
 )
 from .worker_task_run_claims import (
-    claim_task_run_for_worker as _claim_task_run_for_worker,
     mirror_release_to_task_run as _mirror_release_to_task_run,
 )
 
@@ -54,36 +53,6 @@ from .worker_queue import make_worker_queue, try_enqueue
 from .worker_visibility import filter_connected_workers, visible_worker_ids
 
 logger = logging.getLogger(__name__)
-
-
-async def _attach_claim_worker_id(task_id: str, worker_id: str) -> bool:
-    """Best-effort worker_id persistence for a successfully claimed task.
-
-    The task status is more important than the optional worker reference for API
-    consumers. Keep this separate from the status update so schema drift or
-    missing worker rows cannot leave claimed tasks looking pending.
-    """
-    try:
-        from .database import get_pool
-
-        pool = await get_pool()
-        if not pool:
-            return False
-        async with pool.acquire() as conn:
-            result = await conn.execute(
-                'UPDATE tasks SET worker_id = $2, updated_at = NOW() WHERE id = $1',
-                task_id,
-                worker_id,
-            )
-            return 'UPDATE 1' in result
-    except Exception as exc:
-        logger.debug(
-            'Could not attach worker_id %s to claimed task %s: %s',
-            worker_id,
-            task_id,
-            exc,
-        )
-        return False
 
 
 # Router for worker SSE endpoints
@@ -923,13 +892,6 @@ def get_worker_registry() -> WorkerRegistry:
     return _worker_registry
 
 
-
-class TaskClaimRequest(BaseModel):
-    """Request to claim a task."""
-
-    task_id: str
-
-
 class TaskReleaseRequest(BaseModel):
     """Request to release a task."""
 
@@ -1404,110 +1366,6 @@ async def worker_task_stream(
             'X-Accel-Buffering': 'no',
         },
     )
-
-
-@worker_sse_router.post('/tasks/claim')
-async def claim_task(
-    request: Request,
-    claim: TaskClaimRequest,
-    worker_id: Optional[str] = Query(None),
-    x_worker_id: Optional[str] = Header(None, alias='X-Worker-ID'),
-):
-    """
-    Claim a task for processing.
-
-    Workers call this endpoint after receiving a task_available event
-    to atomically claim the task. This prevents multiple workers from
-    processing the same task.
-
-    Returns 200 if claim succeeded, 409 if task already claimed.
-    """
-    _verify_auth(request)
-
-    resolved_worker_id = worker_id or x_worker_id
-    if not resolved_worker_id:
-        raise HTTPException(
-            status_code=400,
-            detail='worker_id is required (query param or X-Worker-ID header)',
-        )
-
-    registry = get_worker_registry()
-
-    success = await registry.claim_task(claim.task_id, resolved_worker_id)
-
-    if success:
-        logger.info(
-            f'Task {claim.task_id} claimed by worker {resolved_worker_id}'
-        )
-        # Update task status to 'running' in DB so the UI reflects reality
-        try:
-            from .agent_bridge import get_bridge as get_agent_bridge
-            from .agent_bridge import AgentTaskStatus
-            from .database import db_update_task_status
-
-            bridge = get_agent_bridge()
-            if bridge:
-                updated_task = await bridge.update_task_status(
-                    task_id=claim.task_id,
-                    status=AgentTaskStatus.RUNNING,
-                    worker_id=resolved_worker_id,
-                )
-                if updated_task is None:
-                    logger.debug(
-                        f'Bridge missed task {claim.task_id}; using DB status update fallback'
-                    )
-
-            # Persist the running status even if the worker_id cannot be
-            # attached. Some live databases still enforce a workers FK or have
-            # drifted worker schemas; in that case a worker_id-bearing update can
-            # fail and leave an already-claimed task visible as `pending` to CI
-            # pollers. Status/started_at is the contract the public task API
-            # exposes, so write it first without the optional worker reference.
-            updated = await db_update_task_status(
-                task_id=claim.task_id,
-                status=AgentTaskStatus.RUNNING.value,
-            )
-            if not updated:
-                logger.warning(
-                    f'Claimed task {claim.task_id} but could not persist running status'
-                )
-            else:
-                worker_attached = await _attach_claim_worker_id(
-                    claim.task_id,
-                    resolved_worker_id,
-                )
-                if not worker_attached:
-                    logger.warning(
-                        'Claimed task %s is running, but worker_id %s could not be persisted',
-                        claim.task_id,
-                        resolved_worker_id,
-                    )
-        except Exception as e:
-            logger.warning(
-                f'Failed to update task {claim.task_id} to running: {e}'
-            )
-
-        run_claim = await _claim_task_run_for_worker(
-            claim.task_id,
-            resolved_worker_id,
-        )
-
-        response = {
-            'success': True,
-            'task_id': claim.task_id,
-            'worker_id': resolved_worker_id,
-            'message': 'Task claimed successfully',
-        }
-        response.update(run_claim)
-        return response
-    else:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f'Task {claim.task_id} cannot be claimed by worker {resolved_worker_id} '
-                '(already claimed, worker not connected, or worker not eligible for this task)'
-            ),
-        )
 
 
 @worker_sse_router.post('/tasks/release')

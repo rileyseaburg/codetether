@@ -59,6 +59,11 @@ events carry no replay cursor; the database and claim receipt remain authoritati
 The Python SSE claim loop, startup hooks, and unused internal claim helper are
 removed.
 
+The ordinary `/v1/worker/tasks/claim` endpoint is also Rust-owned. The Python
+claim route, request model, and separate best-effort task/run claim writers
+have been removed. Python release mirroring remains until its callers are
+retired; it is not used by Rust claims.
+
 ## Extended run claims
 
 `POST /v1/worker/tasks/claim-extended` and
