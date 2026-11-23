@@ -443,10 +443,10 @@ Unrelated task-run updates do not extend native claim leases.
 This is retryable, at-least-once delivery, not exactly-once delivery: a provider
 may accept a request before its response or the database receipt is lost. A
 revoked credential cannot record a receipt even if delivery already occurred.
-External HTTPS and automatic email scheduling remain to be connected; Python
+External HTTPS remains to be connected; Python
 notification code is still present. Do not run legacy Python and native
 notification senders against the same runs: legacy receipts have no claim-token
-fencing. Background webhook delivery is disabled unless explicitly configured below.
+fencing. Background notification delivery is disabled unless explicitly configured below.
 
 The native `notification_webhook::Webhook` sender and
 `Runtime::deliver_webhook` support an explicitly configured literal loopback HTTP
@@ -510,5 +510,33 @@ literal loopback address using an explicit bearer credential. Only HTTP 200 or
 credential/OPA checks, fenced claims and retry receipts. The claim adapter uses
 the full result's summary/result text when available and otherwise the stored
 summary. Like the old hosted-worker completion caller, it does not invent reply
-session context. Automatic email scheduling, external SendGrid HTTPS, and the
-remaining Python email entry points have not yet been cut over.
+session context. External SendGrid HTTPS and the remaining Python email entry
+points have not yet been cut over.
+
+
+### Automatic email delivery
+
+Set `CODETETHER_EMAIL_DELIVERY_FILE` to an absolute JSON configuration path:
+
+```json
+{
+  "tenant_id": "tenant-id",
+  "address": "127.0.0.1:9001",
+  "from_email": "notifications@example.com",
+  "worker_name": "CodeTether",
+  "service_token_file": "/run/codetether/service-token",
+  "api_key_file": "/run/codetether/email-api-key",
+  "interval_seconds": 20,
+  "batch_size": 10
+}
+```
+
+This binding uses the same serial notification worker as webhook delivery,
+including startup authorization, subject pinning, credential reload, durable
+retries and interruptible shutdown. It scans eligible email deliveries only for
+the configured tenant and posts to the fixed local provider address; recipients
+come from each claimed run. Both files are reloaded before delivery; whitespace
+around the email API key is trimmed. Invalid or missing provider credentials
+stop the worker before claiming another run. Bounds are the same as the webhook
+binding. Both bindings can run together and their attempt state is independent.
+Configuration changes require restarting the server.

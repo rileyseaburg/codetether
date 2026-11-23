@@ -18,7 +18,7 @@ pub enum Channel {
     Webhook,
 }
 impl Channel {
-    fn sql(self, template: &str) -> String {
+    pub(super) fn sql(self, template: &str) -> String {
         let (prefix, destination) = match self {
             Self::Email => ("notification", "notify_email"),
             Self::Webhook => ("webhook", "notify_webhook_url"),

@@ -61,10 +61,10 @@ impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
         shutdown: Arc<AtomicBool>,
         publication: Option<crate::forgejo::config::Config>,
     ) -> io::Result<()> {
-        self.serve_with_workers(listener, config, shutdown, publication, None)
+        self.serve_with_workers(listener, config, shutdown, publication, None, None)
     }
 
-    /// Serve with optional owned publication and webhook workers.
+    /// Serve with optional owned publication and notification workers.
     pub fn serve_with_workers(
         self,
         listener: TcpListener,
@@ -72,6 +72,7 @@ impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
         shutdown: Arc<AtomicBool>,
         publication: Option<crate::forgejo::config::Config>,
         webhooks: Option<super::webhook_config::Config>,
+        emails: Option<super::email_config::Config>,
     ) -> io::Result<()> {
         if !listener.local_addr()?.ip().is_loopback() {
             return Err(io::Error::new(
@@ -84,10 +85,17 @@ impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
             .map(|config| super::forgejo_worker::Worker::start(Arc::downgrade(&runtime), config))
             .transpose()
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-        let mut webhook_worker = webhooks
-            .map(|config| super::webhook_worker::Worker::start(Arc::downgrade(&runtime), config))
-            .transpose()
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        let mut notifications = Vec::new();
+        for config in webhooks
+            .map(super::notification_job::Config::from)
+            .into_iter()
+            .chain(emails.map(super::notification_job::Config::from))
+        {
+            notifications.push(
+                super::notification_worker::Worker::start(Arc::downgrade(&runtime), config)
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?,
+            );
+        }
         let result =
             http::serve(
                 listener,
@@ -107,10 +115,15 @@ impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
                     }
                 },
             );
+        for worker in &notifications {
+            worker.request_stop();
+        }
         if let Some(worker) = &mut worker {
             worker.shutdown();
         }
-        if let Some(worker) = &mut webhook_worker { worker.shutdown(); }
+        for worker in &mut notifications {
+            worker.shutdown();
+        }
         result
     }
 }

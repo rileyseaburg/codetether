@@ -126,11 +126,39 @@ impl<A: Authenticate> Runtime<A> {
         limit: u32,
         credential: &Request,
     ) -> Result<Vec<String>, Error> {
+        self.pending_notifications(
+            tenant,
+            Some(destination),
+            Channel::Webhook,
+            limit,
+            credential,
+        )
+    }
+
+    pub fn pending_emails(
+        &self,
+        tenant: &str,
+        limit: u32,
+        credential: &Request,
+    ) -> Result<Vec<String>, Error> {
+        self.pending_notifications(tenant, None, Channel::Email, limit, credential)
+    }
+
+    fn pending_notifications(
+        &self,
+        tenant: &str,
+        destination: Option<&str>,
+        channel: Channel,
+        limit: u32,
+        credential: &Request,
+    ) -> Result<Vec<String>, Error> {
         use super::{
             Transaction,
             execution_claim::{command, rows},
         };
-        if !(1..=100).contains(&limit) || destination.is_empty() || destination.len() > 4096 {
+        if !(1..=100).contains(&limit)
+            || destination.is_some_and(|d| d.is_empty() || d.len() > 4096)
+        {
             return Err(Error::Invalid);
         }
         let user = self.notification_identity(credential, tenant)?;
@@ -151,8 +179,8 @@ impl<A: Authenticate> Runtime<A> {
         command(&mut conn, "BEGIN", Transaction::InTransaction)?;
         let result = rows(
             &mut conn,
-            include_str!("../../sql/pending_webhooks.sql"),
-            &[Some(tenant), Some(destination), Some(&limit.to_string())],
+            &channel.sql(include_str!("../../sql/pending_notifications.sql")),
+            &[Some(tenant), destination, Some(&limit.to_string())],
         )?;
         command(&mut conn, "ROLLBACK", Transaction::Idle)?;
         result

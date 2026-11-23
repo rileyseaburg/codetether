@@ -1,9 +1,8 @@
-//! Owned serial webhook scheduler. No transport retry bypasses the durable claim.
+//! Owned serial notification scheduler. No transport retry bypasses the durable claim.
 use super::{
     conversation_runtime::{Authenticate, Runtime},
     execution_claim::Error,
-    notification_webhook::Webhook,
-    webhook_config::Config,
+    notification_job::Config,
 };
 use crate::{
     http::{Header, Request},
@@ -20,47 +19,54 @@ pub struct Worker {
 impl Worker {
     pub fn start<A: Authenticate + Send + Sync + 'static>(
         runtime: Weak<Runtime<A>>,
-        config: Config,
+        config: impl Into<Config>,
     ) -> Result<Self, String> {
-        let host = runtime.upgrade().ok_or("webhook runtime unavailable")?;
-        let request = credential(&config).map_err(|_| "webhook service credential unavailable")?;
-        let subject =
-            subject(&host, &request, &config).map_err(|_| "webhook service credential rejected")?;
-        sender(&config).map_err(|_| "webhook signing configuration unavailable")?;
+        let config = config.into();
+        let host = runtime
+            .upgrade()
+            .ok_or("notification runtime unavailable")?;
+        let request =
+            credential(&config).map_err(|_| "notification service credential unavailable")?;
+        let subject = subject(&host, &request, &config)
+            .map_err(|_| "notification service credential rejected")?;
+        config
+            .sender()
+            .map_err(|_| "notification sender configuration unavailable")?;
         // A bad policy configuration must fail before the application accepts traffic.
-        host.pending_webhooks(&config.tenant, &config.destination, config.batch, &request)
-            .map_err(|_| "webhook authorization or storage unavailable")?;
+        config
+            .candidates(&host, &request)
+            .map_err(|_| "notification authorization or storage unavailable")?;
         drop(host);
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
         let signal = stop.clone();
-        let thread=thread::Builder::new().name("webhook-delivery".into()).spawn(move || {
+        let thread=thread::Builder::new().name("notification-delivery".into()).spawn(move || {
             loop {
                 if stopped(&signal) { return; }
                 let Some(host)=runtime.upgrade() else { return; };
-                let Ok(request)=credential(&config) else { eprintln!("Webhook worker halted: credential unavailable");return; };
-                if subject_matches(&host,&request,&config,&subject).is_err() { eprintln!("Webhook worker halted: identity changed or revoked");return; }
-                match host.pending_webhooks(&config.tenant,&config.destination,config.batch,&request) {
+                let Ok(request)=credential(&config) else { eprintln!("Notification worker halted: credential unavailable");return; };
+                if subject_matches(&host,&request,&config,&subject).is_err() { eprintln!("Notification worker halted: identity changed or revoked");return; }
+                match config.candidates(&host,&request) {
                     Ok(runs)=>for run in runs {
                         if stopped(&signal) { return; }
                         let Ok(request)=credential(&config) else { return; };
-                        if subject_matches(&host,&request,&config,&subject).is_err() { eprintln!("Webhook worker halted: identity changed or revoked");return; }
-                        let Ok(sender)=sender(&config) else { eprintln!("Webhook worker halted: signing secret unavailable");return; };
-                        match host.deliver_webhook(&config.tenant,&run,&request,&sender) {
-                            Err(Error::Forbidden|Error::OutcomeUnknown)=> { eprintln!("Webhook worker halted: authorization rejected or commit uncertain");return; }
-                            Err(error)=>eprintln!("Webhook delivery deferred: {error:?}"),
+                        if subject_matches(&host,&request,&config,&subject).is_err() { eprintln!("Notification worker halted: identity changed or revoked");return; }
+                        let Ok(sender)=config.sender() else { eprintln!("Notification worker halted: sender credential unavailable");return; };
+                        match sender.deliver(&host,config.tenant(),&run,&request) {
+                            Err(Error::Forbidden|Error::OutcomeUnknown)=> { eprintln!("Notification worker halted: authorization rejected or commit uncertain");return; }
+                            Err(error)=>eprintln!("Notification delivery deferred: {error:?}"),
                             Ok(_)=>(),
                         }
                     },
-                    Err(Error::Forbidden)=> {eprintln!("Webhook worker halted: authorization rejected");return;}
-                    Err(error)=>eprintln!("Webhook discovery deferred: {error:?}"),
+                    Err(Error::Forbidden)=> {eprintln!("Notification worker halted: authorization rejected");return;}
+                    Err(error)=>eprintln!("Notification discovery deferred: {error:?}"),
                 }
                 drop(host);
                 let (lock,wake)=&*signal;
                 let Ok(guard)=lock.lock() else { return; };
-                let Ok((guard,_))=wake.wait_timeout_while(guard,config.interval,|stop|!*stop) else { return; };
+                let Ok((guard,_))=wake.wait_timeout_while(guard,config.interval(),|stop|!*stop) else { return; };
                 if *guard {return;}
             }
-        }).map_err(|_|"cannot start webhook worker")?;
+        }).map_err(|_|"cannot start notification worker")?;
         Ok(Self {
             stop,
             thread: Some(thread),
@@ -69,11 +75,14 @@ impl Worker {
     pub fn is_finished(&self) -> bool {
         self.thread.as_ref().is_none_or(JoinHandle::is_finished)
     }
-    pub fn shutdown(&mut self) {
+    pub fn request_stop(&self) {
         if let Ok(mut stop) = self.stop.0.lock() {
             *stop = true;
             self.stop.1.notify_all();
         }
+    }
+    pub fn shutdown(&mut self) {
+        self.request_stop();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -92,7 +101,7 @@ fn subject<A: Authenticate>(
     request: &Request,
     config: &Config,
 ) -> Result<Value, Error> {
-    host.notification_identity(request, &config.tenant)?
+    host.notification_identity(request, config.tenant())?
         .get("user_id")
         .cloned()
         .ok_or(Error::Forbidden)
@@ -110,14 +119,14 @@ fn subject_matches<A: Authenticate>(
     }
 }
 fn credential(config: &Config) -> Result<Request, ()> {
-    let token = crate::forgejo::config::read(&config.service_token, 16384)?;
+    let token = crate::forgejo::config::read(config.service_token(), 16384)?;
     let token = token.trim();
     if token.is_empty() || token.bytes().any(|b| b <= 32 || b >= 127) {
         return Err(());
     }
     Ok(Request {
         method: "POST".into(),
-        target: "/internal/webhook-delivery".into(),
+        target: "/internal/notification-delivery".into(),
         headers: vec![Header {
             name: "authorization".into(),
             value: format!("Bearer {token}").into_bytes(),
@@ -125,12 +134,4 @@ fn credential(config: &Config) -> Result<Request, ()> {
         trailers: vec![],
         body: vec![],
     })
-}
-fn sender(config: &Config) -> Result<Webhook, ()> {
-    let secret = crate::forgejo::config::read(&config.signing_secret, 4096)?;
-    Webhook::new(
-        &config.destination,
-        secret.trim_end_matches(['\r', '\n']).as_bytes(),
-    )
-    .map_err(|_| ())
 }

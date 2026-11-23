@@ -179,13 +179,14 @@ fn serve_application(settings: &BTreeMap<String, String>, address: SocketAddr) -
     let database = database_config(settings)?;
     let application = startup::Application::load()?;
     let publication = codetether_api::forgejo::config::Config::from_environment()?;
+    let emails = codetether_api::postgres::email_config::Config::from_environment()?;
     let webhooks = codetether_api::postgres::webhook_config::Config::from_environment()?;
     migrate_database(settings, &database)?;
     let runtime = application.runtime(database)?;
     let listener = TcpListener::bind(address).map_err(|e| format!("bind failed: {e}"))?;
     let bound = listener.local_addr().map_err(|e| format!("listener address: {e}"))?;
     eprintln!("Rust API listening on http://{bound}; full-system readiness remains unavailable");
-    runtime.serve_with_workers(listener, ServerConfig::default(), Arc::new(AtomicBool::new(false)), publication, webhooks)
+    runtime.serve_with_workers(listener, ServerConfig::default(), Arc::new(AtomicBool::new(false)), publication, webhooks, emails)
         .map_err(|e| format!("server stopped: {e}"))
 }
 
