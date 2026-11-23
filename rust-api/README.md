@@ -4438,3 +4438,22 @@ task environment values and bootstrap workspace bindings. Kubernetes transport,
 serialized admission, terminal observation/reclamation and worker scheduling
 still need to be connected before the Python finite-Job controller can be
 removed. This does not change the active supervisor entrypoint.
+
+The finite-Job Kubernetes adapter now provides scoped template reads, Job lookup,
+complete managed-Job listings and one-shot creation through a configured
+loopback gateway. It uses the existing `batch/v1` Job and core `v1` ConfigMap
+APIs. Listings follow Kubernetes' [continuation and resource-version
+contract](https://kubernetes.io/docs/reference/using-api/api-concepts/): all
+pages must share the collection version; expired tokens, repeated tokens,
+duplicate names/UIDs and incomplete-count metadata reject the entire scan.
+Reads recheck authorization before and after each request.
+
+Creation requires an already-persisted launch intent and admission ownership
+from its caller. It attempts one POST and requires both a valid created Job
+and a subsequent read of the same UID with all requested manifest values
+preserved. Lost responses, conflicts, changed identity/specification and
+post-submission authorization failures remain outcome-unknown; this adapter
+never retries the POST. Lookup checks the configured namespace and exact
+task/workspace annotations. The gateway remains responsible for upstream TLS
+and Kubernetes credentials. Durable admission and runtime/controller wiring
+remain outstanding, so the Python finite-Job controller is still active.
