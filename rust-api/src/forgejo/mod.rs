@@ -20,3 +20,5 @@ pub mod review_evidence;
 pub mod review_capture;
 
 pub mod review_checks;
+
+pub mod commit_status;

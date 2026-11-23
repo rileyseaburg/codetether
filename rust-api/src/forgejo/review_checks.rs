@@ -12,6 +12,17 @@ impl Client {
     pub fn review_checks(
         &self,
         head: &str,
+        authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<Vec<Object>, Error> {
+        Ok(self.commit_checks(head, authorize)?.into_iter()
+            .filter(|row| matches!(row.get("context"), Some(Value::String(context)) if !context.to_lowercase().contains("codetether")))
+            .map(|row| ["context", "status", "description"].into_iter()
+                .map(|key| (key.to_owned(),row.get(key).unwrap().clone())).collect())
+            .collect())
+    }
+    pub(super) fn commit_checks(
+        &self,
+        head: &str,
         mut authorize: impl FnMut() -> Result<(), Error>,
     ) -> Result<Vec<Object>, Error> {
         if !matches!(head.len(), 40 | 64) || !head.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -99,13 +110,7 @@ impl Client {
                 {
                     return Err(Error::Unavailable);
                 }
-                if !context.to_lowercase().contains("codetether") {
-                    checks.push(Object::from([
-                        ("context".into(), Value::String(context.clone())),
-                        ("status".into(), Value::String(state.clone())),
-                        ("description".into(), Value::String(description.clone())),
-                    ]));
-                }
+                checks.push(status.clone());
             }
             if ids.len() as u64 > count {
                 return Err(Error::Unavailable);

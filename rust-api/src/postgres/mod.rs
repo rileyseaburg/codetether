@@ -776,3 +776,5 @@ pub mod forgejo_chunk_result;
 pub mod forgejo_review_aggregate;
 
 pub mod forgejo_owner_delivery;
+
+pub mod forgejo_owner_finish;

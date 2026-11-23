@@ -13982,7 +13982,7 @@ fn exercise_forgejo_review_owner<A: codetether_api::postgres::conversation_runti
     let publisher=Client::new(listener.local_addr().unwrap(),"synthetic",scope.repository,1).unwrap();
     assert!(matches!(runtime.publish_forgejo_owner_review(&scope,&publisher,"w1",1,&invalid),Err(Error::Forbidden)));
     let server=std::thread::spawn(move || {
-        for kind in ["head","list","head","post"] {
+        for kind in ["head","list","head","post","head","head","empty_status","head","status_post"] {
             let (socket,_)=listener.accept().unwrap();
             let mut reader=std::io::BufReader::new(socket);
             let request=codetether_api::http::read_request(&mut reader).unwrap();
@@ -13996,12 +13996,23 @@ fn exercise_forgejo_review_owner<A: codetether_api::postgres::conversation_runti
                     payload.insert("id".into(),92_u64.into());
                     codetether_api::json::encode(&codetether_api::json::Value::Object(payload))
                 },
+                "empty_status"=>r#"{"sha":"","total_count":0,"statuses":[]}"#.to_string(),
+                "status_post"=>{
+                    assert_eq!(request.method,"POST");
+                    let codetether_api::json::Value::Object(mut payload)=codetether_api::json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
+                    assert_eq!(payload.remove("state"),Some(codetether_api::json::Value::String("failure".into())));
+                    payload.insert("status".into(),codetether_api::json::Value::String("failure".into()));
+                    payload.insert("id".into(),93_u64.into());
+                    codetether_api::json::encode(&codetether_api::json::Value::Object(payload))
+                },
                 _=>"[]".to_string(),
             };
-            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            write!(reader.get_mut(),"HTTP/1.1 {} Response\r\nContent-Length: {}\r\n\r\n{body}",if kind=="status_post" {201}else{200},body.len()).unwrap();
         }
     });
     assert_eq!(runtime.publish_forgejo_owner_review(&scope,&publisher,"w1",1,&credential).unwrap(),92);
+    assert!(matches!(runtime.finish_forgejo_owner(&scope,&publisher,"w1",1,&invalid),Err(Error::Forbidden)));
+    assert_eq!(runtime.finish_forgejo_owner(&scope,&publisher,"w1",1,&credential).unwrap(),93);
     server.join().unwrap();
     assert_eq!(c.query("SELECT status FROM task_runs WHERE id=$1",&[Some(&first.run_id)]).unwrap().rows,vec![vec![Some("queued".into())]]);
     c.query("DELETE FROM task_runs WHERE id=$1",&[Some(&first.run_id)]).unwrap();
@@ -14068,4 +14079,69 @@ fn forgejo_owner_delivery_reconciles_frozen_decision() {
     assert!(matches!(delivery::deliver(&config,&scope,1,&other,|_|Ok(())),Err(Error::Conflict)));
     c.batch("UPDATE tasks SET status='cancelled' WHERE id='owner'").unwrap();
     assert!(matches!(delivery::deliver(&config,&scope,1,&client,|_|Ok(())),Err(Error::Conflict)));
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; final owner status receipts"]
+fn forgejo_owner_finishes_only_after_status_receipt() {
+    use codetether_api::{forgejo::{client::Client,commit_status::CONTEXT},postgres::{forgejo_owner_finish as finish,forgejo_review_snapshot::Scope,usage,execution_claim::Error},json::{self,Value,Object}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('finish-tenant','finish')").unwrap();
+    for verdict in ["APPROVED","CHANGES_REQUESTED","BLOCKED"] {
+        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let gateway=listener.local_addr().unwrap();
+        let client=Client::new(gateway,"synthetic","owner/repo",1).unwrap();
+        let head="1234567890123456789012345678901234567890";
+        let scope=Scope{tenant:"finish-tenant",owner:verdict,repository:"owner/repo",number:9,head};
+        c.query(r#"INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES($1,'finish-tenant','T','P','working','{"source":"forgejo-review-owner","review_owner":true,"repo":"owner/repo","pr_number":9,"pr_head_sha":"1234567890123456789012345678901234567890","review_attempt":1}')"#,&[Some(verdict)]).unwrap();
+        c.query("INSERT INTO forgejo_review_decisions(tenant_id,owner_task_id,attempt,repository,pr_number,head_sha,decision,review_state,review_gateway,review_id) VALUES('finish-tenant',$1,1,'owner/repo',9,$2,jsonb_build_object('verdict',$1::text,'detail','Evidence'),'delivered',$3,91)",&[Some(verdict),Some(head),Some(&gateway.to_string())]).unwrap();
+        assert!(matches!(finish::finish(&config,&scope,1,&client,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+        let server=std::thread::spawn(move || {
+            let state=if verdict=="APPROVED" {"success"}else{"failure"};
+            let receipt=Value::Object(Object::from([
+                ("id".into(),92_u64.into()),("context".into(),Value::String(CONTEXT.into())),("status".into(),Value::String(state.into())),
+                ("description".into(),Value::String(format!("Harvester review: {}",verdict.to_ascii_lowercase()))),("target_url".into(),Value::String("https://forgejo.example/pr/9".into()))
+            ]));
+            let steps=if verdict=="APPROVED" {vec!["head","head","empty","head","post","head","head","found","head","end"]}else{vec!["head","head","empty","head","post"]};
+            for kind in steps {
+                let (socket,_)=listener.accept().unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut reader=std::io::BufReader::new(socket);
+                let request=codetether_api::http::read_request(&mut reader).unwrap();
+                let expected=match kind {
+                    "head"=>"/api/v1/repos/owner/repo/pulls/9".to_owned(),
+                    "post"=>format!("/api/v1/repos/owner/repo/statuses/{head}"),
+                    _=>format!("/api/v1/repos/owner/repo/commits/{head}/status?page={}&limit=50",if kind=="end" {2}else{1}),
+                };
+                assert_eq!(request.target,expected);
+                assert_eq!(request.method,if kind=="post" {"POST"}else{"GET"});
+                let (status,body)=match kind {
+                    "head"=>(200,format!(r#"{{"number":9,"state":"open","head":{{"sha":"{head}","ref":"work"}},"base":{{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},"title":"Change","body":"Details","html_url":"https://forgejo.example/pr/9"}}"#)),
+                    "post"=>{
+                        let Value::Object(p)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
+                        assert_eq!(p["state"],Value::String(state.into()));
+                        assert_eq!(p["context"],Value::String(CONTEXT.into()));
+                        if verdict=="APPROVED" {(500,"{}".into())}else{(201,json::encode(&receipt))}
+                    },
+                    _=>(200,json::encode(&Value::Object(Object::from([
+                        ("sha".into(),Value::String(head.into())),("total_count".into(),(if kind=="empty" {0_u64}else{1}).into()),
+                        ("statuses".into(),Value::Array(if kind=="found" {vec![receipt.clone()]}else{vec![]}))
+                    ])))),
+                };
+                write!(reader.get_mut(),"HTTP/1.1 {status} Response\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        if verdict=="APPROVED" {
+            assert!(matches!(finish::finish(&config,&scope,1,&client,|_|Ok(())),Err(Error::OutcomeUnknown)));
+            assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(verdict)]).unwrap().rows,vec![vec![Some("working".into())]]);
+        }
+        assert_eq!(finish::finish(&config,&scope,1,&client,|_|Ok(())).unwrap(),92);
+        server.join().unwrap();
+        assert_eq!(finish::finish(&config,&scope,1,&client,|_|Ok(())).unwrap(),92);
+        assert_eq!(c.query("SELECT t.status,t.error,t.metadata->>'review_verdict',d.state,d.status_state FROM tasks t JOIN forgejo_review_decisions d ON d.owner_task_id=t.id WHERE t.id=$1",&[Some(verdict)]).unwrap().rows,
+            vec![vec![Some(if verdict=="BLOCKED" {"failed"}else{"completed"}.into()),if verdict=="BLOCKED" {Some("review_blocked".into())}else{None},Some(verdict.into()),Some("published".into()),Some("delivered".into())]]);
+    }
 }

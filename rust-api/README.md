@@ -3858,3 +3858,22 @@ Evidence over the review body limit is rejected rather than truncated.
 This completes the owner review-comment delivery step only. The decision stays
 pending and the owner stays working until commit-status delivery and final
 owner completion are implemented; scheduler integration also remains.
+
+Native `finish_forgejo_owner` now completes a staged owner after its review
+receipt exists and the matching commit status has been acknowledged. It uses
+the existing `CodeTether / Harvester Review` context: APPROVED maps to success;
+CHANGES_REQUESTED and BLOCKED map to failure. The status intent and target URL
+are durable. Lost responses are reconciled against the current combined status,
+never superseded history. Completion atomically records the status receipt,
+published decision, owner result, verdict metadata, and terminal state.
+BLOCKED owners fail with `review_blocked`; the other two verdicts complete.
+Current PR head, gateway binding, tenant, owner attempt, and authorization are
+checked throughout. Completed attempts can replay their receipt locally.
+
+The status transport follows Forgejo's
+[status handler](https://codeberg.org/forgejo/forgejo/src/branch/forgejo/routers/api/v1/repo/status.go)
+(POST returns 201) and
+[API schema](https://codeberg.org/forgejo/forgejo/src/branch/forgejo/templates/swagger/v1_json.tmpl)
+(request `state`, response `status`). Owner activity entry points now cover
+preparation through finalization; scheduling, cancellation, and pending-status
+publication still need integration before removing the Python owner workflow.
