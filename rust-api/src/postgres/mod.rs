@@ -854,3 +854,7 @@ pub mod github_success_runtime;
 pub mod github_reject_completion;
 
 pub mod github_review_admission;
+
+pub mod github_reviews;
+
+pub mod github_review_publish;

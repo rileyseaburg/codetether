@@ -17,9 +17,25 @@ the PR, commit, exact body, submitted event state, and canonical review URL.
 Transport errors, redirects, and malformed or unexpected success responses have
 an unknown outcome. There are no automatic retries or fallback writes. An
 explicit rejection is returned separately; a future comment fallback must be
-reserved durably after that rejection. Durable review publication, verdict
-processing, and runtime scheduling remain to be connected before the Python
-review publisher can be removed.
+reserved durably after that rejection.
+
+`postgres::github_reviews` stores review publication attempts (migration 110).
+Reservation binds the operation to its tenant, installation, repository,
+workspace, worker, model, PR, commit, event, and exact body. It authorizes before
+and after reserving, and returns a private send capability only after commit.
+Concurrent calls receive one send capability; replay returns the stored state.
+Changed publication content conflicts. Confirmed remote IDs are unique within
+the installation/repository; an unknown or old reserved attempt never expires
+into an automatic retry.
+
+`Runtime::publish_github_review` connects the reservation to the transport. It
+pins the caller's tenant and identity, checks the installation token and workspace
+policy during reservation, then checks them again immediately before sending.
+Network I/O runs outside database transactions. It records confirmed, rejected,
+or uncertain results using the private reservation capability; repeated calls
+return the stored state. Review-task discovery, verdict processing, reconciliation,
+and runtime scheduling remain to be connected before the Python review publisher
+can be removed.
 
 ## GitHub comment transport
 

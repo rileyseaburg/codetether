@@ -16369,6 +16369,7 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
     assert!(matches!(runtime.publish_github_comment(&binding,&gateway,&lost_message,&credential),Err(Error::OutcomeUnknown)));
     assert_eq!(runtime.publish_github_comment(&binding,&gateway,&lost_message,&credential).unwrap(),Publication::Existing("unknown".into()));
     exercise_github_comment_reconcile(db,runtime,&binding,&token,&lost_message,&credential);
+    exercise_github_review_publish(runtime,&binding,&token,&credential);
     assert_eq!(runtime.process_github_task(&binding,address,&token,&credential).unwrap(),codetether_api::postgres::github_process::Outcome::Idle);
 
     assert!(runtime.pending_github_tasks(&binding,&credential,10).unwrap().is_empty());
@@ -16660,4 +16661,95 @@ fn exercise_github_success<A:codetether_api::postgres::conversation_runtime::Aut
     assert!(matches!(reject(&runtime.database,binding,&candidate,Reason::UnchangedHead,|_|Ok(())),Err(Error::Conflict)));
     assert_eq!(c.query("SELECT t.status,r.status,t.agent_type FROM github_review_admissions j JOIN tasks t ON t.id=j.task_id JOIN task_runs r ON r.id=j.run_id",&[]).unwrap().rows,vec![vec![Some("pending".into()),Some("queued".into()),Some("review".into())]]);
     assert_eq!(runtime.report_github_success(binding,&gateway,credential).unwrap(),Outcome::Idle);
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; GitHub publication fencing"]
+fn github_review_publications_are_durable_and_single_attempt() {
+    use codetether_api::postgres::{github_reviews::{finish,Admission,Outcome},github_inbox::Binding,usage,execution_claim::Error};
+    use codetether_api::github::review::{Review,Event};
+    fn reserve(config:&usage::Config,binding:&Binding<'_>,operation:&str,number:u64,body:&str,authorize:impl FnMut(&codetether_api::json::Object)->Result<(),Error>)->Result<Admission,Error> {
+        codetether_api::postgres::github_reviews::reserve(config,binding,operation,&Review{number,body,commit:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",event:Event::Approve},authorize)
+    }
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('github-tenant','github'); INSERT INTO workspaces(id,tenant_id,name,path) VALUES('github-workspace','github-tenant','GitHub','/github')").unwrap();
+    let binding=Binding{tenant:"github-tenant",installation:7,repository:"owner/repo",workspace:"github-workspace",worker:"safe-worker",model:"model"};
+    let mut checks=0;
+    assert!(matches!(reserve(&config,&binding,"denied",42,"result",|_|{checks+=1;if checks==2 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM github_review_publications",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.batch("CREATE FUNCTION reject_review_reservation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER reject_review_reservation AFTER INSERT ON github_review_publications DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_review_reservation();").unwrap();
+    assert!(matches!(reserve(&config,&binding,"uncertain",42,"result",|_|Ok(())),Err(Error::OutcomeUnknown)));
+    assert_eq!(c.query("SELECT count(*)::text FROM github_review_publications",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.batch("DROP TRIGGER reject_review_reservation ON github_review_publications; DROP FUNCTION reject_review_reservation()").unwrap();
+    let attempts=std::thread::scope(|s| {
+        let a=s.spawn(||reserve(&config,&binding,"final:task-1",42,"result",|_|Ok(())).unwrap());
+        let b=s.spawn(||reserve(&config,&binding,"final:task-1",42,"result",|_|Ok(())).unwrap());
+        [a.join().unwrap(),b.join().unwrap()]
+    });
+    let mut sends=0;
+    for attempt in attempts {
+        match attempt {
+            Admission::Send(ticket)=>{sends+=1;finish(&config,&ticket,Outcome::Sent(17)).unwrap();finish(&config,&ticket,Outcome::Sent(17)).unwrap();assert!(matches!(finish(&config,&ticket,Outcome::Sent(18)),Err(Error::Conflict)));},
+            Admission::Existing(state)=>assert_eq!(state,"reserved"),
+        }
+    }
+    assert_eq!(sends,1);
+    let Admission::Send(duplicate)=reserve(&config,&binding,"duplicate-proof",42,"result",|_|Ok(())).unwrap() else {panic!("new")};
+    assert!(matches!(finish(&config,&duplicate,Outcome::Sent(17)),Err(Error::Unavailable)));
+    assert_eq!(c.query("SELECT state FROM github_review_publications WHERE operation='duplicate-proof'",&[]).unwrap().rows,vec![vec![Some("reserved".into())]]);
+    assert!(matches!(reserve(&config,&binding,"final:task-1",42,"result",|_|Ok(())).unwrap(),Admission::Existing(s) if s=="sent"));
+    assert!(matches!(reserve(&config,&binding,"final:task-1",42,"changed",|_|Ok(())),Err(Error::Conflict)));
+    assert!(matches!(reserve(&config,&binding,"final:task-1",43,"result",|_|Ok(())),Err(Error::Conflict)));
+    for review in [Review{number:42,body:"result",commit:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",event:Event::Approve},Review{number:42,body:"result",commit:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",event:Event::Comment}] {
+        assert!(matches!(codetether_api::postgres::github_reviews::reserve(&config,&binding,"final:task-1",&review,|_|Ok(())),Err(Error::Conflict)));
+    }
+    let changed=Binding{model:"changed",..binding};
+    assert!(matches!(reserve(&config,&changed,"final:task-1",42,"result",|_|Ok(())),Err(Error::Conflict)));
+    let foreign=Binding{tenant:"foreign",..binding};
+    assert!(matches!(reserve(&config,&foreign,"final:task-1",42,"result",|_|Ok(())),Err(Error::Forbidden)));
+    assert!(matches!(reserve(&config,&binding,"final:task-1",42,"result",|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    for (key,outcome,expected) in [("lost",Outcome::Unknown,"unknown"),("rejected",Outcome::Rejected(403),"rejected")] {
+        let Admission::Send(ticket)=reserve(&config,&binding,key,42,"result",|_|Ok(())).unwrap() else {panic!("new")};
+        finish(&config,&ticket,outcome).unwrap();
+        assert!(matches!(reserve(&config,&binding,key,42,"result",|_|Ok(())).unwrap(),Admission::Existing(s) if s==expected));
+    }
+    let Admission::Send(_lost_capability)=reserve(&config,&binding,"crashed",42,"result",|_|Ok(())).unwrap() else {panic!("new")};
+    c.batch("UPDATE github_review_publications SET created_at=NOW()-INTERVAL '30 days',updated_at=NOW()-INTERVAL '30 days' WHERE operation='crashed'").unwrap();
+    assert!(matches!(reserve(&config,&binding,"crashed",42,"result",|_|Ok(())).unwrap(),Admission::Existing(s) if s=="reserved"));
+}
+
+fn exercise_github_review_publish<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,
+    binding:&codetether_api::postgres::github_inbox::Binding<'_>,
+    token:&codetether_api::github::installation_token::Token,credential:&codetether_api::http::Request,
+) {
+    use codetether_api::{github::review::{Review,Event},postgres::{github_publish::Gateway,github_review_publish::{Message,Outcome},execution_claim::Error}};
+    use std::io::BufRead;
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    let server=std::thread::spawn(move|| {
+        for lost in [false,true] {
+            let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();assert_eq!(line,"POST /repos/owner/repo/pulls/55/reviews HTTP/1.1\r\n");
+            let mut length=0;loop{line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}
+                if let Some(n)=line.strip_prefix("Content-Length: "){length=n.trim().parse::<usize>().unwrap();}}
+            let mut bytes=vec![0;length];reader.read_exact(&mut bytes).unwrap();
+            if !lost {
+                let body=r#"{"id":19,"body":"Verified review","commit_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","state":"APPROVED","pull_request_url":"https://api.github.com/repos/owner/repo/pulls/55","html_url":"https://github.com/owner/repo/pull/55#pullrequestreview-19"}"#;
+                write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            }
+        }
+    });
+    let gateway=Gateway{address,token};
+    let message=Message{operation:"review:fixture",review:Review{number:55,commit:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",body:"Verified review",event:Event::Approve}};
+    assert!(matches!(runtime.publish_github_review(binding,&gateway,&message,credential).unwrap(),Outcome::Sent(r) if r.id==19));
+    assert_eq!(runtime.publish_github_review(binding,&gateway,&message,credential).unwrap(),Outcome::Existing("sent".into()));
+    let lost=Message{operation:"review:lost",..message};
+    assert!(matches!(runtime.publish_github_review(binding,&gateway,&lost,credential),Err(Error::OutcomeUnknown)));
+    assert_eq!(runtime.publish_github_review(binding,&gateway,&lost,credential).unwrap(),Outcome::Existing("unknown".into()));
+    server.join().unwrap();
+    let revoked=codetether_api::http::Request{method:"POST".into(),target:"/".into(),headers:vec![codetether_api::http::Header{name:"Authorization".into(),value:b"Bearer revoked".to_vec()}],trailers:vec![],body:vec![]};
+    assert!(matches!(runtime.publish_github_review(binding,&gateway,&lost,&revoked),Err(Error::Forbidden)));
 }
