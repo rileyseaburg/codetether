@@ -137,6 +137,7 @@ impl<A: Authenticate> Runtime<A> {
         let conversion_stats = path == super::conversion_stats::PATH;
         let conversion_retry = path == super::conversion_retry::PATH;
         let funnel_state = path == super::funnel_state::PATH;
+        let admin_rbac = path == super::admin_rbac::ROLES;
         let admin_policy = super::admin_policy::matches(path);
         let admin_instance_control = super::admin_instance_control::matches(path);
         let admin_dashboard = matches!(path, super::admin_dashboard::DASHBOARD | super::admin_dashboard::INSTANCES);
@@ -214,6 +215,7 @@ impl<A: Authenticate> Runtime<A> {
             && !conversion_stats
             && !conversion_retry
             && !funnel_state
+            && !admin_rbac
             && !admin_policy
             && !admin_instance_control
             && !admin_dashboard
@@ -507,6 +509,9 @@ impl<A: Authenticate> Runtime<A> {
             return Some(super::funnel_state::handle(request,&identity,super::loop_http::Services {
                 database:&self.database,opa:&self.opa,roles:&self.roles,
             }));
+        }
+        if admin_rbac {
+            return Some(super::admin_rbac::from_environment(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));
         }
         if admin_policy {
             return Some(super::admin_policy::from_environment(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));

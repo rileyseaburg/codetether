@@ -2622,3 +2622,31 @@ are removed. Shared read helpers remain for the not-yet-migrated Keycloak role
 management endpoints. Tests cover data preservation, permission normalization,
 invalid names/permissions, missing inheritance targets, cycles, write conflicts,
 mounted-file reads, API authorization, and startup loading of saved role names.
+
+### Keycloak role catalog
+
+Rust serves `GET /v1/admin/rbac/roles`, requiring both global
+`admin:access` and `admin:manage_users`. It uses the existing
+`CODETETHER_KEYCLOAK_ADMIN_GATEWAY_ADDR` /
+`CODETETHER_KEYCLOAK_ADMIN_GATEWAY_TOKEN` binding and
+`CODETETHER_POLICY_DATA_FILE`.
+
+Realm selection uses an explicit `realm_name` query parameter, then the verified
+identity's realm, then `KEYCLOAK_REALM`. Invalid paths, unknown query fields, and
+duplicate realm parameters are rejected. Tenant metadata is resolved from the
+database for the selected realm rather than borrowing a tenant ID from a
+different realm's identity. RLS metadata reflects the role-snapshot table's
+actual database setting.
+
+The native Keycloak reader uses the standard
+[realm roles API](https://www.keycloak.org/docs-api/latest/rest-api/index.html)
+with 200-role pages, a 10,000-role bound, and a 15-second scan budget. It rechecks
+authorization before each page, rejects repeated role IDs/names and malformed
+responses, and never forwards upstream error bodies or role attributes.
+The response preserves the UI's OPA-role list, Keycloak-role list, missing-role
+list, and metadata fields.
+
+The Python role-catalog route and its response model are removed. Role creation,
+user listing, and role assignment remain under migration. Tests cover native
+HTTP pagination/repeated-page rejection, permission denial, realm precedence,
+cross-realm tenant lookup, unmapped realms, and response filtering.

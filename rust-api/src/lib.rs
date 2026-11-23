@@ -47,3 +47,5 @@ pub mod job_supervisor;
 
 pub mod marketing;
 pub mod instance_scaling;
+
+pub mod keycloak_admin;

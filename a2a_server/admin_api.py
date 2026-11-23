@@ -27,16 +27,6 @@ router = APIRouter(prefix='/v1/admin', tags=['Admin'])
 # ========================================
 
 
-class RBACRoleCatalogResponse(BaseModel):
-    """Role catalog for Keycloak + OPA management."""
-
-    realm_name: str
-    opa_roles: List[str]
-    keycloak_roles: List[str]
-    missing_in_keycloak: List[str]
-    metadata: Dict[str, Any]
-
-
 class RBACSyncRolesResponse(BaseModel):
     """Result of syncing OPA roles to Keycloak realm roles."""
 
@@ -270,43 +260,6 @@ def _load_policy_data_or_error() -> Dict[str, Any]:
         )
 
     return data
-
-
-@router.get('/rbac/roles', response_model=RBACRoleCatalogResponse)
-async def get_rbac_roles(
-    realm_name: Optional[str] = Query(default=None),
-    admin: UserSession = Depends(require_admin),
-    _: Dict[str, Any] = Depends(require_permission('admin:manage_users')),
-):
-    """Get OPA and Keycloak role catalogs for RBAC management."""
-    resolved_realm = _resolve_realm_name(admin, realm_name)
-    tenant_id = await _resolve_tenant_id_for_realm(admin, resolved_realm)
-    opa_roles = _opa_role_names()
-
-    service = KeycloakTenantService()
-    try:
-        keycloak_roles = await service.get_realm_roles(resolved_realm)
-    except KeycloakTenantServiceError as e:
-        raise HTTPException(status_code=502, detail=str(e)) from e
-
-    missing_in_keycloak = sorted(
-        role_name for role_name in opa_roles if role_name not in keycloak_roles
-    )
-
-    return RBACRoleCatalogResponse(
-        realm_name=resolved_realm,
-        opa_roles=opa_roles,
-        keycloak_roles=keycloak_roles,
-        missing_in_keycloak=missing_in_keycloak,
-        metadata={
-            'opa_local_mode': OPA_LOCAL_MODE,
-            'opa_role_source': str(_policy_data_file()),
-            'tenant_id': tenant_id,
-            'postgres_rls_enabled': DB_RLS_ENABLED,
-            'postgres_sync_enabled': bool(tenant_id),
-            'postgres_table': 'rbac_user_roles',
-        },
-    )
 
 
 @router.post('/rbac/roles/sync', response_model=RBACSyncRolesResponse)

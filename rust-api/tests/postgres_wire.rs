@@ -2337,6 +2337,7 @@ fn exercise_conversation_runtime(
     exercise_admin_instance_control(db,&runtime);
     exercise_admin_instance_delete(db,&runtime);
     exercise_admin_policy(&runtime);
+    exercise_admin_rbac(&runtime);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -11260,4 +11261,44 @@ fn exercise_admin_policy<A>(runtime:&codetether_api::postgres::conversation_runt
  assert_eq!(fs::read(&path).unwrap(),updated);
  let response=call("GET",CATALOG,"","admin");assert_eq!(response.status,200);assert!(String::from_utf8(response.body).unwrap().contains("rust-auditor"));
  fs::remove_dir_all(dir).unwrap();
+}
+
+fn exercise_admin_rbac<A>(runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+ use codetether_api::{json::{self,Object,Value},http::{Request,client::LocalClient},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{admin_rbac::{handle,ROLES},loop_http::Services}};
+ struct Identity(&'static str);
+ impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{
+  let Value::Object(mut o)=json::parse(r#"{"user_id":"rbac-admin","tenant_id":"t1","realm_name":"r1","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap()else{panic!()};
+  o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)
+ }}
+ let services=||Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles};
+ let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
+ let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap();
+ let policy=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../policies/data.json");
+ let call=|target:&str,role|handle(&Request{method:"GET".into(),target:target.into(),headers:vec![],trailers:vec![],body:vec![]},&Identity(role),services(),&client,"r2",&policy);
+ assert_eq!(call(ROLES,"viewer").status,403);
+ assert_eq!(call("/v1/admin/rbac/roles?realm_name=r1&realm_name=r2","admin").status,422);
+ assert_eq!(call("/v1/admin/rbac/roles?realm_name=..","admin").status,422);
+ std::thread::scope(|scope|{
+  let server=scope.spawn(||{
+   for realm in ["r1","r2","unmapped"]{
+    let deadline=Instant::now()+Duration::from_secs(10);
+    let (mut socket,_)=loop{match listener.accept(){Ok(s)=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
+    socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let request=codetether_api::http::read_request(&mut std::io::BufReader::new(&socket)).unwrap();
+    assert_eq!(request.target,format!("/admin/realms/{realm}/roles?first=0&max=200&briefRepresentation=true"));
+    let body=json::parse(r#"[{"id":"id-admin","name":"admin","clientRole":false,"attributes":{"private":"do-not-return"}},{"id":"id-extra","name":"realm-extra","clientRole":false}]"#).unwrap();
+    codetether_api::http::write_response(&mut socket,&codetether_api::http::Response::json(200,&body),false).unwrap();
+   }
+  });
+  for (target,realm,tenant) in [(ROLES,"r1",Some("t1")),("/v1/admin/rbac/roles?realm_name=r2","r2",Some("t2")),("/v1/admin/rbac/roles?realm_name=unmapped","unmapped",None)]{
+   let response=call(target,"admin");assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+   let source=std::str::from_utf8(&response.body).unwrap();assert!(!source.contains("do-not-return"));
+   let Value::Object(data)=json::parse(source).unwrap()else{panic!()};
+   assert_eq!(data.get("realm_name"),Some(&Value::String(realm.into())));
+   assert_eq!(data.get("keycloak_roles"),Some(&json::parse(r#"["admin","realm-extra"]"#).unwrap()));
+   let Some(Value::Array(missing))=data.get("missing_in_keycloak")else{panic!()};assert!(missing.contains(&Value::String("viewer".into())));assert!(!missing.contains(&Value::String("admin".into())));
+   let Some(Value::Object(meta))=data.get("metadata")else{panic!()};assert_eq!(meta.get("tenant_id"),Some(&tenant.map(|s|Value::String(s.into())).unwrap_or(Value::Null)));assert_eq!(meta.get("postgres_sync_enabled"),Some(&Value::Bool(tenant.is_some())));
+  }
+  server.join().unwrap();
+ });
 }
