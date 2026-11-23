@@ -747,3 +747,6 @@ pub mod stuck_tasks;
 pub mod task_requeue;
 
 pub mod stuck_recovery;
+
+pub mod reaper_worker;
+pub mod reaper_health;

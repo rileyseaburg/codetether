@@ -3511,3 +3511,27 @@ The response retains `success` and `stats`, adding skipped counts and an
 task commits separately, so earlier successes survive later failures. Unknown
 commit outcomes stop the sweep and return 503; reconcile stored state before
 further recovery. This endpoint does not itself start the periodic reaper.
+
+Set `CODETETHER_TASK_REAPER_ENABLED=true` and an absolute
+`CODETETHER_SERVICE_TOKEN_FILE` to start the Rust periodic reaper. The verified
+service identity must have `tasks:write`; its tenant and user remain pinned
+throughout the worker's lifetime. `TASK_REAPER_INTERVAL_SECONDS` defaults to 60
+and accepts 1–86400 seconds. The first sweep waits 10 seconds. Recovery timeout,
+retry limit, and batch size use the settings documented above. Invalid settings
+or initial authorization fail application startup. Do not run the legacy Python
+reaper against the same tasks at the same time.
+
+Manual and scheduled recovery share one sweep implementation. Shutdown
+interrupts the timer's wait and denies subsequent mutations; the runtime joins
+the worker. Revoked/changed credentials or uncertain commits halt polling while
+retaining the last report. Other failures remain visible and may retry on the
+next tick.
+
+`GET /v1/agent/reaper/health` is now served by Rust under `tasks:read`. It reports
+only the caller tenant's reaper in the current process, including active/running
+state, interval, timeout, retry limit, cycle count, and last-run statistics. A
+missing worker reports `not_running`, rather than claiming a global reaper is
+healthy. The Python health handler has been removed. The Python background
+reaper itself remains until failure email/GitHub integration is fully replaced.
+Existing Rust notification delivery reads terminal task runs; legacy tasks with
+no run record still need explicit failure-notification persistence.

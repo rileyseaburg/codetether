@@ -44,6 +44,7 @@ struct KnativeCleanup {
 }
 
 pub struct Application {
+    reaper:Option<(std::path::PathBuf,codetether_api::postgres::reaper_worker::Options)>,
     cleanup: Option<KnativeCleanup>,
     local_agent: Option<codetether_api::postgres::agent_runtime_config::Settings>,
     marketing_loop: Option<(String,codetether_api::postgres::marketing_loop::Options)>,
@@ -141,6 +142,14 @@ impl Application {
         let loop_scope = optional("CODETETHER_LOOP_WORKSPACES")?;
         let token = optional("CODETETHER_SERVICE_TOKEN_FILE")?;
         let enabled=|name:&str|->Result<bool,String>{match optional(name)?.as_deref(){None|Some("false")=>Ok(false),Some("true")=>Ok(true),_=>Err(format!("{name} must be true or false"))}};
+        let reaper=if enabled("CODETETHER_TASK_REAPER_ENABLED")? {
+            let token=std::path::PathBuf::from(token.as_ref().ok_or("Task reaper requires CODETETHER_SERVICE_TOKEN_FILE")?);
+            if !token.is_absolute(){return Err("Task reaper requires an absolute service token path".into());}
+            let interval=optional("TASK_REAPER_INTERVAL_SECONDS")?.map(|v|v.parse::<u64>().map_err(|_|"invalid reaper interval")).transpose()?.unwrap_or(60);
+            let options=codetether_api::postgres::reaper_worker::Options{interval:std::time::Duration::from_secs(interval),initial_delay:std::time::Duration::from_secs(10),recovery:codetether_api::postgres::stuck_recovery::Options::from_environment().map_err(|_|"invalid reaper recovery configuration")?};
+            options.validate().map_err(|_|"invalid reaper options")?;
+            Some((token,options))
+        }else{None};
         let cleanup=if enabled("CODETETHER_KNATIVE_GC_ENABLED")? {
             let token=std::path::PathBuf::from(token.as_ref().ok_or("Knative GC requires CODETETHER_SERVICE_TOKEN_FILE")?);
             if !token.is_absolute(){return Err("Knative GC requires an absolute service token path".into());}
@@ -344,6 +353,7 @@ impl Application {
         };
         let local_agent=optional("CODETETHER_LOCAL_AGENT_CONFIG")?.map(|path|codetether_api::postgres::agent_runtime_config::Settings::load(Path::new(&path))).transpose().map_err(str::to_owned)?;
         Ok(Self {
+            reaper,
             cleanup,
             local_agent,
             marketing_loop,
@@ -408,6 +418,11 @@ impl Application {
             client
                 .ping()
                 .map_err(|_| "health event Redis connection failed")?;
+        }
+        if let Some((token,options))=self.reaper {
+            let identity=Arc::new(codetether_api::postgres::keycloak_service::ServiceIdentity::new(runtime.authentication.users.clone(),token).map_err(|_|"reaper service credential verification failed")?);
+            runtime.start_reaper_worker(identity,options).map_err(|_|"Task reaper startup failed")?;
+            eprintln!("Started authorized native task reaper");
         }
         if let Some(config)=self.cleanup {
             let identity=Arc::new(codetether_api::postgres::keycloak_service::ServiceIdentity::new(runtime.authentication.users.clone(),config.token).map_err(|_|"cleanup service credential verification failed")?);

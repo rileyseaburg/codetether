@@ -23,6 +23,7 @@ struct Service {
 }
 #[derive(Default)]
 pub struct Services {
+    reapers:BTreeMap<String,super::reaper_worker::Worker>,
     knative_cleanup: Option<super::knative_cleanup_worker::Worker>,
     marketing: Option<super::marketing_worker::Worker>,
     billing: Option<super::billing_worker::Worker>,
@@ -40,6 +41,9 @@ pub struct Status {
     pub delivery: Delivery,
 }
 impl Services {
+    pub fn reaper_health(&self,tenant:&str)->Result<Option<Object>,Error>{self.reapers.get(tenant).map(|w|w.health()).transpose()}
+    pub fn stop_reaper(&mut self,tenant:&str)->Result<(),Error>{if let Some(mut w)=self.reapers.remove(tenant){w.shutdown()?;}Ok(())}
+
     pub fn cleanup_status(&self)->Result<Option<super::knative_cleanup_worker::Status>,Error>{self.knative_cleanup.as_ref().map(|w|w.status()).transpose()}
     pub fn stop_cleanup(&mut self)->Result<(),Error>{if let Some(mut w)=self.knative_cleanup.take(){w.shutdown()?;}Ok(())}
 
@@ -546,5 +550,21 @@ impl<A> Runtime<A> {
    }
    Ok(report)
   })?);Ok(())
+ }
+}
+
+impl<A> Runtime<A> {
+ pub fn start_reaper_worker<I:IdentityVerifier+Send+Sync+'static>(&mut self,identity:Arc<I>,options:super::reaper_worker::Options)->Result<(),Error>{
+  options.validate()?;
+  let owner=super::queue_runs::authorize(identity.as_ref(),&super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},"tasks:write").map_err(|_|Error::Forbidden)?;
+  if self.loops.reapers.contains_key(&owner.0){return Err(Error::Conflict);}
+  let context=Runtime{tenant_billing:None,billing_portal:None,execution_publisher:self.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:self.database.clone(),opa:self.opa.clone(),roles:self.roles.clone(),workers:self.workers.clone(),routing:self.routing.clone(),local_bearer:None,local_runtime:None};
+  let tenant=owner.0.clone();let recovery=options.recovery.clone();
+  let worker=super::reaper_worker::Worker::start(options,move|stop|{
+   let check=||!stop.load(std::sync::atomic::Ordering::Acquire)&&super::queue_runs::authorize(identity.as_ref(),&super::loop_http::Services{database:&context.database,opa:&context.opa,roles:&context.roles},"tasks:write").ok().as_ref()==Some(&owner);
+   let now=crate::timestamp::Timestamp::now_naive_utc().map_err(|_|Error::Unavailable)?;
+   super::stuck_recovery::sweep(&context,&owner.0,&now,&recovery,check)
+  })?;
+  self.loops.reapers.insert(tenant,worker);Ok(())
  }
 }

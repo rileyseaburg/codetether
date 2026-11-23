@@ -5949,30 +5949,6 @@ async def cancel_task_streaming_route(task_id: str):
 # ========================================
 
 
-@agent_router_alias.get('/reaper/health')
-async def get_reaper_health():
-    """Get the health status of the task reaper."""
-    try:
-        from .task_reaper import get_task_reaper
-
-        reaper = get_task_reaper()
-        if reaper is None:
-            return {
-                'status': 'not_running',
-                'message': 'Task reaper is not initialized',
-            }
-
-        return {
-            'status': 'healthy',
-            **reaper.get_health(),
-        }
-    except Exception as e:
-        return {
-            'status': 'error',
-            'error': str(e),
-        }
-
-
 # ========================================
 # Authentication & User Session Management
 # ========================================

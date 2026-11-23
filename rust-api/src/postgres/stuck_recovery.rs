@@ -16,6 +16,7 @@ use crate::{
     timestamp::Timestamp,
 };
 pub const PATH: &str = "/v1/agent/tasks/stuck/recover";
+#[derive(Clone)]
 pub struct Options {
     pub timeout: u32,
     pub max_attempts: u32,
@@ -89,16 +90,49 @@ pub fn handle<A>(
             .as_ref()
             == Some(&scope)
     };
-    let candidates = match candidates(&runtime.database, &scope.0, now, &options) {
-        Ok(v) => v,
-        Err(_) => return failure(503, "recovery_unavailable"),
-    };
+    match sweep(runtime, &scope.0, now, &options, authorize) {
+        Ok(report) => no_store(Response::json(
+            if report.uncertain { 503 } else { 200 },
+            &Value::Object(report.response()),
+        )),
+        Err(Error::Forbidden) => failure(403, "recovery_forbidden"),
+        Err(_) => failure(503, "recovery_unavailable"),
+    }
+}
+#[derive(Clone, Debug)]
+pub struct Report {
+    pub stats: Object,
+    pub uncertain: bool,
+    pub halted: bool,
+    pub success: bool,
+}
+impl Report {
+    pub fn response(&self) -> Object {
+        Object::from([
+            ("success".into(), Value::Bool(self.success)),
+            ("uncertain".into(), Value::Bool(self.uncertain)),
+            ("stats".into(), Value::Object(self.stats.clone())),
+        ])
+    }
+}
+pub fn sweep<A>(
+    runtime: &Runtime<A>,
+    tenant: &str,
+    now: &Timestamp,
+    options: &Options,
+    authorize: impl Fn() -> bool,
+) -> Result<Report, Error> {
+    if !authorize() {
+        return Err(Error::Forbidden);
+    }
+    let candidates = candidates(&runtime.database, tenant, now, options)?;
     let (mut requeued, mut resumed, mut failed, mut notified, mut skipped) =
         (0_u64, 0_u64, 0_u64, 0_u64, 0_u64);
     let mut errors = Vec::new();
     let mut uncertain = false;
+    let mut halted = false;
     for id in &candidates {
-        match recover(&runtime.database, &scope.0, id, now, &options, authorize) {
+        match recover(&runtime.database, tenant, id, now, options, &authorize) {
             Ok(Some(outcome)) => {
                 if outcome.failed {
                     failed += 1;
@@ -110,10 +144,10 @@ pub fn handle<A>(
                 }
                 let published = runtime.execution_publisher.publish(&outcome.task).is_ok();
                 let delivered = if outcome.failed {
-                    super::loop_completion::record(&runtime.database, &scope.0, &outcome.task, now)
+                    super::loop_completion::record(&runtime.database, tenant, &outcome.task, now)
                         .is_ok()
                 } else {
-                    super::dispatch_create::notify(runtime, &scope.0, &outcome.task).is_ok()
+                    super::dispatch_create::notify(runtime, tenant, &outcome.task).is_ok()
                 };
                 if published && delivered {
                     notified += 1;
@@ -128,6 +162,7 @@ pub fn handle<A>(
                 errors.push(Value::String(format!("{id}: {e:?}")));
                 if matches!(e, Error::OutcomeUnknown | Error::Forbidden) {
                     uncertain = matches!(e, Error::OutcomeUnknown);
+                    halted = true;
                     break;
                 }
             }
@@ -143,14 +178,12 @@ pub fn handle<A>(
         ("tasks_skipped".into(), skipped.into()),
         ("errors".into(), Value::Array(errors.clone())),
     ]);
-    no_store(Response::json(
-        if uncertain { 503 } else { 200 },
-        &Value::Object(Object::from([
-            ("success".into(), Value::Bool(errors.is_empty())),
-            ("uncertain".into(), Value::Bool(uncertain)),
-            ("stats".into(), Value::Object(stats)),
-        ])),
-    ))
+    Ok(Report {
+        stats,
+        uncertain,
+        halted,
+        success: errors.is_empty(),
+    })
 }
 pub fn candidates(
     config: &Config,

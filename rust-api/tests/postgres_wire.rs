@@ -2385,7 +2385,7 @@ fn exercise_conversation_runtime(
     exercise_dispatch_reads(db,&runtime,now);
     exercise_dispatch_journal(db,&runtime,now);
     exercise_dispatch_post(db,&runtime,now);
-    exercise_stuck_recovery(db,&runtime,now);
+    exercise_stuck_recovery(db,&mut runtime,now);
     exercise_task_requeue(db,&runtime,now);
     exercise_stuck_tasks(db,&runtime,now);
     exercise_knative_cleanup(db,&runtime,now);
@@ -13184,7 +13184,7 @@ fn exercise_task_requeue<A:codetether_api::postgres::conversation_runtime::Authe
  c.batch("DELETE FROM task_requeue_operations WHERE tenant_id='requeue-tenant'; DELETE FROM task_runs WHERE tenant_id='requeue-tenant'; DELETE FROM tasks WHERE tenant_id='requeue-tenant' OR id='manual-foreign'; DELETE FROM workspaces WHERE id='requeue-workspace'; DELETE FROM workers WHERE worker_id='requeue-worker'; DELETE FROM users WHERE id='requeue-user'; DELETE FROM tenants WHERE id='requeue-tenant'").unwrap();
 }
 
-fn exercise_stuck_recovery<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+fn exercise_stuck_recovery<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&mut codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
  use codetether_api::{http::Request,json::{Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{stuck_recovery as recovery,execution_claim::Error}};
  let mut c=db.connect();
  c.batch("INSERT INTO tenants(id,realm_name,billing_model) VALUES('recovery-tenant','recovery-realm','subscription'); INSERT INTO workers(worker_id,name,tenant_id,status,last_seen) VALUES('recovery-stale','Stale','recovery-tenant','active','2000-01-01'),('recovery-live','Live','recovery-tenant','active','2999-01-01'); INSERT INTO tasks(id,tenant_id,title,prompt,status,worker_id,started_at,updated_at,metadata) VALUES('recovery-retry','recovery-tenant','Retry','Prompt','running','recovery-stale','2000-01-01','2000-01-01','{}'),('recovery-exhausted','recovery-tenant','Exhausted','Prompt','running','recovery-stale','2000-01-01','2000-01-01','{\"attempts\":3}'),('recovery-alive','recovery-tenant','Alive','Prompt','running','recovery-live','2000-01-01','2000-01-01','{}'),('recovery-lease','recovery-tenant','Lease','Prompt','running','recovery-stale','2000-01-01','2000-01-01','{}'),('recovery-resume','recovery-tenant','Resume','Prompt','running','recovery-stale','2000-01-01','2000-01-01','{}'); INSERT INTO task_runs(id,task_id,tenant_id,status,lease_owner,lease_expires_at) VALUES('recovery-live-run','recovery-lease','recovery-tenant','running','recovery-stale','2999-01-01')").unwrap();
@@ -13210,5 +13210,17 @@ fn exercise_stuck_recovery<A:codetether_api::postgres::conversation_runtime::Aut
  let request=Request{method:"POST".into(),target:recovery::PATH.into(),headers:vec![],body:vec![],trailers:vec![]};
  assert_eq!(runtime.handle(&request,now).unwrap().status,401);
  assert_eq!(recovery::handle(runtime,&request,&Identity,now).status,200);
+ // Exercise the owned timer. The fixture publisher fails deliberately, so
+ // health must show the delivery error while recovery remains committed.
+ c.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status,started_at,updated_at) VALUES('recovery-timer','recovery-tenant','Timer','Prompt','running','2000-01-01','2000-01-01')").unwrap();
+ runtime.start_reaper_worker(std::sync::Arc::new(Identity),codetether_api::postgres::reaper_worker::Options{interval:Duration::from_secs(3600),initial_delay:Duration::ZERO,recovery:Default::default()}).unwrap();
+ let deadline=std::time::Instant::now()+Duration::from_secs(10);
+ loop {let health=runtime.loops.reaper_health("recovery-tenant").unwrap().unwrap();if health["cycles"]!=Value::from(0_u64){assert_eq!(health["running"],Value::Bool(true));assert_eq!(health["active"],Value::Bool(false));assert_eq!(health["status"],Value::String("error".into()));break;}assert!(std::time::Instant::now()<deadline);std::thread::sleep(Duration::from_millis(10));}
+ assert_eq!(c.query("SELECT status FROM tasks WHERE id='recovery-timer'",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
+ assert!(runtime.loops.reaper_health("t2").unwrap().is_none());
+ let health_request=Request{method:"GET".into(),target:codetether_api::postgres::reaper_health::PATH.into(),headers:vec![],body:vec![],trailers:vec![]};
+ assert_eq!(runtime.handle(&health_request,now).unwrap().status,401);
+ let health=codetether_api::postgres::reaper_health::handle(runtime,&health_request,&Identity);assert_eq!(health.status,200);
+ runtime.loops.stop_reaper("recovery-tenant").unwrap();assert!(runtime.loops.reaper_health("recovery-tenant").unwrap().is_none());
  c.batch("DELETE FROM task_runs WHERE tenant_id='recovery-tenant'; DELETE FROM tasks WHERE tenant_id='recovery-tenant'; DELETE FROM workers WHERE tenant_id='recovery-tenant'; DELETE FROM tenants WHERE id='recovery-tenant'").unwrap();
 }
