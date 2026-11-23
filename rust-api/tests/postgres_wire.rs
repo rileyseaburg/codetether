@@ -13913,7 +13913,7 @@ fn exercise_forgejo_review_owner<A: codetether_api::postgres::conversation_runti
     let options=Options{worker:"runtime-reviewer",attempt:1};
     assert!(matches!(runtime.prepare_forgejo_owner(&scope,"w1",&client,&options,&invalid),Err(Error::Forbidden)));
     let server=std::thread::spawn(move || {
-        for path in ["pulls/9","pulls/9.diff","pulls/9","commits/1234567890123456789012345678901234567890/status?page=1&limit=50","pulls/9","pulls/9","pulls/9"] {
+        for path in ["pulls/9","pulls/9.diff","pulls/9","commits/1234567890123456789012345678901234567890/status?page=1&limit=50","pulls/9","pulls/9","pulls/9","pulls/9","pulls/9","pulls/9"] {
             let (socket,_)=listener.accept().unwrap();let mut reader=std::io::BufReader::new(socket);
             let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(request.method,"GET");assert_eq!(request.target,format!("/api/v1/repos/owner/repo/{path}"));
             let body=if path.ends_with(".diff") {"+change\n"}else if path.starts_with("commits/") {r#"{"total_count":0,"sha":"","statuses":[]}"#}else{r#"{"number":9,"state":"open","head":{"sha":"1234567890123456789012345678901234567890","ref":"work"},"base":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"title":"Change","body":"Details","html_url":"https://forgejo.example/pr/9"}"#};
@@ -13928,6 +13928,15 @@ fn exercise_forgejo_review_owner<A: codetether_api::postgres::conversation_runti
     let retry=runtime.dispatch_forgejo_chunk(&scope,&client,&chunk,&credential).unwrap();
     assert!(first.created);assert!(!retry.created);assert_eq!(first.task_id,retry.task_id);assert_eq!(first.run_id,retry.run_id);
     assert!(!first.notified); // This fixture intentionally fails publication after recording it.
+    use codetether_api::postgres::{forgejo_chunk_result::State,forgejo_owner_runtime::Observation};
+    let observation=Observation{workspace:"w1",attempt:1,task:&first.task_id};
+    assert_eq!(runtime.observe_forgejo_chunk(&scope,&client,&observation,&credential).unwrap(),State::Pending);
+    c.query("UPDATE tasks SET status='completed',result=jsonb_build_object('reviewed_chunk_sha256',metadata->>'review_chunk_sha256','summary','Evidence','verdict','APPROVED','findings','[]'::jsonb)::text WHERE id=$1",&[Some(&first.task_id)]).unwrap();
+    assert_eq!(runtime.observe_forgejo_chunk(&scope,&client,&observation,&credential).unwrap(),State::Approved);
+    assert_eq!(c.query("SELECT metadata->'review_validated_output'->>'verdict' FROM tasks WHERE id=$1",&[Some(&first.task_id)]).unwrap().rows,vec![vec![Some("APPROVED".into())]]);
+    c.query("UPDATE tasks SET result='not an acknowledgement' WHERE id=$1",&[Some(&first.task_id)]).unwrap();
+    assert_eq!(runtime.observe_forgejo_chunk(&scope,&client,&observation,&credential).unwrap(),State::Blocked);
+    assert_eq!(c.query("SELECT (metadata ? 'review_validated_output')::text FROM tasks WHERE id=$1",&[Some(&first.task_id)]).unwrap().rows,vec![vec![Some("false".into())]]);
     server.join().unwrap();
     assert_eq!(c.query("SELECT status FROM task_runs WHERE id=$1",&[Some(&first.run_id)]).unwrap().rows,vec![vec![Some("queued".into())]]);
     c.query("DELETE FROM task_runs WHERE id=$1",&[Some(&first.run_id)]).unwrap();

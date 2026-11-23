@@ -3815,3 +3815,13 @@ verified identity, and rechecks the owner attempt before post-commit publication
 and worker wakeup. Failed wakeup leaves the committed run queued; retries reuse
 the same task/run and retry notification. These are internal runtime methods;
 owner scheduling, cancellation, and aggregation still need to call them.
+
+Native chunk observation now validates the current owner attempt, admission
+record, tenant, repository, PR, chunk index, and immutable snapshot hash before
+accepting a result. Only a completed task with a valid exact-hash acknowledgement
+can yield APPROVED or CHANGES_REQUESTED. Failed, cancelled, malformed, or unknown
+outcomes are BLOCKED; active tasks remain pending. Valid output is checkpointed
+transactionally, and stale cached output is removed when the current result no
+longer validates. The runtime entry point also checks the live PR head, operator
+holds, and permissions on both owner and chunk. Aggregate review completion and
+owner scheduling still remain to be connected.

@@ -21,6 +21,11 @@ pub struct Dispatched {
     pub created: bool,
     pub notified: bool,
 }
+pub struct Observation<'a> {
+    pub workspace: &'a str,
+    pub attempt: u64,
+    pub task: &'a str,
+}
 struct Authorization<'a, A> {
     runtime: &'a Runtime<A>,
     scope: &'a Scope<'a>,
@@ -105,6 +110,51 @@ impl<A: Authenticate> Authorization<'_, A> {
     }
 }
 impl<A: Authenticate> Runtime<A> {
+    pub fn observe_forgejo_chunk(
+        &self,
+        scope: &Scope<'_>,
+        client: &Client,
+        observation: &Observation<'_>,
+        credential: &Request,
+    ) -> Result<super::forgejo_chunk_result::State, Error> {
+        let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?.to_owned();
+        let auth = Authorization {
+            runtime: self,
+            scope,
+            workspace: observation.workspace,
+            request: credential,
+            subject,
+        };
+        if client.repository() != scope.repository {
+            return Err(Error::Invalid);
+        }
+        let mut denied = None;
+        let head = client.bound_review_head(scope.number, scope.head, || {
+            auth.recheck(observation.attempt).map_err(|e| {
+                denied = Some(e);
+                crate::forgejo::publisher::Error::Unavailable
+            })
+        });
+        if let Some(error) = denied {
+            return Err(error);
+        }
+        head.map_err(|_| Error::Unavailable)?;
+        super::forgejo_chunk_result::observe(
+            &self.database,
+            scope,
+            observation.attempt,
+            observation.task,
+            |owner, task| {
+                let workspace = auth.workspace()?;
+                if text(task, "workspace_id")? != Some(observation.workspace) {
+                    return Err(Error::Forbidden);
+                }
+                auth.check(owner, &workspace)?;
+                auth.check(task, &workspace)
+            },
+        )
+    }
     pub fn prepare_forgejo_owner(
         &self,
         scope: &Scope<'_>,
