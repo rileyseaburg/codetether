@@ -2641,3 +2641,12 @@ through OPA before admission and commit. It compares the authorized workspace
 path with the locked database snapshot. The background inbox consumer and
 GitHub post-clone completion are still not connected; this does not complete
 the GitHub execution cutover.
+
+`pending_github_tasks` now exposes bounded discovery for configured GitHub
+workers. Batches contain at most 100 event digests and issue/PR routing hints,
+ordered by receipt time and digest. Reads leave inbox rows untouched; consumed
+or admitted events are excluded. Tenant, installation, and repository filters
+are mandatory, and changed workspace/worker/model bindings fail explicitly.
+The runtime uses the same pinned service identity and OPA workspace checks as
+admission, including a recheck before returning results. Discovery is advisory:
+competing consumers must still use the atomic admission transaction.

@@ -37,28 +37,56 @@ impl<A: Authenticate> Runtime<A> {
             digest,
             checkout,
             now,
-            |workspace| {
-                let identity = self
-                    .authentication
-                    .authenticate(credential)
-                    .map_err(|_| Error::Forbidden)?;
-                let current = identity.verify().map_err(|_| Error::Forbidden)?;
-                if text(&current, "user_id")? != Some(subject)
-                    || text(&current, "tenant_id")? != Some(binding.tenant)
-                {
-                    return Err(Error::Forbidden);
-                };
-                let scope = self.authorize_rule_workspace(&identity, binding.workspace)?;
-                if !scope.may_write()
-                    || scope.tenant_id() != binding.tenant
-                    || text(workspace, "id")? != Some(binding.workspace)
-                    || text(workspace, "tenant_id")? != Some(binding.tenant)
-                    || text(workspace, "path")? != Some(scope.path())
-                {
-                    return Err(Error::Forbidden);
-                };
-                Ok(())
-            },
+            |workspace| self.authorize_github_workspace(binding, credential, subject, workspace),
         )
+    }
+    fn authorize_github_workspace(
+        &self,
+        binding: &Binding<'_>,
+        credential: &Request,
+        subject: &str,
+        workspace: &crate::json::Object,
+    ) -> Result<(), Error> {
+        let identity = self
+            .authentication
+            .authenticate(credential)
+            .map_err(|_| Error::Forbidden)?;
+        let current = identity.verify().map_err(|_| Error::Forbidden)?;
+        if text(&current, "user_id")? != Some(subject)
+            || text(&current, "tenant_id")? != Some(binding.tenant)
+        {
+            return Err(Error::Forbidden);
+        };
+        let scope = self.authorize_rule_workspace(&identity, binding.workspace)?;
+        if !scope.may_write()
+            || scope.tenant_id() != binding.tenant
+            || text(workspace, "id")? != Some(binding.workspace)
+            || text(workspace, "tenant_id")? != Some(binding.tenant)
+            || text(workspace, "path")? != Some(scope.path())
+        {
+            return Err(Error::Forbidden);
+        };
+        Ok(())
+    }
+    pub fn pending_github_tasks(
+        &self,
+        binding: &Binding<'_>,
+        credential: &Request,
+        limit: u32,
+    ) -> Result<Vec<super::github_pending::Pending>, Error> {
+        let identity = self
+            .authentication
+            .authenticate(credential)
+            .map_err(|_| Error::Forbidden)?;
+        let user = identity.verify().map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?
+            .filter(|s| !s.is_empty())
+            .ok_or(Error::Forbidden)?;
+        if text(&user, "tenant_id")? != Some(binding.tenant) {
+            return Err(Error::Forbidden);
+        };
+        super::github_pending::list(&self.database, binding, limit, |workspace| {
+            self.authorize_github_workspace(binding, credential, subject, workspace)
+        })
     }
 }
