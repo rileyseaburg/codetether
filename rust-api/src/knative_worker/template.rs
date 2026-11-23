@@ -19,7 +19,7 @@ pub fn render(
     scope: &Scope<'_>,
     workspace: &Workspace<'_>,
 ) -> Result<Rendered, Error> {
-    let name = scope.service_name()?;
+    scope.service_name()?;
     for path in [workspace.mount_path, workspace.base_path] {
         if !path.starts_with('/')
             || path.len() > 4096
@@ -42,20 +42,32 @@ pub fn render(
     ];
     let service = parse(service, &replacements, workspace.pvc_name.is_some())?;
     let trigger = parse(trigger, &replacements, workspace.pvc_name.is_some())?;
-    validate(&service, scope, &name, "serving.knative.dev/v1", "Service")?;
+    let rendered = Rendered { service, trigger };
+    validate_rendered(&rendered, scope)?;
+    Ok(rendered)
+}
+pub(super) fn validate_rendered(rendered: &Rendered, scope: &Scope<'_>) -> Result<(), Error> {
+    let name = scope.service_name()?;
     validate(
-        &trigger,
+        &rendered.service,
+        scope,
+        &name,
+        "serving.knative.dev/v1",
+        "Service",
+    )?;
+    validate(
+        &rendered.trigger,
         scope,
         &format!("trigger-session-{}", scope.session),
         "eventing.knative.dev/v1",
         "Trigger",
     )?;
-    let service_root = object(&service)?;
+    let service_root = object(&rendered.service)?;
     let labels = child(child(service_root, "metadata")?, "labels")?;
     if string(labels, "codetether.run/codebase")? != scope.workspace {
         return Err(Error::Forbidden);
     }
-    let spec = child(object(&trigger)?, "spec")?;
+    let spec = child(object(&rendered.trigger)?, "spec")?;
     let attributes = child(child(spec, "filter")?, "attributes")?;
     if string(attributes, "session")? != scope.session
         || string(attributes, "tenant")? != scope.tenant
@@ -75,8 +87,9 @@ pub fn render(
     {
         return Err(Error::Forbidden);
     }
-    Ok(Rendered { service, trigger })
+    Ok(())
 }
+
 fn validate(
     value: &Value,
     scope: &Scope<'_>,

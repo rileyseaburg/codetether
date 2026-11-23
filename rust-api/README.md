@@ -3028,3 +3028,21 @@ cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test knative
 This requires Helm and covers persistence on/off, Vault configuration,
 one-pass substitution, namespace rejection, and missing claims. The Rust
 runtime still has no YAML or other third-party dependencies.
+
+`knative_worker::provision::ensure` now creates the rendered Service and Trigger
+through the local Kubernetes gateway. The caller must persist its operation ID
+and mark the provisioning attempt before calling it. Both resources carry that
+ID in an annotation; existing resources are accepted only when their ownership,
+operation ID, and requested fields match. Kubernetes-added object defaults are
+allowed, but requested arrays must match in length and order. Deleting resources
+and templates containing server-assigned identity fields are rejected.
+
+Creation is followed by a read-back check. A concurrent-create conflict also
+requires read-back verification, rather than adoption by name. Only a matching
+Kubernetes NotFound response permits a create. Authorization is checked around
+reads and before writes. Lost acknowledgements, post-write verification failures,
+and failure of the second provisioning stage remain uncertain outcomes for the
+caller's journal. No retries, replacement, or rollback deletion occur here.
+The result contains verified Service and Trigger UIDs. This adapter still needs
+PVC provisioning, durable trigger-operation orchestration, and API integration;
+it does not yet replace the Python spawner.
