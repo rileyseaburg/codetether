@@ -1,5 +1,8 @@
 //! Issuer-bound verification of Keycloak bearer access tokens. Key material is
 //! supplied by trusted application configuration, never by the incoming token.
+#[path = "keycloak_id.rs"]
+mod id;
+pub use id::{IdTokenError,VerifiedIdToken};
 use super::{jwt, keycloak};
 use crate::json::{self, Object, Value};
 use std::{

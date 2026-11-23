@@ -7655,3 +7655,28 @@ remain to be connected. Entropy generation currently supports Unix; other
 platforms return an unavailable error instead of generating weaker secrets.
 Tests cover restart persistence, single use, concurrency, expiry, secret
 separation and rejected configuration.
+
+## ID-token verification for enrollment
+
+`TrustedIssuer::verify_id` is separate from bearer access-token verification.
+It verifies RS256 against the configured issuer's trusted key source, including
+file-backed key refresh and expiry. The issuer must match exactly; `aud` must
+include the saved client ID. Additional audiences must be in the configured
+trusted audience set. This profile requires matching `azp` for multiple
+audiences and validates it whenever present. Duplicate audiences are rejected.
+
+The verifier requires the saved nonce, a nonempty subject, integer `iat` and
+`exp`, an unexpired interval, and valid `nbf` when present. It accepts the
+Keycloak `typ: ID` claim or no type claim and rejects bearer/refresh/confirmation
+profiles. If `at_hash` is present, it must match the RS256-defined half-SHA-256
+hash of the exact access token returned by the code exchange. That access token
+still needs its own signature, tenant and authorization checks.
+
+Success produces an opaque verified ID-token value with no public constructor.
+It does not establish database account authority or create a session. The
+saved-state/callback/enrollment coordinator remains to be connected. Tests use
+independently signed RSA fixtures for valid and invalid issuer, audience,
+nonce, time, purpose and hash claims, plus tampered signatures. No private test
+signing key is retained in the repository.
+
+Reference: [OpenID Connect Core ID-token validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
