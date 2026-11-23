@@ -100,3 +100,18 @@ Keep legacy StatefulSet replicas only while their existing tasks drain, with
 Argo after drain; retain their old PVCs for independent recovery/audit.
 Never put credentials in command arguments or diagnostic output. Job CLI help
 is wrapped to suppress environment-backed credential values.
+## Native CLI help wrapper
+
+The ConfigMap's `/runner/codetether` launcher executes
+`/usr/local/bin/codetether-safe-help`. This Rust binary forwards arguments and
+replaces itself with the real `/usr/local/bin/codetether` process. For `--help`
+or `-h` anywhere in the arguments, it removes environment names containing
+TOKEN, SECRET, PASSWORD, or API_KEY (case-insensitive). Ordinary invocations
+retain their environment. This preserves the earlier Python wrapper's policy
+without requiring Python for help forwarding.
+
+Rebuild `docker/Dockerfile.harvester-forgejo-cli` and select that resulting
+image before deploying this launcher: older worker images lack the native
+helper. The Dockerfile builds it with the standard library and checks static
+linking. Job bootstrap and supervision still use Python and remain migration
+work.

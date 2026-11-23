@@ -92,7 +92,7 @@ data:
   job_bootstrap.py: |
 {{ .Files.Get "files/job_bootstrap.py" | indent 4 }}
   codetether: |
-{{ .Files.Get "files/codetether_safe_help.py" | indent 4 }}
+{{ .Files.Get "files/codetether-safe-help.sh" | indent 4 }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role

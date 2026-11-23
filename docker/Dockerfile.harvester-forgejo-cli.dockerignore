@@ -6,3 +6,7 @@
 !docker/
 !docker/Dockerfile.harvester-forgejo-cli
 !docker/Dockerfile.harvester-forgejo-cli.dockerignore
+!rust-api/
+!rust-api/src/
+!rust-api/src/bin/
+!rust-api/src/bin/codetether-safe-help.rs

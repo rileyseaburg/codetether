@@ -834,3 +834,10 @@ container at `/app/codetether-db-diagnostics`.
 it no longer uploads Python source. The old Python query-inspection script
 has been deleted. This deployment check still targets the configured production
 URLs/pod selector and must be run explicitly against the intended environment.
+
+The `codetether-safe-help` binary replaces the harvester's Python CLI-help
+wrapper. It scrubs credential-named environment variables only for help
+requests and otherwise preserves arguments/environment. On Unix it executes
+the real CLI in place, preserving signal and exit behavior. The harvester
+Dockerfile includes the static helper; its Helm launcher requires a rebuilt
+worker image. Python job bootstrap/supervision have not yet been replaced.

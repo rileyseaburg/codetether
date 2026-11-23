@@ -1,5 +1,15 @@
+ARG RUST_BUILDER=registry.quantum-forge.net/rust-builder/github-actions-rust-runner:rust-1.99.0-rustfmt-20261122T205454Z
+FROM ${RUST_BUILDER} AS helper-builder
+USER root
+COPY rust-api/src/bin/codetether-safe-help.rs /src/codetether-safe-help.rs
+RUN mkdir /out && rustc --edition=2024 -D unsafe_code -C opt-level=2 \
+    -C target-feature=+crt-static /src/codetether-safe-help.rs -o /out/codetether-safe-help && \
+    readelf -l /out/codetether-safe-help > /out/program-headers && \
+    ! grep -q INTERP /out/program-headers
+
 # Keep the working Astra client and toolchains; replace only the Forgejo wrapper.
 FROM registry.quantum-forge.net/cluster-ci-cache/codetether-worker@sha256:c7997d52c0dfc994a25f7019df9e067fadbde3531fac33416480fdb64ae80dc2
+COPY --from=helper-builder /out/codetether-safe-help /usr/local/bin/codetether-safe-help
 COPY scripts/harvester/forgejo_auth.py /usr/local/lib/codetether/forgejo_auth.py
 COPY scripts/harvester/forgejo-cli /usr/local/bin/forgejo-cli
 RUN chmod 0755 /usr/local/bin/forgejo-cli \
