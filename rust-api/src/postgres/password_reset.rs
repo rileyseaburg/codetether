@@ -62,7 +62,7 @@ pub fn confirm(
     }
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)
 }
-fn validate(token: &str, password: &str) -> Result<(), Error> {
+pub(super) fn validate(token: &str, password: &str) -> Result<(), Error> {
     if !(16..=256).contains(&token.len())
         || !token
             .bytes()

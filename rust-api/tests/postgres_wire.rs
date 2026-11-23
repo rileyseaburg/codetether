@@ -20199,6 +20199,7 @@ fn native_user_profile_checks_owner_tenant_and_live_authority() {
     c.batch("UPDATE users SET status='suspended' WHERE id='profile-user'").unwrap();
     assert_eq!(call("GET",user_profile::PATH,&identity("profile-tenant",false)).status,404);
     exercise_atomic_password_reset(&db,&config);
+    exercise_password_reset_http(&db,&config,&opa);
 }
 
 fn exercise_atomic_password_reset(db:&Database,config:&codetether_api::postgres::usage::Config) {
@@ -20233,4 +20234,27 @@ fn exercise_atomic_password_reset(db:&Database,config:&codetether_api::postgres:
     assert_eq!(password_reset::confirm(config,"synthetic-reset-token","new password",||true),Err(Error::OutcomeUnknown));
     assert_eq!(c.query("SELECT password_reset_token FROM users WHERE id='reset-user'",&[]).unwrap().rows[0][0].as_deref(),Some("synthetic-reset-token"));
     c.batch("DROP TRIGGER reject_password_reset ON users; DROP FUNCTION reject_password_reset()").unwrap();
+}
+
+fn exercise_password_reset_http(db:&Database,config:&codetether_api::postgres::usage::Config,opa:&codetether_api::policy::Opa) {
+    use codetether_api::{http::{Request,Header},postgres::{signup_runtime::{self,Settings},password_reset_http},policy::Opa};
+    let dir=directory("reset-http");let token=dir.join("token");fs::write(&token,"synthetic-gateway-token").unwrap();
+    let raw=r#"{"vault_address":"127.0.0.1:1","vault_token_file":"TOKEN","vault_mount":"secret","keycloak_address":"127.0.0.1:1","keycloak_gateway_token_file":"TOKEN","service_secret_version":"/v1/secret/data/service/keycloak?version=1","service_realm":"master","service_client":"provisioner","domain":"example.test","public_keycloak_origin":"https://auth.example.test","web_redirects":["https://app.example.test/callback"],"web_origins":["https://app.example.test"],"mobile_redirects":["codetether://callback/app"],"allowed_plans":["free"],"requests_per_minute":10}"#.replace("TOKEN",token.to_str().unwrap());
+    let settings_path=dir.join("settings.json");fs::write(&settings_path,raw).unwrap();let settings=Settings::load(&settings_path).unwrap();
+    let make=||Request{method:"POST".into(),target:password_reset_http::PATH.into(),headers:vec![Header{name:"content-type".into(),value:b"application/json".to_vec()},Header{name:"origin".into(),value:b"https://app.example.test".to_vec()}],trailers:vec![],body:br#"{"token":"synthetic-reset-token","new_password":"HTTP new password"}"#.to_vec()};
+    let call=|request:&Request|signup_runtime::handle(request,config,opa,Some(&settings));
+    let mut c=db.connect();
+    c.batch("DELETE FROM signup_admission; UPDATE users SET password_reset_token='synthetic-reset-token',password_reset_expires=clock_timestamp()+interval '1 hour' WHERE id='reset-user'").unwrap();
+    assert_eq!(signup_runtime::handle(&make(),config,opa,None).status,503);
+    let mut foreign=make();foreign.headers[1].value=b"https://foreign.example.test".to_vec();assert_eq!(call(&foreign).status,403);
+    let mut preflight=make();preflight.method="OPTIONS".into();preflight.body.clear();preflight.headers.push(Header{name:"access-control-request-method".into(),value:b"POST".to_vec()});assert_eq!(call(&preflight).status,204);
+    assert!(c.query("SELECT requests FROM signup_admission",&[]).unwrap().rows.is_empty());
+    let mut malformed=make();malformed.headers[0].value=b"text/plain".to_vec();assert_eq!(call(&malformed).status,415);
+    let unavailable=Opa::new("127.0.0.1:1".parse().unwrap()).unwrap();assert_eq!(signup_runtime::handle(&make(),config,&unavailable,Some(&settings)).status,403);
+    assert_eq!(c.query("SELECT password_reset_token FROM users WHERE id='reset-user'",&[]).unwrap().rows[0][0].as_deref(),Some("synthetic-reset-token"));
+    let success=call(&make());assert_eq!(success.status,200,"{}",String::from_utf8_lossy(&success.body));assert!(success.headers.iter().any(|(k,v)|k=="Access-Control-Allow-Origin"&&v=="https://app.example.test"));assert!(success.headers.iter().any(|(k,v)|k=="Cache-Control"&&v=="no-store"));
+    assert!(!String::from_utf8_lossy(&success.body).contains("synthetic-reset-token"));
+    assert_eq!(call(&make()).status,400);
+    c.batch("UPDATE signup_admission SET requests=10").unwrap();let limited=call(&make());assert_eq!(limited.status,429);assert!(limited.headers.iter().any(|(k,v)|k=="Retry-After"&&v=="60"));
+    fs::remove_dir_all(dir).unwrap();
 }

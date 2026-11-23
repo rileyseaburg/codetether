@@ -106,13 +106,6 @@ class PasswordResetRequest(BaseModel):
     email: EmailStr
 
 
-class PasswordResetConfirm(BaseModel):
-    """Confirm password reset with token."""
-
-    token: str
-    new_password: str = Field(..., min_length=8)
-
-
 class CreateApiKeyRequest(BaseModel):
     """Create API key request."""
 
@@ -942,46 +935,6 @@ async def request_password_reset(
     return {
         'message': 'If that email exists, a password reset link has been sent.'
     }
-
-
-@router.post('/password-reset/confirm')
-async def confirm_password_reset(request: PasswordResetConfirm):
-    """Confirm password reset with token."""
-    pool = await get_pool()
-    if not pool:
-        raise HTTPException(status_code=503, detail='Database unavailable')
-
-    async with pool.acquire() as conn:
-        user = await conn.fetchrow(
-            """
-            SELECT id FROM users
-            WHERE password_reset_token = $1
-            AND password_reset_expires > NOW()
-        """,
-            request.token,
-        )
-
-        if not user:
-            raise HTTPException(
-                status_code=400, detail='Invalid or expired reset token'
-            )
-
-        # Update password
-        new_hash = hash_password(request.new_password)
-        await conn.execute(
-            """
-            UPDATE users
-            SET password_hash = $1,
-                password_reset_token = NULL,
-                password_reset_expires = NULL,
-                updated_at = NOW()
-            WHERE id = $2
-        """,
-            new_hash,
-            user['id'],
-        )
-
-    return {'message': 'Password updated successfully'}
 
 
 @router.post('/api-keys', response_model=ApiKeyResponse)

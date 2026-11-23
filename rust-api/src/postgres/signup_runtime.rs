@@ -125,6 +125,9 @@ fn handle_admitted(
             Err(_) => return failure(503, "signup_admission_unavailable"),
         }
     }
+    if request.path() == super::password_reset_http::PATH {
+        return super::password_reset_http::handle(request, database, opa);
+    }
     let redirects = s
         .web_redirects
         .iter()

@@ -207,6 +207,7 @@
     "public_endpoints": [
         "health",
         "agent_card",
+        "auth:password_reset_confirm",
         "auth:login",
         "auth:register",
         "auth:refresh"

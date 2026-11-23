@@ -6997,8 +6997,31 @@ token parameters must not be logged by database or gateway configuration. See
 The operation accepts at least eight characters and at most 72 UTF-8 bytes,
 rejecting embedded NULs and inputs that bcrypt would silently truncate.
 
-This repository operation is not yet mounted as the public reset endpoint.
-Admission/rate limiting, token issuance and email delivery remain to be wired;
-the Python reset handlers stay until their complete replacement is verified.
+Reset confirmation is now mounted through the public-account boundary described
+below. Token issuance and email delivery remain migration work; the Python
+request-reset handler remains until its complete replacement is verified.
 Tests cover concurrent consumption, replay, expired and ambiguous tokens,
 revocation rollback, expiry during processing and commit failure.
+
+
+## Public password-reset confirmation
+
+`POST /v1/users/password-reset/confirm` now runs in Rust and accepts JSON with
+exactly `token` and `new_password`. The Python confirmation handler and its
+request model have been removed. Success retains the existing message,
+`Password updated successfully`; consumed, expired or ambiguous tokens return
+400. Input validation failures return 422, unsupported content types 415, and
+uncertain commits 503. Responses prohibit caching and contain no credentials.
+
+This endpoint uses the existing signup configuration for its allowed web origins
+and deployment-wide `requests_per_minute` quota. Missing configuration disables
+it. Signup and reset confirmation share this quota; reset confirmation does not
+contact Vault or Keycloak. Allowed CORS preflights consume no quota. OPA must
+allow `auth:password_reset_confirm` on every repository authorization check; its
+input contains only public action/resource metadata, never token or password.
+Policy unavailability denies the reset. No ID, email or tenant supplied by the
+caller can select the account independently of the reset token.
+
+Integration tests exercise this boundary with real PostgreSQL and OPA, including
+disabled configuration, foreign origins, preflight, content types, policy
+unavailability, successful reset, replay and shared rate limiting.
