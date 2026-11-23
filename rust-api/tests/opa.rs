@@ -68,6 +68,8 @@ fn actual_repository_policies_enforce_roles_tenants_scopes_and_ownership() {
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(ready, "isolated OPA failed to become ready");
+    #[cfg(unix)]
+    exercise_admin_queue_access(&opa);
     exercise_request_access(&opa);
     exercise_current_a2a_policy(&opa);
     exercise_mcp_dispatch(&opa);
@@ -3519,5 +3521,40 @@ fn exercise_mcp_execution_endpoint(opa: &Opa) {
         if name == "list_tasks" { assert!(text.contains("own")); assert!(text.contains("\"count\":1")); }
         if writes == 1 { assert!(text.contains("cancelled")); }
         if !scopes.contains(&"mcp:write") { assert_eq!(storage.resolutions.get(), 0); }
+    }
+}
+
+#[cfg(unix)]
+fn exercise_admin_queue_access(opa: &Opa) {
+    use codetether_api::{
+        http::Request,
+        policy::{access::IdentityVerifier, input::RoleConfig},
+        postgres::{queue_admin, loop_http::Services, usage::Config},
+        protocol::rpc::tasks::AccessError,
+    };
+    struct Identity(Object);
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> { Ok(self.0.clone()) }
+    }
+    let database = Config::from_url("postgresql://unused@127.0.0.1:1/unused", Duration::from_millis(50)).unwrap();
+    let roles = RoleConfig::default();
+    for (role, source, scopes, expected) in [
+        ("admin", "keycloak", vec![], 405),
+        ("a2a-admin", "keycloak", vec![], 405),
+        ("operator", "keycloak", vec![], 403),
+        ("viewer", "keycloak", vec![], 403),
+        ("admin", "api_key", vec!["queue:read"], 403),
+        ("admin", "api_key", vec!["admin:access"], 405),
+    ] {
+        let identity = Identity(Object::from([
+            ("user_id".into(), Value::String("verified-user".into())),
+            ("tenant_id".into(), Value::String("tenant".into())),
+            ("roles".into(), Value::Array(vec![Value::String(role.into())])),
+            ("auth_source".into(), Value::String(source.into())),
+            ("scopes".into(), Value::Array(scopes.into_iter().map(|s|Value::String(s.into())).collect())),
+        ]));
+        let request = Request { method: "POST".into(), target: queue_admin::PATH.into(), headers: vec![], trailers: vec![], body: vec![] };
+        let response = queue_admin::handle(&request, &identity, Services { database: &database, opa, roles: &roles });
+        assert_eq!(response.status, expected, "{role}/{source}");
     }
 }

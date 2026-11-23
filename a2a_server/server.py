@@ -168,15 +168,6 @@ except ImportError as e:
     create_codetether_executor = None
     logging.getLogger(__name__).warning(f'A2A router not available: {e}')
 
-# Import queue API router for operational visibility (mid-market)
-try:
-    from .queue_api import router as queue_api_router
-
-    QUEUE_API_AVAILABLE = True
-except ImportError:
-    QUEUE_API_AVAILABLE = False
-    queue_api_router = None
-
 try:
     from .livekit_bridge import create_livekit_bridge, LiveKitBridge
 
@@ -733,10 +724,6 @@ class A2AServer:
             logger.info(
                 'OAuth 2.1 provider mounted (/.well-known/oauth-*, /oauth/*)'
             )
-
-        # Include queue API routes for operational visibility (mid-market)
-        if QUEUE_API_AVAILABLE and queue_api_router:
-            self.app.include_router(queue_api_router)
 
         # Include A2A protocol compliant agent card endpoint
         # This serves the standard /.well-known/agent-card.json for discovery

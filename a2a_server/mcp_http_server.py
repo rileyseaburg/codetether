@@ -84,15 +84,6 @@ except ImportError:
     OAUTH_AVAILABLE = False
     oauth_router = None
 
-# Import queue status API router
-try:
-    from .queue_api import router as queue_api_router
-
-    QUEUE_API_AVAILABLE = True
-except ImportError:
-    QUEUE_API_AVAILABLE = False
-    queue_api_router = None
-
 # Import task queue for hosted workers
 try:
     from .task_queue import enqueue_task, get_task_queue
@@ -180,10 +171,6 @@ class MCPHTTPServer:
         # Include OAuth 2.1 provider for MCP protocol compliance
         if OAUTH_AVAILABLE and oauth_router:
             self.app.include_router(oauth_router)
-
-        # Include Queue API router for operational visibility
-        if QUEUE_API_AVAILABLE and queue_api_router:
-            self.app.include_router(queue_api_router)
 
         # Include Billing Webhooks router for Stripe
         if BILLING_WEBHOOKS_AVAILABLE and billing_webhook_router:

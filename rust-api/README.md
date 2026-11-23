@@ -399,8 +399,7 @@ user or tenant, an absent run, or a run linked to a task in another tenant
 returns 404 on detail lookup. Lists omit those rows. Responses retain the
 Python API's listing/detail fields, omit internal lease fields, and disable
 caching. The list excludes full results; detail includes them. Database/policy
-outages fail closed. The administrator `/v1/queue/status` summary still requires
-migration; this does not retire the Python queue module yet.
+outages fail closed.
 
 `GET /v1/queue/my` requires OPA `queue:read` and returns user/tenant-scoped
 queue counts, persisted user limits, up to 20 active runs and 10 recent runs.
@@ -411,3 +410,15 @@ retains the legacy rolling 30-day window. Limits from another tenant are never
 returned; missing user limits use the existing free-tier defaults. Requests
 with a body or query parameters are rejected. Full results and lease credentials
 are excluded.
+
+`GET /v1/queue/status` is explicitly global operational visibility and requires
+OPA `admin:access`, including the corresponding scope for API-key identities.
+It returns queue wait/count statistics, notification retry/sent statistics, and
+hosted-worker pool capacity from one database snapshot. There is no permissive
+development-mode administrator bypass. The existing creation-time 24-hour
+window is preserved for terminal and notification counts.
+
+All four queue inspection routes now belong to the Rust API. The replaced
+Python queue router and its summary methods have been removed; the remaining
+Python runtime does not serve these endpoints. Python queue execution and
+notification services still require migration before the full cutover.

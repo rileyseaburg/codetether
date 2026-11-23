@@ -676,3 +676,44 @@ fn user_queue_summary_scopes_limits_counts_and_bounded_history() {
     assert_eq!(object(&foreign,"limits").get("tasks_used"),Some(&Value::from(0u64)));
     assert_eq!(object(&foreign,"limits").get("tier"),Some(&Value::String("free".into())));
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; creates disposable isolated database"]
+fn admin_queue_summary_reports_global_counts_notifications_and_capacity() {
+    use codetether_api::{json::{self, Object, Value}, postgres::queue_admin::SQL};
+    let db = Database::start();
+    execution_schema(&db);
+    let read = || {
+        let Value::Object(value) = json::parse(&db.sql(SQL)).unwrap() else { panic!() }; value
+    };
+    fn section<'a>(value: &'a Object, name: &str) -> &'a Object {
+        let Some(Value::Object(value)) = value.get(name) else { panic!("{name}") }; value
+    }
+    let empty = read();
+    for name in ["queued", "running", "completed_24h"] {
+        assert_eq!(section(&empty,"queue").get(name),Some(&Value::from(0u64)));
+    }
+    assert_eq!(section(&empty,"workers").get("last_heartbeat"),Some(&Value::Null));
+    db.sql("INSERT INTO tenants(id,realm_name) VALUES ('qa','qa'),('qb','qb');
+        INSERT INTO task_runs(id,task_id,tenant_id,status,created_at,updated_at,notification_status,notification_next_retry_at,webhook_status,webhook_next_retry_at) VALUES
+        ('qa','ta','qa','queued',now()-interval '10 minutes',now()-interval '10 minutes','failed',now()-interval '1 minute','pending',NULL),
+        ('qb','tb','qb','queued',now()-interval '5 minutes',now()-interval '6 minutes','pending',NULL,'failed',now()-interval '1 minute'),
+        ('running','tc','qa','running',now(),now(),'failed',now()+interval '1 hour','failed',now()+interval '1 hour'),
+        ('done','td','qa','completed',now(),now(),'sent',NULL,'sent',NULL),
+        ('failed','te','qb','failed',now(),now(),'pending',NULL,'pending',NULL),
+        ('old','tf','qb','completed',now()-interval '2 days',now()-interval '2 days','sent',NULL,'sent',NULL);
+        INSERT INTO hosted_workers(id,status,max_concurrent_tasks,current_tasks,last_heartbeat) VALUES
+        ('a','active',4,2,'2026-01-01'),('b','active',6,3,'2026-01-02'),('stopped','stopped',100,100,'2025-01-01');");
+    let value = read();
+    for (group, key, expected) in [
+        ("queue","queued",2),("queue","running",1),("queue","completed_24h",1),("queue","failed_24h",1),
+        ("notifications","email_failed_ready",1),("notifications","email_pending_stuck",1),
+        ("notifications","webhook_failed_ready",1),("notifications","webhook_pending_stuck",1),
+        ("notifications","emails_sent_24h",1),("notifications","webhooks_sent_24h",1),
+        ("workers","active_pools",2),("workers","total_capacity",10),("workers","current_load",5),
+    ] { assert_eq!(section(&value,group).get(key),Some(&Value::from(expected as u64)),"{group}/{key}"); }
+    let max = section(&value,"queue").get("max_wait_seconds").unwrap();
+    let Value::Number(max) = max else { panic!() };
+    assert!(max.as_str().parse::<u64>().unwrap() >= 600);
+    assert!(matches!(section(&value,"workers").get("last_heartbeat"),Some(Value::String(s)) if s.starts_with("2026-01-02")));
+}
