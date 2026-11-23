@@ -4243,3 +4243,11 @@ through the recording transaction. Saved outcomes replay without requiring the
 old remote head, while still requiring access to both local tasks. Native request
 cancellation records an operator-input outcome and creates no next review.
 The scheduler and cancellation watcher still need to call these entry points.
+
+Recovery cancellation now has a native transaction that validates the recovery
+owner, attempt, admission receipt, and bound run. It cancels the task and clears
+its active run lease together, settling pending decision audit work before
+commit. Authorization failure rolls back both changes. Already-cancelled tasks
+remain available for notification retries; a completed task with an active run
+is treated as a conflict rather than silently accepting inconsistent state.
+This transaction still needs the runtime cancellation watcher and scheduler hook.

@@ -15039,3 +15039,39 @@ fn forgejo_recovery_outcome_and_retry_commit_together() {
     assert_eq!(c.query("SELECT metadata->>'recovery_next_owner',metadata->>'recovery_head' FROM tasks WHERE id='outcome-task'",&[]).unwrap().rows,vec![vec![None,None]]);
 
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; atomic recovery cancellation"]
+fn forgejo_recovery_cancellation_revokes_the_bound_run() {
+    use codetether_api::{postgres::{forgejo_recovery_cancel::{cancel,Reason},forgejo_review_snapshot::Scope,usage,execution_claim::Error},timestamp::Timestamp};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('cancel-tenant','cancel');
+        INSERT INTO workspaces(id,tenant_id,name,path) VALUES('cancel-workspace','cancel-tenant','W','/w');
+        INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES
+        ('cancel-owner','cancel-tenant','cancel-workspace','Review','P','failed','{"source":"forgejo-review-owner","review_owner":true,"repo":"org/repo","pr_number":9,"pr_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","review_attempt":1}'),
+        ('cancel-task','cancel-tenant','cancel-workspace','Repair','P','working','{"source":"forgejo-webhook","workflow_stage":"review_recovery","repo":"org/repo","pr_number":9,"pr_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","review_owner_id":"cancel-owner","recovery_review_attempt":1}');
+        INSERT INTO task_runs(id,tenant_id,task_id,status,lease_owner,lease_expires_at) VALUES('cancel-run','cancel-tenant','cancel-task','running','worker',NOW()+INTERVAL '1 hour');
+        INSERT INTO forgejo_review_admissions(tenant_id,work_key,parent_task_id,task_id,run_id,request) VALUES('cancel-tenant','forgejo-review-recovery:cancel-owner:1','cancel-owner','cancel-task','cancel-run','{}');"#).unwrap();
+    let scope=Scope{tenant:"cancel-tenant",owner:"cancel-owner",repository:"org/repo",number:9,head:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"};
+    let now=Timestamp::now_naive_utc().unwrap();
+    let mut calls=0;
+    assert!(matches!(cancel(&config,&scope,"cancel-task",1,Reason::NativeRequestCancelled,&now,|_|{
+        calls+=1;if calls==4 {Err(Error::Forbidden)}else{Ok(())}
+    }),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT status,lease_owner FROM task_runs WHERE id='cancel-run'",&[]).unwrap().rows,vec![vec![Some("running".into()),Some("worker".into())]]);
+    assert_eq!(c.query("SELECT status FROM tasks WHERE id='cancel-task'",&[]).unwrap().rows,vec![vec![Some("working".into())]]);
+    assert!(matches!(cancel(&config,&scope,"cancel-task",2,Reason::NativeRequestCancelled,&now,|_|Ok(())),Err(Error::Conflict)));
+    let notification=cancel(&config,&scope,"cancel-task",1,Reason::NativeRequestCancelled,&now,|_|Ok(())).unwrap().unwrap();
+    assert_eq!(notification.id(),"cancel-task");
+    assert_eq!(c.query("SELECT status,lease_owner,lease_expires_at::text FROM task_runs WHERE id='cancel-run'",&[]).unwrap().rows,vec![vec![Some("cancelled".into()),None,None]]);
+    assert_eq!(c.query("SELECT status,metadata->>'recovery_cancel_reason' FROM tasks WHERE id='cancel-task'",&[]).unwrap().rows,vec![vec![Some("cancelled".into()),Some("native_request_cancelled".into())]]);
+    assert!(cancel(&config,&scope,"cancel-task",1,Reason::AutomationPaused,&now,|_|Ok(())).unwrap().is_some());
+    assert_eq!(c.query("SELECT metadata->>'recovery_cancel_reason' FROM tasks WHERE id='cancel-task'",&[]).unwrap().rows,vec![vec![Some("native_request_cancelled".into())]]);
+    c.batch("UPDATE tasks SET status='completed' WHERE id='cancel-task'").unwrap();
+    assert!(cancel(&config,&scope,"cancel-task",1,Reason::PullRequestClosed,&now,|_|Ok(())).unwrap().is_none());
+    c.batch("UPDATE task_runs SET status='running' WHERE id='cancel-run'").unwrap();
+    assert!(matches!(cancel(&config,&scope,"cancel-task",1,Reason::PullRequestClosed,&now,|_|Ok(())),Err(Error::Conflict)));
+}
