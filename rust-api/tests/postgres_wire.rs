@@ -2305,6 +2305,7 @@ fn exercise_conversation_runtime(
     exercise_external_ingest(db, &runtime, now);
     exercise_stripe_meter(db, &runtime.database, now);
     exercise_meter_report_command(db);
+    exercise_marketing_automation(db, &runtime, now);
     exercise_billing_usage(db, &runtime, now);
     {
         use codetether_api::{http::{Request,Header},json};
@@ -10816,4 +10817,33 @@ fn exercise_meter_report_command(db:&Database){
     let retry=run();assert!(!retry.status.success());assert!(String::from_utf8_lossy(&retry.stderr).contains("reconciliation"));
     assert_eq!(c.query("SELECT attempt_count::text FROM stripe_meter_outbox WHERE tenant_id='meter-cli' AND state='reconcile'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
     c.batch("DELETE FROM stripe_meter_outbox WHERE tenant_id='meter-cli'; DELETE FROM token_usage WHERE tenant_id='meter-cli'; DELETE FROM tenants WHERE id='meter-cli'").unwrap();
+}
+
+fn exercise_marketing_automation<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{self,Object,Value},marketing::{Action,Executor,Failure,Step},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{marketing_automation::run,loop_http::Services,execution_claim::Error}};
+    struct Identity(&'static str);
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{let Value::Object(mut o)=json::parse(r#"{"user_id":"automation-admin","tenant_id":"t1","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap()else{panic!()};o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)}}
+    struct Fake<'a>{db:&'a Database,actions:Vec<Action>,unknown:bool}
+    impl Executor for Fake<'_>{fn execute(&mut self,step:&Step)->Result<Value,Failure>{
+        self.actions.push(step.action);
+        let mut c=self.db.connect();assert_eq!(c.query("SELECT count(*)::text FROM marketing_automation_actions WHERE status='started'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+        if self.unknown && matches!(step.action,Action::AdSync{..}){return Err(Failure::Unknown("timeout".into()));}
+        Ok(json::parse(match step.action{Action::AdSync{..}=>r#"{"overallRoas":1,"totalConversions":10}"#,_=>r#"{}"#}).unwrap())
+    }}
+    let services=||Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles};
+    let mut fake=Fake{db,actions:vec![],unknown:false};
+    assert_eq!(run(services(),&Identity("viewer"),"auto-denied",1,now,&mut fake),Err(Error::Forbidden));assert!(fake.actions.is_empty());
+    assert!(run(services(),&Identity("admin"),"auto-one",1,now,&mut fake).is_ok());assert_eq!(fake.actions.len(),3);
+    assert_eq!(run(services(),&Identity("admin"),"auto-one",1,now,&mut fake),Err(Error::Conflict));
+    assert!(run(services(),&Identity("admin"),"auto-cap",1,now,&mut fake).is_ok());assert_eq!(fake.actions.len(),5);
+    let mut c=db.connect();assert_eq!(c.query("SELECT reserved::text FROM marketing_automation_quota",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    assert_eq!(c.query("SELECT count(*)::text FROM autonomous_decisions WHERE source='marketing_automation' AND id LIKE 'automation:auto-%'",&[]).unwrap().rows,vec![vec![Some("5".into())]]);
+    c.batch("UPDATE marketing_automation_quota SET week_start='2000-01-01'").unwrap();
+    assert!(run(services(),&Identity("admin"),"auto-next-week",1,now,&mut fake).is_ok());assert_eq!(fake.actions.len(),8);
+    assert_eq!(c.query("SELECT reserved::text FROM marketing_automation_quota",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    fake.unknown=true;
+    assert!(run(services(),&Identity("admin"),"auto-unknown",1,now,&mut fake).is_ok());let count=fake.actions.len();
+    assert_eq!(run(services(),&Identity("admin"),"auto-blocked",1,now,&mut fake),Err(Error::Conflict));assert_eq!(fake.actions.len(),count);
+    assert_eq!(c.query("SELECT status FROM marketing_automation_runs WHERE id='auto-unknown'",&[]).unwrap().rows,vec![vec![Some("unknown".into())]]);
+    c.batch("DELETE FROM marketing_automation_actions; DELETE FROM marketing_automation_runs; DELETE FROM marketing_automation_quota; DELETE FROM autonomous_decisions WHERE source='marketing_automation' AND id LIKE 'automation:auto-%'").unwrap();
 }

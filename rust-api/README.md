@@ -2319,3 +2319,16 @@ and weekly video reservation. The cycle takes the durable weekly count rather
 than resetting a process-local counter. Runtime scheduling, durable quota wiring,
 and the marketing status endpoint remain to connect; the Python automation loop
 has not yet been removed or replaced in startup.
+
+`postgres::marketing_automation::run` now wraps that cycle with global-admin
+admission, durable run/action records, and action audit entries. Migration 063
+stores a rolling seven-day video reservation counter. Reservations commit before
+external generation and survive failure or restart. A single global cycle may run
+at a time; interrupted or uncertain runs block later admission regardless of ID.
+Duplicate IDs cannot execute again. Authorization is checked before action
+admission and again immediately before external I/O. Reports, sync results and
+low-ROAS event payloads are persisted with the cycle result.
+
+The runtime poller, low-ROAS rule dispatch, reconciliation interface and status
+route still need wiring before this replaces Python startup. The durable runner
+is not automatically enabled by this change.

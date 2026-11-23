@@ -650,3 +650,5 @@ pub mod tenant_checkout;
 pub mod tenant_setup;
 
 pub mod tenant_subscription_write;
+
+pub mod marketing_automation;
