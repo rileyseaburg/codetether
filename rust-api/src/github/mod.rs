@@ -32,3 +32,5 @@ pub mod merge_verify;
 pub mod session;
 
 pub mod check_run;
+
+pub mod check_redaction;
