@@ -92,6 +92,66 @@ impl Store {
             mount,
         })
     }
+    /// Probe service health and token validity without returning token metadata.
+    /// This does not establish permission to read any user's secret path.
+    pub fn status(&self, mut authorize: impl FnMut() -> bool) -> Result<Object, Error> {
+        if !authorize() {
+            return Err(Error::Forbidden);
+        }
+        let health = self
+            .client
+            .get_json("/v1/sys/health")
+            .map_err(|_| Error::Unknown)?;
+        if !authorize() {
+            return Err(Error::Forbidden);
+        }
+        if !matches!(health.status, 200 | 429 | 472 | 473 | 474 | 501 | 503 | 530) {
+            return Err(Error::Unknown);
+        }
+        let value = json::parse(std::str::from_utf8(&health.body).map_err(|_| Error::Unknown)?)
+            .map_err(|_| Error::Unknown)?;
+        let health_body = object(&value)?;
+        let boolean = |key| match health_body.get(key) {
+            Some(Value::Bool(v)) => Ok(*v),
+            _ => Err(Error::Unknown),
+        };
+        let initialized = boolean("initialized")?;
+        let sealed = boolean("sealed")?;
+        let lookup = self
+            .client
+            .vault_json("GET", "/v1/auth/token/lookup-self", &[], &self.token)
+            .map_err(|_| Error::Unknown)?;
+        if !authorize() {
+            return Err(Error::Forbidden);
+        }
+        let authenticated = match lookup.status {
+            200 => {
+                let value = body(lookup)?;
+                let data = object(object(&value)?.get("data").ok_or(Error::Unknown)?)?;
+                if data.get("id") != Some(&Value::String(self.token.clone())) {
+                    return Err(Error::Unknown);
+                }
+                true
+            }
+            401 | 403 => false,
+            _ => return Err(Error::Unknown),
+        };
+        Ok(Object::from([
+            ("connected".into(), Value::Bool(true)),
+            ("initialized".into(), Value::Bool(initialized)),
+            ("sealed".into(), Value::Bool(sealed)),
+            (
+                "healthy".into(),
+                Value::Bool(initialized && !sealed && matches!(health.status, 200 | 429 | 473)),
+            ),
+            (
+                "health_status".into(),
+                Value::from(u64::from(health.status)),
+            ),
+            ("authenticated".into(), Value::Bool(authenticated)),
+            ("authorization_checked".into(), Value::Bool(false)),
+        ]))
+    }
     pub fn version(&self, key: &str, number: u64) -> Result<Version, Error> {
         if !path(key) || number == 0 || number > i64::MAX as u64 {
             return Err(Error::Invalid);

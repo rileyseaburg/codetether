@@ -56,7 +56,6 @@ from a2a_server.task_metadata_trust import sanitize_external_metadata
 from .task_orchestration import orchestrate_task_route
 from .vault_client import (
     KNOWN_PROVIDERS,
-    check_vault_connection,
     delete_user_api_key,
     get_all_user_api_keys_with_diagnostics,
     get_worker_sync_data,
@@ -5223,14 +5222,6 @@ class APIKeyCreate(BaseModel):
     api_key: str
     provider_name: Optional[str] = None  # Display name
     base_url: Optional[str] = None  # Custom base URL for provider
-
-
-@agent_router_alias.get('/vault/status')
-async def vault_status(
-    user: Optional[ApiKeyUser] = Depends(get_current_api_key_user),
-):
-    """Check Vault connectivity status."""
-    return await check_vault_connection(user_id=user.user_id if user else None)
 
 
 @agent_router_alias.get('/api-keys')

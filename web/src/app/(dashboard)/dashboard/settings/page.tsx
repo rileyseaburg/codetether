@@ -45,7 +45,9 @@ interface ApiKey {
 interface VaultStatus {
   connected: boolean
   authenticated: boolean
-  vault_addr: string
+  vault_addr?: string
+  authorization_checked?: boolean
+  healthy?: boolean
   authorized?: boolean
   authorization_error?: string
   authorization_status?: number
@@ -442,6 +444,8 @@ export default function SettingsPage() {
   )
   const vaultReady =
     vaultConnected &&
+    vaultStatus?.healthy !== false &&
+    vaultStatus?.authorization_checked !== false &&
     !vaultAuthorizationError &&
     vaultStatus?.authorized !== false
 
@@ -575,7 +579,11 @@ export default function SettingsPage() {
                 {vaultReady
                   ? 'Connected to HashiCorp Vault'
                   : vaultConnected
-                    ? 'Connected to Vault, but API key access is blocked'
+                    ? vaultStatus?.healthy === false
+                      ? 'Vault is reachable but unhealthy'
+                      : vaultStatus?.authorization_checked === false
+                        ? 'Vault authenticated; API key access not checked'
+                        : 'Connected to Vault, but API key access is blocked'
                     : 'Vault unavailable'}
               </span>
             </div>

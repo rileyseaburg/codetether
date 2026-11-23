@@ -983,6 +983,7 @@ mod mcp_ralph;
 
 pub mod mcp_models;
 pub mod provider_catalog;
+pub mod vault_status;
 
 mod mcp_workspaces;
 

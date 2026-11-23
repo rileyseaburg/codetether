@@ -288,3 +288,98 @@ fn real_vault_preserves_versions_rejects_stale_writes_and_deletes_only_selected_
     store.delete(&saved, || true).unwrap();
     assert!(storage::load(&store, &saved, || true).unwrap().is_none());
 }
+
+#[test]
+fn diagnostics_verify_tokens_without_returning_secret_metadata() {
+    for (status, body, expected) in [
+        (
+            200,
+            r#"{"data":{"id":"synthetic-vault-token","accessor":"private-accessor"}}"#,
+            Some(true),
+        ),
+        (403, r#"{"errors":["private rejection"]}"#, Some(false)),
+        (200, r#"{"data":{"id":"another-token"}}"#, None),
+        (302, "", None),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let store = store(client(listener.local_addr().unwrap()));
+        let server = std::thread::spawn(move || {
+            for (path, status, body) in [
+                (
+                    "/v1/sys/health",
+                    200,
+                    r#"{"initialized":true,"sealed":false,"cluster_name":"private-cluster"}"#,
+                ),
+                ("/v1/auth/token/lookup-self", status, body),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
+                let req = http::read_request(&mut BufReader::new(&mut stream)).unwrap();
+                assert_eq!(req.method, "GET");
+                assert_eq!(req.target, path);
+                let credential = req
+                    .headers
+                    .iter()
+                    .find(|h| h.name.eq_ignore_ascii_case("x-vault-token"));
+                if path.ends_with("lookup-self") {
+                    assert_eq!(credential.unwrap().value, b"synthetic-vault-token");
+                } else {
+                    assert!(credential.is_none());
+                }
+                write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        let result = store.status(|| true);
+        server.join().unwrap();
+        if let Some(authenticated) = expected {
+            let status = result.unwrap();
+            assert_eq!(status["authenticated"], Value::Bool(authenticated));
+            assert_eq!(status["authorization_checked"], Value::Bool(false));
+            assert_eq!(status["healthy"], Value::Bool(true));
+            let encoded = json::encode(&Value::Object(status));
+            for secret in [
+                "synthetic-vault-token",
+                "private-accessor",
+                "private-cluster",
+                "private rejection",
+            ] {
+                assert!(!encoded.contains(secret));
+            }
+        } else {
+            assert_eq!(result, Err(Error::Unknown));
+        }
+    }
+}
+#[test]
+fn diagnostic_revocation_prevents_token_probe() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let store = store(client(listener.local_addr().unwrap()));
+    assert_eq!(store.status(|| false), Err(Error::Forbidden));
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let req = http::read_request(&mut BufReader::new(&mut stream)).unwrap();
+        assert_eq!(req.target, "/v1/sys/health");
+        let body = r#"{"initialized":true,"sealed":false}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        drop(stream);
+        listener.set_nonblocking(true).unwrap();
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(listener.accept().is_err());
+    });
+    let mut calls = 0;
+    assert_eq!(
+        store.status(|| {
+            calls += 1;
+            calls == 1
+        }),
+        Err(Error::Forbidden)
+    );
+    server.join().unwrap();
+}

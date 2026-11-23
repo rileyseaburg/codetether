@@ -8263,3 +8263,34 @@ longer exposed here. The catalog does not read secrets or contact providers.
 User-specific credential storage/status routes are a separate migration concern;
 this change does not delete their stored credentials or claim to migrate them.
 Actual model discovery remains `/v1/agent/models`, backed by tenant workers.
+
+### Native Vault diagnostics
+
+`GET /v1/agent/vault/status` requires authenticated `api_keys:read` access.
+Set `CODETETHER_PROVIDER_VAULT_FILE` to an operator-owned JSON file:
+
+```json
+{"address":"127.0.0.1:18200","token_file":"/run/secrets/provider-vault-token","mount":"secret"}
+```
+
+The address must be a loopback TLS gateway (or local Vault listener), with a
+nonzero port. The token file must be absolute; configuration and token reads are
+bounded. Tokens are reread per request to support rotation. No request parameter
+can override the address or credential. No Python process or Vault SDK is used.
+
+The native client reads `/v1/sys/health`, then verifies the configured service
+token using `/v1/auth/token/lookup-self`. It follows no redirects and performs no
+retries. The service token needs permission to look itself up. Responses expose
+only health flags/status, `connected`, `authenticated`, and
+`authorization_checked: false`. Token values, accessors, cluster metadata,
+addresses, and upstream error text are not returned. Authorization is checked
+before network access, between probes, and before returning results.
+
+Authentication of this service token does not establish access to a user's key
+path. The settings UI explicitly shows that key access has not been checked.
+Missing configuration, invalid upstream responses, or transport failure return
+503; revocation during probing returns 403. The previous Python status route and
+helper have been removed. Other Python credential operations still await migration.
+
+Protocol references: [Vault health API](https://developer.hashicorp.com/vault/api-docs/system/health)
+and [token lookup API](https://developer.hashicorp.com/vault/api-docs/auth/token).

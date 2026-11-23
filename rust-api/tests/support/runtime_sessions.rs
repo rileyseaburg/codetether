@@ -292,5 +292,83 @@ pub(super) fn exercise(db: &Database, config: &Config, opa: &Opa) {
         providers("/v1/agent/providers?user_id=other", "GET", false).status,
         422
     );
+    assert_eq!(
+        codetether_api::postgres::vault_status::handle(
+            &Request {
+                method: "GET".into(),
+                target: "/v1/agent/vault/status".into(),
+                headers: vec![],
+                trailers: vec![],
+                body: vec![]
+            },
+            &Identity {
+                tenant: "runtime-tenant",
+                revoke: false,
+                calls: Cell::new(0)
+            },
+            Services {
+                database: config,
+                opa,
+                roles: &roles
+            },
+            None,
+        )
+        .status,
+        403
+    );
+    struct CredentialReader(Identity);
+    impl IdentityVerifier for CredentialReader {
+        fn verify(&self) -> Result<Object, AccessError> {
+            let mut user = self.0.verify()?;
+            user.insert(
+                "roles".into(),
+                Value::Array(vec![Value::String("editor".into())]),
+            );
+            Ok(user)
+        }
+    }
+    let vault_status = |path: &str, method: &str, tenant| {
+        codetether_api::postgres::vault_status::handle(
+            &Request {
+                method: method.into(),
+                target: path.into(),
+                headers: vec![],
+                trailers: vec![],
+                body: vec![],
+            },
+            &CredentialReader(Identity {
+                tenant,
+                revoke: false,
+                calls: Cell::new(0),
+            }),
+            Services {
+                database: config,
+                opa,
+                roles: &roles,
+            },
+            None,
+        )
+    };
+    assert_eq!(
+        vault_status("/v1/agent/vault/status", "GET", "runtime-tenant").status,
+        503
+    );
+    assert_eq!(
+        vault_status("/v1/agent/vault/status", "GET", "").status,
+        403
+    );
+    assert_eq!(
+        vault_status("/v1/agent/vault/status", "POST", "runtime-tenant").status,
+        405
+    );
+    assert_eq!(
+        vault_status(
+            "/v1/agent/vault/status?address=evil",
+            "GET",
+            "runtime-tenant"
+        )
+        .status,
+        422
+    );
     c.batch("DELETE FROM workspaces WHERE id IN ('runtime-workspace','runtime-foreign'); DELETE FROM tenants WHERE id IN ('runtime-tenant','runtime-other')").unwrap();
 }

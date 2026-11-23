@@ -493,3 +493,12 @@ test('native provider catalog drives the settings form and required URL fields',
     expect(screen.getByRole('option', { name: `${provider.name} - ${provider.description}`.trim() })).toHaveValue(provider.id)
   }
 })
+
+test('Vault authentication does not imply user key access was checked', async () => {
+  api.vaultStatusV1AgentVaultStatusGet.mockResolvedValue({
+    data: { connected: true, authenticated: true, healthy: true, authorization_checked: false },
+  })
+  render(React.createElement(Settings))
+  expect(await screen.findByText('Vault authenticated; API key access not checked')).toBeInTheDocument()
+  expect(screen.queryByText('Connected to HashiCorp Vault')).not.toBeInTheDocument()
+})

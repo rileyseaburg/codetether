@@ -561,62 +561,6 @@ async def get_worker_sync_data(user_id: str) -> Dict[str, Any]:
 
 
 # =============================================================================
-# Health Check
-# =============================================================================
-
-
-async def check_vault_connection(
-    user_id: Optional[str] = None,
-) -> Dict[str, Any]:
-    """Check Vault connectivity/authentication and optional key access."""
-    client = get_vault_client()
-
-    try:
-        session = await client._get_session()
-
-        # Check if Vault is reachable
-        try:
-            async with session.get(f'{client.addr}/v1/sys/health') as resp:
-                health = await resp.json() if resp.status == 200 else {}
-                connected = resp.status in (200, 429, 472, 473, 501, 503)
-        except Exception:
-            health = {}
-            connected = False
-
-        # Check if we can authenticate
-        token = await client._get_token()
-
-        status: Dict[str, Any] = {
-            'connected': connected,
-            'authenticated': token is not None,
-            'vault_addr': client.addr,
-            'health': health,
-        }
-
-        # Optional: check whether this specific user can access API key storage.
-        if user_id and token is not None:
-            (
-                _,
-                access_error,
-                access_status,
-            ) = await list_user_api_keys_with_diagnostics(user_id)
-            status['authorized'] = access_error is None
-            if access_error:
-                status['authorization_error'] = access_error
-            if access_status is not None:
-                status['authorization_status'] = access_status
-
-        return status
-    except Exception as e:
-        return {
-            'connected': False,
-            'authenticated': False,
-            'vault_addr': client.addr,
-            'error': str(e),
-        }
-
-
-# =============================================================================
 # Test API Key Function
 # =============================================================================
 
