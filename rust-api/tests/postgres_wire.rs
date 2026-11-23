@@ -7849,5 +7849,70 @@ fn exercise_analytics_reports<A: codetether_api::postgres::conversation_runtime:
     assert!(!json::encode(&Value::Object(attribution)).contains("foreign"));
     let missing = read("/v1/analytics/attribution/report-missing");
     assert_eq!(missing["first_touch_source"], Value::Null);
+    connection.batch(r#"INSERT INTO analytics_conversions(id,event_id,conversion_type,email) VALUES
+    ('22222222-0000-0000-0000-000000000001','11111111-0000-0000-0000-000000000001','signup','own@example.test'),
+    ('22222222-0000-0000-0000-000000000002','11111111-0000-0000-0000-000000000005','signup','foreign@example.test'),
+    ('22222222-0000-0000-0000-000000000003',NULL,'signup','unowned@example.test');"#).unwrap();
+    let pending = runtime
+        .handle(&request("/v1/analytics/pending-conversions"), now)
+        .unwrap();
+    assert_eq!(pending.status, 200);
+    let Value::Array(rows) = json::parse(std::str::from_utf8(&pending.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(rows.len(), 1);
+    assert!(!String::from_utf8(pending.body).unwrap().contains("foreign"));
+    let mut mark =
+        request("/v1/analytics/mark-forwarded/22222222-0000-0000-0000-000000000001?platform=fb");
+    mark.method = "POST".into();
+    mark.body = br#"{"receipt":"accepted"}"#.to_vec();
+    let response = runtime.handle(&mark, now).unwrap();
+    assert_eq!(
+        response.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&response.body)
+    );
+    let forwarded = runtime
+        .handle(
+            &request("/v1/analytics/pending-conversions?platform=fb"),
+            now,
+        )
+        .unwrap();
+    assert_eq!(forwarded.status, 200);
+    assert_eq!(
+        json::parse(std::str::from_utf8(&forwarded.body).unwrap()).unwrap(),
+        Value::Array(vec![])
+    );
+    let unaffected = runtime
+        .handle(
+            &request("/v1/analytics/pending-conversions?platform=google"),
+            now,
+        )
+        .unwrap();
+    assert_eq!(unaffected.status, 200);
+    let Value::Array(rows) = json::parse(std::str::from_utf8(&unaffected.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(rows.len(), 1);
+    mark.target =
+        "/v1/analytics/mark-forwarded/22222222-0000-0000-0000-000000000002?platform=fb".into();
+    assert_eq!(runtime.handle(&mark, now).unwrap().status, 404);
+    mark.target = "/v1/analytics/mark-forwarded/22222222-0000-0000-0000-000000000003".into();
+    assert_eq!(runtime.handle(&mark, now).unwrap().status, 404);
+    mark.target =
+        "/v1/analytics/mark-forwarded/22222222-0000-0000-0000-000000000001?platform=bad".into();
+    assert_eq!(runtime.handle(&mark, now).unwrap().status, 422);
+    mark.headers.clear();
+    assert_eq!(runtime.handle(&mark, now).unwrap().status, 401);
+    let stored=connection.query("SELECT fb_response->>'receipt',x_forwarded::text,google_forwarded::text FROM analytics_conversions WHERE id='22222222-0000-0000-0000-000000000001'",&[]).unwrap();
+    assert_eq!(stored.rows[0][0].as_deref(), Some("accepted"));
+    assert_eq!(stored.rows[0][1].as_deref(), Some("false"));
+    assert_eq!(stored.rows[0][2].as_deref(), Some("false"));
+    connection
+        .batch("DELETE FROM analytics_conversions WHERE id::text LIKE '22222222-%'")
+        .unwrap();
     connection.batch("DELETE FROM analytics_touchpoints WHERE anonymous_id LIKE 'report-%'; DELETE FROM analytics_events WHERE anonymous_id LIKE 'report-%'; DELETE FROM analytics_identity_map WHERE anonymous_id LIKE 'report-%'; DELETE FROM analytics_funnels WHERE id LIKE 'report-%';").unwrap();
 }

@@ -516,3 +516,5 @@ mod a2a_stream;
 pub mod workflow_monitor;
 
 pub mod analytics_reports;
+
+pub mod analytics_queue;

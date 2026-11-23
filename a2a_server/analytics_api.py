@@ -6,14 +6,13 @@ Phase 1 of vertical integration - CodeTether owns the event stream.
 This module provides:
 - Event ingestion (track_event)
 - Identity stitching (identify)
-- Conversion forwarding queue management
 
 Endpoints:
     POST /v1/analytics/track     - Track an event
     POST /v1/analytics/identify  - Link anonymous ID to user
     POST /v1/analytics/page      - Track page view (convenience)
 
-Funnel and attribution reports are implemented in rust-api.
+Funnel, attribution, and conversion queue endpoints are implemented in rust-api.
 """
 
 import hashlib
@@ -23,7 +22,7 @@ import os
 import uuid
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
@@ -458,72 +457,3 @@ async def track_page_view(
         google_click_id=req.google_click_id,
     )
     return await track_event(track_req, request)
-
-
-@router.get('/pending-conversions')
-async def get_pending_conversions(
-    platform: str = 'x',
-    limit: int = 100,
-) -> List[Dict[str, Any]]:
-    """
-    Get conversions pending forwarding to an ad platform.
-    
-    Used by the conversion forwarder job.
-    """
-    pool = await get_pool()
-    if not pool:
-        raise HTTPException(status_code=503, detail='Database unavailable')
-    
-    column = f'{platform}_forwarded'
-    
-    async with pool.acquire() as conn:
-        rows = await conn.fetch(
-            f'''
-            SELECT id, event_id, conversion_type, conversion_value, currency,
-                   email, phone, user_id, workspace_id,
-                   x_click_id, fb_click_id, google_click_id,
-                   occurred_at
-            FROM analytics_conversions
-            WHERE {column} = FALSE
-            ORDER BY occurred_at ASC
-            LIMIT $1
-            ''',
-            limit,
-        )
-        
-        return [dict(row) for row in rows]
-
-
-@router.post('/mark-forwarded/{conversion_id}')
-async def mark_conversion_forwarded(
-    conversion_id: str,
-    platform: str = 'x',
-    response_data: Optional[Dict[str, Any]] = None,
-) -> Dict[str, str]:
-    """
-    Mark a conversion as forwarded to an ad platform.
-    
-    Called by the conversion forwarder after successful API call.
-    """
-    pool = await get_pool()
-    if not pool:
-        raise HTTPException(status_code=503, detail='Database unavailable')
-    
-    column = f'{platform}_forwarded'
-    at_column = f'{platform}_forwarded_at'
-    response_column = f'{platform}_response'
-    
-    async with pool.acquire() as conn:
-        await conn.execute(
-            f'''
-            UPDATE analytics_conversions
-            SET {column} = TRUE,
-                {at_column} = NOW(),
-                {response_column} = $2
-            WHERE id = $1::uuid
-            ''',
-            conversion_id,
-            json.dumps(response_data) if response_data else None,
-        )
-    
-    return {'status': 'marked', 'conversion_id': conversion_id, 'platform': platform}

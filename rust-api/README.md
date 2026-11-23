@@ -977,3 +977,15 @@ touch. Missing attribution returns null fields. Legacy records with no tenant
 are excluded. Reports use a read-only snapshot, a 15-second statement timeout,
 and the 1 MiB response budget. Event ingestion and conversion forwarding still
 have Python implementations pending migration.
+
+The native conversion queue exposes `GET /v1/analytics/pending-conversions`
+and `POST /v1/analytics/mark-forwarded/{conversion_id}`. Both require verified
+tenant identity and OPA `analytics:admin`. Ownership comes from the linked
+analytics event; foreign or unowned conversions cannot be read or marked.
+`platform` accepts only `x` (default), `fb`, or `google`. Listing defaults to
+100 rows, permits limits 1–1,000, and orders oldest first with an ID tie-breaker.
+Marking accepts a UUID and an optional JSON object (maximum 64 KiB), stores the
+platform response, and updates only that platform's flag and timestamp.
+Missing or inaccessible conversions return 404. These queue endpoints do not
+send data to advertising services; the forwarding integration is still pending
+migration. The superseded Python queue routes have been removed.

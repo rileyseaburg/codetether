@@ -132,6 +132,7 @@ impl<A: Authenticate> Runtime<A> {
         let queue_summary = path == super::queue_summary::PATH;
         let queue_admin = path == super::queue_admin::PATH;
         let workflow_monitor = path == super::workflow_monitor::PATH;
+        let analytics_queue = super::analytics_queue::matches(path);
         let analytics_reports = super::analytics_reports::route(path).is_some();
         if !sync
             && !resume
@@ -163,6 +164,7 @@ impl<A: Authenticate> Runtime<A> {
             && !queue_summary
             && !queue_runs
             && !workflow_monitor
+            && !analytics_queue
             && !analytics_reports
         {
             return None;
@@ -175,6 +177,11 @@ impl<A: Authenticate> Runtime<A> {
             return Some(super::workflow_monitor::handle(request, &identity, super::loop_http::Services {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
             }, now));
+        }
+        if analytics_queue {
+            return Some(super::analytics_queue::handle(request, &identity, super::loop_http::Services {
+                database: &self.database, opa: &self.opa, roles: &self.roles,
+            }));
         }
         if analytics_reports {
             return super::analytics_reports::handle(request, &identity, super::loop_http::Services {
