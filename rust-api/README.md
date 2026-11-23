@@ -8458,3 +8458,25 @@ provider registry have been removed. The native scope policy is tested against
 real Vault for allowed reads and denied cross-namespace reads/writes/deletes.
 Agent deployment/profile assignment is still an operational cutover step; no
 production Vault policies or running worker credentials were changed by this work.
+
+### Native object-storage signing
+
+`object_storage::Signer` implements S3 Signature Version 4 presigned GET, PUT,
+and HEAD URLs using the crate's existing SHA-256/HMAC code and the standard
+library. It supports bucket-in-host and path-style endpoints, temporary-session
+tokens, explicit UTC signing time, and expirations from 1 through 604800 seconds.
+Credential lifetime may shorten the effective validity of a signed URL.
+
+Origins must be HTTPS and contain only the authority. Bucket/object inputs are
+encoded before canonicalization; literal percent signs, spaces, UTF-8, and query
+characters cannot become unsigned URL parameters. Dot path segments and control
+characters are rejected. Signed URLs are bearer capabilities and, like the
+credential-bearing signer, deliberately do not implement Debug.
+
+The AWS-published presigning fixture is an exact-signature test. This module is
+storage groundwork only: the Python workspace upload/download routes remain
+until tenant authorization, object transfer, and workspace metadata updates are
+wired and verified. No object-store requests or data migrations are performed by
+the signer itself.
+
+Reference: [AWS S3 query authentication](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-query-string-auth.html).
