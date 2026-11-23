@@ -13201,7 +13201,67 @@ fn exercise_stuck_recovery<A:codetether_api::postgres::conversation_runtime::Aut
  let missing=recovery::recover(&runtime.database,"recovery-tenant","recovery-missing-worker",now,&options,||true).unwrap().unwrap();assert!(!missing.failed);
  let retried=recovery::recover(&runtime.database,"recovery-tenant","recovery-retry",now,&options,||true).unwrap().unwrap();assert!(!retried.failed);assert!(!retried.resumed);
  assert!(recovery::recover(&runtime.database,"recovery-tenant","recovery-retry",now,&options,||true).unwrap().is_none());
+    c.batch("UPDATE tasks SET metadata=metadata || '{\"notify_email\":\"recovery@example.test\"}'::jsonb WHERE id='recovery-exhausted'").unwrap();
+    let checks = std::cell::Cell::new(0);
+    assert!(matches!(
+        recovery::recover(
+            &runtime.database,
+            "recovery-tenant",
+            "recovery-exhausted",
+            now,
+            &options,
+            || {
+                let n = checks.get();
+                checks.set(n + 1);
+                n == 0
+            }
+        ),
+        Err(Error::Forbidden)
+    ));
+    assert_eq!(
+        c.query(
+            "SELECT count(*)::text FROM task_runs WHERE task_id='recovery-exhausted'",
+            &[]
+        )
+        .unwrap()
+        .rows,
+        vec![vec![Some("0".into())]]
+    );
  let exhausted=recovery::recover(&runtime.database,"recovery-tenant","recovery-exhausted",now,&options,||true).unwrap().unwrap();assert!(exhausted.failed);
+    assert!(
+        recovery::recover(
+            &runtime.database,
+            "recovery-tenant",
+            "recovery-exhausted",
+            now,
+            &options,
+            || true
+        )
+        .unwrap()
+        .is_none()
+    );
+    let failed_runs = c
+        .query(
+            "SELECT id FROM task_runs WHERE task_id='recovery-exhausted' AND status='failed'",
+            &[],
+        )
+        .unwrap()
+        .rows;
+    assert_eq!(failed_runs.len(), 1);
+    let claim = codetether_api::postgres::notifications::claim(
+        &runtime.database,
+        "recovery-tenant",
+        failed_runs[0][0].as_ref().unwrap(),
+        codetether_api::postgres::notifications::Channel::Email,
+        now,
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(claim.destination(), "recovery@example.test");
+    assert_eq!(
+        claim.payload().get("status"),
+        Some(&Value::String("failed".into()))
+    );
  let resumed=recovery::recover(&runtime.database,"recovery-tenant","recovery-resume",now,&options,||true).unwrap().unwrap();assert!(resumed.resumed);assert!(!resumed.failed);
  assert_eq!(c.query("SELECT checkpoint_seq::text,resume_attempt::text,(started_at IS NOT NULL)::text FROM task_runs WHERE task_id='recovery-resume' AND status='queued'",&[]).unwrap().rows,vec![vec![Some("7".into()),Some("3".into()),Some("true".into())]]);
  assert_eq!(c.query("SELECT status,lease_owner FROM task_runs WHERE id='recovery-checkpoint'",&[]).unwrap().rows,vec![vec![Some("cancelled".into()),None]]);

@@ -3533,5 +3533,9 @@ state, interval, timeout, retry limit, cycle count, and last-run statistics. A
 missing worker reports `not_running`, rather than claiming a global reaper is
 healthy. The Python health handler has been removed. The Python background
 reaper itself remains until failure email/GitHub integration is fully replaced.
-Existing Rust notification delivery reads terminal task runs; legacy tasks with
-no run record still need explicit failure-notification persistence.
+Failure recovery now creates a terminal run when no active run exists, including
+legacy tasks without run history. A valid email destination from the latest run
+or task metadata is persisted in the same transaction for the durable Rust email
+worker. Invalid destinations are omitted; they do not block recovery. Repeating
+recovery does not create another terminal run. Existing active-run notification
+state and GitHub/Forgejo completion hooks still need full migration coverage.
