@@ -7416,9 +7416,7 @@ durable agent-session tracking (`agent_sessions`). It additionally requires the
 workspace read permission and rechecks authority before returning. The legacy
 `active_devices` field counts active login sessions. This is a combined read,
 not an atomic snapshot across Redis and PostgreSQL; concurrent updates can appear
-on the next sync. All responses disable caching. Python login/refresh/logout and
-session invalidation still remain migration work; this change does not claim to
-replace those writes or register NextAuth sessions automatically.
+on the next sync. All responses disable caching. Python login and refresh remain migration work. These reads do not register NextAuth sessions automatically. Native logout is described below.
 
 The superseded Python workspace/agent-session dataclasses, process-local caches,
 association helpers, and in-memory sync implementation have now been deleted.
@@ -7430,7 +7428,7 @@ and conditionally deletes the exact record observed. Concurrent refresh or
 replacement returns a conflict without deleting the newer record. Expired access
 sessions can still be removed, with their refresh token returned privately for
 provider revocation. This primitive does not itself revoke a Keycloak token;
-the HTTP logout migration must still perform and report that provider step.
+the native HTTP logout coordinator performs and reports that provider step.
 
 ## Keycloak token revocation transport
 
@@ -7451,10 +7449,9 @@ responses report rejection; transport failures and other statuses report an
 unknown outcome. This transport is tested against a local fake provider, not a
 live Keycloak deployment.
 
-This is the provider transport for the pending HTTP logout migration. It does
-not yet connect the logout route, revoke an offline-validated JWT in the native
-API, or end a browser SSO session. Those require local revocation enforcement and
-the appropriate OIDC browser logout flow. Keycloak documents its old direct
+The native HTTP logout coordinator uses this transport alongside local token
+revocation enforcement. Ending a browser SSO session still requires the
+appropriate OIDC browser logout flow. Keycloak documents its old direct
 refresh-token logout request as a legacy format; new server-side token
 revocation uses the supported standard instead.
 
@@ -7472,8 +7469,7 @@ request cannot retain authority after a revocation is observed.
 The internal `postgres::keycloak_revocations::revoke` operation requires the
 caller to establish token ownership and supply a current authorization check.
 It commits an idempotent denylist entry. An uncertain commit is reported as such;
-the operation does not silently retry. This is groundwork for the HTTP logout
-coordinator, not a publicly exposed endpoint accepting arbitrary token digests.
+the operation does not silently retry. The HTTP logout coordinator uses this operation internally; no public endpoint accepts arbitrary token digests.
 
 A missing or unavailable denylist fails authentication closed. Entries are
 retained permanently for now; expiry-aware cleanup remains future work. The
@@ -7481,3 +7477,38 @@ check applies to Keycloak access tokens. Local login tokens, SPIFFE credentials,
 and API keys retain their separate authentication paths. Provider revocation,
 refresh-token invalidation and browser SSO logout remain separate operations;
 this table does not claim to complete them.
+
+
+## Native login-session logout
+
+POST `/v1/auth/logout` accepts JSON `{"session_id":"..."}`. DELETE
+`/v1/auth/sessions/{session_id}` performs the same operation. Both require a
+verified active user owning the session in the current tenant, plus OPA
+`sessions:delete`. The self-session policy permits ordinary users to log out;
+API keys still need the corresponding scope. The former unauthenticated monitor
+logout query endpoint is removed. Missing or foreign sessions return 404.
+
+Use the session Redis configuration above and set
+`CODETETHER_KEYCLOAK_LOGOUT_ADDR` to the loopback TLS gateway address,
+`KEYCLOAK_REALM`, and `KEYCLOAK_CLIENT_ID`. For a confidential client, set
+`CODETETHER_KEYCLOAK_SECRET_FILE` to an absolute regular file containing its
+secret. An optional terminal newline is removed. Public clients omit this file.
+The gateway must pin and verify the configured Keycloak HTTPS origin. A stored
+session realm must match the configured realm; otherwise logout returns 409.
+
+After checking ownership and current authority, the coordinator commits local
+access-token denial, revokes the saved refresh token (when present), revokes the
+saved access token, and conditionally removes the exact Redis snapshot. The
+original authorization covers this bounded logout operation: revoking the
+caller's own access token intentionally prevents subsequent authentication.
+Only confirmed provider responses and successful conditional deletion produce
+200. A concurrent refresh/replacement returns 409 and keeps the new record.
+
+Provider failures return 503 with `logout_provider_unconfirmed`; an uncertain
+Redis deletion returns `logout_local_unconfirmed`. Local denial remains in
+force. Provider failure keeps the record so another valid owner credential can
+retry or an operator can reconcile it. There are no automatic retries. These
+operations span PostgreSQL, Keycloak and Redis and are not one atomic transaction.
+No browser SSO logout is implied. Login and token refresh remain separate
+migration work. The Python logout routes, deletion helper and service method
+have been removed after native integration tests passed.

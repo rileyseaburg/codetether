@@ -62,8 +62,6 @@ class RefreshResponse(BaseModel):
         populate_by_name = True
 
 
-class LogoutRequest(BaseModel):
-    session_id: str
 
 
 class AuthStatusResponse(BaseModel):
@@ -151,11 +149,6 @@ async def refresh_token(request: RefreshRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.post('/logout')
-async def logout(request: LogoutRequest):
-    """Logout and invalidate session."""
-    await keycloak_auth.logout(request.session_id)
-    return {'success': True, 'message': 'Logged out successfully'}
 
 
 @router.get('/me')
@@ -178,24 +171,3 @@ async def get_current_user_info(user: UserSession = Depends(require_auth)):
 
 
 # Session management
-
-
-
-
-@router.delete('/sessions/{session_id}')
-async def invalidate_session(
-    session_id: str,
-    user: UserSession = Depends(require_auth),
-):
-    """Invalidate a specific session."""
-    target_session = await keycloak_auth.get_session(session_id)
-    if not target_session:
-        raise HTTPException(status_code=404, detail='Session not found')
-
-    if target_session.user_id != user.user_id:
-        raise HTTPException(
-            status_code=403, detail="Cannot invalidate other user's session"
-        )
-
-    await keycloak_auth.logout(session_id)
-    return {'success': True}

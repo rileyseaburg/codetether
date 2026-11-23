@@ -63,6 +63,7 @@ reasons contains "no matching role permission" if {
     not self_billing
     not self_profile
     not self_api_keys
+    not self_session_logout
 }
 
 reasons contains "tenant mismatch" if {
@@ -118,5 +119,20 @@ self_api_keys if {
 
 allow if {
     self_api_keys
+    provenance.allow
+}
+
+# Users may revoke their own login sessions; combined access still checks scopes.
+self_session_logout if {
+    input.action == "sessions:delete"
+    input.resource.type == "user_login_session"
+    input.resource.owner_id == input.user.user_id
+    input.user.user_id != ""
+    input.resource.tenant_id == input.user.tenant_id
+    input.user.tenant_id != ""
+    input.user.auth_source in {"keycloak", "self-service", "api_key"}
+}
+allow if {
+    self_session_logout
     provenance.allow
 }

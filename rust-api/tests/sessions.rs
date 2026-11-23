@@ -282,3 +282,24 @@ fn owner_checked_revocation_rejects_concurrent_replacement() {
     assert!(store.by_token("new",&now()).unwrap().is_none());
     assert!(store.delete_owned("owned","user","tenant",&now(),||true).unwrap().is_none());
 }
+
+#[test]
+fn provider_revocation_ticket_cannot_remove_a_replacement_session() {
+    let server=support::Redis::start(None);let store=SessionStore::new(server.client());
+    let owned=|token:&str| {
+        let Value::Object(mut value)=session("one",token).public_value()else{unreachable!()};
+        value.insert("access_token".into(),Value::String(token.into()));
+        value.insert("tenant_id".into(),Value::String("tenant".into()));
+        Session::from_stored(Value::Object(value),&now()).unwrap()
+    };
+    store.store(&owned("before"),&now()).unwrap();
+    assert!(store.begin_revocation("one","other","tenant",&now()).unwrap().is_none());
+    let ticket=store.begin_revocation("one","user","tenant",&now()).unwrap().unwrap();
+    assert_eq!(ticket.session().access_token(),"before");
+    store.store(&owned("after"),&now()).unwrap();
+    assert!(matches!(store.finish_revocation(ticket),Err(Error::Conflict)));
+    assert!(store.by_token("after",&now()).unwrap().is_some());
+    let ticket=store.begin_revocation("one","user","tenant",&now()).unwrap().unwrap();
+    store.finish_revocation(ticket).unwrap();
+    assert!(store.by_token("after",&now()).unwrap().is_none());
+}

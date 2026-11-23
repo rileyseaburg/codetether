@@ -20238,6 +20238,7 @@ fn native_user_profile_checks_owner_tenant_and_live_authority() {
     exercise_user_workspaces(&db,&config,&opa);
     exercise_user_agent_sessions(&db,&config,&opa);
     exercise_auth_session_reads(&db,&config,&opa);
+    exercise_auth_logout(&db,&config,&opa);
     exercise_local_password(&db,&config);
     exercise_local_login(&db,&config,&opa);
     exercise_atomic_password_reset(&db,&config);
@@ -20622,4 +20623,35 @@ fn exercise_auth_session_reads(db:&Database,config:&codetether_api::postgres::us
     let mut scoped=identity(false);scoped.context.insert("auth_source".into(),Value::String("api_key".into()));scoped.context.insert("scopes".into(),Value::Array(vec![Value::String("sessions:read".into())]));
     assert_eq!(call("/v1/auth/sessions",&scoped).status,200);assert_eq!(call("/v1/auth/sync?user_id=profile-user",&scoped).status,403);
     c.batch("DELETE FROM workspaces WHERE id='sync-owned'").unwrap();
+}
+
+fn exercise_auth_logout(db:&Database,config:&codetether_api::postgres::usage::Config,opa:&codetether_api::policy::Opa){
+    use codetether_api::{http::{self,Request,Header,client::LocalClient},json::{self,Object,Value},policy::{access::IdentityVerifier,input::RoleConfig},postgres::{auth_logout,loop_http::Services},sessions::{Session,SessionStore},timestamp::Timestamp,protocol::rpc::tasks::AccessError};
+    use std::{cell::Cell,io::{BufReader,Write},net::TcpListener};
+    struct Identity{context:Object,calls:Cell<u32>,revoke:bool}
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{self.calls.set(self.calls.get()+1);if self.revoke&&self.calls.get()>1{Err(AccessError::Forbidden)}else{Ok(self.context.clone())}}}
+    let identity=|revoke|{let Value::Object(context)=json::parse(r#"{"user_id":"profile-user","tenant_id":"profile-tenant","auth_source":"keycloak","roles":["viewer"],"scopes":[]}"#).unwrap()else{panic!()};Identity{context,calls:Cell::new(0),revoke}};
+    let redis=registry_test_redis::Redis::start(None);let store=SessionStore::new(redis.client());
+    let now=Timestamp::from_value(&Value::String("2026-11-22T12:00:00".into())).unwrap();
+    let raw=r#"{"user_id":"profile-user","tenant_id":"profile-tenant","realm_name":"test","email":"test@example.test","username":"test","name":"Test","session_id":"logout-one","access_token":"logout-access","refresh_token":"logout-refresh","expires_at":"2026-11-22T13:00:00"}"#;
+    store.store(&Session::from_stored(json::parse(raw).unwrap(),&now).unwrap(),&now).unwrap();
+    let request=Request{method:"POST".into(),target:"/v1/auth/logout".into(),headers:vec![Header{name:"content-type".into(),value:b"application/json".to_vec()}],trailers:vec![],body:br#"{"session_id":"logout-one"}"#.to_vec()};
+    let listener=TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
+    let provider=auth_logout::Config{gateway:LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap(),realm:"test".into(),client_id:"client".into(),secret:None};
+    let call=|req:&Request,id:&Identity,provider:&auth_logout::Config|auth_logout::handle(req,id,Services{database:config,opa,roles:&RoleConfig::default()},&store,provider,&now);
+    let mut foreign=identity(false);foreign.context.insert("user_id".into(),Value::String("other-key-owner".into()));assert_eq!(call(&request,&foreign,&provider).status,404);
+    assert_eq!(call(&request,&identity(true),&provider).status,403);
+    let mut scoped=identity(false);scoped.context.insert("auth_source".into(),Value::String("api_key".into()));assert_eq!(call(&request,&scoped,&provider).status,403);
+    assert_eq!(listener.accept().unwrap_err().kind(),std::io::ErrorKind::WouldBlock);
+    assert!(store.get("logout-one",&now).unwrap().is_some());
+    listener.set_nonblocking(false).unwrap();
+    let failed=std::thread::spawn(move||{let(mut socket,_)=listener.accept().unwrap();let req=http::read_request(&mut BufReader::new(&mut socket)).unwrap();assert!(String::from_utf8(req.body).unwrap().contains("token=logout-refresh"));socket.write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\n\r\n").unwrap();});
+    let response=call(&request,&identity(false),&provider);assert_eq!(response.status,503);failed.join().unwrap();
+    assert!(store.get("logout-one",&now).unwrap().is_some());
+    assert_eq!(db.connect().query("SELECT count(*) FROM keycloak_token_revocations",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+    let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+    let provider=auth_logout::Config{gateway:LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap(),realm:"test".into(),client_id:"client".into(),secret:None};
+    let success=std::thread::spawn(move||{for token in ["logout-refresh","logout-access"]{let(mut socket,_)=listener.accept().unwrap();let req=http::read_request(&mut BufReader::new(&mut socket)).unwrap();assert_eq!(req.target,"/realms/test/protocol/openid-connect/revoke");assert!(String::from_utf8(req.body).unwrap().contains(&format!("token={token}")));socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();}});
+    let request=Request{method:"DELETE".into(),target:"/v1/auth/sessions/logout-one".into(),headers:vec![],trailers:vec![],body:vec![]};
+    let response=call(&request,&identity(false),&provider);assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));success.join().unwrap();assert!(store.get("logout-one",&now).unwrap().is_none());
 }

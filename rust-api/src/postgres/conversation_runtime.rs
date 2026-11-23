@@ -262,6 +262,7 @@ impl<A: Authenticate> Runtime<A> {
         let token_credits = path == super::token_credits::PATH;
         let billing_portal = matches!(path, super::billing_portal_http::PATH | super::billing_portal_http::CHECKOUT_PATH | super::tenant_portal::PATH | super::tenant_checkout::PATH);
         let user_profile = path == super::user_profile::PATH;
+        let auth_logout=super::auth_logout::recognizes(path);
         let auth_session_reads=super::auth_session_reads::recognizes(path);
         let user_agent_sessions=super::user_agent_sessions::route(path).is_some();
         let user_workspaces=super::user_workspaces::route(path).is_some();
@@ -360,6 +361,7 @@ impl<A: Authenticate> Runtime<A> {
             && !token_credits
             && !billing_portal
             && !user_profile
+            && !auth_logout
             && !auth_session_reads
             && !user_agent_sessions
             && !user_workspaces
@@ -429,6 +431,12 @@ impl<A: Authenticate> Runtime<A> {
         }
         if user_api_keys {
             return Some(super::user_api_keys::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));
+        }
+        if auth_logout {
+            return Some(match (super::auth_session_reads::configured_store(),super::auth_logout::Config::from_env()){
+                (Ok(store),Ok(config))=>super::auth_logout::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},&store,&config,now),
+                _=>super::execution_rest::failure(503,"logout_not_configured"),
+            });
         }
         if auth_session_reads {
             return Some(match super::auth_session_reads::configured_store(){

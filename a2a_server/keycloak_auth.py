@@ -132,7 +132,6 @@ class KeycloakAuthService:
         self.auth_url = f'{oidc}/auth'
         self.userinfo_url = f'{oidc}/userinfo'
         self.jwks_url = f'{oidc}/certs'
-        self.logout_url = f'{oidc}/logout'
 
         # Caches - keyed by realm for multi-tenant support
         self._jwks_cache: dict[str, dict[str, Any]] = {}
@@ -222,20 +221,6 @@ class KeycloakAuthService:
                 return session
         return None
 
-    async def _delete_session(self, session_id: str) -> UserSession | None:
-        """Remove session from storage."""
-        r = await self._get_redis()
-        if r:
-            data = await r.get(f'{self.SESSION_PREFIX}{session_id}')
-            await r.delete(f'{self.SESSION_PREFIX}{session_id}')
-            if data:
-                parsed = json.loads(data)
-                token = parsed.get('access_token')
-                if token:
-                    await r.delete(f'{self.SESSION_PREFIX}token:{token}')
-                return self._deserialize_session(parsed)
-            return None
-        return self._sessions.pop(session_id, None)
 
     @staticmethod
     def _deserialize_session(data: dict[str, Any]) -> UserSession:
@@ -546,25 +531,6 @@ class KeycloakAuthService:
             return session
         return None
 
-    async def logout(self, session_id: str):
-        """Logout and invalidate session."""
-        session = await self._delete_session(session_id)
-        if session and session.refresh_token:
-            try:
-                async with httpx.AsyncClient() as client:
-                    await client.post(
-                        self.logout_url,
-                        data={
-                            'client_id': self.client_id,
-                            'client_secret': self.client_secret,
-                            'refresh_token': session.refresh_token,
-                        },
-                        timeout=5.0,
-                    )
-            except Exception as e:
-                logger.warning(f'Keycloak logout failed: {e}')
-
-        logger.info(f'Session logged out: {session_id}')
 
 # Global auth service instance
 keycloak_auth = KeycloakAuthService()

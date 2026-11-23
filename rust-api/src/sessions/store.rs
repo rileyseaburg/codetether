@@ -13,7 +13,53 @@ pub struct RefreshTicket {
     raw: String,
     old: Session,
 }
+/// Exact stored snapshot used across provider revocation. Contains secrets.
+pub struct RevocationTicket {
+    raw: String,
+    session: Session,
+}
+impl RevocationTicket {
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+}
 impl SessionStore {
+    pub fn begin_revocation(
+        &self,
+        id: &str,
+        user: &str,
+        tenant: &str,
+        now: &Timestamp,
+    ) -> Result<Option<RevocationTicket>, Error> {
+        if user.is_empty() || tenant.is_empty() {
+            return Err(Error::InvalidRecord);
+        }
+        let Some(raw) = self.raw(&Self::key(id)?)? else {
+            return Ok(None);
+        };
+        let session = Self::decode(&raw, now)?;
+        if session.id() != id {
+            return Err(Error::InvalidRecord);
+        }
+        if session.fields.get("user_id") != Some(&crate::json::Value::String(user.into()))
+            || session.fields.get("tenant_id") != Some(&crate::json::Value::String(tenant.into()))
+        {
+            return Ok(None);
+        }
+        Ok(Some(RevocationTicket { raw, session }))
+    }
+    pub fn finish_revocation(&self, ticket: RevocationTicket) -> Result<(), Error> {
+        match self.commit(
+            ticket.session.id(),
+            Some(&ticket.raw),
+            Some(&ticket.session),
+            None,
+        )? {
+            Reply::Integer(1) => Ok(()),
+            Reply::Integer(0 | -1) => Err(Error::Conflict),
+            _ => Err(Error::InvalidRecord),
+        }
+    }
     /// Begin refresh even when the access token has expired. Provider validation
     /// of the refresh token is still required before finish_refresh is called.
     pub fn begin_refresh(

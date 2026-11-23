@@ -5956,21 +5956,6 @@ async def refresh_token(request: RefreshRequest):
     }
 
 
-@auth_router.post('/logout')
-async def logout(
-    session_id: Optional[str] = None, authorization: Optional[str] = None
-):
-    """Logout and invalidate session."""
-    auth = get_keycloak_auth()
-    if auth is None:
-        raise HTTPException(
-            status_code=503, detail='Authentication service not available'
-        )
-
-    if session_id:
-        await auth.logout(session_id)
-
-    return {'success': True, 'message': 'Logged out'}
 
 
 
