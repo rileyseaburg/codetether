@@ -17,7 +17,14 @@ struct CronReconciliation {
     cluster: codetether_api::cron::cluster_http::LocalCluster,
 }
 
+struct FunnelSnapshots {
+    token: std::path::PathBuf,
+    client: codetether_api::http::client::LocalClient,
+    options: codetether_api::postgres::funnel_worker::Options,
+}
+
 pub struct Application {
+    funnel: Option<FunnelSnapshots>,
     reconciliation: Option<CronReconciliation>,
     issuer: TrustedIssuer,
     spiffe: Option<codetether_api::identity::spiffe_bundle_file::BundleFile>,
@@ -106,6 +113,30 @@ impl Application {
         let health_scope = optional("CODETETHER_HEALTH_WORKSPACES")?;
         let loop_scope = optional("CODETETHER_LOOP_WORKSPACES")?;
         let token = optional("CODETETHER_SERVICE_TOKEN_FILE")?;
+        let funnel = match optional("CODETETHER_FUNNEL_SNAPSHOTS_ENABLED")?.as_deref() {
+            None | Some("false") => None,
+            Some("true") => {
+                let path = std::path::PathBuf::from(token.as_ref().ok_or("snapshot worker requires CODETETHER_SERVICE_TOKEN_FILE")?);
+                if !path.is_absolute() { return Err("snapshot worker requires an absolute service token path".into()); }
+                let address = required("CODETETHER_MARKETING_GATEWAY_ADDR")?.parse::<std::net::SocketAddr>()
+                    .map_err(|_| "invalid CODETETHER_MARKETING_GATEWAY_ADDR")?;
+                if address.port()==0 { return Err("marketing gateway port must be nonzero".into()); }
+                let client = codetether_api::http::client::LocalClient::new(address,std::time::Duration::from_secs(15))
+                    .map_err(|_| "marketing gateway must be loopback")?
+                    .with_bearer(&required("CODETETHER_MARKETING_GATEWAY_TOKEN")?)
+                    .map_err(|_| "invalid marketing gateway credential")?;
+                let seconds = |key: &str, default: u64, minimum: u64| -> Result<std::time::Duration,String> {
+                    let value=optional(key)?.map(|v|v.parse::<u64>()).transpose().map_err(|_|format!("invalid {key}"))?.unwrap_or(default);
+                    if value<minimum || value>86400 {return Err(format!("{key} must be {minimum}..86400"));}
+                    Ok(std::time::Duration::from_secs(value))
+                };
+                Some(FunnelSnapshots { token:path,client,options:codetether_api::postgres::funnel_worker::Options {
+                    interval:seconds("FUNNEL_PERSIST_INTERVAL_SECONDS",900,1)?,
+                    initial_delay:seconds("CODETETHER_FUNNEL_INITIAL_DELAY_SECONDS",60,0)?,
+                }})
+            }
+            _ => return Err("CODETETHER_FUNNEL_SNAPSHOTS_ENABLED must be true or false".into()),
+        };
         let reconciliation = match optional("CODETETHER_CRON_RECONCILE_ENABLED")?.as_deref() {
             None | Some("false") => None,
             Some("true") => {
@@ -164,7 +195,7 @@ impl Application {
             _ => return Err("CODETETHER_RECOVERY_ENABLED must be true or false".into()),
         };
         let cron = if cron_scope.is_some()
-            || (health_scope.is_none() && recovery.is_none() && loops.is_none() && cronjobs.is_none() && reconciliation.is_none())
+            || (health_scope.is_none() && recovery.is_none() && loops.is_none() && cronjobs.is_none() && reconciliation.is_none() && funnel.is_none())
         {
             workspace_configuration(cron_scope, token.clone())?
         } else {
@@ -197,6 +228,7 @@ impl Application {
             None
         };
         Ok(Self {
+            funnel,
             reconciliation,
             issuer,
             spiffe,
@@ -250,6 +282,14 @@ impl Application {
             client
                 .ping()
                 .map_err(|_| "health event Redis connection failed")?;
+        }
+        if let Some(config) = self.funnel {
+            let identity=Arc::new(codetether_api::postgres::keycloak_service::ServiceIdentity::new(
+                runtime.authentication.users.clone(), config.token,
+            ).map_err(|_| "background service credential verification failed")?);
+            runtime.start_funnel_worker(identity,config.options,move || codetether_api::postgres::funnel_snapshot::fetch(&config.client))
+                .map_err(|_| "background snapshot startup failed")?;
+            eprintln!("Started authorized funnel snapshot poller");
         }
         if let Some(config) = self.reconciliation {
             let identity = Arc::new(codetether_api::postgres::keycloak_service::ServiceIdentity::new(

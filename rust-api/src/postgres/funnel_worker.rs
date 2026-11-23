@@ -95,6 +95,7 @@ impl Worker {
                     }
                     // Access revocation or unavailable policy stops the worker.
                     if let Err(e) = authorize(&runtime, identity.as_ref()) {
+                        eprintln!("Funnel snapshot worker halted: {e:?}");
                         if let Ok(mut s) = shared.lock() {
                             s.halted = Some(e);
                         }
@@ -128,6 +129,7 @@ impl Worker {
                         Err(e) => {
                             s.errors = s.errors.saturating_add(1);
                             if authorization_failed || e == Error::OutcomeUnknown {
+                                eprintln!("Funnel snapshot worker halted: {e:?}");
                                 s.halted = Some(e);
                                 if e == Error::OutcomeUnknown {
                                     s.uncertain_snapshot = snapshot_id;

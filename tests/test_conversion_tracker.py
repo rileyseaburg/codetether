@@ -61,7 +61,7 @@ class TestConversionTrackerLifecycle:
 
     @pytest.mark.asyncio
     async def test_start_and_stop(self):
-        tracker = ConversionTracker(persist_interval=999999)
+        tracker = ConversionTracker()
         await tracker.start()
         assert tracker._running is True
         await tracker.stop()
@@ -69,7 +69,7 @@ class TestConversionTrackerLifecycle:
 
     @pytest.mark.asyncio
     async def test_double_start(self):
-        tracker = ConversionTracker(persist_interval=999999)
+        tracker = ConversionTracker()
         await tracker.start()
         await tracker.start()  # idempotent
         assert tracker._running is True

@@ -6661,7 +6661,12 @@ fn executable_cronjobs_use_live_signed_service_identity() {
 #[ignore = "requires Docker, local postgres:16-alpine image and OPA; executable cluster reconciliation"]
 fn executable_cron_reconciliation_uses_live_identity() { exercise_executable_service("reconcile"); }
 
+#[test]
+#[ignore = "requires Docker, PostgreSQL and OPA"]
+fn executable_funnel_snapshots_use_live_identity() { exercise_executable_service("funnel"); }
+
 fn exercise_executable_service(mode: &str) {
+    let funnel=mode=="funnel";
     let reconcile=mode=="reconcile";
     let cronjobs=mode=="cronjobs";
     let health=mode=="health";
@@ -6781,6 +6786,22 @@ fn exercise_executable_service(mode: &str) {
             .env("CODETETHER_KUBE_GATEWAY_TOKEN","synthetic-gateway").env("CRON_INTERNAL_TOKEN","synthetic-trigger")
             .env("CRON_TRIGGER_BASE_URL","http://127.0.0.1:8000");
     }
+    if funnel {
+        let listener=TcpListener::bind("127.0.0.1:0").unwrap();let gateway_address=listener.local_addr().unwrap();
+        let stop=Arc::new(std::sync::atomic::AtomicBool::new(false));let shutdown=stop.clone();let count=writes.clone();
+        let thread=std::thread::spawn(move || {
+            codetether_api::http::serve(listener,Default::default(),shutdown,move |request| {
+                assert_eq!(request.method,"GET");assert_eq!(request.path(),"/api/optimization/report");
+                assert_eq!(request.headers.iter().find(|h|h.name.eq_ignore_ascii_case("authorization")).map(|h|h.value.as_slice()),Some(b"Bearer synthetic-gateway".as_slice()));
+                count.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+                codetether_api::http::Response::json(200,&json::parse(r#"{"funnelBrain":{"allVariants":[]},"adBrain":{"roas":2}}"#).unwrap())
+            }).unwrap();
+        });
+        gateway=Some(Gateway{stop,thread:Some(thread)});
+        command.env_remove("CODETETHER_CRON_WORKSPACES").env("CODETETHER_FUNNEL_SNAPSHOTS_ENABLED","true")
+            .env("CODETETHER_MARKETING_GATEWAY_ADDR",gateway_address.to_string()).env("CODETETHER_MARKETING_GATEWAY_TOKEN","synthetic-gateway")
+            .env("FUNNEL_PERSIST_INTERVAL_SECONDS","3").env("CODETETHER_FUNNEL_INITIAL_DELAY_SECONDS","0");
+    }
     let mut redis_process=None;
     let mut subscription=None;
     if recovery {
@@ -6812,11 +6833,11 @@ fn exercise_executable_service(mode: &str) {
     let reader=std::thread::spawn(move || {for line in std::io::BufReader::new(logs).lines() {if send.send(line.unwrap()).is_err(){break;}}});
     assert!(receive.recv_timeout(Duration::from_secs(10)).unwrap().starts_with("Database migrations complete:"));
     let started=receive.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert!(started.starts_with(if reconcile {"Started authorized cron reconciliation poller"} else if health {"Started authorized health and rule poller"} else if recovery {"Started authorized tenant recovery poller"} else if loops {"Started 1 authorized loop"} else {"Started 1 authorized cron"}),"{started}");
+    assert!(started.starts_with(if funnel {"Started authorized funnel snapshot poller"} else if reconcile {"Started authorized cron reconciliation poller"} else if health {"Started authorized health and rule poller"} else if recovery {"Started authorized tenant recovery poller"} else if loops {"Started 1 authorized loop"} else {"Started 1 authorized cron"}),"{started}");
     assert!(receive.recv_timeout(Duration::from_secs(10)).unwrap().starts_with("Rust API listening"));
     let deadline=Instant::now()+Duration::from_secs(10);
     loop {
-        let rows=setup.query(if reconcile {"SELECT count(*)::text FROM cronjobs WHERE tenant_id='cron-tenant' AND scheduler_last_synced_at IS NOT NULL"} else if recovery {"SELECT count(*)::text FROM tasks WHERE id='expired-startup' AND status='failed'"} else {"SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'"},&[]).unwrap().rows;
+        let rows=setup.query(if funnel {"SELECT count(*)::text FROM funnel_state_snapshots"} else if reconcile {"SELECT count(*)::text FROM cronjobs WHERE tenant_id='cron-tenant' AND scheduler_last_synced_at IS NOT NULL"} else if recovery {"SELECT count(*)::text FROM tasks WHERE id='expired-startup' AND status='failed'"} else {"SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'"},&[]).unwrap().rows;
         if rows[0][0].as_deref()==Some(if health {"2"} else {"1"}) {break;}
         assert!(Instant::now()<deadline,"{rows:?}");
         std::thread::sleep(Duration::from_millis(20));
@@ -6848,8 +6869,8 @@ fn exercise_executable_service(mode: &str) {
     if recovery {
         setup.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('blocked-recovery','cron-tenant','Blocked','Blocked','running'); INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('blocked-recovery-run','blocked-recovery','cron-tenant','running','2000-01-01',60);").unwrap();
     }
-    assert_eq!(receive.recv_timeout(Duration::from_secs(40)).unwrap(),if reconcile {"Cron reconciliation worker halted: Forbidden"} else if health {"Health background worker halted: Forbidden"} else if recovery {"Recovery background worker halted: authorization unavailable or denied"} else if loops {"Loop background worker halted: Forbidden"} else if cronjobs {"Cronjob background worker halted: Forbidden"} else {"Cron background worker halted: Forbidden"});
-    assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some(if reconcile {"0"} else if health || recovery {"2"} else {"1"}));
+    assert_eq!(receive.recv_timeout(Duration::from_secs(40)).unwrap(),if funnel {"Funnel snapshot worker halted: Forbidden"} else if reconcile {"Cron reconciliation worker halted: Forbidden"} else if health {"Health background worker halted: Forbidden"} else if recovery {"Recovery background worker halted: authorization unavailable or denied"} else if loops {"Loop background worker halted: Forbidden"} else if cronjobs {"Cronjob background worker halted: Forbidden"} else {"Cron background worker halted: Forbidden"});
+    assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some(if reconcile || funnel {"0"} else if health || recovery {"2"} else {"1"}));
     if recovery {
         assert_eq!(setup.query("SELECT status FROM tasks WHERE id='blocked-recovery'",&[]).unwrap().rows[0][0].as_deref(),Some("running"));
     }
@@ -6868,10 +6889,21 @@ fn exercise_executable_service(mode: &str) {
     let output=command.output().unwrap();
     assert!(!output.status.success());
     let error=String::from_utf8_lossy(&output.stderr);
-    assert!(error.contains(if reconcile {"background cron reconciliation startup failed"} else if health {"background health startup failed"} else if recovery {"background recovery startup failed"} else if loops {"background loop startup failed"} else if cronjobs {"background cronjob startup failed"} else {"background cron startup failed"}));
+    assert!(error.contains(if funnel {"background snapshot startup failed"} else if reconcile {"background cron reconciliation startup failed"} else if health {"background health startup failed"} else if recovery {"background recovery startup failed"} else if loops {"background loop startup failed"} else if cronjobs {"background cronjob startup failed"} else {"background cron startup failed"}));
     assert!(!error.contains("Rust API listening"));
     assert!(!error.contains(token("viewer")));
-    if reconcile {assert_eq!(writes.load(std::sync::atomic::Ordering::SeqCst),1);}
+    if funnel {
+        rotate("valid");
+        for value in ["0","86401","invalid"] {
+            let output=command.env("FUNNEL_PERSIST_INTERVAL_SECONDS",value).output().unwrap();
+            assert!(!output.status.success());
+            assert!(String::from_utf8_lossy(&output.stderr).contains("FUNNEL_PERSIST_INTERVAL_SECONDS"));
+        }
+        command.env("FUNNEL_PERSIST_INTERVAL_SECONDS","3").env("CODETETHER_MARKETING_GATEWAY_ADDR","192.0.2.1:8080");
+        let output=command.output().unwrap();assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("marketing gateway must be loopback"));
+    }
+    if reconcile || funnel {assert_eq!(writes.load(std::sync::atomic::Ordering::SeqCst),1);}
     drop(gateway);
     drop(redis_process);
     if health {

@@ -1707,7 +1707,7 @@ Missing objects, malformed JSON, non-200 responses, and reports larger than
 trusted timestamp. Insert and retention share a transaction and serialize writers;
 the newest 100 snapshots survive, ordered by timestamp then ID, with null
 timestamps last. A failed commit is reported as uncertain rather than success.
-The Python periodic snapshot loop remains until the native worker is connected.
+The Python periodic snapshot loop has been removed; native startup configuration is described below.
 
 `Runtime::start_funnel_worker` owns one global snapshot poller, using a live
 identity verifier and OPA `admin:access` before each fetch and again before each
@@ -1715,5 +1715,20 @@ write. Fetch failures are counted and retried on the next interval; authorizatio
 failure or uncertain COMMIT stops the poller. Status retains the last saved ID and
 any uncertain snapshot ID for inspection. Shutdown interrupts both the initial
 delay and interval, then joins an in-flight operation. The fetch callback must
-return promptly; the local HTTP client provides bounded requests. This lifecycle
-is not yet enabled by executable startup, so the Python poller remains in place.
+return promptly; the local HTTP client provides bounded requests. Executable startup can enable this lifecycle with the configuration below.
+
+
+Set `CODETETHER_FUNNEL_SNAPSHOTS_ENABLED=true` to start the native snapshot worker.
+It requires an absolute `CODETETHER_SERVICE_TOKEN_FILE` containing a valid signed
+service JWT with OPA `admin:access`, plus `CODETETHER_MARKETING_GATEWAY_ADDR` and
+`CODETETHER_MARKETING_GATEWAY_TOKEN` for the explicit loopback HTTP gateway.
+`FUNNEL_PERSIST_INTERVAL_SECONDS` defaults to 900 (allowed 1..86400);
+`CODETETHER_FUNNEL_INITIAL_DELAY_SECONDS` defaults to 60 (allowed 0..86400).
+Invalid settings or unauthorized credentials fail startup. Expiration/revocation
+halts the worker; its next fetch requires restarting it with valid credentials.
+The executable fixture verifies fetching, durable storage, token expiration,
+invalid/viewer credentials and invalid configuration using local test services.
+A production marketing gateway and remote TLS are not provisioned by this change.
+Python retains conversion hooks and a direct snapshot method used by its marketing
+orchestrator playbooks. Its periodic snapshot loop has been deleted; the direct
+method remains until those playbooks migrate.

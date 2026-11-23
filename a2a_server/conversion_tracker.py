@@ -8,10 +8,7 @@ When a user signs up, starts a trial, or subscribes via Stripe, this module:
 3. Forwards to Google Ads Enhanced Conversions (POST /api/google/conversions?action=track)
 4. Publishes a rule engine event for downstream automation
 
-Also manages FunnelBrain state persistence:
-- Periodically exports FunnelBrain state from the marketing-site
-- Stores snapshots in funnel_state_snapshots table
-- Restores state on marketing-site restart
+Periodic report snapshots are owned by the native Rust API.
 
 Usage:
     from .conversion_tracker import track_conversion, get_conversion_tracker
@@ -28,7 +25,8 @@ import logging
 import os
 import uuid
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
+
 
 import httpx
 
@@ -38,7 +36,6 @@ logger = logging.getLogger(__name__)
 CONVERSION_TRACKING_ENABLED = os.environ.get(
     'CONVERSION_TRACKING_ENABLED', 'true'
 ).lower() == 'true'
-FUNNEL_PERSIST_INTERVAL = int(os.environ.get('FUNNEL_PERSIST_INTERVAL_SECONDS', '900'))
 
 # Value map for conversion events (dollars)
 DEFAULT_CONVERSION_VALUES = {
@@ -50,20 +47,11 @@ DEFAULT_CONVERSION_VALUES = {
 
 
 class ConversionTracker:
-    """
-    Tracks conversion events and persists FunnelBrain state.
+    """Remaining Python conversion hooks during the Rust migration."""
 
-    Two responsibilities:
-    1. Forward user conversion events to marketing-site APIs
-    2. Periodically snapshot FunnelBrain state to DB for durability
-    """
-
-    def __init__(self, persist_interval: int = FUNNEL_PERSIST_INTERVAL):
-        self.persist_interval = persist_interval
+    def __init__(self):
         self._running = False
-        self._persist_task: Optional[asyncio.Task] = None
         self._conversions_tracked = 0
-        self._last_persist: Optional[datetime] = None
         self._last_conversions_forwarded: Optional[datetime] = None
 
     # ------------------------------------------------------------------
@@ -74,22 +62,11 @@ class ConversionTracker:
         if self._running:
             return
         self._running = True
-        self._persist_task = asyncio.create_task(self._persist_loop())
-        logger.info(
-            'ConversionTracker started (persist_interval=%ds)',
-            self.persist_interval,
-        )
+        logger.info('Conversion hooks started')
 
     async def stop(self) -> None:
         self._running = False
-        if self._persist_task:
-            self._persist_task.cancel()
-            try:
-                await self._persist_task
-            except asyncio.CancelledError:
-                pass
-            self._persist_task = None
-        logger.info('ConversionTracker stopped')
+        logger.info('Conversion hooks stopped')
 
     # ------------------------------------------------------------------
     # Core: Track a conversion
@@ -376,23 +353,7 @@ class ConversionTracker:
         except Exception:
             pass
 
-    # ------------------------------------------------------------------
-    # FunnelBrain State Persistence
-    # ------------------------------------------------------------------
-
-    async def _persist_loop(self) -> None:
-        """Periodically export FunnelBrain state and save to DB."""
-        await asyncio.sleep(60)  # initial delay
-
-        while self._running:
-            try:
-                await self._snapshot_funnel_state()
-                self._last_persist = datetime.now(timezone.utc)
-            except Exception as e:
-                logger.error('FunnelBrain persist error: %s', e, exc_info=True)
-
-            await asyncio.sleep(self.persist_interval)
-
+    # Retained for direct Python orchestrator playbooks until their migration.
     async def _snapshot_funnel_state(self) -> None:
         """Export FunnelBrain state from marketing-site and save to DB."""
         try:
@@ -451,10 +412,6 @@ class ConversionTracker:
                 self._last_conversions_forwarded.isoformat()
                 if self._last_conversions_forwarded else None
             ),
-            'last_funnel_persist': (
-                self._last_persist.isoformat() if self._last_persist else None
-            ),
-            'persist_interval_seconds': self.persist_interval,
         }
 
 
