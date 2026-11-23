@@ -1143,3 +1143,12 @@ future usage is excluded. Critical findings create hourly-deduplicated alerts
 under a per-tenant lock in the same transaction. Dependency failures return 503.
 The Python FinOps service, API module, and their superseded tests are removed;
 the native PostgreSQL/OPA tests cover the migrated FinOps routes and behavior.
+
+Token billing `GET /v1/token-billing/usage/recent` is native and requires
+`billing:read` for the verified tenant. It returns the existing usage-record
+fields, converts micro-cents to dollar amounts with PostgreSQL decimal
+arithmetic, and orders by timestamp and ID descending. `limit` defaults to 50
+and accepts 1–500; invalid or duplicate parameters are rejected. As a ledger
+view, this includes historical and future-dated entries. Database errors return
+503 instead of an empty history. The Python route, response model, and service
+method have been removed. Other token-billing routes remain to be migrated.

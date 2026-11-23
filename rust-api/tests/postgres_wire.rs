@@ -8108,6 +8108,29 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
         };
         rows
     };
+    // Recent usage includes historical and future-dated ledger entries, but never another tenant.
+    let recent = read("/v1/token-billing/usage/recent");
+    assert_eq!(recent.len(), 4);
+    let Value::Object(first) = &recent[0] else { panic!() };
+    assert_eq!(first["model"], Value::String("future".into()));
+    let Value::Object(second) = &recent[1] else { panic!() };
+    let Value::Object(third) = &recent[2] else { panic!() };
+    assert_eq!(json::encode(&second["cost_dollars"]).parse::<f64>().unwrap(), 1.0);
+    assert_eq!(json::encode(&third["cost_dollars"]).parse::<f64>().unwrap(), 1.2345);
+    assert_eq!(third["input_tokens"], Value::from(10_u64));
+    assert_eq!(third["output_tokens"], Value::from(20_u64));
+    assert_eq!(third["user_id"], Value::Null);
+    assert!(!third.contains_key("tenant_id"));
+    assert_eq!(read("/v1/token-billing/usage/recent?limit=1"), vec![recent[0].clone()]);
+    for query in ["limit=0", "limit=501", "limit=-1", "limit=1&limit=2", "user_id=foreign"] {
+        assert_eq!(runtime.handle(&request(&format!("/v1/token-billing/usage/recent?{query}")), now).unwrap().status, 422);
+    }
+    let mut bad_method = request("/v1/token-billing/usage/recent");
+    bad_method.method = "POST".into();
+    assert_eq!(runtime.handle(&bad_method, now).unwrap().status, 405);
+    bad_method.method = "GET".into();
+    bad_method.headers.clear();
+    assert_eq!(runtime.handle(&bad_method, now).unwrap().status, 401);
     let breakdown = read("/v1/finops/cost-breakdown");
     assert_eq!(breakdown.len(), 1);
     let Value::Object(row) = &breakdown[0] else {

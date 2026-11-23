@@ -40,22 +40,6 @@ class UsageSummaryResponse(BaseModel):
     by_model: List[dict]
 
 
-class UsageRecordResponse(BaseModel):
-    id: int
-    user_id: Optional[str]
-    provider: str
-    model: str
-    input_tokens: int
-    output_tokens: int
-    reasoning_tokens: Optional[int]
-    cache_read_tokens: Optional[int]
-    cache_write_tokens: Optional[int]
-    cost_dollars: float
-    session_id: Optional[str]
-    task_id: Optional[str]
-    created_at: Optional[str]
-
-
 class BudgetCheckResponse(BaseModel):
     allowed: bool
     reason: str
@@ -134,20 +118,6 @@ async def get_usage_summary(
         raise HTTPException(status_code=500, detail=summary['error'])
 
     return summary
-
-
-@router.get('/usage/recent', response_model=List[UsageRecordResponse])
-async def get_recent_usage(
-    limit: int = Query(default=50, ge=1, le=500),
-    user: UserSession = Depends(require_auth),
-    billing: TokenBillingService = Depends(get_token_billing_service),
-):
-    """Get recent individual token usage records."""
-    tenant_id = getattr(user, 'tenant_id', None)
-    if not tenant_id:
-        raise HTTPException(status_code=400, detail='No tenant associated')
-
-    return await billing.get_recent_usage(tenant_id, limit=limit)
 
 
 @router.get('/budget', response_model=BudgetCheckResponse)

@@ -544,3 +544,5 @@ pub mod finops_evaluate;
 pub mod finops_guard;
 
 pub mod finops_anomalies;
+
+pub mod token_recent;

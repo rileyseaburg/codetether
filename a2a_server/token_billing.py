@@ -414,61 +414,6 @@ class TokenBillingService:
             logger.error(f'Failed to get usage summary: {e}')
             return {'error': str(e)}
 
-    async def get_recent_usage(
-        self,
-        tenant_id: str,
-        limit: int = 50,
-        user_id: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
-        """Get recent individual usage records for a tenant."""
-        pool = await get_pool()
-        if not pool:
-            return []
-
-        try:
-            async with pool.acquire() as conn:
-                query = """
-                    SELECT
-                        id, tenant_id, user_id, provider, model,
-                        input_tokens, output_tokens, reasoning_tokens,
-                        cache_read_tokens, cache_write_tokens,
-                        cost_micro_cents, session_id, task_id, created_at
-                    FROM token_usage
-                    WHERE tenant_id = $1
-                """
-                params: list = [tenant_id]
-
-                if user_id:
-                    query += ' AND user_id = $2'
-                    params.append(user_id)
-
-                query += ' ORDER BY created_at DESC LIMIT $' + str(len(params) + 1)
-                params.append(limit)
-
-                rows = await conn.fetch(query, *params)
-
-            return [
-                {
-                    'id': row['id'],
-                    'user_id': row['user_id'],
-                    'provider': row['provider'],
-                    'model': row['model'],
-                    'input_tokens': row['input_tokens'],
-                    'output_tokens': row['output_tokens'],
-                    'reasoning_tokens': row['reasoning_tokens'],
-                    'cache_read_tokens': row['cache_read_tokens'],
-                    'cache_write_tokens': row['cache_write_tokens'],
-                    'cost_dollars': row['cost_micro_cents'] / MICRO_CENTS_PER_DOLLAR,
-                    'session_id': row['session_id'],
-                    'task_id': row['task_id'],
-                    'created_at': row['created_at'].isoformat() if row['created_at'] else None,
-                }
-                for row in rows
-            ]
-
-        except Exception as e:
-            logger.error(f'Failed to get recent usage: {e}')
-            return []
 
     # =========================================================================
     # Model Pricing Management
