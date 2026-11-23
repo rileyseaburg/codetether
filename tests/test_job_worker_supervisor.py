@@ -1,4 +1,4 @@
-"""Mocked supervisor tests plus an isolated filesystem-only Git regression."""
+"""Supervisor and native-audit bridge tests; Git audit coverage lives in Rust."""
 
 import importlib.util
 import io
@@ -397,283 +397,41 @@ class LifecycleTests(unittest.TestCase):
             self.assertNotIn(SECRET, h.output.getvalue())
 
 
-class AuditTests(unittest.TestCase):
-    def audit(self, overrides=None, layout=()):
-        calls = []
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory).resolve()
-            (path / '.git').mkdir()
-            for relative in layout:
-                target = path / relative
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(b'')
-
-            def run(args, **kwargs):
-                command = args[args.index('-C') + 2 :]
-                calls.append((command, kwargs))
-                kind = command[0]
-                if overrides and kind in overrides:
-                    value = overrides[kind]
-                    if isinstance(value, Exception):
-                        raise value
-                    return SimpleNamespace(returncode=0, stdout=value)
-                values = {
-                    'config': b'',
-                    'symbolic-ref': b'refs/heads/main\n',
-                    'status': b'',
-                    'stash': b'',
-                    'rev-list': b'0\n',
-                    'check-ref-format': b'',
-                }
-                if kind == 'rev-parse':
-                    if command[1] == 'HEAD':
-                        return SimpleNamespace(
-                            returncode=0, stdout=b'a' * 40 + b'\n'
-                        )
-                    value = (
-                        str(path).encode() + b'\n'
-                        if command[1] == '--show-toplevel'
-                        else b'false\n'
-                    )
-                elif kind == 'for-each-ref':
-                    value = (
-                        b'refs/heads/main ' + b'a' * 40 + b'\n'
-                        b'refs/heads/topic ' + b'b' * 40 + b'\n'
-                        if command[-1] == 'refs/heads'
-                        else b'refs/remotes/origin/main\n'
-                    )
-                else:
-                    value = values[kind]
-                return SimpleNamespace(returncode=0, stdout=value)
-
-            with patch.object(worker.subprocess, 'run', side_effect=run):
-                result = worker.audit_workspace(
-                    config(workspace=str(path)),
-                    float('inf'),
-                    worker.Termination(),
-                )
-        return result, calls
-
-    def test_clean_evidence_checks_only_local_branches(self):
-        result, calls = self.audit()
-        self.assertTrue(result['workspace_clean'])
-        self.assertFalse(result['unpushed'])
-        self.assertTrue(result['stash_empty'])
-        self.assertTrue(result['cleanup_eligible'])
-        self.assertEqual(
-            result['local_branch_heads'],
-            {'refs/heads/main': 'a' * 40, 'refs/heads/topic': 'b' * 40},
-        )
-        revs = [cmd for cmd, _ in calls if cmd[0] == 'rev-list']
-        self.assertEqual(
-            revs,
-            [
-                [
-                    'rev-list',
-                    '--count',
-                    'refs/heads/main',
-                    '--not',
-                    '--remotes',
-                ],
-                [
-                    'rev-list',
-                    '--count',
-                    'refs/heads/topic',
-                    '--not',
-                    '--remotes',
-                ],
-            ],
-        )
-        self.assertFalse(
-            any('--all' in cmd or 'fetch' in cmd for cmd, _ in calls)
-        )
-        self.assertTrue(
-            all(opts['env']['GIT_NO_LAZY_FETCH'] == '1' for _, opts in calls)
-        )
-
-    def test_branch_map_is_available_when_cached_refs_say_unpushed(self):
-        # A single-branch clone tracks only main even after pushing topic.
-        result, calls = self.audit({'rev-list': b'2\n'})
-        self.assertEqual(
-            result['local_branch_heads'],
-            {'refs/heads/main': 'a' * 40, 'refs/heads/topic': 'b' * 40},
-        )
-        self.assertTrue(result['workspace_clean'])
-        self.assertTrue(result['stash_empty'])
-        self.assertTrue(result['unpushed'])
-        self.assertFalse(result['cleanup_eligible'])
-        self.assertEqual(result['head_sha'], 'a' * 40)
-        checked = [cmd[-1] for cmd, _ in calls if cmd[0] == 'check-ref-format']
-        self.assertEqual(checked, ['refs/heads/main', 'refs/heads/topic'])
-
-    def test_branch_map_accepts_full_sha256_ids(self):
-        result, _ = self.audit(
-            {'for-each-ref': b'refs/heads/topic ' + b'b' * 64 + b'\n'}
-        )
-        self.assertEqual(
-            result['local_branch_heads'], {'refs/heads/topic': 'b' * 64}
-        )
-
-    def test_invalid_branch_map_never_exposes_a_partial_map(self):
-        valid = b'refs/heads/main ' + b'a' * 40 + b'\n'
-        for record in (
-            b'',
-            b'refs/heads/no-sha',
-            b'refs/remotes/origin/topic ' + b'b' * 40,
-            b'refs/heads/bad\x00name ' + b'b' * 40,
-            b'refs/heads/main ' + b'b' * 40,
-            b'refs/heads/topic ' + b'b' * 39,
-            b'refs/heads/topic ' + b'b' * 41,
-            b'refs/heads/topic ' + b'b' * 63,
-            b'refs/heads/topic ' + b'g' * 40,
-            b'refs/heads/topic ' + b'b' * 40 + b' ' + SECRET.encode(),
+class NativeAuditBridgeTests(unittest.TestCase):
+    def test_native_result_is_used_and_deadlines_override_it(self):
+        evidence = {
+            'workspace_clean': True, 'stash_empty': True, 'unpushed': False,
+            'cleanup_eligible': True, 'local_branch_heads': {},
+            'audit_diagnostic': 'audit_local_refs_only',
+        }
+        with patch.object(worker.time, 'monotonic', return_value=1), patch.object(
+            worker.subprocess, 'run', return_value=SimpleNamespace(
+                returncode=0, stdout=json.dumps(evidence).encode()
+            )
+        ) as run:
+            result = worker.audit_workspace(config(workspace='/work/repo'), 10, worker.Termination())
+            self.assertEqual(result, evidence)
+            self.assertEqual(run.call_args.args[0], [
+                '/usr/local/bin/codetether-job-audit', '/work/repo', '9000'
+            ])
+        with patch.object(worker.time, 'monotonic', side_effect=[1, 11]), patch.object(
+            worker.subprocess, 'run', return_value=SimpleNamespace(
+                returncode=0, stdout=json.dumps(evidence).encode()
+            )
         ):
-            with self.subTest(record=record):
-                result, _ = self.audit({'for-each-ref': valid + record + b'\n'})
-                self.assertIsNone(result['local_branch_heads'])
-                self.assertFalse(result['cleanup_eligible'])
-                self.assertNotIn(SECRET, json.dumps(result))
-        result, _ = self.audit({'for-each-ref': b''})
-        self.assertEqual(result['audit_diagnostic'], 'audit_refs_missing')
-        self.assertIsNone(result['local_branch_heads'])
-
-    def test_git_ref_format_rejection_keeps_audit_unknown(self):
-        result, _ = self.audit(
-            {'check-ref-format': worker.Diagnostic('audit_git_failed')}
-        )
-        self.assertIsNone(result['local_branch_heads'])
-        self.assertFalse(result['cleanup_eligible'])
-
-    def test_dirty_stash_unpushed_and_errors_retain_workspace(self):
-        for overrides in (
-            {'status': b'?? private-file\n'},
-            {'stash': b'stash@{0}\n'},
-            {'rev-list': b'2\n'},
-            {'config': b'filter.secret.clean\n'},
-            {'rev-list': subprocess.TimeoutExpired(SECRET, 1)},
-        ):
-            with self.subTest(keys=list(overrides)):
-                result, _ = self.audit(overrides)
-                self.assertFalse(result['cleanup_eligible'])
-                self.assertNotIn(SECRET, json.dumps(result))
-                self.assertNotIn('private-file', json.dumps(result))
-
-    def test_committed_gitmodules_file_is_ordinary_content(self):
-        # Repositories that merely declare submodules (spotlessbinco) must
-        # still be auditable; only an initialised submodule store is not.
-        result, calls = self.audit(layout=['.gitmodules'])
-        self.assertTrue(result['cleanup_eligible'])
-        self.assertEqual(result['audit_diagnostic'], 'audit_local_refs_only')
-        status = next(cmd for cmd, _ in calls if cmd[0] == 'status')
-        self.assertIn('--ignore-submodules=none', status)
-
-    def test_initialised_submodules_shallow_or_alternates_are_unsupported(
-        self,
-    ):
-        for layout in (
-            ['.git/modules/lib/HEAD'],
-            ['.git/shallow'],
-            ['.git/objects/info/alternates'],
-        ):
-            with self.subTest(layout=layout):
-                result, calls = self.audit(layout=layout)
-                self.assertFalse(result['cleanup_eligible'])
-                self.assertEqual(
-                    result['audit_diagnostic'], 'audit_git_layout_unsupported'
-                )
-                self.assertEqual(calls, [])
-                self.assertIsNone(result['local_branch_heads'])
-
-    def test_missing_workspace_is_unknown_not_clean(self):
-        with patch.object(worker.subprocess, 'run') as run:
-            result = worker.audit_workspace(config(), 100, worker.Termination())
-        self.assertIsNone(result['workspace_clean'])
-        self.assertIsNone(result['unpushed'])
-        run.assert_not_called()
-
-
-class LocalGitTests(unittest.TestCase):
-    def test_pushed_branch_is_reported_with_single_branch_fetch_refspec(self):
-        # These temporary repositories never contact a network or use user
-        # credentials/configuration; file is the only allowed Git transport.
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory).resolve()
-            source, checkout = root / 'origin', root / 'checkout'
-            env = {
-                k: v for k, v in os.environ.items() if not k.startswith('GIT_')
-            }
-            env.update(
-                GIT_CONFIG_GLOBAL=os.devnull,
-                GIT_CONFIG_NOSYSTEM='1',
-                GIT_TERMINAL_PROMPT='0',
-            )
-
-            def git(*args):
-                return subprocess.run(
-                    [
-                        'git',
-                        '-c',
-                        'user.name=Supervisor Test',
-                        '-c',
-                        'user.email=supervisor@example.invalid',
-                        '-c',
-                        'commit.gpgsign=false',
-                        '-c',
-                        'core.hooksPath=' + os.devnull,
-                        '-c',
-                        'protocol.allow=never',
-                        '-c',
-                        'protocol.file.allow=always',
-                        *map(str, args),
-                    ],
-                    check=True,
-                    capture_output=True,
-                    text=True,
-                    env=env,
-                    timeout=10,
-                ).stdout.strip()
-
-            git('init', '--initial-branch=main', source)
-            git('-C', source, 'commit', '--allow-empty', '-m', 'base')
-            git(
-                'clone', '--single-branch', '--branch', 'main', source, checkout
-            )
-            base = git('-C', checkout, 'rev-parse', 'HEAD')
-            git('-C', checkout, 'checkout', '-b', 'issue/audit-head-map')
-            git('-C', checkout, 'commit', '--allow-empty', '-m', 'topic')
-            head = git('-C', checkout, 'rev-parse', 'HEAD')
-            git(
-                '-C',
-                checkout,
-                'push',
-                'origin',
-                'HEAD:refs/heads/issue/audit-head-map',
-            )
-            self.assertEqual(
-                git(
-                    '-C', source, 'rev-parse', 'refs/heads/issue/audit-head-map'
-                ),
-                head,
-            )
-            result = worker.audit_workspace(
-                config(workspace=str(checkout)),
-                worker.time.monotonic() + 30,
-                worker.Termination(),
-            )
-            self.assertEqual(
-                result['local_branch_heads'],
-                {
-                    'refs/heads/main': base,
-                    'refs/heads/issue/audit-head-map': head,
-                },
-            )
-            self.assertTrue(result['workspace_clean'])
-            self.assertTrue(result['stash_empty'])
-            self.assertTrue(result['unpushed'])
+            result = worker.audit_workspace(config(workspace='/work/repo'), 10, worker.Termination())
             self.assertFalse(result['cleanup_eligible'])
-            self.assertEqual(
-                result['audit_diagnostic'], 'audit_local_refs_only'
-            )
+            self.assertEqual(result['audit_diagnostic'], 'audit_deadline_or_termination')
+
+    def test_missing_binary_or_invalid_output_keeps_workspace(self):
+        for response in [OSError(SECRET), SimpleNamespace(returncode=0, stdout=b'{}')]:
+            with patch.object(worker.time, 'monotonic', return_value=1), patch.object(
+                worker.subprocess, 'run', side_effect=response if isinstance(response, Exception) else None,
+                return_value=response,
+            ):
+                result = worker.audit_workspace(config(workspace='/work/repo'), 10, worker.Termination())
+                self.assertFalse(result['cleanup_eligible'])
+                self.assertNotIn(SECRET, json.dumps(result))
 
 
 if __name__ == '__main__':

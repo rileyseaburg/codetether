@@ -866,8 +866,8 @@ The transport-independent `job_supervisor` module defines task-outcome decisions
 for the pending native supervisor. Worker exit alone cannot establish success;
 termination and elapsed deadlines override a received completion, and shutdown
 must be confirmed. This module is not yet wired into a supervisor executable.
-The Python supervisor remains active until polling, process ownership, signal
-handling, and workspace auditing have integrated native replacements.
+The Python supervisor remains active until polling, process ownership, and
+signal handling have integrated native replacements.
 
 `job_supervisor::audit` implements the native local workspace check with bounded
 Git subprocesses, an explicit environment, and a shared deadline/cancellation
@@ -877,5 +877,9 @@ shallow, partial, filtered, alternate-object, initialized-submodule, and linked
 worktree layouts. It never fetches or deletes. Cleanup eligibility is only a
 local-ref heuristic; it does not prove that a remote still holds those commits.
 Real-Git integration tests cover SHA-1/SHA-256 repositories and pushed branches
-missing from a single-branch clone's cached refs. Supervisor integration remains
-pending.
+missing from a single-branch clone's cached refs. The supervisor invokes the
+native `codetether-job-audit WORKSPACE TIMEOUT_MS` executable, included in the
+harvester image; the duplicate Python Git-audit implementation is removed.
+Audit failures emit fixed diagnostics and cannot make a workspace eligible for
+cleanup. The supervisor also rechecks its deadline and termination state after
+the subprocess returns. Rebuild/select the image before deploying this change.

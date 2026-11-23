@@ -18,7 +18,6 @@ import sys
 import threading
 import time
 
-from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -35,13 +34,11 @@ HTTP_TIMEOUT = 10.0
 MAX_RESPONSE = 4 * 1024 * 1024
 STOP_GRACE = 5.0
 REAP_TIMEOUT = 2.0
-GIT_TIMEOUT = 5.0
 ASCII_CONTROL_LIMIT = 32
 SVID_WAIT_SECONDS = 60.0
 TERMINAL = {'completed', 'failed', 'cancelled'}
 PENDING = {'pending', 'queued', 'assigned', 'running', 'working', 'in_progress'}
 IDENTIFIER = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$')
-OBJECT_ID = re.compile(r'(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})')
 
 
 class DiagnosticError(Exception):
@@ -275,129 +272,8 @@ def stop_child(child, number):
         return None, False
 
 
-def _audit_path(workspace: str) -> Path:
-    """Reject layouts whose local state cannot be audited conservatively."""
-    path = Path(workspace)
-    if not path.is_absolute() or path.resolve(strict=True) != path:
-        raise Diagnostic('audit_workspace_invalid')
-    gd = path / '.git'
-    if (
-        not gd.is_dir()
-        or gd.is_symlink()
-        or any(
-            p.exists()
-            for p in (
-                gd / 'modules',
-                gd / 'shallow',
-                gd / 'info/grafts',
-                gd / 'objects/info/alternates',
-            )
-        )
-    ):
-        raise Diagnostic('audit_git_layout_unsupported')
-    # Merely declaring .gitmodules is supported, not initialised submodules.
-    return path
-
-
-def _git_reader(
-    path: Path, deadline: float, termination: Termination
-) -> Callable[..., bytes]:
-    """Build a bounded local-only Git reader without inherited Git overrides."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
-    env.update(
-        {
-            'GIT_OPTIONAL_LOCKS': '0',
-            'GIT_TERMINAL_PROMPT': '0',
-            'GIT_NO_LAZY_FETCH': '1',
-            'GIT_NO_REPLACE_OBJECTS': '1',
-            'GIT_CONFIG_NOSYSTEM': '1',
-            'GIT_CONFIG_GLOBAL': os.devnull,
-            'GIT_CEILING_DIRECTORIES': str(path.parent),
-        }
-    )
-
-    def git(*args: str, allowed: tuple[int, ...] = (0,)) -> bytes:
-        remaining = deadline - time.monotonic()
-        if termination.received or remaining <= 0:
-            raise Diagnostic('audit_deadline_or_termination')
-        run = subprocess.run(
-            [
-                'git',
-                '--no-pager',
-                '--no-optional-locks',
-                '-c',
-                'core.fsmonitor=false',
-                '-c',
-                'core.hooksPath=' + os.devnull,
-                '-c',
-                'log.showSignature=false',
-                '-C',
-                str(path),
-                *args,
-            ],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env=env,
-            timeout=min(GIT_TIMEOUT, remaining),
-            check=False,
-        )
-        if run.returncode not in allowed or len(run.stdout) > 1024 * 1024:
-            raise Diagnostic('audit_git_failed')
-        return run.stdout
-
-    return git
-
-
-def _local_branch_heads(git: Callable[..., bytes]) -> dict[str, str]:
-    """Read every branch head, exposing only validated ref/SHA metadata."""
-    records = (
-        git('for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads')
-        .decode()
-        .splitlines()
-    )
-    heads = {}
-    for record in records:
-        branch, separator, sha = record.partition(' ')
-        if not separator:
-            raise Diagnostic('audit_branch_invalid')
-        if (
-            not branch.startswith('refs/heads/')
-            or any(ord(c) < ASCII_CONTROL_LIMIT for c in branch)
-            or branch in heads
-        ):
-            raise Diagnostic('audit_branch_invalid')
-        if not OBJECT_ID.fullmatch(sha):
-            raise Diagnostic('audit_head_invalid')
-        # Let Git enforce every ref-format rule without fetching or mutating.
-        git('check-ref-format', branch)
-        heads[branch] = sha
-    if not heads:
-        raise Diagnostic('audit_refs_missing')
-    return heads
-
-
-def _has_local_unpushed(
-    git: Callable[..., bytes], branches: dict[str, str]
-) -> bool:
-    """Keep the cached-remote heuristic separate from branch-head evidence."""
-    if not git('for-each-ref', '--format=%(refname)', 'refs/remotes').strip():
-        raise Diagnostic('audit_refs_missing')
-    unpushed = False
-    for branch in branches:
-        count = git('rev-list', '--count', branch, '--not', '--remotes').strip()
-        if not count.isdigit():
-            raise Diagnostic('audit_count_invalid')
-        unpushed = unpushed or int(count) > 0
-    return unpushed
-
-
 def audit_workspace(config, deadline, termination):
-    """Local, conservative evidence after shutdown; never fetch or delete.
-
-    Detached, shallow, partial, filtered and alternate-object repositories are
-    intentionally ineligible. Cached remote refs are not live remote proof.
-    """
+    """Delegate local Git evidence to the native audit executable."""
     result = {
         'workspace_clean': None,
         'stash_empty': None,
@@ -408,63 +284,30 @@ def audit_workspace(config, deadline, termination):
     }
     if not config.workspace:
         return {**result, 'audit_diagnostic': 'audit_workspace_unspecified'}
+    remaining = deadline - time.monotonic()
+    if termination.received or remaining <= 0:
+        return {**result, 'audit_diagnostic': 'audit_deadline_or_termination'}
     try:
-        path = _audit_path(config.workspace)
-        git = _git_reader(path, deadline, termination)
-
-        if (
-            Path(git('rev-parse', '--show-toplevel').decode().strip()).resolve()
-            != path
-        ):
-            raise Diagnostic('audit_workspace_not_root')
-        if git(
-            'config',
-            '--local',
-            '--includes',
-            '--name-only',
-            '--get-regexp',
-            r'^(filter\.|remote\..*\.promisor$|extensions\.partialclone$)',
-            allowed=(0, 1),
-        ):
-            raise Diagnostic('audit_filters_or_partial_clone')
-        if git('rev-parse', '--is-shallow-repository').strip() != b'false':
-            raise Diagnostic('audit_shallow_repository')
-        if not git('symbolic-ref', '--quiet', 'HEAD').startswith(
-            b'refs/heads/'
-        ):
-            raise Diagnostic('audit_detached_head')
-        clean = not git(
-            'status',
-            '--porcelain',
-            '--untracked-files=normal',
-            '--ignore-submodules=none',
-        ).strip()
-        stash_empty = not git(
-            'stash', 'list', '--format=%gd', '--no-show-signature'
-        ).strip()
-        result['workspace_clean'] = clean and stash_empty
-        result['stash_empty'] = stash_empty
-        head = git('rev-parse', 'HEAD').decode().strip()
-        if not re.fullmatch(r'[0-9a-fA-F]{40,64}', head):
-            raise Diagnostic('audit_head_invalid')
-        result['head_sha'] = head
-        branches = _local_branch_heads(git)
-        unpushed = _has_local_unpushed(git, branches)
-        if termination.received or time.monotonic() >= deadline:
-            raise Diagnostic('audit_deadline_or_termination')
-        result.update(
-            local_branch_heads=branches,
-            unpushed=unpushed,
-            cleanup_eligible=clean and stash_empty and not unpushed,
-            audit_diagnostic='audit_local_refs_only',
+        run = subprocess.run(
+            ['/usr/local/bin/codetether-job-audit', config.workspace,
+             str(max(1, min(3600000, int(remaining * 1000))))],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, timeout=remaining, check=False,
         )
-    except Diagnostic as error:
-        result['audit_diagnostic'] = error.args[0]
+        if termination.received or time.monotonic() >= deadline:
+            return {**result, 'audit_diagnostic': 'audit_deadline_or_termination'}
+        if run.returncode not in (0, 1) or len(run.stdout) > MAX_RESPONSE:
+            return result
+        decoded = json.loads(run.stdout)
+        if not isinstance(decoded, dict) or not result.keys() <= decoded.keys():
+            return result
+        if run.returncode != 0:
+            decoded['cleanup_eligible'] = False
+        return decoded
     except subprocess.TimeoutExpired:
-        result['audit_diagnostic'] = 'audit_git_timeout'
+        return {**result, 'audit_diagnostic': 'audit_git_timeout'}
     except Exception:
-        result['audit_diagnostic'] = 'audit_unavailable'
-    return result
+        return result
 
 
 def write_result(path, result):

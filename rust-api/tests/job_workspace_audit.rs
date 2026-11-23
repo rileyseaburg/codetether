@@ -263,3 +263,47 @@ fn supports_sha256_repositories_and_uninitialised_submodule_declarations() {
         result.head_sha
     );
 }
+
+#[test]
+fn audit_executable_emits_metadata_and_fixed_errors() {
+    use codetether_api::json::{self, Value};
+    let f = Fixture::new();
+    let binary = env!("CARGO_BIN_EXE_codetether-job-audit");
+    let output = Command::new(binary)
+        .arg(&f.0)
+        .arg("15000")
+        .env("GIT_DIR", "/nonexistent-secret-location")
+        .env("CODETETHER_TOKEN", "never-print-this-token")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    let Value::Object(fields) = json::parse(&text).unwrap() else {
+        panic!("expected object")
+    };
+    assert_eq!(fields.get("cleanup_eligible"), Some(&Value::Bool(true)));
+    assert_eq!(
+        fields.get("audit_diagnostic"),
+        Some(&Value::String("audit_local_refs_only".into()))
+    );
+    assert!(!text.contains("never-print"));
+    assert!(!text.contains("secret-location"));
+    for args in [
+        vec![],
+        vec!["/private-workspace", "0"],
+        vec!["/private-workspace", "3600001"],
+        vec!["/private-workspace", "15000"],
+    ] {
+        let output = Command::new(binary).args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stderr.is_empty());
+        let text = String::from_utf8(output.stdout).unwrap();
+        let Value::Object(fields) = json::parse(&text).unwrap() else {
+            panic!("expected object")
+        };
+        assert_eq!(fields.get("cleanup_eligible"), Some(&Value::Bool(false)));
+        assert_eq!(fields.get("local_branch_heads"), Some(&Value::Null));
+        assert!(!text.contains("private-workspace"));
+    }
+}

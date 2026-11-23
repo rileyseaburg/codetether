@@ -123,3 +123,12 @@ clones are retained for diagnosis. Results are written atomically with mode
 0600, and raw Git/hook output is never printed. `JOB_WORKSPACE_ROOT` and
 `JOB_BOOTSTRAP_RESULT_PATH` may override the default workspace root and result
 file for isolated testing. The bootstrap does not pass `--no-verify` to merges.
+
+Workspace auditing also uses the native image executable:
+`/usr/local/bin/codetether-job-audit WORKSPACE TIMEOUT_MS`. The supervisor passes
+its remaining deadline and rechecks termination/deadline after the audit. The
+binary emits JSON metadata and fixed error codes, using exit 0 for a completed
+audit (which may still find the workspace ineligible) and exit 1 for an unknown
+or failed audit. No remote access or deletion occurs. A missing executable
+leaves cleanup ineligible, so rebuild/select the harvester image together with
+the updated supervisor ConfigMap.
