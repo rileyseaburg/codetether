@@ -4166,3 +4166,15 @@ callbacks before locking, before admission, and before commit.
 Migration 098 preserves the native issue inbox schema previously created lazily
 by Python. This helper does not yet connect the recovery planner to task/run
 admission or replace the Python ownership call sites.
+
+Recovery admission context can now be loaded from PostgreSQL under the caller's
+ownership transaction. It selects the latest managed native source within the
+owner's tenant and PR, authorizes the source and related tasks, and checks prior
+recovery tasks and active runs before returning planning inputs. The same owner
+attempt returns its existing recovery instead of planning another writer.
+
+For chunk-blocked reviews, the loader re-reads the immutable diff snapshot,
+admission records, and live child results and checks their chunk hashes. Cached
+validated-output metadata is not sufficient. Missing or invalid blocked evidence
+returns an infrastructure diagnostic. This context loader still requires wiring
+into atomic recovery task/run creation and dispatch.

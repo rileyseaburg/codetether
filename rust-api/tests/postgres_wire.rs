@@ -14795,3 +14795,52 @@ fn forgejo_issue_ownership_coordinates_legacy_locks_and_supersession() {
     c.batch("DELETE FROM forgejo_webhook_inbox WHERE delivery_id='z'").unwrap();
     ownership::run(&config,&scope,||Ok(()),|_|Ok(())).unwrap();
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; recovery source and history"]
+fn forgejo_recovery_context_uses_scoped_live_evidence() {
+    use codetether_api::{postgres::{forgejo_recovery_context::{self as context,State},forgejo_review_snapshot::{self as snapshot,Scope,Snapshot},usage,execution_claim::Error},forgejo::review_evidence,json::{Object,Value}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('recovery-tenant','recovery'),('foreign-tenant','foreign');
+        INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES
+        ('recovery-owner','recovery-tenant','T','P','completed','{"source":"forgejo-review-owner","review_owner":true,"repo":"org/repo","pr_number":9,"pr_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","review_attempt":1,"review_verdict":"CHANGES_REQUESTED"}'),
+        ('foreign-source','foreign-tenant','T','P','completed','{"source":"forgejo-webhook","repo":"org/repo","forgejo_published_pr":{"number":9},"forgejo_agent_task_id":7}');"#).unwrap();
+    let scope=Scope{tenant:"recovery-tenant",owner:"recovery-owner",repository:"org/repo",number:9,head:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"};
+    let load=||{
+        let mut connection=db.connect();connection.batch("BEGIN").unwrap();
+        let result=context::load(&mut connection,&scope,|_|Ok(()));
+        connection.batch("ROLLBACK").unwrap();result
+    };
+    assert!(matches!(load().unwrap(),State::NeedsInput{blocker,..} if blocker=="writer_authorization_missing"));
+    c.batch(r#"INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) SELECT 'managed-source','recovery-tenant',title,prompt,status,metadata FROM tasks WHERE id='foreign-source'"#).unwrap();
+    assert!(matches!(load().unwrap(),State::Ready{source,history,..} if source["id"]==Value::String("managed-source".into()) && history.total==0));
+    c.batch(r#"INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES('old-recovery','recovery-tenant','T','P','running','{"source":"forgejo-webhook","repo":"org/repo","pr_number":9,"workflow_stage":"review_recovery","review_owner_id":"older","recovery_review_attempt":1}')"#).unwrap();
+    assert!(matches!(load().unwrap(),State::Waiting));
+    c.batch(r#"UPDATE tasks SET metadata=metadata || '{"review_owner_id":"recovery-owner"}'::jsonb WHERE id='old-recovery'"#).unwrap();
+    assert!(matches!(load().unwrap(),State::Existing(id) if id=="old-recovery"));
+    c.batch("DELETE FROM tasks WHERE id='old-recovery'").unwrap();
+    let mut connection=db.connect();connection.batch("BEGIN").unwrap();
+    assert!(matches!(context::load(&mut connection,&scope,|row|if row["id"]==Value::String("managed-source".into()){Err(Error::Forbidden)}else{Ok(())}),Err(Error::Forbidden)));
+    connection.batch("ROLLBACK").unwrap();
+    c.batch(r#"UPDATE tasks SET status='failed',metadata=metadata || '{"review_verdict":"BLOCKED","review_error_reason":"review_chunk_blocked","review_validated_output":{"verdict":"BLOCKED"}}'::jsonb WHERE id='recovery-owner'"#).unwrap();
+    assert!(matches!(load().unwrap(),State::NeedsInput{blocker,..} if blocker=="review_execution_or_ack_failed"));
+    let diff="+repair
+";let hash=review_evidence::digest(diff.as_bytes());
+    let chunks=review_evidence::split_diff(diff.as_bytes()).unwrap();
+    let stored=Snapshot{context:Object::from([
+        ("repo".into(),Value::String("org/repo".into())),("pr".into(),9_u64.into()),
+        ("head".into(),Value::String(scope.head.into())),("complete_diff_bytes".into(),(diff.len() as u64).into()),
+        ("complete_diff_sha256".into(),Value::String(hash.clone())),
+    ]),chunks};
+    c.batch("UPDATE tasks SET status='working' WHERE id='recovery-owner'").unwrap();
+    snapshot::save(&config,&scope,&stored,|_|Ok(())).unwrap();
+    c.batch("UPDATE tasks SET status='failed' WHERE id='recovery-owner'").unwrap();
+    c.query(r#"INSERT INTO tasks(id,tenant_id,title,prompt,status,result,metadata) VALUES('recovery-chunk','recovery-tenant','T','P','completed',jsonb_build_object('reviewed_chunk_sha256',$1::text,'verdict','BLOCKED','summary','Missing validation','findings','[]'::jsonb)::text,jsonb_build_object('source','forgejo-webhook','workflow_stage','review_chunk','repo','org/repo','pr_number',9,'pr_head_sha',$2::text,'review_owner_id','recovery-owner','review_attempt',1,'review_chunk_index',1,'review_chunk_sha256',$1::text))"#,&[Some(&hash),Some(scope.head)]).unwrap();
+    c.batch(r#"INSERT INTO forgejo_review_chunk_admissions(tenant_id,owner_task_id,attempt,chunk_index,task_id,run_id,request) VALUES('recovery-tenant','recovery-owner',1,1,'recovery-chunk','unused-run','{}')"#).unwrap();
+    assert!(matches!(load().unwrap(),State::Ready{blocked_evidence:true,..}));
+    c.batch("UPDATE tasks SET result='invalid' WHERE id='recovery-chunk'").unwrap();
+    assert!(matches!(load().unwrap(),State::NeedsInput{blocker,..} if blocker=="review_execution_or_ack_failed"));
+}
