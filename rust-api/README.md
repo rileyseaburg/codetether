@@ -5631,3 +5631,19 @@ from 1 to 100 are supported (default 100). Responses retain `success`, `runs`,
 `count`, and the legacy run fields, including `user_id`; notification addresses
 are omitted. Results larger than 900,000 encoded bytes fail instead of silently
 truncating. The two Python queue-read adapters are removed.
+
+MCP `search_tools` and `get_tool_schema` now use the same native definitions as
+`tools/list`, including the base execution tools and native extensions. Search
+matches names/descriptions case-insensitively or selects an available category
+(`tasks`, `workspaces`, `ralph`, `prd`, `models`, `discovery`). Only categories
+present in the catalog are returned. An explicit empty query lists everything;
+`name_only`, `summary` (default), and `full` control the returned detail. Summary
+descriptions truncate at 200 Unicode characters with an ellipsis.
+
+Schema lookup returns the exact advertised tool definition. Unknown tools return
+an MCP tool error; malformed arguments are rejected. Queries and names are
+bounded to 512 bytes without control characters, and encoded results to 900,000
+bytes. Both operations use the existing authenticated MCP endpoint without a
+database read. The Python discovery methods, static categories, and outdated
+Python workflow examples are removed; the compatible `examples` response field
+is an empty array until maintained examples are available.

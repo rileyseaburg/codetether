@@ -22,17 +22,7 @@ impl<R: Repository, A: TaskAccess> TaskTools<'_, R, A> {
             }
             return Ok(Object::from([
                 ("resultType".into(), Value::String("complete".into())),
-                (
-                    "tools".into(),
-                    Value::Array(vec![
-                        definition(
-                            "cancel_task",
-                            "Cancel a pending or assigned execution by ID.",
-                        ),
-                        definition("get_task", "Read the current stored task details by ID."),
-                        listing::definition(),
-                    ]),
-                ),
+                ("tools".into(), Value::Array(definitions())),
             ]));
         }
         if request.method != "tools/call" {
@@ -128,4 +118,16 @@ fn definition(name: &str, description: &str) -> Value {
         ("description".into(), Value::String(description.into())),
         ("inputSchema".into(), json::parse(r#"{"type":"object","properties":{"task_id":{"type":"string","minLength":1,"maxLength":1024}},"required":["task_id"],"additionalProperties":false}"#).expect("static schema")),
     ]))
+}
+
+/// The same task definitions are used by listing and progressive discovery.
+pub fn definitions() -> Vec<Value> {
+    vec![
+        definition(
+            "cancel_task",
+            "Cancel a pending or assigned execution by ID.",
+        ),
+        definition("get_task", "Read the current stored task details by ID."),
+        listing::definition(),
+    ]
 }

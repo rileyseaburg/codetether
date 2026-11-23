@@ -222,3 +222,5 @@ impl Discovery {
 
 #[cfg(test)]
 mod tests;
+
+pub mod catalog;

@@ -2799,7 +2799,28 @@ fn exercise_conversation_runtime(
     db.connect().batch("INSERT INTO ralph_runs(id,tenant_id,prd,status) VALUES ('mcp-ralph%25?x','t1','{}','pending'),('mcp-ralph-private','t2','{}','failed')").unwrap();
     let listed=mcp("tools/list",None,"{}",true,false);assert_eq!(listed.status,200);
     let listed=String::from_utf8(listed.body).unwrap();
-    for name in ["ralph_get_run","ralph_list_runs","ralph_cancel_run","prd_chat","prd_list_sessions","list_models","list_codebases","get_codebase","create_codebase","get_queue_stats","list_task_runs","get_task"]{assert!(listed.contains(name));}
+    for name in ["ralph_get_run","ralph_list_runs","ralph_cancel_run","prd_chat","prd_list_sessions","list_models","list_codebases","get_codebase","create_codebase","get_queue_stats","list_task_runs","search_tools","get_tool_schema","get_task"]{assert!(listed.contains(name));}
+    {
+        use codetether_api::json::{self,Value};
+        let Value::Object(listed)=json::parse(&listed).unwrap() else{panic!("list")};
+        let Value::Object(listed)=&listed["result"] else{panic!("list result")};
+        let Value::Array(expected)=&listed["tools"] else{panic!("tools")};
+        let search=mcp("tools/call",Some("search_tools"),r#"{"query":"","detail_level":"full"}"#,true,false);assert_eq!(search.status,200);
+        let Value::Object(search)=json::parse(std::str::from_utf8(&search.body).unwrap()).unwrap() else{panic!()};
+        let Value::Object(result)=&search["result"] else{panic!()};let Value::Object(content)=&result["structuredContent"] else{panic!()};
+        assert_eq!(content["tools"],Value::Array(expected.clone()));
+        for tool in expected {
+            let Value::Object(definition)=tool else{panic!()};
+            let args=json::encode(&Value::Object(Object::from([("tool_name".into(),definition["name"].clone())])));
+            let schema=mcp("tools/call",Some("get_tool_schema"),&args,true,false);assert_eq!(schema.status,200);
+            let Value::Object(schema)=json::parse(std::str::from_utf8(&schema.body).unwrap()).unwrap() else{panic!()};
+            let Value::Object(result)=&schema["result"] else{panic!()};let Value::Object(content)=&result["structuredContent"] else{panic!()};assert_eq!(&content["tool"],tool);
+        }
+        assert_eq!(mcp("tools/call",Some("search_tools"),r#"{"query":"tasks"}"#,false,false).status,401);
+        assert_eq!(mcp("tools/call",Some("get_tool_schema"),r#"{"tool_name":"get_task"}"#,false,false).status,401);
+        assert_eq!(mcp("tools/call",Some("search_tools"),r#"{"query":"tasks","tenant_id":"t2"}"#,true,false).status,400);
+        let missing=mcp("tools/call",Some("get_tool_schema"),r#"{"tool_name":"not-implemented"}"#,true,false);assert_eq!(missing.status,200);assert!(String::from_utf8(missing.body).unwrap().contains("\"isError\":true"));
+    }
     let own=mcp("tools/call",Some("ralph_get_run"),r#"{"run_id":"mcp-ralph%25?x"}"#,true,false);
     assert_eq!(own.status,200);let own=String::from_utf8(own.body).unwrap();assert!(own.contains("mcp-ralph%25?x"));assert!(own.contains("\"isError\":false"));
     let foreign=mcp("tools/call",Some("ralph_get_run"),r#"{"run_id":"mcp-ralph-private"}"#,true,false);

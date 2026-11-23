@@ -43,6 +43,8 @@ pub fn invoke<A>(
             | "create_codebase"
             | "get_queue_stats"
             | "list_task_runs"
+            | "search_tools"
+            | "get_tool_schema"
     ) {
         return None;
     }
@@ -77,6 +79,14 @@ pub fn invoke<A>(
                     roles: &runtime.roles,
                 },
             );
+        }
+        if matches!(name.as_str(), "search_tools" | "get_tool_schema") {
+            let mut catalog = crate::mcp::task_tools::definitions();
+            let Value::Array(extensions) = definitions() else {
+                return Err(HandlerError::Unavailable);
+            };
+            catalog.extend(extensions);
+            return crate::mcp::catalog::invoke(name, args, catalog);
         }
         if name == "list_models" {
             return super::mcp_models::invoke(
@@ -339,6 +349,7 @@ fn definitions() -> Value {
         entries.push(super::mcp_models::definition());
         entries.extend(super::mcp_workspaces::definitions());
         entries.extend(super::mcp_queue::definitions());
+        entries.extend(crate::mcp::catalog::definitions());
     }
     tools
 }
