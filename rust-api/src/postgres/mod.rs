@@ -874,3 +874,5 @@ pub mod github_fix_runtime;
 pub mod github_fix_scheduler;
 
 pub mod github_merges;
+
+pub mod github_merge_execute;

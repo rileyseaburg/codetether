@@ -275,9 +275,15 @@ callers, changed operation keys, and old reservations cannot create a second
 attempt. Confirmed merge commits and explicit rejections are recorded separately
 from unknown outcomes; conflicting results cannot overwrite existing evidence.
 The reservation and completion operations perform no remote HTTP calls while
-holding database locks. Provenance/authorization integration, connecting the
-fence to the transport, and remote outcome reconciliation remain before the
-Python merge path can be removed.
+holding database locks. `Runtime::execute_github_merge_checked` connects this
+fence to the transport, pins the authenticated tenant/subject, and rechecks
+workspace authorization and token validity immediately before the PUT. Its
+mandatory workflow callback runs before reservation and before submission; the
+caller must use it to verify review approval, provenance, and current remote
+evidence. This is an internal primitive, not a public HTTP endpoint. A denied
+pre-send gate keeps the reservation; an uncertain final database commit cannot
+cause a resend. Integrating the concrete approved-review workflow and remote
+outcome reconciliation remains before the Python merge path can be removed.
 GitHub branch protection remains authoritative.
 
 ## Agent provenance verifier

@@ -16370,6 +16370,7 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
     assert_eq!(runtime.publish_github_comment(&binding,&gateway,&lost_message,&credential).unwrap(),Publication::Existing("unknown".into()));
     exercise_github_comment_reconcile(db,runtime,&binding,&token,&lost_message,&credential);
     exercise_github_review_publish(runtime,&binding,&token,&credential);
+    exercise_github_merge_execute(runtime,&binding,&token,&credential);
     assert_eq!(runtime.process_github_task(&binding,address,&token,&credential).unwrap(),codetether_api::postgres::github_process::Outcome::Idle);
 
     assert!(runtime.pending_github_tasks(&binding,&credential,10).unwrap().is_empty());
@@ -17060,4 +17061,56 @@ fn github_merge_intents_are_durable_and_single_attempt() {
     });
     assert_eq!(competing.iter().filter(|r|matches!(r,Ok(Admission::Send(_)))).count(),1);
     assert_eq!(competing.iter().filter(|r|matches!(r,Err(Error::Conflict))).count(),1);
+}
+
+fn exercise_github_merge_execute<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,
+    binding:&codetether_api::postgres::github_inbox::Binding<'_>,
+    token:&codetether_api::github::installation_token::Token,credential:&codetether_api::http::Request,
+) {
+    use codetether_api::{github::{merge::Merge,merge_gates::Method},postgres::{github_publish::Gateway,github_merge_execute::{Message,Outcome},execution_claim::Error}};
+    use std::io::BufRead;
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    let monitor=listener.try_clone().unwrap();
+    let server=std::thread::spawn(move|| {
+        for (number,status,body) in [(201,200,format!(r#"{{"merged":true,"sha":"{}"}}"#,"b".repeat(40))),
+            (202,0,String::new()),(203,409,"{}".into()),(204,200,"{}".into()),
+            (205,200,format!(r#"{{"merged":true,"sha":"{}"}}"#,"c".repeat(40)))] {
+            let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();
+            assert_eq!(line,format!("PUT /repos/owner/repo/pulls/{number}/merge HTTP/1.1\r\n"));
+            let mut length=0;loop{line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}
+                if let Some(n)=line.strip_prefix("Content-Length: "){length=n.trim().parse::<usize>().unwrap();}}
+            let mut bytes=vec![0;length];reader.read_exact(&mut bytes).unwrap();
+            let codetether_api::json::Value::Object(payload)=codetether_api::json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap() else {panic!()};
+            assert_eq!(payload.get("sha"),Some(&codetether_api::json::Value::String("a".repeat(40))));
+            if status!=0 {write!(stream,"HTTP/1.1 {status} Response\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();}
+        }
+    });
+    let gateway=Gateway{address,token};
+    let message=|number| Message{operation:match number {201=>"merge:ok",202=>"merge:lost",203=>"merge:rejected",204=>"merge:malformed",205=>"merge:db-failed",206=>"merge:gate",_=>"merge:denied"},merge:Merge{number,head:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",method:Method::Squash,title:"Fix",message:"Reviewed"}};
+    let mut checks=0;
+    let result=runtime.execute_github_merge_checked(binding,&gateway,&message(201),credential,||{checks+=1;Ok(())}).unwrap();
+    assert!(matches!(result,Outcome::Merged(r) if r.commit=="b".repeat(40)));assert_eq!(checks,2);
+    assert_eq!(runtime.execute_github_merge_checked(binding,&gateway,&message(201),credential,||Ok(())).unwrap(),Outcome::Existing("merged".into()));
+    for (number,state) in [(202,"unknown"),(203,"rejected"),(204,"unknown")] {
+        let result=runtime.execute_github_merge_checked(binding,&gateway,&message(number),credential,||Ok(()));
+        if number==203 {assert_eq!(result.unwrap(),Outcome::Rejected(409));}else{assert!(matches!(result,Err(Error::OutcomeUnknown)));}
+        assert_eq!(runtime.execute_github_merge_checked(binding,&gateway,&message(number),credential,||Ok(())).unwrap(),Outcome::Existing(state.into()));
+    }
+    let mut c=runtime.database.connect().unwrap();
+    c.batch("CREATE FUNCTION reject_merge_finish() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER reject_merge_finish AFTER UPDATE ON github_merge_intents DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_merge_finish();").unwrap();
+    assert!(matches!(runtime.execute_github_merge_checked(binding,&gateway,&message(205),credential,||Ok(())),Err(Error::OutcomeUnknown)));
+    c.batch("DROP TRIGGER reject_merge_finish ON github_merge_intents; DROP FUNCTION reject_merge_finish()").unwrap();
+    assert_eq!(runtime.execute_github_merge_checked(binding,&gateway,&message(205),credential,||Ok(())).unwrap(),Outcome::Existing("reserved".into()));
+    server.join().unwrap();
+    let mut checks=0;
+    assert!(matches!(runtime.execute_github_merge_checked(binding,&gateway,&message(206),credential,||{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(runtime.execute_github_merge_checked(binding,&gateway,&message(206),credential,||Ok(())).unwrap(),Outcome::Existing("reserved".into()));
+    assert!(matches!(runtime.execute_github_merge_checked(binding,&gateway,&message(207),credential,||Err(Error::Conflict)),Err(Error::Conflict)));
+    assert_eq!(c.query("SELECT count(*)::text FROM github_merge_intents WHERE pr_number=207",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    let revoked=codetether_api::http::Request{method:"POST".into(),target:"/".into(),headers:vec![codetether_api::http::Header{name:"Authorization".into(),value:b"Bearer revoked".to_vec()}],trailers:vec![],body:vec![]};
+    assert!(matches!(runtime.execute_github_merge_checked(binding,&gateway,&message(201),&revoked,||Ok(())),Err(Error::Forbidden)));
+    monitor.set_nonblocking(true).unwrap();
+    assert!(matches!(monitor.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
 }
