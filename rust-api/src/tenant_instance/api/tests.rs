@@ -212,3 +212,56 @@ fn observations_are_owned_authorized_and_do_not_write() {
         }
     }
 }
+
+#[test]
+fn explicit_service_account_has_owned_creation_without_rbac() {
+    let scope = || Scope {
+        tenant: "t1",
+        user: "u1",
+        slug: "org",
+    };
+    let account = ServiceAccount {
+        name: "tenant-runtime".into(),
+        automount_token: false,
+    };
+    let p = prepare_service_account(scope(), &account, "operation-1").unwrap();
+    assert_eq!(
+        p.path(),
+        "/api/v1/namespaces/tenant-t1/serviceaccounts/tenant-runtime"
+    );
+    let Value::Object(body) = p.intent() else {
+        panic!()
+    };
+    assert_eq!(
+        body.get("automountServiceAccountToken"),
+        Some(&Value::Bool(false))
+    );
+    assert!(!body.contains_key("secrets"));
+    assert!(!body.contains_key("rules"));
+    serve(
+        "POST",
+        &p.collection,
+        201,
+        json::encode(&confirmed(&p)),
+        |c| assert_eq!(p.create(c, || true).unwrap().uid, "uid-1"),
+    );
+    serve(
+        "GET",
+        &p.path,
+        200,
+        json::encode(&confirmed(&p)).replace("operation-1", "different-op"),
+        |c| assert_eq!(p.lookup(c, || true), Err(Error::Conflict)),
+    );
+    assert!(
+        prepare_service_account(
+            scope(),
+            &ServiceAccount {
+                name: "default".into(),
+                automount_token: false
+            },
+            "op"
+        )
+        .is_err()
+    );
+    assert!(prepare_service_account(scope(), &account, "invalid/op").is_err());
+}

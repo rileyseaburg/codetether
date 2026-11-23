@@ -23,6 +23,7 @@ pub struct Request<'a> {
     pub operation: &'a str,
     /// Required for Gateway routing and absent for Ingress routing.
     pub gateway_controller: Option<&'a str>,
+    pub service_account: Option<&'a api::ServiceAccount>,
     pub secret_copies: &'a [crate::tenant_instance::secret::Copy],
 }
 #[derive(Debug, PartialEq, Eq)]
@@ -31,6 +32,7 @@ pub struct Observation {
     pub hostname: String,
     pub resources: Vec<Receipt>,
     pub secrets: Vec<Receipt>,
+    pub service_account: Option<Receipt>,
     pub rollout: State,
     /// None for Ingress, whose reachability must be established separately.
     pub route_acceptance: Option<State>,
@@ -64,6 +66,7 @@ pub fn run(
         operation,
         gateway_controller,
         secret_copies,
+        service_account,
     } = request;
     if cluster.is_empty()
         || cluster.len() > 255
@@ -87,6 +90,15 @@ pub fn run(
     let external_url = format!("https://{hostname}");
     let internal_url = format!("http://a2a-{tenant}-svc.{namespace}:{}", config.port);
     let copies = crate::tenant_instance::secret::prepare_copies(secret_copies, scope, operation)
+        .map_err(tenant_instance_resources::remote)?;
+    let account = service_account
+        .map(|account| {
+            if config.pod.get("serviceAccountName") != Some(&Value::String(account.name.clone())) {
+                return Err(api::Error::Invalid);
+            }
+            api::prepare_service_account(scope, account, operation)
+        })
+        .transpose()
         .map_err(tenant_instance_resources::remote)?;
     let resources =
         api::prepare(scope, config, tier, operation).map_err(tenant_instance_resources::remote)?;
@@ -116,6 +128,9 @@ pub fn run(
             "secret_copies".into(),
             Value::Array(copies.iter().map(|p| p.intent()).collect()),
         );
+    }
+    if let Some(account) = &account {
+        plan.insert("service_account".into(), account.intent().clone());
     }
     let intent = json::encode(&Value::Object(plan));
     let key = json::encode(&Value::Array(vec![
@@ -155,6 +170,7 @@ pub fn run(
     }
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     let mut receipts = Vec::with_capacity(resources.len());
+    let mut account_receipt = None;
     let mut secret_receipts = Vec::with_capacity(copies.len());
     for (index, resource) in resources.iter().enumerate() {
         receipts.push(tenant_instance_resources::ensure(
@@ -166,6 +182,16 @@ pub fn run(
             &mut authorize,
         )?);
         if index == 0 {
+            if let Some(account) = &account {
+                account_receipt = Some(tenant_instance_resources::ensure(
+                    database,
+                    client,
+                    cluster,
+                    tenant,
+                    account,
+                    &mut authorize,
+                )?);
+            }
             for copy in &copies {
                 secret_receipts.push(tenant_instance_resources::ensure_secret(
                     database,
@@ -205,6 +231,7 @@ pub fn run(
         hostname,
         resources: receipts,
         secrets: secret_receipts,
+        service_account: account_receipt,
         rollout: rollout.state,
         route_acceptance,
     };

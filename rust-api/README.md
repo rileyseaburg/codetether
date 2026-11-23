@@ -6830,5 +6830,39 @@ existing plan. Existing plans without copies retain their original format.
 
 The combined signup test verifies namespace/Secret/Deployment ordering, one
 creation per resource across signup retries and background reconciliation, and
-absence of credential data in both policy requests and persisted plans. Explicit
-service-account setup and final public reachability validation remain unfinished.
+absence of credential data in both policy requests and persisted plans. Managed service-account setup is described below. Final public reachability
+validation remains unfinished.
+
+## Managed tenant service accounts
+
+An instance can now request creation of its own namespaced ServiceAccount:
+
+```json
+{
+  "service_account": { "name": "tenant-runtime", "automount_token": false },
+  "pod": {
+    "serviceAccountName": "tenant-runtime",
+    "containers": [
+      { "name": "a2a-server", "image": "registry.example/native-api:tested" }
+    ]
+  }
+}
+```
+
+These fields belong inside the existing `instance` configuration. The managed
+name must match the pod's `serviceAccountName`; managing the built-in `default`
+account is rejected. The token-mount choice is mandatory. Normal Kubernetes pod
+settings can override account-level token mounting, so the full supplied pod
+configuration remains part of authorization.
+
+The service account is included in the immutable provisioning plan and OPA
+resource context. It is journaled and created after the namespace and before
+secret copies and workloads, with the same tenant/operation ownership and UID
+checks used for other resources. Signup retries and background reconciliation
+inspect and reuse it. This creates neither RoleBindings nor other Kubernetes
+permissions and does not copy service-account token Secrets. Omit the setting
+to continue using an account supplied by infrastructure.
+
+Tests cover account ownership, explicit token settings, matching pod identity,
+creation ordering, and reuse across signup and background reconciliation. Final
+public application reachability validation remains unfinished.

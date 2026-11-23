@@ -34,6 +34,15 @@ pub fn prepare(
     tier: Tier,
     operation: &str,
 ) -> Result<Vec<Prepared>, Error> {
+    validate_operation(operation)?;
+    let rendered = super::render(scope, config, tier).map_err(|_| Error::Invalid)?;
+    rendered
+        .resources
+        .into_iter()
+        .map(|r| bind(r, operation))
+        .collect()
+}
+fn validate_operation(operation: &str) -> Result<(), Error> {
     if operation.is_empty()
         || operation.len() > 128
         || !operation
@@ -42,37 +51,77 @@ pub fn prepare(
     {
         return Err(Error::Invalid);
     }
-    let rendered = super::render(scope, config, tier).map_err(|_| Error::Invalid)?;
-    rendered
-        .resources
-        .into_iter()
-        .map(|r| {
-            let Value::Object(mut root) = r.body else {
-                return Err(Error::Invalid);
-            };
-            let Some(Value::Object(mut meta)) = root.get("metadata").cloned() else {
-                return Err(Error::Invalid);
-            };
-            let Some(Value::String(name)) = meta.get("name") else {
-                return Err(Error::Invalid);
-            };
-            let path = format!("{}/{}", r.collection, name);
-            let Some(Value::Object(mut annotations)) = meta.get("annotations").cloned() else {
-                return Err(Error::Invalid);
-            };
-            annotations.insert(
-                "codetether.run/provisioning-id".into(),
-                Value::String(operation.into()),
-            );
-            meta.insert("annotations".into(), Value::Object(annotations));
-            root.insert("metadata".into(), Value::Object(meta));
-            Ok(Prepared {
-                collection: r.collection,
-                path,
-                body: Value::Object(root),
-            })
-        })
-        .collect()
+    Ok(())
+}
+fn bind(r: super::Resource, operation: &str) -> Result<Prepared, Error> {
+    let Value::Object(mut root) = r.body else {
+        return Err(Error::Invalid);
+    };
+    let Some(Value::Object(mut meta)) = root.get("metadata").cloned() else {
+        return Err(Error::Invalid);
+    };
+    let Some(Value::String(name)) = meta.get("name") else {
+        return Err(Error::Invalid);
+    };
+    let path = format!("{}/{}", r.collection, name);
+    let Some(Value::Object(mut annotations)) = meta.get("annotations").cloned() else {
+        return Err(Error::Invalid);
+    };
+    annotations.insert(
+        "codetether.run/provisioning-id".into(),
+        Value::String(operation.into()),
+    );
+    meta.insert("annotations".into(), Value::Object(annotations));
+    root.insert("metadata".into(), Value::Object(meta));
+    Ok(Prepared {
+        collection: r.collection,
+        path,
+        body: Value::Object(root),
+    })
+}
+/// Explicitly managed namespaced identity. RBAC grants remain separate.
+pub struct ServiceAccount {
+    pub name: String,
+    pub automount_token: bool,
+}
+pub fn prepare_service_account(
+    scope: Scope<'_>,
+    account: &ServiceAccount,
+    operation: &str,
+) -> Result<Prepared, Error> {
+    validate_operation(operation)?;
+    if !super::label(scope.tenant)
+        || scope.tenant.len() > 55
+        || !super::label(&account.name)
+        || account.name == "default"
+        || scope.user.is_empty()
+        || scope.user.len() > 255
+        || scope.user.chars().any(char::is_control)
+    {
+        return Err(Error::Invalid);
+    }
+    let namespace = format!("tenant-{}", scope.tenant);
+    let labels = super::o([
+        ("app.kubernetes.io/managed-by", super::s("codetether")),
+        ("codetether.run/tenant-id", super::s(scope.tenant)),
+    ]);
+    let metadata = super::metadata(&account.name, Some(&namespace), &labels, scope.user);
+    let body = super::o([
+        ("apiVersion", super::s("v1")),
+        ("kind", super::s("ServiceAccount")),
+        ("metadata", metadata),
+        (
+            "automountServiceAccountToken",
+            Value::Bool(account.automount_token),
+        ),
+    ]);
+    bind(
+        super::Resource {
+            collection: format!("/api/v1/namespaces/{namespace}/serviceaccounts"),
+            body,
+        },
+        operation,
+    )
 }
 impl Prepared {
     pub fn path(&self) -> &str {

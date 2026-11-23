@@ -95,6 +95,7 @@ pub fn page(
                     operation: &candidate.operation,
                     gateway_controller: instance.gateway_controller,
                     secret_copies: instance.secret_copies,
+                    service_account: instance.service_account,
                 },
                 &mut allowed,
             )
@@ -238,6 +239,20 @@ pub fn authorized_page(
             ) else {
                 return false;
             };
+            if let Some(account) = instance.service_account {
+                let Ok(account) = crate::tenant_instance::api::prepare_service_account(
+                    Scope {
+                        tenant: &candidate.tenant,
+                        user: &candidate.user,
+                        slug: &candidate.slug,
+                    },
+                    account,
+                    &candidate.operation,
+                ) else {
+                    return false;
+                };
+                resource.insert("service_account".into(), account.intent().clone());
+            }
             let Ok(copies) = crate::tenant_instance::secret::prepare_copies(
                 instance.secret_copies,
                 Scope {

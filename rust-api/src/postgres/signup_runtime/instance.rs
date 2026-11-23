@@ -11,6 +11,7 @@ pub(super) struct Instance {
     pod: Object,
     port: u16,
     routing: Route,
+    service_account: Option<api::ServiceAccount>,
     secret_copies: Vec<crate::tenant_instance::secret::Copy>,
 }
 enum Route {
@@ -43,8 +44,9 @@ impl Instance {
             "routing",
         ];
         if fields.iter().any(|k| !o.contains_key(*k))
-            || o.keys()
-                .any(|k| !fields.contains(&k.as_str()) && k != "secret_copies")
+            || o.keys().any(|k| {
+                !fields.contains(&k.as_str()) && k != "secret_copies" && k != "service_account"
+            })
         {
             return Err(());
         }
@@ -139,7 +141,36 @@ impl Instance {
             "validate",
         )
         .map_err(|_| ())?;
+        let service_account = match o.get("service_account") {
+            None => None,
+            Some(Value::Object(account)) if account.len() == 2 => {
+                let name = string(account, "name")?.to_owned();
+                let Some(Value::Bool(automount_token)) = account.get("automount_token") else {
+                    return Err(());
+                };
+                if pod.get("serviceAccountName") != Some(&Value::String(name.clone())) {
+                    return Err(());
+                }
+                let account = api::ServiceAccount {
+                    name,
+                    automount_token: *automount_token,
+                };
+                api::prepare_service_account(
+                    Scope {
+                        tenant: "validate",
+                        user: "validate",
+                        slug: "validate",
+                    },
+                    &account,
+                    "validate",
+                )
+                .map_err(|_| ())?;
+                Some(account)
+            }
+            _ => return Err(()),
+        };
         let result = Self {
+            service_account,
             secret_copies,
             client,
             cluster,
@@ -189,6 +220,7 @@ impl Instance {
             },
             gateway_controller,
             secret_copies: &self.secret_copies,
+            service_account: self.service_account.as_ref(),
         }
     }
     pub(super) fn intent(&self, attempt: &crate::tenant_signup::Attempt) -> Result<Value, ()> {
@@ -238,6 +270,19 @@ impl Instance {
                 "secret_copies".into(),
                 Value::Array(copies.iter().map(|p| p.intent()).collect()),
             );
+        }
+        if let Some(account) = &self.service_account {
+            let account = api::prepare_service_account(
+                Scope {
+                    tenant: &attempt.tenant_id,
+                    user: &attempt.user_id,
+                    slug: &attempt.slug,
+                },
+                account,
+                &attempt.operation_id,
+            )
+            .map_err(|_| ())?;
+            intent.insert("service_account".into(), account.intent().clone());
         }
         Ok(Value::Object(intent))
     }
@@ -343,6 +388,33 @@ mod secret_tests {
                 ))
                 .is_err(),
                 "{key}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod account_tests {
+    use super::*;
+    use crate::json;
+    #[test]
+    fn managed_account_requires_matching_pod_and_explicit_token_setting() {
+        let raw = r#"{"address":"127.0.0.1:8090","token_file":"/fixture/kube","cluster":"cluster-1","domain":"example.test","port":8000,"pod":{"serviceAccountName":"tenant-runtime","containers":[{"name":"a2a-server","image":"example/native:test"}]},"routing":{"kind":"ingress","class":"nginx","issuer":"letsencrypt"},"service_account":{"name":"tenant-runtime","automount_token":false}}"#;
+        let instance =
+            Instance::parse(&json::parse(raw).unwrap(), |_| Ok("synthetic-token".into())).unwrap();
+        assert!(!instance.borrow().service_account.unwrap().automount_token);
+        for (from, to) in [
+            ("\"name\":\"tenant-runtime\"", "\"name\":\"other\""),
+            ("tenant-runtime", "default"),
+            ("\"automount_token\":false", "\"automount_token\":\"false\""),
+            ("\"automount_token\":false", "\"unexpected\":false"),
+        ] {
+            assert!(
+                Instance::parse(&json::parse(&raw.replace(from, to)).unwrap(), |_| Ok(
+                    "synthetic-token".into()
+                ))
+                .is_err(),
+                "{from}"
             );
         }
     }

@@ -19646,7 +19646,7 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
         let mut tunnel_config=r#"{"config":{"ingress":[{"service":"http_status:404"}]}}"#.to_owned();
         let mut kube=std::collections::BTreeMap::<String,String>::new();
         let mut kube_writes=0;
-        for _ in 0..(9 + if dns {4} else {0} + if lose_dns_reply {3} else {0} + if instance {24} else {0}) {
+        for _ in 0..(9 + if dns {4} else {0} + if lose_dns_reply {3} else {0} + if instance {27} else {0}) {
             let deadline=Instant::now()+Duration::from_secs(20);
             let mut stream=loop{match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline,"missing HTTP signup upstream request");std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
             stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
@@ -19679,6 +19679,7 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
             }else if instance && (req.target.starts_with("/api/") || req.target.starts_with("/apis/")) {
                 if req.method=="POST" {
                     kube_writes+=1;
+                    if req.target.ends_with("/deployments") || req.target.ends_with("/secrets") {assert!(kube.keys().any(|path|path.ends_with("/serviceaccounts/tenant-runtime")),"service account must precede secrets and deployment");}
                     if req.target.ends_with("/deployments") {assert!(kube.keys().any(|path|path.ends_with("/secrets/pull-secret")),"deployment must follow secret creation");}
                     let Value::Object(mut root)=json::parse(std::str::from_utf8(&req.body).unwrap()).unwrap() else {panic!()};
                     let Some(Value::Object(mut meta))=root.get("metadata").cloned() else {panic!()};
@@ -19690,7 +19691,7 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
             }else {panic!("unexpected {} {}",req.method,req.target)};
             write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
         }
-        assert_eq!(kube_writes,if instance {5} else {0});
+        assert_eq!(kube_writes,if instance {6} else {0});
         assert_eq!(imports,1);assert_eq!(writes,1);assert_eq!(dns_writes,usize::from(dns));assert_eq!(tunnel_writes,usize::from(dns));
         std::thread::sleep(Duration::from_millis(20));assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
     });
@@ -19724,8 +19725,9 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
     }
     if instance {
         let Value::Object(mut i)=json::parse(r#"{"address":"","token_file":"","cluster":"signup-cluster","domain":"example.test","port":8000,"pod":{"containers":[{"name":"a2a-server","image":"example/native:test"}]},"routing":{"kind":"gateway","name":"edge","namespace":"network","section":"https","controller":"example.test/controller"}}"#).unwrap() else {panic!()};
+        i.insert("service_account".into(),json::parse(r#"{"name":"tenant-runtime","automount_token":false}"#).unwrap());
         i.insert("secret_copies".into(),json::parse(r#"[{"source_namespace":"operators","source_name":"registry","source_uid":"registry-source","source_version":"7","target":"pull-secret","type":"kubernetes.io/dockerconfigjson"}]"#).unwrap());
-        if let Some(Value::Object(mut pod))=i.get("pod").cloned(){pod.insert("imagePullSecrets".into(),json::parse(r#"[{"name":"pull-secret"}]"#).unwrap());i.insert("pod".into(),Value::Object(pod));}
+        if let Some(Value::Object(mut pod))=i.get("pod").cloned(){pod.insert("serviceAccountName".into(),Value::String("tenant-runtime".into()));pod.insert("imagePullSecrets".into(),json::parse(r#"[{"name":"pull-secret"}]"#).unwrap());i.insert("pod".into(),Value::Object(pod));}
         i.insert("address".into(),Value::String(gateway_address.to_string()));i.insert("token_file".into(),Value::String(token_path.to_str().unwrap().into()));conf.insert("instance".into(),Value::Object(i));
     }
     let config_path=db.dir.join("signup-fixture.json");std::fs::write(&config_path,json::encode(&Value::Object(conf))).unwrap();
@@ -19792,7 +19794,7 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
         let saved=c.query("SELECT intent::text FROM tenant_instance_plans WHERE tenant_id=$1",&[Some(tenant)]).unwrap();
         let plan=saved.rows[0][0].as_ref().unwrap();assert!(plan.contains("registry-source"));assert!(!plan.contains("eyJhdXRocyI6e319"));
         let saved=c.query("SELECT intent::text FROM tenant_instance_resources WHERE tenant_id=$1",&[Some(tenant)]).unwrap();
-        assert_eq!(saved.rows.len(),5);for row in saved.rows {assert!(!row[0].as_ref().unwrap().contains("eyJhdXRocyI6e319"));}
+        assert_eq!(saved.rows.len(),6);for row in saved.rows {assert!(!row[0].as_ref().unwrap().contains("eyJhdXRocyI6e319"));}
     }
     c.query("DELETE FROM tenant_instance_resources WHERE tenant_id=$1",&[Some(tenant)]).unwrap();
     c.query("DELETE FROM tenant_instance_plans WHERE tenant_id=$1",&[Some(tenant)]).unwrap();
@@ -19948,7 +19950,7 @@ fn exercise_tenant_instance_provisioning(db:&Database,database:&codetether_api::
     let Value::Object(pod)=json::parse(r#"{"containers":[{"name":"a2a-server","image":"example/native:test"}]}"#).unwrap() else {panic!()};
     let scope=||Scope{tenant:"kp-owned",user:"owner",slug:"org"};
     let config=||Config{pod:&pod,domain:"example.test",port:8000,routing:Routing::Gateway{name:"edge",namespace:"network",section:"https"}};
-    let request=|tier|Request{cluster:"cluster-1",scope:scope(),config:config(),tier,operation:"whole-plan",secret_copies:&[],gateway_controller:Some("example.test/controller")};
+    let request=|tier|Request{cluster:"cluster-1",scope:scope(),config:config(),tier,operation:"whole-plan",secret_copies:&[],service_account:None,gateway_controller:Some("example.test/controller")};
     let resources=api::prepare(scope(),config(),Plan::Pro,"whole-plan").unwrap();
     let receipt=|index:usize|{
         let Value::Object(mut root)=resources[index].intent().clone() else {panic!()};
@@ -19999,7 +20001,7 @@ fn exercise_tenant_instance_provisioning(db:&Database,database:&codetether_api::
     c.batch("DROP TRIGGER reject_kp_observation ON tenants; DROP FUNCTION reject_kp_observation()").unwrap();
     assert_eq!(c.query("SELECT instance_provisioning_status FROM tenants WHERE id='kp-owned'",&[]).unwrap().rows[0][0].as_deref(),Some("instance_pending"));
     use codetether_api::postgres::{tenant_instance_reconcile as reconcile,tenant_signup_stored::Instance};
-    let instance=Instance{client:&client,cluster:"cluster-1",config:config(),secret_copies:&[],gateway_controller:Some("example.test/controller")};
+    let instance=Instance{client:&client,cluster:"cluster-1",config:config(),secret_copies:&[],service_account:None,gateway_controller:Some("example.test/controller")};
     assert_eq!(reconcile::page(database,instance,None,0,|_|true).err(),Some(Error::Invalid));
     assert_eq!(reconcile::page(database,instance,None,1,|_|false).err(),Some(Error::Forbidden));
     c.batch("INSERT INTO tenants(id,realm_name,plan,instance_cluster_key,instance_provisioning_status) VALUES('kp-before','kp-before.example.test','free','cluster-1','instance_pending'); INSERT INTO tenant_instance_plans(cluster_key,tenant_id,intent) VALUES('cluster-1','kp-before','{}')").unwrap();
