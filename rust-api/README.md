@@ -208,8 +208,14 @@ admission. The generated `github:fix_pr` capability does not permit merge, and
 provenance is checked against the prior session's origin hash and input taints.
 Missing or changed session evidence is denied. The prompt tells the builder to
 edit, validate, commit, and push the existing branch, with a maximum of five
-attempts per head. Database admission must still serialize and enforce the
-attempt count; this pure builder does not dispatch a task.
+attempts per head. `postgres::github_fix_admission::admit` serializes attempt accounting under the
+tenant lock and commits the pending fix task, queued run, and unique review
+receipt together (migration 112). It requires the native review admission,
+completed task/run, and a confirmed review publication matching the result and
+commit. A repeated admission returns the recorded task/run; competing reviews
+cannot exceed five admissions for a repository/PR/head. Authorization revocation
+or a failed commit rolls back the whole admission. The runtime still needs to
+fetch fresh proof and invoke this handoff, then handle fix completion.
 
 ## Agent provenance verifier
 

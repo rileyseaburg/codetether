@@ -16672,6 +16672,7 @@ fn exercise_github_success<A:codetether_api::postgres::conversation_runtime::Aut
     assert!(matches!(github_review_completed::next(&runtime.database,&changed,|_|Ok(())),Err(Error::Conflict)));
     assert!(matches!(github_review_completed::next(&runtime.database,binding,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
     exercise_github_completed_review(runtime,binding,token,credential,&completed);
+    exercise_github_fix_admission(runtime,binding,&completed);
     assert!(github_review_completed::next(&runtime.database,binding,|_|Ok(())).unwrap().is_none());
 }
 
@@ -16843,4 +16844,41 @@ fn exercise_github_review_reconcile<A:codetether_api::postgres::conversation_run
     assert_eq!(runtime.reconcile_github_review(binding,&gateway,message,&target,credential).unwrap().id,20);
     server.join().unwrap();
     assert_eq!(runtime.publish_github_review(binding,&gateway,message,credential).unwrap(),Outcome::Existing("sent".into()));
+}
+
+fn exercise_github_fix_admission<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,binding:&codetether_api::postgres::github_inbox::Binding<'_>,
+    completed:&codetether_api::postgres::github_review_completed::Completed,
+) {
+    use codetether_api::{github::{completion::Proof,review_result},postgres::{github_fix_admission::admit,execution_claim::Error},timestamp::Timestamp};
+    let proof=Proof{number:completed.number,url:format!("https://github.com/{}/pull/{}",binding.repository,completed.number),head:completed.head.clone(),base_head:"c".repeat(40),branch:completed.branch.clone(),base_branch:"main".into()};
+    let now=Timestamp::now_naive_utc().unwrap();let mut c=runtime.database.connect().unwrap();
+    assert!(matches!(admit(&runtime.database,binding,&completed.task,&proof,&now,|_|Ok(())),Err(Error::Conflict)));
+    let summary="CHANGES_REQUESTED: repair failing tests";
+    c.query("UPDATE tasks SET result=$2 WHERE id=$1",&[Some(&completed.task),Some(summary)]).unwrap();
+    let publication=review_result::build(&completed.task,summary,"").unwrap();
+    let operation=format!("review:{}",completed.task);
+    c.query("UPDATE github_review_publications SET body=$2,event='REQUEST_CHANGES' WHERE operation=$1",&[Some(&operation),Some(&publication.body)]).unwrap();
+    c.query("UPDATE github_review_publications SET worker='wrong-worker' WHERE operation=$1",&[Some(&operation)]).unwrap();
+    assert!(matches!(admit(&runtime.database,binding,&completed.task,&proof,&now,|_|Ok(())),Err(Error::Conflict)));
+    c.query("UPDATE github_review_publications SET worker=$2 WHERE operation=$1",&[Some(&operation),Some(binding.worker)]).unwrap();
+    let mut calls=0;
+    assert!(matches!(admit(&runtime.database,binding,&completed.task,&proof,&now,|_|{calls+=1;if calls==2 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM github_fix_admissions",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.batch("CREATE FUNCTION reject_fix_admission() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER reject_fix_admission AFTER INSERT ON github_fix_admissions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_fix_admission();").unwrap();
+    assert!(matches!(admit(&runtime.database,binding,&completed.task,&proof,&now,|_|Ok(())),Err(Error::OutcomeUnknown)));
+    c.batch("DROP TRIGGER reject_fix_admission ON github_fix_admissions; DROP FUNCTION reject_fix_admission();").unwrap();
+    assert_eq!(c.query("SELECT count(*)::text FROM github_fix_admissions",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.query("INSERT INTO github_fix_admissions(tenant_id,review_task_id,review_run_id,task_id,run_id,workspace_id,installation_id,repository,pr_number,head_sha,attempt,metadata) SELECT $1,'limit-review-'||i,'limit-review-run-'||i,'limit-task-'||i,'limit-run-'||i,$2,$3::bigint,$4,$5::bigint,$6,i,'{}'::jsonb FROM generate_series(1,5) i",&[Some(binding.tenant),Some(binding.workspace),Some(&binding.installation.to_string()),Some(binding.repository),Some(&completed.number.to_string()),Some(&completed.head)]).unwrap();
+    assert!(matches!(admit(&runtime.database,binding,&completed.task,&proof,&now,|_|Ok(())),Err(Error::Conflict)));
+    c.batch("DELETE FROM github_fix_admissions WHERE review_task_id LIKE 'limit-review-%'").unwrap();
+    let config=&runtime.database;
+    let results=std::thread::scope(|s| {
+        let a=s.spawn(||admit(config,binding,&completed.task,&proof,&now,|_|Ok(())).unwrap());
+        let b=s.spawn(||admit(config,binding,&completed.task,&proof,&now,|_|Ok(())).unwrap());
+        [a.join().unwrap(),b.join().unwrap()]
+    });
+    assert_eq!(results.iter().filter(|r|r.created).count(),1);assert_eq!(results[0].task,results[1].task);assert_eq!(results[0].run,results[1].run);
+    assert_eq!(c.query("SELECT t.status,r.status,t.metadata->>'workflow_stage',j.attempt::text FROM github_fix_admissions j JOIN tasks t ON t.id=j.task_id JOIN task_runs r ON r.id=j.run_id",&[]).unwrap().rows,vec![vec![Some("pending".into()),Some("queued".into()),Some("fix".into()),Some("1".into())]]);
+    c.query("DELETE FROM task_runs WHERE id=$1",&[Some(&results[0].run)]).unwrap();c.query("DELETE FROM tasks WHERE id=$1",&[Some(&results[0].task)]).unwrap();c.batch("DELETE FROM github_fix_admissions").unwrap();
 }

@@ -49,7 +49,7 @@ pub fn next(
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(result)
 }
-fn completed(row: &Object, binding: &Binding<'_>) -> Result<Completed, Error> {
+pub(super) fn completed(row: &Object, binding: &Binding<'_>) -> Result<Completed, Error> {
     let Some(Value::Object(meta)) = row.get("metadata") else {
         return Err(Error::Invalid);
     };
