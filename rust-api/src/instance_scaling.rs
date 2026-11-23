@@ -123,7 +123,7 @@ fn desired(action: Action, version: &str) -> Value {
     patch.insert("spec".into(), Value::Object(spec));
     Value::Object(patch)
 }
-fn quantity_matches(actual: &str, expected: &str) -> bool {
+pub(crate) fn quantity_matches(actual: &str, expected: &str) -> bool {
     actual == expected
         || expected
             .strip_suffix('m')

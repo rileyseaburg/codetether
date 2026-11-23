@@ -6564,3 +6564,20 @@ readiness observation, and signup integration remain to be implemented before
 this replaces the Python Kubernetes provisioner. Tests cover all four tiers,
 configuration preservation, matching selectors/backends, both routing formats,
 long slugs, and invalid scopes/templates.
+
+`tenant_instance::api::prepare` now wraps rendering in immutable, operation-bound
+resource intents. `Prepared::create` sends one POST; it neither retries an
+uncertain write nor adopts an object on conflict. `Prepared::lookup` is read-only
+and verifies the operation annotation, tenant labels, desired configuration,
+UID, and resource version. Only an exact Kubernetes NotFound status counts as
+absence. Server-defaulted object fields and canonical whole-core CPU quantities
+are accepted; changed desired fields or extra array entries are rejected.
+Authorization is checked before and after network I/O. Loss of authorization or
+an invalid receipt after a write reports an uncertain outcome.
+
+Callers must durably retain the operation and full intent before each creation,
+reconcile uncertain writes by lookup, and provide namespace prerequisites before
+creating dependent resources. This adapter does not yet supply that journal,
+secret/service-account provisioning, readiness checks, or signup orchestration.
+Mock-server tests cover creation and lookup of all resource types, conflicting
+ownership, missing resources, authorization revocation, and CPU normalization.
