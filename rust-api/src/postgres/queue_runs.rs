@@ -88,39 +88,10 @@ pub fn handle(
     identity: &impl IdentityVerifier,
     services: Services<'_>,
 ) -> Response {
-    let user = match identity.verify() {
-        Ok(user) => user,
-        Err(error) => return access_failure(error),
+    let (tenant, user_id) = match authorize(identity, &services, "tasks:read") {
+        Ok(scope) => scope,
+        Err(response) => return response,
     };
-    let Some(Value::String(tenant)) = user
-        .get("tenant_id")
-        .filter(|v| matches!(v,Value::String(s) if !s.is_empty()))
-    else {
-        return failure(403, "tenant_required");
-    };
-    let input = match build_input(
-        &user,
-        "tasks:read",
-        &Object::from([
-            ("tenant_id".into(), Value::String(tenant.clone())),
-            ("type".into(), Value::String("task_run".into())),
-        ]),
-        services.roles,
-    ) {
-        Ok(input) => input,
-        Err(_) => return failure(401, "invalid_identity"),
-    };
-    let Some(Value::Object(subject)) = input.get("user") else {
-        return failure(401, "invalid_identity");
-    };
-    let Some(Value::String(user_id)) = subject.get("user_id") else {
-        return failure(401, "invalid_identity");
-    };
-    match services.opa.evaluate(Rule::Access, &input) {
-        Ok(true) => (),
-        Ok(false) => return failure(403, "forbidden"),
-        Err(_) => return failure(503, "policy_unavailable"),
-    }
     if request.method != "GET" {
         let mut response = failure(405, "method_not_allowed");
         response.headers.push(("Allow".into(), "GET".into()));
@@ -139,15 +110,15 @@ pub fn handle(
             rows(
                 &mut connection,
                 GET_SQL,
-                &[Some(tenant), Some(user_id), Some(id)],
+                &[Some(&tenant), Some(&user_id), Some(id)],
             )?
         } else {
             rows(
                 &mut connection,
                 LIST_SQL,
                 &[
-                    Some(tenant),
-                    Some(user_id),
+                    Some(&tenant),
+                    Some(&user_id),
                     query.status.as_deref(),
                     Some(&query.limit.to_string()),
                 ],
@@ -179,6 +150,47 @@ pub fn handle(
         }
         Err(_) => failure(503, "queue_unavailable"),
     }
+}
+
+pub(super) fn authorize(
+    identity: &impl IdentityVerifier,
+    services: &Services<'_>,
+    permission: &str,
+) -> Result<(String, String), Response> {
+    let user = match identity.verify() {
+        Ok(user) => user,
+        Err(error) => return Err(access_failure(error)),
+    };
+    let Some(Value::String(tenant)) = user
+        .get("tenant_id")
+        .filter(|v| matches!(v,Value::String(s) if !s.is_empty()))
+    else {
+        return Err(failure(403, "tenant_required"));
+    };
+    let input = match build_input(
+        &user,
+        permission,
+        &Object::from([
+            ("tenant_id".into(), Value::String(tenant.clone())),
+            ("type".into(), Value::String("task_run".into())),
+        ]),
+        services.roles,
+    ) {
+        Ok(input) => input,
+        Err(_) => return Err(failure(401, "invalid_identity")),
+    };
+    let Some(Value::Object(subject)) = input.get("user") else {
+        return Err(failure(401, "invalid_identity"));
+    };
+    let Some(Value::String(user_id)) = subject.get("user_id") else {
+        return Err(failure(401, "invalid_identity"));
+    };
+    match services.opa.evaluate(Rule::Access, &input) {
+        Ok(true) => (),
+        Ok(false) => return Err(failure(403, "forbidden")),
+        Err(_) => return Err(failure(503, "policy_unavailable")),
+    }
+    Ok((tenant.clone(), user_id.clone()))
 }
 
 #[cfg(test)]
@@ -271,7 +283,7 @@ mod tests {
             net::TcpListener,
             thread,
         };
-        for allowed in [false, true] {
+        for (allowed, summary) in [(false, false), (true, false), (false, true), (true, true)] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let opa = Opa::new(listener.local_addr().unwrap()).unwrap();
             let policy = thread::spawn(move || {
@@ -290,7 +302,9 @@ mod tests {
                 };
                 assert_eq!(
                     input.get("action"),
-                    Some(&Value::String("tasks:read".into()))
+                    Some(&Value::String(
+                        if summary { "queue:read" } else { "tasks:read" }.into()
+                    ))
                 );
                 let Some(Value::Object(user)) = input.get("user") else {
                     panic!()
@@ -317,9 +331,18 @@ mod tests {
                 ("id".into(), Value::String("verified-user".into())),
                 ("tenant_id".into(), Value::String("tenant".into())),
             ])));
-            let mut request = request(PATH);
+            let mut request = request(if summary {
+                super::super::queue_summary::PATH
+            } else {
+                PATH
+            });
             request.method = "POST".into();
-            let response = handle(
+            let handler = if summary {
+                super::super::queue_summary::handle
+            } else {
+                handle
+            };
+            let response = handler(
                 &request,
                 &identity,
                 Services {

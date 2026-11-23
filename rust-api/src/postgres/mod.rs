@@ -487,3 +487,4 @@ mod forgejo_runtime;
 pub mod forgejo_worker;
 
 pub mod queue_runs;
+pub mod queue_summary;

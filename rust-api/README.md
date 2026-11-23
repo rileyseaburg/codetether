@@ -399,5 +399,15 @@ user or tenant, an absent run, or a run linked to a task in another tenant
 returns 404 on detail lookup. Lists omit those rows. Responses retain the
 Python API's listing/detail fields, omit internal lease fields, and disable
 caching. The list excludes full results; detail includes them. Database/policy
-outages fail closed. The `/v1/queue/status` and `/v1/queue/my` summaries still
-require migration; this does not retire the Python queue module yet.
+outages fail closed. The administrator `/v1/queue/status` summary still requires
+migration; this does not retire the Python queue module yet.
+
+`GET /v1/queue/my` requires OPA `queue:read` and returns user/tenant-scoped
+queue counts, persisted user limits, up to 20 active runs and 10 recent runs.
+All fields come from one PostgreSQL statement snapshot. Active runs sort by
+running, needs-input, then queued, with priority and creation-time ordering.
+Recent runs retain the legacy creation-time 24-hour window; `total_this_month`
+retains the legacy rolling 30-day window. Limits from another tenant are never
+returned; missing user limits use the existing free-tier defaults. Requests
+with a body or query parameters are rejected. Full results and lease credentials
+are excluded.

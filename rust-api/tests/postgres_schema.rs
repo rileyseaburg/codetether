@@ -618,3 +618,61 @@ fn queue_runs_require_both_user_and_tenant_and_hide_execution_secrets() {
     assert!(detail.get("lease_owner").is_none());
     assert!(detail.get("result_full").is_some());
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; creates disposable isolated database"]
+fn user_queue_summary_scopes_limits_counts_and_bounded_history() {
+    use codetether_api::{json::{self, Object, Value}, postgres::queue_summary::SQL};
+    let db = Database::start();
+    execution_schema(&db);
+    db.sql("INSERT INTO tenants(id,realm_name) VALUES ('qa','qa'),('qb','qb');
+        INSERT INTO users(id,email,password_hash,tenant_id,concurrency_limit,tasks_limit,tasks_used_this_month,max_runtime_seconds,tier_id)
+        VALUES ('alice','alice@example.test','unused','qa',3,300,42,1800,'pro'),('bob','bob@example.test','unused','qa',1,10,0,600,'free');
+        INSERT INTO tasks(id,title,prompt,tenant_id) VALUES ('ta','visible title','a','qa'),('tb','hidden title','b','qb');
+        INSERT INTO task_runs(id,task_id,user_id,tenant_id,status,priority,created_at)
+        SELECT 'queued-'||n,'ta','alice','qa','queued',n,now() FROM generate_series(1,25) n;
+        INSERT INTO task_runs(id,task_id,user_id,tenant_id,status,created_at,completed_at,result_summary)
+        SELECT 'done-'||n,'ta','alice','qa','completed',now(),now()-n*interval '1 minute','done' FROM generate_series(1,12) n;
+        INSERT INTO task_runs(id,task_id,user_id,tenant_id,status,created_at) VALUES
+        ('running','ta','alice','qa','running',now()),
+        ('needs-input','ta','alice','qa','needs_input',now()),
+        ('ancient','ta','alice','qa','failed',now()-interval '31 days'),
+        ('foreign-user','ta','bob','qa','running',now()),
+        ('foreign-tenant','tb','alice','qb','running',now()),
+        ('mismatched-task','tb','alice','qa','running',now());");
+    let summary = |tenant: &str, user: &str| {
+        let raw = db.sql(&format!("PREPARE summary(text,text) AS {SQL}; EXECUTE summary('{tenant}','{user}');"));
+        let Value::Object(value) = json::parse(&raw).unwrap() else { panic!() };
+        value
+    };
+    fn object<'a>(value: &'a Object, name: &str) -> &'a Object {
+        let Some(Value::Object(o)) = value.get(name) else { panic!("{name}") }; o
+    }
+    fn array<'a>(value: &'a Object, name: &str) -> &'a Vec<Value> {
+        let Some(Value::Array(a)) = value.get(name) else { panic!("{name}") }; a
+    }
+    let value = summary("qa", "alice");
+    let counts = object(&value, "queue");
+    for (name, count) in [("queued",25),("running",1),("needs_input",1),("completed_24h",12),("failed_24h",0),("total_this_month",39)] {
+        assert_eq!(counts.get(name), Some(&Value::from(count as u64)), "{name}");
+    }
+    assert_eq!(object(&value,"limits").get("tasks_used"), Some(&Value::from(42u64)));
+    assert_eq!(object(&value,"limits").get("tier"), Some(&Value::String("pro".into())));
+    let active = array(&value,"active_runs");
+    assert_eq!(active.len(),20);
+    for (index, id) in ["running", "needs-input", "queued-25"].iter().enumerate() {
+        let Value::Object(row) = &active[index] else { panic!() };
+        assert_eq!(row.get("id"), Some(&Value::String((*id).into())));
+        assert_eq!(row.get("title"), Some(&Value::String("visible title".into())));
+    }
+    assert_eq!(array(&value,"recent_runs").len(),10);
+    assert!(!json::encode(&Value::Object(value)).contains("hidden title"));
+    let missing = summary("qa", "missing");
+    assert!(array(&missing,"active_runs").is_empty());
+    assert!(array(&missing,"recent_runs").is_empty());
+    assert_eq!(object(&missing,"limits").get("tier"),Some(&Value::String("free".into())));
+    // The ID exists, but its billing limits belong to a different tenant.
+    let foreign = summary("qb", "alice");
+    assert_eq!(object(&foreign,"limits").get("tasks_used"),Some(&Value::from(0u64)));
+    assert_eq!(object(&foreign,"limits").get("tier"),Some(&Value::String("free".into())));
+}

@@ -123,6 +123,7 @@ impl<A: Authenticate> Runtime<A> {
         let pending = path == super::worker_pending::PATH;
         let runs = path == super::worker_runs::PATH;
         let queue_runs = super::queue_runs::recognizes(path);
+        let queue_summary = path == super::queue_summary::PATH;
         if !sync
             && !resume
             && !read
@@ -149,6 +150,7 @@ impl<A: Authenticate> Runtime<A> {
             && !worker_input
             && !pending
             && !runs
+            && !queue_summary
             && !queue_runs
         {
             return None;
@@ -211,6 +213,11 @@ impl<A: Authenticate> Runtime<A> {
             return super::loop_http::handle(request,&identity,super::loop_http::Services {
                 database:&self.database,opa:&self.opa,roles:&self.roles,
             },now);
+        }
+        if queue_summary {
+            return Some(super::queue_summary::handle(request, &identity, super::loop_http::Services {
+                database: &self.database, opa: &self.opa, roles: &self.roles,
+            }));
         }
         if queue_runs {
             return Some(super::queue_runs::handle(request, &identity, super::loop_http::Services {
