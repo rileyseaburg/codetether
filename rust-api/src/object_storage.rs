@@ -32,7 +32,7 @@ fn component(v: &str) -> bool {
         && v.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
-fn authority(host: &str) -> bool {
+pub(crate) fn authority(host: &str) -> bool {
     if host.len() > 320 || host.is_empty() {
         return false;
     }

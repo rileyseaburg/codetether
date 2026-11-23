@@ -8519,3 +8519,23 @@ returned URL directly instead of routing tarball bytes through the API. Other
 queries and request bodies are rejected. Responses are not cached. The Python
 download handler has been removed; upload/completion handling is still being
 migrated and is not claimed complete by this change.
+
+### Object metadata verification transport
+
+`http::client::object_head::Gateway` sends a signed HEAD request through an
+explicit authenticated loopback HTTPS forward proxy. It accepts only the exact
+configured storage origin, sends the gateway token in `Proxy-Authorization`,
+and neither follows redirects nor retries. The gateway must enforce that origin
+and verify upstream TLS.
+
+The response parser returns status, content length, ETag, version ID, and SHA-256
+checksum metadata when supplied. It reads no response content: a HEAD length may
+be much larger than the API's ordinary body limit without allocating that amount.
+Duplicate/invalid lengths and duplicate metadata fields are rejected, and a 200
+response must include a valid length. Callers must still validate status and
+expected size/checksum/version before accepting an upload; metadata alone is not
+an upload-completion policy.
+
+This transport is groundwork for workspace upload completion. The Python upload
+and sync routes remain until that workflow is wired and verified. Protocol basis:
+[HTTP HEAD semantics, RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#name-head).

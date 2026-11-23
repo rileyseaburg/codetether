@@ -1,5 +1,6 @@
 //! Bounded, direct loopback HTTP requests for local service integrations.
 pub mod proxy;
+pub mod object_head;
 use super::{Error, MAX_BODY, MAX_HEADERS, chunked, fields};
 use std::{
     io::{self, BufReader, Read, Write},
@@ -302,7 +303,7 @@ impl Write for Timed {
 pub fn read_response<R: io::BufRead>(reader: &mut R) -> Result<ClientResponse, Error> {
     read_response_limited(reader, MAX_BODY)
 }
-fn read_response_limited<R: io::BufRead>(reader: &mut R, limit: usize) -> Result<ClientResponse, Error> {
+fn read_response_headers<R: io::BufRead>(reader: &mut R) -> Result<(String, u16, Vec<super::Header>), Error> {
     let mut total = 0;
     let line = fields::next_line(reader, &mut total)?;
     let line = std::str::from_utf8(&line).map_err(|_| Error::BadRequest)?;
@@ -342,6 +343,10 @@ fn read_response_limited<R: io::BufRead>(reader: &mut R, limit: usize) -> Result
         }
         headers.push(field);
     }
+    Ok((version.to_owned(), status, headers))
+}
+fn read_response_limited<R: io::BufRead>(reader: &mut R, limit: usize) -> Result<ClientResponse, Error> {
+    let (version, status, headers) = read_response_headers(reader)?;
     let value = |name| {
         headers
             .iter()
