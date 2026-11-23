@@ -1068,3 +1068,5 @@ pub mod monitor_messages;
 pub mod monitor_http;
 
 pub mod monitor_import;
+
+pub mod monitor_registry;

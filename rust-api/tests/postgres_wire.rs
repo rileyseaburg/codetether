@@ -21150,8 +21150,16 @@ fn exercise_monitor_reads<A:codetether_api::postgres::conversation_runtime::Auth
     ('monitor-http-b','t1','tool','Beta','second','{}','2026-01-02'),
     ('monitor-http-other','t2','text','Secret','find-me','{}','2026-01-03'),
     ('monitor-http-legacy',NULL,'text','Legacy','find-me','{}','2026-01-04');"#).unwrap();
+    c.batch("UPDATE monitor_messages SET tokens=7,error='failed',response_time=25 WHERE id='monitor-http-b'; INSERT INTO monitor_interventions(tenant_id,id,agent_id,message) VALUES ('t1','monitor-http-i','monitor-http-agent','intervene'),('t2','monitor-http-other-i','other','hidden');").unwrap();
+    assert!(codetether_api::postgres::monitor_registry::register(&runtime.database,"t1","monitor-http-agent","Monitored",now,|_|Ok(())).unwrap());
+    assert!(codetether_api::postgres::monitor_registry::register(&runtime.database,"t2","monitor-http-agent","Other tenant",now,|_|Ok(())).unwrap());
     let req=|path:&str|Request{method:"GET".into(),target:path.into(),headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}],body:vec![],trailers:vec![]};
     let get=|path:&str|{let r=runtime.handle(&req(path),now).unwrap();assert_eq!(r.status,200,"{path}: {}",String::from_utf8_lossy(&r.body));assert!(r.headers.iter().any(|(k,v)|k.eq_ignore_ascii_case("cache-control") && v.contains("no-store")));json::parse(std::str::from_utf8(&r.body).unwrap()).unwrap()};
+    let Value::Object(stats)=get("/v1/monitor/stats")else{panic!()};
+    for (key,value) in [("total_messages",2),("tool_calls",1),("errors",1),("tokens",7),("active_agents",1),("interventions",1)] {assert_eq!(stats[key],Value::from(value as i64),"{key}");}
+    let Value::Number(avg)=&stats["avg_response_time"]else{panic!()};assert_eq!(avg.as_str().parse::<f64>().unwrap(),25.0);
+    let Value::Array(agents)=get("/v1/monitor/agents")else{panic!()};assert_eq!(agents.len(),1);let Value::Object(agent)=&agents[0]else{panic!()};assert_eq!(agent["name"],Value::String("Monitored".into()));assert!(!agent.contains_key("tenant_id"));
+    for path in ["/v1/monitor/stats?limit=1","/v1/monitor/agents?type=text"]{assert_eq!(runtime.handle(&req(path),now).unwrap().status,422);}
     let Value::Array(list)=get("/v1/monitor/messages")else{panic!()};assert_eq!(list.len(),2);
     let Value::Object(first)=&list[0]else{panic!()};assert_eq!(first["id"],Value::String("monitor-http-a".into()));assert!(!first.contains_key("tenant_id"));assert!(!first.contains_key("cursor"));
     let Value::Array(list)=get("/v1/monitor/messages?use_cache=false&limit=1")else{panic!()};let Value::Object(first)=&list[0]else{panic!()};assert_eq!(first["id"],Value::String("monitor-http-b".into()));
@@ -21165,6 +21173,7 @@ fn exercise_monitor_reads<A:codetether_api::postgres::conversation_runtime::Auth
     impl IdentityVerifier for Identity {fn verify(&self)->Result<Object,AccessError>{let n=self.0.get();self.0.set(n+1);let Value::Object(mut user)=json::parse(r#"{"user_id":"test","roles":["admin"],"tenant_id":"t1","auth_source":"keycloak","scopes":[]}"#).unwrap()else{panic!()};if n>0{user.insert("tenant_id".into(),Value::String("t2".into()));}Ok(user)}}
     let response=monitor_http::handle(&req("/v1/monitor/messages"),&Identity(std::cell::Cell::new(0)),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles});assert_eq!(response.status,403);assert!(!String::from_utf8_lossy(&response.body).contains("literal"));
     c.batch("UPDATE monitor_messages SET content=repeat('x',2200000) WHERE id='monitor-http-a'").unwrap();assert_eq!(runtime.handle(&req("/v1/monitor/messages"),now).unwrap().status,503);
+    c.batch("DELETE FROM monitor_agents WHERE id='monitor-http-agent'; DELETE FROM monitor_interventions WHERE id LIKE 'monitor-http-%'").unwrap();
     c.batch("DELETE FROM monitor_messages WHERE id LIKE 'monitor-http-%'").unwrap();
 }
 
@@ -21196,4 +21205,33 @@ fn monitor_import_is_atomic_repeatable_and_explicitly_owned() {
         assert!(matches!(import::run(&config,"monitor-import-a",&invalid,true,|_|panic!("invalid data must precede authorization")),Err(Error::Invalid)));
     }
     assert!(log::page(&config,"monitor-import-b",0,100,|_|Ok(())).unwrap().unwrap().is_empty());
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated monitor registry"]
+fn monitor_registry_preserves_tenant_and_transaction_boundaries() {
+    use codetether_api::{json::{self,Value},timestamp::Timestamp,postgres::{usage,monitor_registry as registry,execution_claim::Error}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name) VALUES ('monitor-reg-a','monitor-reg-a'),('monitor-reg-b','monitor-reg-b')").unwrap();
+    let now=Timestamp::now_naive_utc().unwrap();
+    assert!(!registry::register(&config,"absent","agent","Name",&now,|_|panic!("absent owner")).unwrap());
+    assert!(!registry::set_status(&config,"monitor-reg-a","absent","idle",&now,|_|Ok(())).unwrap());
+    let mut checks=0;
+    assert!(matches!(registry::register(&config,"monitor-reg-a","agent","Name",&now,|_|{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM monitor_agents",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert!(registry::register(&config,"monitor-reg-a","agent","First",&now,|_|Ok(())).unwrap());
+    assert!(registry::register(&config,"monitor-reg-b","agent","Second",&now,|_|Ok(())).unwrap());
+    assert!(registry::set_status(&config,"monitor-reg-a","agent","idle",&now,|_|Ok(())).unwrap());
+    assert_eq!(c.query("SELECT status FROM monitor_agents WHERE tenant_id='monitor-reg-b'",&[]).unwrap().rows,vec![vec![Some("active".into())]]);
+    c.batch("UPDATE monitor_agents SET messages_count=42 WHERE tenant_id='monitor-reg-a'").unwrap();
+    assert!(registry::register(&config,"monitor-reg-a","agent","Renamed",&now,|_|Ok(())).unwrap());
+    assert_eq!(c.query("SELECT name,status,messages_count::text FROM monitor_agents WHERE tenant_id='monitor-reg-a'",&[]).unwrap().rows,vec![vec![Some("Renamed".into()),Some("active".into()),Some("0".into())]]);
+    // Averages include the latest 100 nonzero samples, not all samples or foreign tenants.
+    c.batch("INSERT INTO monitor_messages(id,tenant_id,type,agent_name,content,response_time,tokens) SELECT 'response-'||i,'monitor-reg-a','agent','Agent','text',CASE WHEN i=1 THEN 1000 ELSE 10 END,1 FROM generate_series(1,101) i; INSERT INTO monitor_messages(id,tenant_id,type,agent_name,content,response_time) VALUES ('zero-response','monitor-reg-a','agent','Agent','zero',0),('foreign-response','monitor-reg-b','tool','Other','foreign',5000)").unwrap();
+    let output=c.query(include_str!("../sql/monitor_stats.sql"),&[Some("monitor-reg-a")]).unwrap();
+    let Value::Object(stats)=json::parse(output.rows[0][0].as_deref().unwrap()).unwrap()else{panic!()};
+    let Value::Number(avg)=&stats["avg_response_time"]else{panic!()};assert_eq!(avg.as_str().parse::<f64>().unwrap(),10.0);
+    assert_eq!(stats["tokens"],Value::from(101_i64));assert_eq!(stats["total_messages"],Value::from(102_i64));assert_eq!(stats["tool_calls"],Value::from(0_i64));
 }

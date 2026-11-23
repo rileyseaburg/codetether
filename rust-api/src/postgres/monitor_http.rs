@@ -15,8 +15,10 @@ use std::collections::BTreeSet;
 const MESSAGES: &str = "/v1/monitor/messages";
 const SEARCH: &str = "/v1/monitor/messages/search";
 const COUNT: &str = "/v1/monitor/messages/count";
+const STATS: &str = "/v1/monitor/stats";
+const AGENTS: &str = "/v1/monitor/agents";
 pub fn recognizes(path: &str) -> bool {
-    matches!(path, MESSAGES | SEARCH | COUNT)
+    matches!(path, MESSAGES | SEARCH | COUNT | STATS | AGENTS)
 }
 struct Query {
     limit: usize,
@@ -26,7 +28,10 @@ struct Query {
 }
 impl Query {
     fn parse(request: &Request) -> Option<Self> {
-        if !request.body.is_empty() || request.target.len() > 16384 {
+        if !request.body.is_empty()
+            || request.target.len() > 16384
+            || (matches!(request.path(), STATS | AGENTS) && request.target != request.path())
+        {
             return None;
         }
         let mut result = Self {
@@ -146,7 +151,32 @@ pub fn handle(
         if owner.is_none() {
             return Ok(failure(404, "tenant_not_found"));
         }
-        let body = if request.path() == COUNT {
+        let body = if request.path() == STATS {
+            Value::Object(
+                one(
+                    &mut conn,
+                    include_str!("../../sql/monitor_stats.sql"),
+                    &[Some(&scope.0)],
+                )?
+                .ok_or(Error::Unavailable)?,
+            )
+        } else if request.path() == AGENTS {
+            let agents = rows(
+                &mut conn,
+                "SELECT to_jsonb(m)-'tenant_id' FROM monitor_agents m WHERE tenant_id=$1 ORDER BY id COLLATE \"C\" LIMIT 1001",
+                &[Some(&scope.0)],
+            )?;
+            if agents.len() > 1000
+                || agents
+                    .iter()
+                    .map(|a| json::encode(&Value::Object(a.clone())).len())
+                    .sum::<usize>()
+                    > 2097152
+            {
+                return Err(Error::Unavailable);
+            }
+            Value::Array(agents.into_iter().map(Value::Object).collect())
+        } else if request.path() == COUNT {
             let count=one(&mut conn,"SELECT jsonb_build_object('total',count(*),'type_filter',$2::text) FROM monitor_messages WHERE tenant_id=$1 AND ($2::text IS NULL OR type=$2)",&[Some(&scope.0),query.kind.as_deref()])?.ok_or(Error::Unavailable)?;
             Value::Object(count)
         } else {

@@ -9314,3 +9314,34 @@ conflicts without inserting records or consuming cursors.
 This imports message history only. It does not copy legacy intervention-table
 records, process-local agent registration, or stats outside the message records.
 Keep those sources until their separate migration is complete.
+
+### Durable monitoring registry and statistics
+
+Migration 141 creates tenant-owned `monitor_agents` and
+`monitor_interventions` tables. `postgres::monitor_registry` provides atomic
+registration and status updates with authorization checks before the mutation
+and before commit. Re-registration resets status to active and message count to
+zero, matching the old service. Updating a missing agent does not create it.
+The same agent ID can be registered independently in different tenants.
+
+The native monitor HTTP handler now also serves `GET /v1/monitor/agents` and
+`GET /v1/monitor/stats`. Both reject query parameters, require `monitor:read`,
+and recheck identity before returning data. Agent listing excludes tenant
+metadata and fails explicitly above 1000 entries or its response-size bound.
+Statistics preserve the seven response fields: message count, tool calls,
+nonempty errors, tokens, average response time, registered agents, and
+interventions. The legacy `active_agents` name counts registered agents,
+including those whose status has changed, as the Python dictionary count did.
+It does not substitute execution workers for monitored agents.
+
+Average response time uses the latest 100 nonzero durable samples by insertion
+cursor and retains the producer's units. Unlike the process-local Python deque,
+it survives restarts. All aggregates are computed in one PostgreSQL statement.
+Interventions are counted from their separate table, not inferred from arbitrary
+message metadata. Registration producers, intervention writes/imports, and their
+SSE publication remain to be connected before retiring the old monitor service.
+
+The unused Python `database.py` monitor save/list/count/stat helpers and their
+row converter have been removed. Native persistence, reads, import and
+statistics replace that database access surface. The separate Python
+`MonitoringService` remains until its active producers and stream are migrated.
