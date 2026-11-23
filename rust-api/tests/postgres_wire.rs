@@ -2956,12 +2956,20 @@ fn exercise_conversation_runtime(
     assert_eq!(claimed.status, 200);
     let codetether_api::json::Value::Object(claimed) = codetether_api::json::parse(std::str::from_utf8(&claimed.body).unwrap()).unwrap() else { panic!("claim") };
     let release = codetether_api::json::encode(&codetether_api::json::Value::Object(codetether_api::json::Object::from([
+        ("task_id".into(), codetether_api::json::Value::String("http-release".into())),
         ("run_id".into(), claimed["run_id"].clone()), ("status".into(), codetether_api::json::Value::String("failed".into())), ("error".into(), codetether_api::json::Value::String("provider currently overloaded".into())),
         ("session_id".into(), codetether_api::json::Value::String("s1".into())),
     ])));
     let foreign_release = release.replace("s1", "conflicting");
     assert_eq!(client.post_json("/v1/agent/tasks/http-release/release", foreign_release.as_bytes()).unwrap().status, 403);
-    let released = client.post_json("/v1/agent/tasks/http-release/release", release.as_bytes()).unwrap();
+    let worker_release = "/v1/worker/tasks/release";
+    assert_eq!(anonymous.post_json(worker_release, release.as_bytes()).unwrap().status, 401);
+    assert_eq!(client.get_json(worker_release).unwrap().status, 405);
+    assert_eq!(client.post_json(worker_release, br#"{"task_id":"http-release","status":"completed"}"#).unwrap().status, 422);
+    assert_eq!(client.post_json(worker_release, release.replace("http-release", "http-claim-foreign").as_bytes()).unwrap().status, 403);
+    assert_eq!(client.post_json("/v1/agent/tasks/wrong/release", release.as_bytes()).unwrap().status, 422);
+    assert_eq!(client.post_json("/v1/worker/tasks/release?worker_id=forged", release.as_bytes()).unwrap().status, 422);
+    let released = client.post_json(worker_release, release.as_bytes()).unwrap();
     assert_eq!(released.status, 200);
     assert!(String::from_utf8(released.body).unwrap().contains("\"requeued\":true"));
     assert_eq!(heartbeat_probe.query("SELECT metadata->>'session_id',metadata->>'resume_session_id' FROM tasks WHERE id='http-release'", &[]).unwrap().rows, vec![vec![Some("s1".into()),Some("s1".into())]]);

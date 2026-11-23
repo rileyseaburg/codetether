@@ -4,6 +4,19 @@ This is CodeTether's standard-library-only Rust control plane. It has no third-p
 
 **The application has not cut over.** Normal executable startup applies migrations and serves the implemented APIs on loopback using issuer-bound Keycloak verification. Workload authentication and background-service startup remain incomplete. Root `make dev` still starts the Python API and web UI.
 
+## Worker release contract
+
+The Rust API accepts `POST /v1/worker/tasks/release` with `task_id`,
+`run_id`, `status`, and optional `result`, `error`, and `session_id`.
+Workers must echo the run ID returned by claim. The verified workload identity
+and current durable lease authorize release; body or header worker IDs are only
+assertions and cannot override that identity. The task-specific release route
+uses the same implementation, including retry and loop feedback.
+
+The agent now retains the claim's run ID in its task timeline and includes it
+in release requests. Extended heartbeat compatibility remains unfinished;
+this release change alone does not enable a complete worker lifecycle.
+
 ## Checks
 
 From the repository root:

@@ -10,6 +10,10 @@ use crate::{
     json::{self, Object, Value},
     timestamp::Timestamp,
 };
+pub const WORKER_PATH: &str = "/v1/worker/tasks/release";
+pub fn recognizes(path: &str) -> bool {
+    path == WORKER_PATH || route(path).is_some()
+}
 pub fn route(path: &str) -> Option<String> {
     crate::conversations::worker_sync_http::segment(
         path.strip_prefix("/v1/agent/tasks/")?
@@ -27,7 +31,10 @@ pub fn handle<P: crate::execution::store::Publisher>(
     now: &Timestamp,
     publisher: &P,
 ) -> Option<Response> {
-    let task = route(request.path())?;
+    if !recognizes(request.path()) {
+        return None;
+    }
+    let path_task = route(request.path());
     let worker = match identity.verify_worker() {
         Ok(worker) if !worker.id.is_empty() && !worker.tenant.is_empty() => worker,
         Ok(_) | Err(worker_sync::Error::Unauthenticated) => {
@@ -40,6 +47,18 @@ pub fn handle<P: crate::execution::store::Publisher>(
         let mut response = failure(405, "method_not_allowed");
         response.headers.push(("Allow".into(), "POST".into()));
         return Some(response);
+    }
+    if request.target.contains('?') {
+        return Some(failure(422, "unexpected_release_parameters"));
+    }
+    let mut asserted = request.header_values("x-worker-id");
+    if let Some(id) = asserted.next() {
+        if asserted.next().is_some() || std::str::from_utf8(id).is_err() {
+            return Some(failure(422, "invalid_worker_header"));
+        }
+        if id != worker.id.as_bytes() {
+            return Some(failure(403, "worker_mismatch"));
+        }
     }
     if request.body.len() > 2 * 1024 * 1024 {
         return Some(failure(413, "completion_too_large"));
@@ -70,9 +89,23 @@ pub fn handle<P: crate::execution::store::Publisher>(
     {
         return Some(failure(403, "worker_mismatch"));
     }
+    let body_task = match string(&body, "task_id") {
+        Ok(value) => value,
+        Err(()) => return Some(failure(422, "invalid_task_id")),
+    };
+    if path_task
+        .as_deref()
+        .zip(body_task)
+        .is_some_and(|(path, body)| path != body)
+    {
+        return Some(failure(422, "task_id_mismatch"));
+    }
+    let Some(task) = path_task.as_deref().or(body_task) else {
+        return Some(failure(422, "task_id_required"));
+    };
     let parsed = (|| {
         Ok::<_, ()>(Completion {
-            task: &task,
+            task,
             run: string(&body, "run_id")?.ok_or(())?,
             status: string(&body, "status")?.ok_or(())?,
             result: string(&body, "result")?,
@@ -103,7 +136,9 @@ pub fn handle<P: crate::execution::store::Publisher>(
         Ok(outcome) => {
             let mut response = no_store(Response::json(200, &Value::Object(outcome.receipt)));
             if outcome.loop_feedback_failed {
-                response.headers.push(("X-CodeTether-Loop-Feedback-Errors".into(), "1".into()));
+                response
+                    .headers
+                    .push(("X-CodeTether-Loop-Feedback-Errors".into(), "1".into()));
             }
             if outcome.publication.is_err() {
                 response

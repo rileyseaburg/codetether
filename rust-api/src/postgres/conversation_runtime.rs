@@ -115,7 +115,7 @@ impl<A: Authenticate> Runtime<A> {
         let unregister = super::worker_unregister::route(path).is_some();
         let execution = super::execution_rest::route(path).is_some();
         let claim = super::execution_claim_http::recognizes(path);
-        let finish = super::execution_finish_http::route(path).is_some();
+        let finish = super::execution_finish_http::recognizes(path);
         let renew = super::execution_renew_http::route(path).is_some();
         let worker_run = super::worker_run::route(path).is_some();
         let worker_input = super::worker_input::route(path).is_some();
