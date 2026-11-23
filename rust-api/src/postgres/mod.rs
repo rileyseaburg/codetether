@@ -916,3 +916,5 @@ pub mod github_progress_scheduler;
 pub mod github_issues;
 
 pub mod github_issue_publish;
+
+pub mod github_incident_reports;

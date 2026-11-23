@@ -525,6 +525,16 @@ Confirmed and uncertain outcomes are recorded using the private ticket. If
 recording fails after a POST, the reservation remains and no repeat POST is
 allowed. The authenticated incident HTTP route remains to be connected.
 
+`postgres::github_incident_reports::admit` now persists an incident before
+planning or publication. Migration 122 scopes a request key to its tenant,
+installation and repository, binds the workspace/worker/model, and stores the
+exact request, server-generated report ID and database reporting timestamp.
+A matching retry returns the original ID and time; changed content or binding
+conflicts. Authorization runs before and after admission in one transaction.
+Admission alone does not perform network I/O. The incident orchestrator must
+still persist its selected action and connect admission, search, publication,
+and the authenticated HTTP route.
+
 ## Agent provenance verifier
 
 `provenance::verify` implements the local Agent Provenance Framework checks

@@ -17948,3 +17948,51 @@ fn exercise_github_issue_publish<A:codetether_api::postgres::conversation_runtim
     assert!(matches!(runtime.publish_github_issue_checked(binding,&gateway,&sent,&revoked,||Ok(())),Err(Error::Forbidden)));
     monitor.set_nonblocking(true).unwrap();assert!(monitor.accept().is_err());
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image"]
+fn github_incident_admission_pins_report_and_timestamp() {
+    use codetether_api::{json::{self,Value},postgres::{github_incident_reports::admit,github_inbox::Binding,usage,execution_claim::Error}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('incident-tenant','incident'); INSERT INTO workspaces(id,tenant_id,name,path) VALUES('incident-workspace','incident-tenant','Incidents','/incidents')").unwrap();
+    let binding=Binding{tenant:"incident-tenant",installation:7,repository:"owner/repo",workspace:"incident-workspace",worker:"safe-worker",model:"model"};
+    let Value::Object(request)=json::parse(r#"{"repo":"owner/repo","installation_id":7,"fingerprint":"abc","namespace":"prod","message":"Pod failed"}"#).unwrap() else{panic!()};
+    let mut checks=0;
+    let denied=admit(&config,&binding,"denied",&request,|_|{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}});
+    assert!(matches!(denied,Err(Error::Forbidden)),"{denied:?}; checks={checks}");
+    assert_eq!(c.query("SELECT count(*)::text FROM github_incident_reports",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.batch("CREATE FUNCTION fail_incident_admit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER fail_incident_admit AFTER INSERT ON github_incident_reports DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_incident_admit()").unwrap();
+    assert!(matches!(admit(&config,&binding,"commit-failure",&request,|_|Ok(())),Err(Error::OutcomeUnknown)));
+    assert_eq!(c.query("SELECT count(*)::text FROM github_incident_reports",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.batch("DROP TRIGGER fail_incident_admit ON github_incident_reports; DROP FUNCTION fail_incident_admit()").unwrap();
+    let reports=std::thread::scope(|s|{
+        let a=s.spawn(||admit(&config,&binding,"report-1",&request,|_|Ok(())).unwrap());
+        let b=s.spawn(||admit(&config,&binding,"report-1",&request,|_|Ok(())).unwrap());
+        [a.join().unwrap(),b.join().unwrap()]
+    });
+    assert_eq!(reports[0].report_id,reports[1].report_id);
+    assert_eq!(reports[0].reported_at.json_string(),reports[1].reported_at.json_string());
+    assert_eq!(reports[0].incident.repository(),binding.repository);
+    assert_eq!(reports[0].incident.installation(),binding.installation);
+    // Persisted time, not the next process's wall clock, governs rendered output.
+    c.batch("UPDATE github_incident_reports SET reported_at='2020-01-01T01:02:03Z' WHERE request_id='report-1'").unwrap();
+    let replay=admit(&config,&binding,"report-1",&request,|_|Ok(())).unwrap();
+    assert_eq!(replay.report_id,reports[0].report_id);
+    let Value::Object(empty_search)=json::parse(r#"{"total_count":0,"incomplete_results":false,"items":[]}"#).unwrap() else{panic!()};
+    assert!(replay.incident.plan(&empty_search,&replay.reported_at).unwrap().body.contains("2020-01-01T01:02:03Z"));
+    let next=admit(&config,&binding,"report-2",&request,|_|Ok(())).unwrap();assert_ne!(next.report_id,replay.report_id);
+    let mut changed=request.clone();changed.insert("message".into(),Value::String("Different".into()));
+    assert!(matches!(admit(&config,&binding,"report-1",&changed,|_|Ok(())),Err(Error::Conflict)));
+    assert!(matches!(admit(&config,&Binding{worker:"other",..binding},"report-1",&request,|_|Ok(())),Err(Error::Conflict)));
+    assert!(matches!(admit(&config,&Binding{tenant:"foreign",..binding},"report-1",&request,|_|Ok(())),Err(Error::Forbidden)));
+    assert!(matches!(admit(&config,&Binding{repository:"other/repo",..binding},"report-1",&request,|_|panic!()),Err(Error::Forbidden)));
+    assert!(matches!(admit(&config,&Binding{installation:8,..binding},"report-1",&request,|_|panic!()),Err(Error::Forbidden)));
+    assert!(matches!(admit(&config,&binding,"report-1",&request,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    for key in ["".to_string(),"x".repeat(256),"bad\nkey".into()] {assert!(matches!(admit(&config,&binding,&key,&request,|_|panic!()),Err(Error::Invalid)));}
+    changed.insert("extra".into(),Value::String("x".repeat(256*1024)));
+    assert!(matches!(admit(&config,&binding,"large",&changed,|_|panic!()),Err(Error::Invalid)));
+    assert_eq!(c.query("SELECT count(*)::text FROM github_incident_reports",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+}
