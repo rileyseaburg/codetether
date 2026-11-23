@@ -64,6 +64,12 @@ For Forgejo-origin tasks, output and the corresponding session transcript are
 committed in the same transaction. Missing sessions receive a stable task-derived
 ID and verified tenant ownership. Typed events are preserved, including events
 without narration; transcript ownership conflicts reject the entire append.
+`forgejo::events` normalizes stored messages and recursively redacts credential
+fields before hashing and publication. Its `ct-v1` IDs depend on the task, durable
+message ID, event part, type, and redacted payload rather than window position.
+`forgejo::publisher` reconciles these IDs against existing events and stops on
+uncertain writes; retrying relists before appending. This is the publication
+core only: a concrete authenticated HTTP transport and runtime wiring remain.
 Remote Forgejo transcript publication is not connected yet, so the Python
 output implementation remains until that replacement is verified.
 
