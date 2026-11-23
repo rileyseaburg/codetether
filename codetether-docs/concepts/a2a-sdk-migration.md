@@ -1,5 +1,10 @@
 # A2A SDK Migration Guide
 
+> Historical guide to the Python SDK migration. The Rust migration is tracked
+> in [rust-api/README.md](../../rust-api/README.md). The unused Python
+> `a2a_errors.py` module has been removed; its captured error-format contracts
+> are preserved in Rust under `rust-api/src/protocol/errors/`.
+
 ## Overview
 
 CodeTether v1.2.0 introduces full compliance with the A2A Protocol v0.3 specification using the official `a2a-sdk` from Google. This migration ensures that CodeTether can interoperate with any A2A-compliant agent or client while preserving all existing functionality.

@@ -43,7 +43,7 @@ seconds, milliseconds, negative fractions, and out-of-range numbers. The expecte
 records precede database timestamp parsing; invalid strings are intentionally
 still present at this projection stage.
 
-`errors.json` was captured on 2026-11-22 from the current working copy of
+`errors.json` was captured on 2026-11-22 from the then-current working copy of
 `a2a_server/a2a_errors.py`, using its real error constructors, `to_jsonrpc_error`,
 `to_problem_details`, and `to_http_response` methods. No network or database was
 used. Inputs contain only synthetic identifiers and messages.
@@ -61,7 +61,10 @@ these cases. They do not prove parity of every Python error constructor or
 exception-conversion decorator, nor of the separate root JSON-RPC handler.
 
 The source blob hash for `a2a_errors.py` at capture was
-`762d4c5327150352c350fc6ee19495d5636c3b44`.
+`762d4c5327150352c350fc6ee19495d5636c3b44`. The unused Python module has
+been removed; its source remains in Git history. These checked-in fixtures
+remain the regression baseline for `src/protocol/errors/` and require no
+Python installation or fixture regeneration.
 
 `root_rpc.json` was captured from `JSONRPCRequest`, `JSONRPCResponse`, and
 `JSONRPCError` in `a2a_server/models.py` (source blob

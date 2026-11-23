@@ -1,4 +1,4 @@
-//! Error registry matching `a2a_server/a2a_errors.py`.
+//! Error registry preserving the captured legacy A2A wire identities.
 
 macro_rules! registry {
     ($($variant:ident => ($name:literal, $code:literal, $status:literal, $message:literal)),+ $(,)?) => {
