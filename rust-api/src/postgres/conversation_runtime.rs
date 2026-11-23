@@ -189,6 +189,11 @@ impl<A: Authenticate> Runtime<A> {
             let config=super::email_debug::Config::from_env();
             return Some(super::email_debug::handle(request,&identity,&self.opa,&self.roles,config.as_ref()));
         }
+        if path == super::email_contact::PATH {
+            let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
+            let Some(config)=super::email_contact::Config::from_env() else {return Some(super::execution_rest::failure(503,"contact_not_configured"))};
+            return Some(super::email_contact::handle(request,&identity,&self.opa,&self.roles,&config));
+        }
         if path == super::email_http::PATH {
             return Some(super::email_http::handle(self, request, now));
         }

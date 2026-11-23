@@ -124,7 +124,7 @@ impl<A: Authenticate> Runtime<A> {
             .map_err(Error::Commit)
     }
 }
-fn sender_matches(context: &Object, supplied: &str) -> bool {
+pub(super) fn sender_matches(context: &Object, supplied: &str) -> bool {
     context.get("email_verified") == Some(&Value::Bool(true))
         && matches!(context.get("email"),Some(Value::String(email)) if same_mailbox(email,supplied))
 }

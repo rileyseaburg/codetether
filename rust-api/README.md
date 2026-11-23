@@ -8036,3 +8036,43 @@ The raw payload echo route `/v1/email/test-inbound` is retired with an authorize
 410 response that points to the preview and authenticated inbound APIs; it never
 returns the submitted payload. The Python inbound production handler and contact
 forwarder remain pending migration/removal.
+
+### Native contact forwarding and inbound Python removal
+
+`a2a_server/email_inbound.py` and its Python router mount are removed. Native
+`POST /v1/email/inbound` remains the normalized authenticated continuation API:
+JSON or text-only multipart fields are exactly `delivery_id`, `from`, `to`,
+`subject`, and `text`. It verifies the sender's identity, authorizes the target
+workspace/session, and commits the continuation task and inbound audit together
+with a delivery receipt. Raw SendGrid webhook payloads are not this contract;
+a provider adapter must authenticate and normalize them before submission.
+
+Contact mail now uses the separate native `POST /v1/email/contact` endpoint.
+It accepts exactly four JSON strings: `from`, `to`, `subject`, and `text`, with
+a one-MiB request limit. Configure `CODETETHER_EMAIL_DELIVERY_FILE` for tenant,
+local mail gateway, sender and API-key file, `EMAIL_INBOUND_DOMAIN` for accepted
+recipient domain, and `CONTACT_FORWARD_EMAIL` for the fixed forwarding mailbox.
+There is no default personal mailbox. Accepted local parts are `info`, `support`,
+`hello`, `contact`, `help`, and `sales`, optionally with plus addressing.
+
+The caller must have a verified matching email address, belong to the configured
+tenant, and pass OPA `email:write`. Authority is rechecked immediately before the
+single provider request. Submitted addresses cannot select the delivery gateway
+or forwarding recipient. Contact forwarding sends plain text with the verified
+sender as Reply-To, never embeds submitted HTML, never follows redirects, and
+never retries automatically. Provider acceptance (200/202) produces HTTP 202;
+other provider responses produce 502, and transport uncertainty produces 503
+`contact_delivery_outcome_unknown`. A 202 means provider acceptance, not inbox
+delivery. The forwarding operation is synchronous and has no durable receipt;
+clients must not automatically retry an uncertain response.
+
+Real-OPA/local-mail-service tests cover tenant isolation, sender impersonation,
+revoked authority, foreign recipient domains, fixed forwarding destinations,
+plain-text output, provider rejection and unknown delivery outcomes. These tests
+send no external email. Existing database-backed continuation tests cover the
+separate durable reply/task flow.
+
+The removed Python handler's two now-unused database helpers
+(`db_log_inbound_email` and `db_update_inbound_email`) are also deleted. Native
+reply processing retains its transactional inbound audit; existing database
+records and schema are not deleted.

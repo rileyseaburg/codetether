@@ -33,6 +33,8 @@ impl IdentityVerifier for Identity {
         }
         Ok(Object::from([
             ("user_id".into(), Value::String("user".into())),
+            ("email".into(), Value::String("user@example.test".into())),
+            ("email_verified".into(), Value::Bool(true)),
             ("tenant_id".into(), Value::String("tenant".into())),
             (
                 "roles".into(),
@@ -91,6 +93,7 @@ fn diagnostics_share_production_parsers_and_require_live_admin_authority() {
     }
     let config = Config::new("inbound.example", "task").unwrap();
     let roles = RoleConfig::default();
+    exercise_contact(&opa, &roles);
     let call =
         |req: &Request, who: &Identity| email_debug::handle(req, who, &opa, &roles, Some(&config));
     for path in [
@@ -311,4 +314,130 @@ fn diagnostics_share_production_parsers_and_require_live_admin_authority() {
         .status,
         413
     );
+}
+
+fn exercise_contact(opa: &Opa, roles: &RoleConfig) {
+    use codetether_api::{
+        http::{client::LocalClient, read_request},
+        postgres::email_contact::{self, Config, PATH},
+    };
+    use std::io::{BufReader, Write};
+    for (provider, expected) in [
+        (Some(202), 202),
+        (Some(200), 202),
+        (Some(302), 502),
+        (Some(500), 502),
+        (None, 503),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let client = LocalClient::new(listener.local_addr().unwrap(), Duration::from_secs(2))
+            .unwrap()
+            .with_bearer("synthetic-contact-key")
+            .unwrap();
+        let config = Config::new(
+            "tenant",
+            "inbound.example",
+            "operator@example.test",
+            "sender@example.test",
+            client.clone(),
+        )
+        .unwrap();
+        let mut req = request(
+            "POST",
+            PATH,
+            r#"{"from":"user@example.test","to":"support@inbound.example","subject":"Help","text":"Question <script> not HTML"}"#,
+        );
+        req.headers[0].value = b"application/json".to_vec();
+        for who in [identity("viewer", false), identity("admin", true)] {
+            assert_eq!(
+                email_contact::handle(&req, &who, opa, roles, &config).status,
+                403
+            );
+        }
+        let foreign = Config::new(
+            "other-tenant",
+            "inbound.example",
+            "operator@example.test",
+            "sender@example.test",
+            client,
+        )
+        .unwrap();
+        assert_eq!(
+            email_contact::handle(&req, &identity("admin", false), opa, roles, &foreign).status,
+            403
+        );
+        for (old, new, status) in [
+            ("user@example.test", "forged@example.test", 403),
+            ("support@inbound.example", "support@foreign.example", 422),
+            ("support@inbound.example", "random@inbound.example", 422),
+        ] {
+            let mut invalid = request(
+                "POST",
+                PATH,
+                &String::from_utf8(req.body.clone())
+                    .unwrap()
+                    .replace(old, new),
+            );
+            invalid.headers[0].value = b"application/json".to_vec();
+            assert_eq!(
+                email_contact::handle(&invalid, &identity("admin", false), opa, roles, &config)
+                    .status,
+                status
+            );
+        }
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        let server = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < deadline);
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(e) => panic!("{e}"),
+                }
+            };
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let sent = read_request(&mut BufReader::new(stream.try_clone().unwrap())).unwrap();
+            assert_eq!(sent.target, "/v3/mail/send");
+            assert_eq!(
+                sent.header_values("authorization").next(),
+                Some(b"Bearer synthetic-contact-key".as_slice())
+            );
+            let Value::Object(payload) =
+                json::parse(std::str::from_utf8(&sent.body).unwrap()).unwrap()
+            else {
+                panic!()
+            };
+            assert_eq!(
+                payload["reply_to"],
+                Value::Object(Object::from([(
+                    "email".into(),
+                    Value::String("user@example.test".into())
+                )]))
+            );
+            let encoded = json::encode(&Value::Object(payload));
+            assert!(encoded.contains("operator@example.test"));
+            assert!(encoded.contains("text/plain"));
+            assert!(!encoded.contains("text/html"));
+            if let Some(status) = provider {
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .unwrap();
+            }
+        });
+        let result = email_contact::handle(&req, &identity("admin", false), opa, roles, &config);
+        assert_eq!(result.status, expected);
+        assert!(!String::from_utf8_lossy(&result.body).contains("operator@example.test"));
+        server.join().unwrap();
+    }
 }

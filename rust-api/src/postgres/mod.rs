@@ -523,6 +523,7 @@ pub mod webhook_config;
 pub mod notification_worker;
 pub mod notification_job;
 pub mod email_config;
+pub mod email_contact;
 
 pub mod notification_email;
 
