@@ -2493,3 +2493,12 @@ The native HTTP route is **not enabled** by this change. Installation/repository
 binding, durable admission, installation token acquisition, mention dispatch, and
 result comments remain migration work. Keep the existing Python integration until
 those replacements are usable; envelope validation alone is not delivery acceptance.
+
+GitHub mention normalization is also available in `github::mention` and
+`github::payload`. It covers the five existing mention event families, bot alias
+boundaries, explicit fix/assignment/retry language, self-authored event exclusion,
+new mentions on edits, review-change requests, and inline review context. A parsed
+context is not permission to execute: the caller still needs configured installation
+and repository ownership checks and durable task admission. These modules are not
+yet attached to the HTTP route; Python mention helpers remain in use until that
+cutover.
