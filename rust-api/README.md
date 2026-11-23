@@ -4285,3 +4285,11 @@ or a review named by its durable recovery receipt. They do not perform repair
 admission, verify progress, or create another recovery review. A missing receipt
 remains retryable, and an operator-input outcome stops the legacy activity.
 These adapters remain until the enclosing Temporal orchestration is migrated.
+
+
+The Python review-owner periodic reconciler and settled-CI retry loop have been
+removed, including their startup hook. Configure `review_owners` or
+`review_repositories` in the Rust publication worker for periodic review
+progression, missed-event reconciliation, and CI retries. Legacy Python signed
+PR event adapters remain while their enclosing webhook and Temporal workflows
+are migrated; they no longer launch a second periodic review loop.
