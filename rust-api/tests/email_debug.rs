@@ -2,7 +2,7 @@ use codetether_api::{
     http::{Header, Request},
     json::{self, Object, Value},
     policy::{Opa, Rule, access::IdentityVerifier, input::RoleConfig},
-    postgres::email_debug::{self, Config, EXTRACT, PARSE, TEST},
+    postgres::email_debug::{self, BUILD, Config, EXTRACT, MODEL, PARSE, TEST},
     protocol::rpc::tasks::AccessError,
 };
 use std::{
@@ -122,6 +122,88 @@ fn diagnostics_share_production_parsers_and_require_live_admin_authority() {
         .status,
         403
     );
+    let build = request(
+        "GET",
+        &format!("{BUILD}?codebase_id=WorkSpace&session_id=Session"),
+        "",
+    );
+    let response = call(&build, &identity("admin", false));
+    assert_eq!(response.status, 200);
+    let Value::Object(body) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        body["reply_to_address"],
+        Value::String("task+Session+WorkSpace@inbound.example".into())
+    );
+    let single = request("GET", &format!("{BUILD}?session_id=Session"), "");
+    assert_eq!(call(&single, &identity("admin", false)).status, 200);
+    assert_eq!(
+        email_debug::handle(&single, &identity("admin", false), &opa, &roles, None).status,
+        503
+    );
+    let model = request(
+        "GET",
+        &format!("{MODEL}?subject=Re%3A+hello+%5Bmodel%3Aprovider%2FCaseSensitive%5D"),
+        "",
+    );
+    let response = call(&model, &identity("admin", false));
+    assert_eq!(response.status, 200);
+    let Value::Object(body) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        body["parsed_model"],
+        Value::String("provider/CaseSensitive".into())
+    );
+    assert_eq!(body["cleaned_subject"], Value::String("Re: hello".into()));
+    assert_eq!(body["available_aliases"], Value::Array(vec![]));
+    for query in [
+        "subject=%5Bmodel%3Aone%5D%5Buse%3Atwo%5D",
+        "subject=%00",
+        "subject=one&subject=two",
+        "subject=x&unknown=y",
+        "subject=%GG",
+    ] {
+        assert_eq!(
+            call(
+                &request("GET", &format!("{MODEL}?{query}"), ""),
+                &identity("admin", false)
+            )
+            .status,
+            422
+        );
+    }
+    for query in [
+        "session_id=x&session_id=y",
+        "session_id=x%2By",
+        "session_id=",
+        "codebase_id=x",
+        "session_id=x&unknown=y",
+        "session_id=x&codebase_id=",
+    ] {
+        assert_eq!(
+            call(
+                &request("GET", &format!("{BUILD}?{query}"), ""),
+                &identity("admin", false)
+            )
+            .status,
+            422
+        );
+    }
+    for req in [&build, &model] {
+        for who in [identity("viewer", false), identity("admin", true)] {
+            assert_eq!(call(req, &who).status, 403);
+        }
+        let post = request("POST", &req.target, "");
+        assert_eq!(call(&post, &identity("admin", false)).status, 405);
+    }
+    let raw = request("POST", "/v1/email/test-inbound", "private payload");
+    let response = call(&raw, &identity("admin", false));
+    assert_eq!(response.status, 410);
+    assert!(!String::from_utf8_lossy(&response.body).contains("private payload"));
     let diagnostic = request("POST", TEST, "");
     let response = call(&diagnostic, &identity("admin", false));
     assert_eq!(response.status, 200);

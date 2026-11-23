@@ -19,7 +19,7 @@ import re
 from datetime import datetime
 from typing import Optional, Dict, Any
 
-from fastapi import APIRouter, Request, HTTPException, Form, UploadFile, File
+from fastapi import APIRouter, Request, HTTPException, Form
 from pydantic import BaseModel
 
 logger = logging.getLogger(__name__)
@@ -249,25 +249,6 @@ def extract_reply_body(text: str, html: Optional[str] = None) -> str:
         result = text.strip()
 
     return result
-
-
-def build_reply_to_address(
-    session_id: str,
-    codebase_id: Optional[str] = None,
-    domain: Optional[str] = None,
-) -> str:
-    """
-    Build the reply-to address for outbound emails.
-
-    Format: task+{session_id}@{domain}
-    Or: task+{session_id}+{codebase_id}@{domain}
-    """
-    domain = domain or EMAIL_INBOUND_DOMAIN
-    prefix = EMAIL_REPLY_PREFIX
-
-    if codebase_id:
-        return f'{prefix}+{session_id}+{codebase_id}@{domain}'
-    return f'{prefix}+{session_id}@{domain}'
 
 
 def is_contact_email(to_address: str) -> bool:
@@ -617,81 +598,3 @@ Subject: {context.subject}
             else str(task.status),
             'metadata': task.metadata,
         }
-
-
-@email_router.get('/test-reply-address')
-async def test_reply_address(
-    session_id: str,
-    codebase_id: Optional[str] = None,
-):
-    """
-    Test endpoint to generate a reply-to address.
-
-    Useful for debugging the email reply flow.
-    """
-    address = build_reply_to_address(session_id, codebase_id)
-    parsed = parse_reply_to_address(address)
-
-    return {
-        'reply_to_address': address,
-        'parsed_back': parsed,
-        'domain': EMAIL_INBOUND_DOMAIN,
-        'prefix': EMAIL_REPLY_PREFIX,
-    }
-
-
-@email_router.get('/test-model-parsing')
-async def test_model_parsing(subject: str):
-    """
-    Test endpoint to verify model parsing from email subjects.
-
-    Example subjects:
-    - "Re: Task completed [model:claude-sonnet]"
-    - "[use:gpt-4o] Please fix the bug"
-    - "[with:gemini] Review my code"
-    - "Re: Task [model:anthropic/claude-sonnet-4-20250514]"
-
-    Supported model aliases:
-    - claude, claude-sonnet, sonnet, opus, haiku
-    - gpt-4, gpt-4o, gpt-4-turbo, o1, o3
-    - gemini, gemini-pro, gemini-flash
-    - minimax, m1, grok
-    """
-    model, cleaned_subject = parse_model_from_subject(subject)
-
-    return {
-        'original_subject': subject,
-        'cleaned_subject': cleaned_subject,
-        'parsed_model': model,
-        'available_aliases': sorted(MODEL_ALIASES.keys()),
-    }
-
-
-@email_router.post('/test-inbound')
-async def test_inbound_parse(
-    request: Request,
-):
-    """
-    Debug endpoint to inspect raw inbound parse payload.
-
-    Use this to troubleshoot SendGrid webhook configuration.
-    """
-    # Get form data
-    form_data = await request.form()
-
-    # Log all fields
-    fields = {}
-    for key in form_data.keys():
-        value = form_data.get(key)
-        if isinstance(value, UploadFile):
-            fields[key] = f'<UploadFile: {value.filename}>'
-        else:
-            fields[key] = str(value)[:500]  # Truncate long values
-
-    logger.info(f'Test inbound parse received fields: {list(fields.keys())}')
-
-    return {
-        'success': True,
-        'fields_received': list(fields.keys()),
-        'sample_data': fields,
-    }

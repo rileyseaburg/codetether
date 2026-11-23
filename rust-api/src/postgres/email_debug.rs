@@ -11,6 +11,8 @@ use crate::{
         input::{RoleConfig, build_input},
     },
 };
+pub const BUILD: &str = "/v1/email/test-reply-address";
+pub const MODEL: &str = "/v1/email/test-model-parsing";
 pub const PREVIEW: &str = "/v1/email/preview";
 pub const TEST: &str = "/v1/email/test";
 pub const PARSE: &str = "/v1/email/inbound/parse-test";
@@ -32,17 +34,24 @@ impl Config {
     }
     pub fn from_env() -> Option<Self> {
         let domain = std::env::var("EMAIL_INBOUND_DOMAIN").ok()?;
-        let prefix = std::env::var("EMAIL_REPLY_PREFIX").unwrap_or_else(|_| "task".into());
+        let prefix = match std::env::var("EMAIL_REPLY_PREFIX") {
+            Ok(prefix) => prefix,
+            Err(std::env::VarError::NotPresent) => "task".into(),
+            Err(_) => return None,
+        };
         Self::new(&domain, &prefix)
     }
 }
 pub fn recognizes(path: &str) -> bool {
-    matches!(path, TEST | PREVIEW | PARSE | EXTRACT) || retired(path)
+    matches!(path, TEST | PREVIEW | PARSE | EXTRACT | BUILD | MODEL) || retired(path)
 }
 fn retired(path: &str) -> bool {
     matches!(
         path,
-        "/v1/email/test/send" | "/v1/email/test/emails" | "/v1/email/inbound/test"
+        "/v1/email/test/send"
+            | "/v1/email/test/emails"
+            | "/v1/email/inbound/test"
+            | "/v1/email/test-inbound"
     ) || path.starts_with("/v1/email/test/emails/")
 }
 pub fn handle(
@@ -96,6 +105,68 @@ pub fn handle(
         ));
     }
     let result = match request.path() {
+        BUILD | MODEL => {
+            if request.method != "GET" {
+                return failure(405, "method_not_allowed");
+            }
+            let Some(query) = diagnostic_query(request) else {
+                return failure(422, "invalid_email_debug_query");
+            };
+            if request.path() == BUILD {
+                if query
+                    .keys()
+                    .any(|key| !["session_id", "codebase_id"].contains(&key.as_str()))
+                {
+                    return failure(422, "invalid_email_debug_query");
+                }
+                let Some(session) = query.get("session_id") else {
+                    return failure(422, "missing_session_id");
+                };
+                let Some(config) = config else {
+                    return failure(503, "email_ingress_not_configured");
+                };
+                let workspace = query.get("codebase_id").map(String::as_str);
+                let Ok(address) = config.routing.build(session, workspace) else {
+                    return failure(422, "invalid_reply_address");
+                };
+                Value::Object(Object::from([
+                    ("reply_to_address".into(), Value::String(address)),
+                    ("domain".into(), Value::String(config.domain.clone())),
+                    ("prefix".into(), Value::String(config.prefix.clone())),
+                    (
+                        "parsed_back".into(),
+                        Value::Object(Object::from([
+                            ("session_id".into(), Value::String(session.clone())),
+                            (
+                                "codebase_id".into(),
+                                workspace
+                                    .map(|s| Value::String(s.into()))
+                                    .unwrap_or(Value::Null),
+                            ),
+                            ("task_id".into(), Value::Null),
+                        ])),
+                    ),
+                ]))
+            } else {
+                let Some(subject) = query.get("subject").filter(|_| query.len() == 1) else {
+                    return failure(422, "invalid_email_debug_query");
+                };
+                let Ok((model, cleaned)) =
+                    reply::subject_model(subject, &std::collections::BTreeMap::new())
+                else {
+                    return failure(422, "invalid_subject");
+                };
+                Value::Object(Object::from([
+                    ("original_subject".into(), Value::String(subject.clone())),
+                    ("cleaned_subject".into(), Value::String(cleaned)),
+                    (
+                        "parsed_model".into(),
+                        model.map(Value::String).unwrap_or(Value::Null),
+                    ),
+                    ("available_aliases".into(), Value::Array(vec![])),
+                ]))
+            }
+        }
         TEST => {
             if request.method != "POST" {
                 return failure(405, "method_not_allowed");
@@ -242,6 +313,23 @@ fn configuration_status(
         ),
     ]))
 }
+fn diagnostic_query(request: &Request) -> Option<std::collections::BTreeMap<String, String>> {
+    if request.target.len() > 16384 || !request.body.is_empty() {
+        return None;
+    }
+    let (_, query) = request.target.split_once('?')?;
+    let mut fields = std::collections::BTreeMap::new();
+    for pair in query.split('&') {
+        let (key, value) = pair.split_once('=')?;
+        let key = decode(key)?;
+        let value = decode(value)?;
+        if fields.insert(key, value).is_some() || fields.len() > 2 {
+            return None;
+        }
+    }
+    Some(fields)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -8013,3 +8013,26 @@ reply parsing, and `/v1/email/inbound` for real authenticated continuation tasks
 No simulator records are migrated: these were transient process-local fixtures.
 Native tests verify preview/delivery envelope parity for all three statuses,
 escaping, routing, malformed requests, and live OPA restrictions on retired routes.
+
+### Native reply-address and subject diagnostics
+
+`GET /v1/email/test-reply-address?session_id=...&codebase_id=...` now uses the
+native reply-address builder. `codebase_id` is optional; IDs retain their case,
+and invalid components or addresses exceeding mailbox limits are rejected.
+The response retains `reply_to_address`, `parsed_back`, `domain`, and `prefix`.
+The matching Python route and its unused address-building helper are removed.
+
+`GET /v1/email/test-model-parsing?subject=...` now uses the same subject parser
+as native inbound continuations. The response retains `original_subject`,
+`cleaned_subject`, `parsed_model`, and `available_aliases`. Native HTTP ingress
+currently uses no alias map, so `available_aliases` is empty: use the actual
+model identifier. Model identifiers are case-sensitive, and conflicting model
+tags are rejected. The old Python diagnostic's hard-coded model-release aliases
+are no longer advertised by this endpoint. This does not modify provider models.
+
+Both routes require live `email:admin` authorization before and after parsing,
+reject duplicate/unknown query fields and request bodies, and disable caching.
+The raw payload echo route `/v1/email/test-inbound` is retired with an authorized
+410 response that points to the preview and authenticated inbound APIs; it never
+returns the submitted payload. The Python inbound production handler and contact
+forwarder remain pending migration/removal.
