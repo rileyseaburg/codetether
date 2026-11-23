@@ -9501,5 +9501,19 @@ fn exercise_cronjob_reconcile<A>(db:&Database,runtime:&codetether_api::postgres:
     assert!(matches!(run(&mut fake),Err(Error::OutcomeUnknown)));assert_eq!(fake.writes,3);
     assert_eq!(conn.query("SELECT scheduler_namespace FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap().rows,vec![vec![None]]);
     conn.batch("DROP TRIGGER reject_cron_metadata ON cronjobs; DROP FUNCTION reject_cron_metadata();").unwrap();
+    use codetether_api::postgres::cronjob_reconcile::{reconcile_page,Page};
+    let other="bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    let foreign="cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    conn.query("INSERT INTO cronjobs(id,tenant_id,name,cron_expression,enabled) VALUES ($1,'t1','Disabled','* * * * *',false),($2,'t2','Foreign','* * * * *',true)",&[Some(other),Some(foreign)]).unwrap();
+    let scan=|identity:&Identity,after,limit,cluster:&mut Fake|reconcile_page(Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},identity,Page{backend:&backend,config:&config,now,after,limit},cluster);
+    assert!(matches!(scan(&Identity,None,0,&mut fake),Err(Error::Invalid)));
+    let first=scan(&Identity,None,1,&mut fake).unwrap();
+    assert_eq!(first.reconciled.len(),1);assert_eq!(first.reconciled[0].job_id,job);assert_eq!(first.next_cursor.as_deref(),Some(job));
+    let second=scan(&Identity,first.next_cursor.as_deref(),1,&mut fake).unwrap();
+    assert_eq!(second.reconciled.len(),1);assert_eq!(second.reconciled[0].job_id,other);assert!(second.next_cursor.is_none());
+    let before=fake.writes;fake.fail=true;
+    let stopped=scan(&Identity,None,100,&mut fake).unwrap();
+    assert_eq!(stopped.halted,Some((job.into(),Error::OutcomeUnknown)));assert!(stopped.next_cursor.is_none());assert_eq!(fake.writes,before+1);
+    conn.query("DELETE FROM cronjobs WHERE id=$1 OR id=$2",&[Some(other),Some(foreign)]).unwrap();
     conn.query("DELETE FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap();
 }

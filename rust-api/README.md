@@ -1536,3 +1536,12 @@ uncertainty or a database failure after cluster success returns `OutcomeUnknown`
 callers must reconcile that resource instead of assuming the cluster rolled back.
 The operation is available to the control plane; automatic Knative reconciliation
 and public endpoint wiring are still pending.
+
+`postgres::cronjob_reconcile::reconcile_page` scans up to 100 stored jobs at a
+time using tenant-scoped keyset pagination. Disabled jobs are included so their
+cluster resources can be suspended. Each reconciliation rechecks live identity,
+OPA permissions, and job ownership; identity cannot change tenants mid-page.
+Reports retain acknowledged results, per-job conflicts, and the continuation
+cursor. Loss of authorization, unavailable dependencies, or uncertain writes
+halt the page without a continuation cursor, retaining the affected job ID for
+operator reconciliation. Automatic polling/startup wiring remains pending.

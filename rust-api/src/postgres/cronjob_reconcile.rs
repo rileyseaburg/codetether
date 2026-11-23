@@ -101,3 +101,114 @@ pub fn reconcile(
     command(&mut conn, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(reconciled)
 }
+
+pub struct Page<'a> {
+    pub backend: &'a cron::Runtime,
+    pub config: &'a cron::Config,
+    pub now: &'a Timestamp,
+    pub after: Option<&'a str>,
+    pub limit: u32,
+}
+#[derive(Debug, Default)]
+pub struct Report {
+    pub reconciled: Vec<cron::Reconciled>,
+    pub failed: Vec<(String, Error)>,
+    pub halted: Option<(String, Error)>,
+    pub next_cursor: Option<String>,
+}
+struct Pinned<'a, I> {
+    identity: &'a I,
+    tenant: &'a str,
+}
+impl<I: IdentityVerifier> IdentityVerifier for Pinned<'_, I> {
+    fn verify(&self) -> Result<crate::json::Object, crate::protocol::rpc::tasks::AccessError> {
+        let claims = self.identity.verify()?;
+        if claims.get("tenant_id") != Some(&Value::String(self.tenant.into())) {
+            return Err(crate::protocol::rpc::tasks::AccessError::Unauthenticated);
+        }
+        Ok(claims)
+    }
+}
+/// Live keyset traversal, including disabled jobs so their resources are suspended.
+/// Every mutation rechecks identity/OPA and locks the current job. An uncertain
+/// mutation or loss of authorization stops the page; never auto-resume it.
+pub fn reconcile_page(
+    services: Services<'_>,
+    identity: &impl IdentityVerifier,
+    page: Page<'_>,
+    cluster: &mut impl Cluster,
+) -> Result<Report, Error> {
+    if !(1..=100).contains(&page.limit)
+        || page
+            .after
+            .is_some_and(|v| v.len() > 1024 || v.contains('\0'))
+    {
+        return Err(Error::Invalid);
+    }
+    let (tenant, _) = authorize(identity, &services, "cronjobs:write").map_err(|r| {
+        if r.status == 503 {
+            Error::Unavailable
+        } else {
+            Error::Forbidden
+        }
+    })?;
+    if page.backend.active(true, cluster.ready()) != Ok(cron::Driver::Knative) {
+        return Err(Error::Unavailable);
+    }
+    let mut conn = services
+        .database
+        .connect()
+        .map_err(|_| Error::Unavailable)?;
+    command(&mut conn, "BEGIN", Transaction::InTransaction)?;
+    let mut candidates = super::execution_claim::rows(
+        &mut conn,
+        "SELECT jsonb_build_object('id',id::text) FROM cronjobs WHERE tenant_id=$1 AND ($2::text IS NULL OR id::text>$2) ORDER BY id::text LIMIT $3::integer",
+        &[
+            Some(&tenant),
+            page.after,
+            Some(&(page.limit + 1).to_string()),
+        ],
+    )?;
+    command(&mut conn, "ROLLBACK", Transaction::Idle)?;
+    drop(conn);
+    let more = candidates.len() > page.limit as usize;
+    candidates.truncate(page.limit as usize);
+    let mut report = Report::default();
+    if more {
+        report.next_cursor = candidates
+            .last()
+            .and_then(|row| text(row, "id").ok().flatten())
+            .map(str::to_owned);
+    }
+    let pinned = Pinned {
+        identity,
+        tenant: &tenant,
+    };
+    for row in candidates {
+        let id = text(&row, "id")?.ok_or(Error::Unavailable)?;
+        match reconcile(
+            Services {
+                database: services.database,
+                opa: services.opa,
+                roles: services.roles,
+            },
+            &pinned,
+            Request {
+                job_id: id,
+                backend: page.backend,
+                config: page.config,
+                now: page.now,
+            },
+            cluster,
+        ) {
+            Ok(result) => report.reconciled.push(result),
+            Err(error @ (Error::OutcomeUnknown | Error::Forbidden | Error::Unavailable)) => {
+                report.halted = Some((id.into(), error));
+                report.next_cursor = None;
+                break;
+            }
+            Err(error) => report.failed.push((id.into(), error)),
+        }
+    }
+    Ok(report)
+}
