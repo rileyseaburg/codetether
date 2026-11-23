@@ -2306,3 +2306,16 @@ and acknowledgement matching. The database-backed CLI test covers real HTTP
 headers/forms, concurrent usage insertion, atomic acceptance, and blocked
 replay after an uncertain response. This has not been run against a live Stripe
 account; gateway and meter/price configuration remain deployment requirements.
+
+`marketing::automation` now implements the autonomous report → ad sync → video
+cycle using the existing marketing `Executor` contract. It preserves the legacy
+1.5 ROAS threshold, 10-conversion creative-refresh threshold, zero-conversion
+bootstrap, and three-style rotation. Low-ROAS event payloads retain the existing
+field names. Invalid metrics do not trigger creative generation, and uncertain
+mutation outcomes stop the cycle without another action or retry.
+
+The executor must provide live authorization, durable action admission/audit,
+and weekly video reservation. The cycle takes the durable weekly count rather
+than resetting a process-local counter. Runtime scheduling, durable quota wiring,
+and the marketing status endpoint remain to connect; the Python automation loop
+has not yet been removed or replaced in startup.
