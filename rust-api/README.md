@@ -1698,3 +1698,13 @@ event ID, target and reason, or null. Rejected/uncertain attempts require operat
 reconciliation, not automatic retry. Python's retry route and implementation have
 been removed; its direct event hooks remain pending migration. Do not run those
 legacy hooks against the same events being processed by the native retry route.
+
+`postgres::funnel_snapshot` fetches `/api/optimization/report` through an explicit
+local client and persists its `funnelBrain` and `adBrain` objects. These are
+performance reports, not complete optimizer exports suitable for state recovery.
+Missing objects, malformed JSON, non-200 responses, and reports larger than
+400,000 bytes fail explicitly. The caller supplies a stable snapshot ID and
+trusted timestamp. Insert and retention share a transaction and serialize writers;
+the newest 100 snapshots survive, ordered by timestamp then ID, with null
+timestamps last. A failed commit is reported as uncertain rather than success.
+The Python periodic snapshot loop remains until the native worker is connected.

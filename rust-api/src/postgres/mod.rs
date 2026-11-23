@@ -598,3 +598,5 @@ pub mod conversion_record;
 pub mod conversion_delivery;
 
 pub mod conversion_retry;
+
+pub mod funnel_snapshot;

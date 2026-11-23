@@ -9189,6 +9189,23 @@ fn exercise_funnel_state<A: codetether_api::postgres::conversation_runtime::Auth
     conn.batch("ALTER TABLE funnel_state_snapshots RENAME TO hidden_funnel_state_snapshots;").unwrap();
     assert_eq!(runtime.handle(&request(),now).unwrap().status,503);
     conn.batch("ALTER TABLE hidden_funnel_state_snapshots RENAME TO funnel_state_snapshots; DELETE FROM funnel_state_snapshots WHERE id LIKE 'funnel-%';").unwrap();
+    use codetether_api::postgres::{funnel_snapshot::{self,Report},execution_claim::Error};
+    let report=Report::parse(br#"{"funnelBrain":{"allVariants":[{"id":"v1","impressions":12}]},"adBrain":{"roas":2.5}}"#).unwrap();
+    conn.query("INSERT INTO funnel_state_snapshots(id,created_at) SELECT 'snapshot-old-'||lpad(n::text,3,'0'),$1::timestamptz-interval '1 day' FROM generate_series(1,101) n",&[Some(&now.isoformat())]).unwrap();
+    conn.batch("INSERT INTO funnel_state_snapshots(id,created_at) VALUES ('snapshot-null',NULL)").unwrap();
+    funnel_snapshot::persist(&runtime.database,"snapshot-current",&report,now).unwrap();
+    let count=conn.query("SELECT count(*)::text FROM funnel_state_snapshots",&[]).unwrap();assert_eq!(count.rows[0][0].as_deref(),Some("100"));
+    assert!(conn.query("SELECT id FROM funnel_state_snapshots WHERE id IN ('snapshot-null','snapshot-old-001','snapshot-old-002')",&[]).unwrap().rows.is_empty());
+    let Value::Object(result)=read()else{panic!()};let Value::Object(snapshot)=&result["snapshot"]else{panic!()};
+    assert_eq!(snapshot["adBrain"],json::parse(r#"{"roas":2.5}"#).unwrap());
+    assert_eq!(funnel_snapshot::persist(&runtime.database,"snapshot-current",&report,now),Err(Error::Conflict));
+    conn.batch("CREATE FUNCTION reject_snapshot_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test snapshot commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_snapshot_commit AFTER INSERT ON funnel_state_snapshots DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_snapshot_commit();").unwrap();
+    assert_eq!(funnel_snapshot::persist(&runtime.database,"snapshot-uncertain",&report,now),Err(Error::OutcomeUnknown));
+    assert!(conn.query("SELECT id FROM funnel_state_snapshots WHERE id='snapshot-uncertain'",&[]).unwrap().rows.is_empty());
+    assert_eq!(conn.query("SELECT count(*)::text FROM funnel_state_snapshots",&[]).unwrap().rows[0][0].as_deref(),Some("100"));
+    assert_eq!(conn.query("SELECT id FROM funnel_state_snapshots WHERE id='snapshot-old-003'",&[]).unwrap().rows.len(),1);
+    conn.batch("DROP TRIGGER reject_snapshot_commit ON funnel_state_snapshots; DROP FUNCTION reject_snapshot_commit(); DELETE FROM funnel_state_snapshots WHERE id LIKE 'snapshot-%'").unwrap();
+
 }
 
 fn exercise_cronjob_history<A: codetether_api::postgres::conversation_runtime::Authenticate>(
