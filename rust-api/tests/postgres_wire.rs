@@ -5162,7 +5162,7 @@ fn exercise_rule_reads(db:&Database,address:std::net::SocketAddr){
     let client=LocalClient::new(address,Duration::from_secs(5)).unwrap().with_bearer("synthetic-test-credential").unwrap();
     let path="/v1/proactive/rules";
     assert_eq!(LocalClient::new(address,Duration::from_secs(5)).unwrap().get_json(path).unwrap().status,401);
-    assert_eq!(client.post_json(path,b"{}").unwrap().status,405);
+    assert_eq!(client.post_json(path,b"{}").unwrap().status,422);
     let mut probe=db.connect();
     probe.batch(r#"INSERT INTO agent_rules(id,tenant_id,name,trigger_type,enabled,created_at) VALUES
         ('read-a-foreign','t2','foreign','cron',false,'2099-01-01'),
@@ -5281,6 +5281,7 @@ fn exercise_rule_mutations(db:&Database,address:std::net::SocketAddr){
     assert_eq!(probe.query("SELECT count(*)::text FROM agent_rule_runs WHERE id='edit-run'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     assert_eq!(probe.query("SELECT status FROM tasks WHERE id='edit-task'",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
     assert_eq!(probe.query("SELECT count(*)::text FROM autonomous_decisions WHERE id='edit-decision'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    exercise_rule_creation(db,address);
 }
 
 fn exercise_cron_rules(db:&Database,workspace:&codetether_api::conversations::access::WorkspaceBinding,now:&codetether_api::timestamp::Timestamp) {
@@ -5404,4 +5405,59 @@ fn exercise_cron_worker<A>(db:&Database,runtime:&mut codetether_api::postgres::c
     assert!(start.elapsed()<Duration::from_secs(2));
     assert!(runtime.loops.cron_status(workspace).unwrap().is_none());
     probe.batch("DELETE FROM autonomous_decisions WHERE tenant_id='cron-worker'; DELETE FROM agent_rules WHERE tenant_id='cron-worker'; DELETE FROM tasks WHERE tenant_id='cron-worker'; DELETE FROM workspaces WHERE tenant_id='cron-worker'; DELETE FROM tenants WHERE id='cron-worker';").unwrap();
+}
+
+fn exercise_rule_creation(db:&Database,address:std::net::SocketAddr) {
+    use codetether_api::{http::client::LocalClient,json::{self,Value}};
+    let client=LocalClient::new(address,Duration::from_secs(5)).unwrap().with_bearer("synthetic-test-credential").unwrap();
+    let path="/v1/proactive/rules";
+    let base=r#"{"name":"Created event","trigger_type":"event","trigger_config":{"event_type":"created.test"},"action":{"codebase_id":"w1","prompt":"Respond"}}"#;
+    assert_eq!(LocalClient::new(address,Duration::from_secs(5)).unwrap().post_json(path,base.as_bytes()).unwrap().status,401);
+    for body in [
+        base.replace(r#""trigger_type":"event""#,r#""trigger_type":"unknown""#),
+        base.replace(r#""event_type":"created.test""#,r#""event_type":"""#),
+        base.replace(r#""event_type":"created.test""#,r#""event_type":"created.test","filter":"invalid""#),
+        base.replace(r#""event_type":"created.test""#,r#""event_type":"created.test","typo":true"#),
+        base.replace(r#""name":"Created event""#,r#""name":"Created event","tenant_id":"t2""#),
+        base.replace(r#""name":"Created event""#,r#""name":"Created event","user_id":"forged""#),
+        base.replace(r#""name":"Created event""#,r#""name":"Created event","id":"supplied""#),
+        base.replace(r#""name":"Created event""#,r#""name":"Created event","enabled":null"#),
+        r#"{"name":"Missing fields","trigger_type":"event"}"#.into(),
+    ] {
+        assert_eq!(client.post_json(path,body.as_bytes()).unwrap().status,422,"{body}");
+    }
+    assert_eq!(client.post_json(path,base.replace(r#""w1""#,r#""w2""#).as_bytes()).unwrap().status,403);
+    assert_eq!(client.post_json(&format!("{path}?tenant_id=t2"),base.as_bytes()).unwrap().status,422);
+    let response=client.post_json(path,base.as_bytes()).unwrap();
+    assert_eq!(response.status,201);
+    let Value::Object(event)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else {panic!("event");};
+    assert_eq!(event["tenant_id"],Value::String("t1".into()));
+    assert!(matches!(&event["user_id"],Value::String(id) if !id.is_empty()));
+    assert_eq!(event["enabled"],Value::Bool(true));
+    assert_eq!(event["cooldown_seconds"],300_i64.into());
+    assert_eq!(event["trigger_count"],0_i64.into());
+    assert_eq!(event["next_run_at"],Value::Null);
+    let Value::String(id)=&event["id"] else {panic!("id");};
+    assert_eq!(client.get_json(&format!("{path}/{id}")).unwrap().status,200);
+    let cron=r#"{"name":"Created cron","trigger_type":"cron","trigger_config":{"cron_expression":"0 0 * * *","timezone":"Asia/Kathmandu"},"action":{"codebase_id":"w1","prompt":"Daily"},"enabled":false,"cooldown_seconds":0}"#;
+    assert_eq!(client.post_json(path,cron.replace("0 0 * * *","invalid").as_bytes()).unwrap().status,422);
+    assert_eq!(client.post_json(path,cron.replace("Asia/Kathmandu","Missing/Zone").as_bytes()).unwrap().status,422);
+    let response=client.post_json(path,cron.as_bytes()).unwrap();
+    assert_eq!(response.status,201);
+    let Value::Object(cron)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else {panic!("cron");};
+    let Value::String(cron_id)=&cron["id"] else {panic!("id");};
+    let mut probe=db.connect();
+    assert_eq!(probe.query("SELECT (next_run_at='2026-01-03T18:15:00Z'::timestamptz)::text,enabled::text,cooldown_seconds::text FROM agent_rules WHERE id=$1",&[Some(cron_id)]).unwrap().rows,vec![vec![Some("true".into()),Some("false".into()),Some("0".into())]]);
+    let threshold=r#"{"name":"Created threshold","trigger_type":"threshold","trigger_config":{"health_check_id":"edit-check","condition":"status != 'healthy'","consecutive":2},"action":{"codebase_id":"w1","prompt":"Inspect"}}"#;
+    assert_eq!(client.post_json(path,threshold.as_bytes()).unwrap().status,201);
+    assert_eq!(client.post_json(path,threshold.replace("edit-check","edit-check-foreign").as_bytes()).unwrap().status,403);
+    assert_eq!(client.post_json(path,threshold.replace("status != 'healthy'","execute arbitrary expression").as_bytes()).unwrap().status,422);
+    assert_eq!(client.post_json(path,threshold.replace(r#""consecutive":2"#,r#""consecutive":0"#).as_bytes()).unwrap().status,422);
+    probe.batch("CREATE FUNCTION reject_rule_creation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name='Rollback creation' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_rule_creation AFTER INSERT ON agent_rules DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_rule_creation();").unwrap();
+    let failed=client.post_json(path,base.replace("Created event","Rollback creation").as_bytes()).unwrap();
+    assert_eq!(failed.status,503);
+    let Value::Object(failed)=json::parse(std::str::from_utf8(&failed.body).unwrap()).unwrap() else {panic!("error");};
+    let Value::String(failed_id)=&failed["rule_id"] else {panic!("id");};
+    assert_eq!(probe.query("SELECT count(*)::text FROM agent_rules WHERE id=$1",&[Some(failed_id)]).unwrap().rows,vec![vec![Some("0".into())]]);
+    probe.batch("DROP TRIGGER reject_rule_creation ON agent_rules; DROP FUNCTION reject_rule_creation(); DELETE FROM agent_rules WHERE name IN ('Created event','Created cron','Created threshold') AND tenant_id='t1';").unwrap();
 }

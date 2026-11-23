@@ -19,7 +19,7 @@ impl IdentityVerifier for Verified {
         Ok(self.0.clone())
     }
 }
-fn patch(request: &Request) -> Result<(Object, [Option<String>; 6]), u16> {
+fn patch(request: &Request) -> Result<(Object, [Option<String>; 7]), u16> {
     let types: Vec<_> = request.header_values("content-type").collect();
     if types.len() != 1
         || !std::str::from_utf8(types[0]).is_ok_and(|s| {
@@ -45,8 +45,9 @@ fn patch(request: &Request) -> Result<(Object, [Option<String>; 6]), u16> {
         "cooldown_seconds",
         "trigger_config",
         "action",
+        "trigger_type",
     ];
-    let mut fields: [Option<String>; 6] = Default::default();
+    let mut fields: [Option<String>; 7] = Default::default();
     if row.is_empty() {
         return Err(422);
     }
@@ -68,8 +69,13 @@ fn patch(request: &Request) -> Result<(Object, [Option<String>; 6]), u16> {
                 n.to_string()
             }
             (4 | 5, Value::Object(_)) => json::encode(value),
+            (6, Value::String(kind)) if request.method == "POST"
+                && matches!(kind.as_str(), "event" | "cron" | "threshold") => kind.clone(),
             _ => return Err(422),
         });
+    }
+    if request.method == "POST" && [0, 4, 5, 6].iter().any(|&i| fields[i].is_none()) {
+        return Err(422);
     }
     Ok((row, fields))
 }
@@ -83,7 +89,7 @@ pub(super) fn handle(
     if request.target.contains('?') || (request.method == "DELETE" && !request.body.is_empty()) {
         return failure(422, "invalid_rule_request");
     }
-    let (patch, fields) = if request.method == "PUT" {
+    let (patch, fields) = if matches!(request.method.as_str(), "PUT" | "POST") {
         match patch(request) {
             Ok(v) => v,
             Err(status) => return failure(status, "invalid_rule_patch"),
@@ -94,6 +100,17 @@ pub(super) fn handle(
     let Some(Value::String(tenant)) = user.get("tenant_id") else {
         return failure(403, "tenant_required");
     };
+    let created_id = if request.method == "POST" {
+        match crate::ids::Uuid::generate() {
+            Ok(id) => Some(id.hyphenated()),
+            Err(_) => return failure(503, "id_unavailable"),
+        }
+    } else { None };
+    let id = created_id.as_deref().unwrap_or(id);
+    let owner = ["user_id", "id", "sub"].iter().find_map(|key| match user.get(*key) {
+        Some(Value::String(s)) if !s.is_empty() => Some(s.as_str()),
+        _ => None,
+    });
     let config = services.database;
     let binding = if let Some(Value::Object(action)) = patch.get("action") {
         let Some(Value::String(workspace)) = action
@@ -148,6 +165,7 @@ pub(super) fn handle(
         )
         .map_err(|_| Error::Unavailable)?;
         command(&mut connection, "BEGIN", Transaction::InTransaction)?;
+        let current = if request.method == "POST" { patch.clone() } else {
         let Some(current) = one(
             &mut connection,
             "SELECT to_jsonb(r) FROM agent_rules r WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
@@ -155,6 +173,8 @@ pub(super) fn handle(
         )?
         else {
             return Ok(None);
+        };
+        current
         };
         if let Some(binding) = binding {
             one(&mut connection,"SELECT jsonb_build_object('id',id) FROM workspaces WHERE id=$1 AND tenant_id=$2 AND path=$3 FOR SHARE",&[Some(binding.id()),Some(tenant),Some(binding.path())])?.ok_or(Error::Forbidden)?;
@@ -167,7 +187,10 @@ pub(super) fn handle(
             };
             one(&mut connection,"SELECT jsonb_build_object('id',id) FROM health_checks WHERE id=$1 AND tenant_id=$2 FOR SHARE",&[Some(check),Some(tenant)])?.ok_or(Error::Forbidden)?;
         }
-        let next_run = if request.method == "PUT"
+        if let Some(Value::Object(trigger)) = patch.get("trigger_config") {
+            validate_trigger(text(&current, "trigger_type")?.ok_or(Error::Invalid)?, trigger)?;
+        }
+        let next_run = if matches!(request.method.as_str(), "PUT" | "POST")
             && text(&current, "trigger_type")? == Some("cron")
             && (patch.get("trigger_config").is_some() || patch.get("enabled") == Some(&Value::Bool(true)))
         {
@@ -180,6 +203,12 @@ pub(super) fn handle(
         } else { None };
         let row=if request.method=="DELETE"{
             one(&mut connection,"WITH removed AS (DELETE FROM agent_rules WHERE id=$1 AND tenant_id=$2 RETURNING id) SELECT to_jsonb(removed) FROM removed",&[Some(id),Some(tenant)])?
+        }else if request.method == "POST" {
+            one(&mut connection,include_str!("../../sql/create_rule.sql"),&[
+                Some(id),Some(tenant),owner,fields[0].as_deref(),fields[1].as_deref(),
+                fields[6].as_deref(),fields[4].as_deref(),fields[5].as_deref(),
+                fields[2].as_deref(),fields[3].as_deref(),next_run.as_deref(),Some(&now.isoformat()),
+            ])?
         }else{
             one(&mut connection,include_str!("../../sql/update_rule.sql"),&[
                 Some(id),Some(tenant),fields[0].as_deref(),fields[1].as_deref(),fields[2].as_deref(),fields[3].as_deref(),fields[4].as_deref(),fields[5].as_deref(),next_run.as_deref(),
@@ -199,7 +228,7 @@ pub(super) fn handle(
             headers: vec![],
             body: vec![],
         }),
-        Ok(Some(row)) => no_store(Response::json(200, &row)),
+        Ok(Some(row)) => no_store(Response::json(if request.method == "POST" { 201 } else { 200 }, &row)),
         Err(Error::Forbidden) => failure(403, "rule_scope_denied"),
         Err(Error::Invalid) => failure(422, "invalid_rule_configuration"),
         Err(Error::OutcomeUnknown) => no_store(Response::json(
@@ -214,4 +243,27 @@ pub(super) fn handle(
         )),
         Err(_) => failure(503, "rule_mutation_unavailable"),
     }
+}
+
+fn validate_trigger(kind: &str, trigger: &Object) -> Result<(), Error> {
+    let keys: &[&str] = match kind {
+        "event" => &["event_type", "filter"],
+        "threshold" => &["health_check_id", "condition", "consecutive"],
+        "cron" => return Ok(()), // Validated by the occurrence evaluator.
+        _ => return Err(Error::Invalid),
+    };
+    if trigger.iter().any(|(key, _)| !keys.contains(&key.as_str())) {
+        return Err(Error::Invalid);
+    }
+    if kind == "event" {
+        let Some(Value::String(event)) = trigger.get("event_type") else { return Err(Error::Invalid); };
+        if event.is_empty() || event.len() > 256 || event.contains('\0') { return Err(Error::Invalid); }
+        if !matches!(trigger.get("filter"), None | Some(Value::Null | Value::Object(_))) {
+            return Err(Error::Invalid);
+        }
+    } else {
+        super::rule_condition::health(trigger, "failed", &Value::Object(Object::new()), i64::MAX)
+            .map_err(|_| Error::Invalid)?;
+    }
+    Ok(())
 }

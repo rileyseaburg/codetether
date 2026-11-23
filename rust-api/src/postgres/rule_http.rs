@@ -150,6 +150,9 @@ fn handle_route(
         Ok(false) => return failure(403, "forbidden"),
         Err(_) => return failure(503, "policy_unavailable"),
     }
+    if request.method == "POST" && matches!(route, Route::Collection) {
+        return super::rule_mutation::handle(request, &user, services, "", now);
+    }
     if matches!(request.method.as_str(), "PUT" | "DELETE")
         && let Route::Detail(id) = &route
     {
@@ -161,6 +164,8 @@ fn handle_route(
             "Allow".into(),
             if matches!(route, Route::Detail(_)) {
                 "GET, PUT, DELETE"
+            } else if matches!(route, Route::Collection) {
+                "GET, POST"
             } else {
                 "GET"
             }
