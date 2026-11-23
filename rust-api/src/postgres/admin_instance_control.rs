@@ -206,7 +206,7 @@ pub fn run(
                 id,
                 &control.namespace,
             )?;
-            let cleared=c.query("UPDATE tenants SET k8s_namespace=NULL,k8s_external_url=NULL,k8s_internal_url=NULL WHERE id=$1 AND k8s_namespace=$2",&[Some(&tenant),Some(&control.namespace)]).map_err(|_|Error::OutcomeUnknown)?;
+            let cleared=c.query("UPDATE tenants SET k8s_namespace=NULL,k8s_external_url=NULL,k8s_internal_url=NULL,instance_cluster_key=NULL,instance_provisioning_status='deleted',instance_observed_at=clock_timestamp() WHERE id=$1 AND k8s_namespace=$2",&[Some(&tenant),Some(&control.namespace)]).map_err(|_|Error::OutcomeUnknown)?;
             if cleared.command != "UPDATE 1" {
                 return Err(Error::OutcomeUnknown);
             }

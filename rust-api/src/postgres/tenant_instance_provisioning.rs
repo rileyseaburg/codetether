@@ -33,6 +33,17 @@ pub struct Observation {
     /// None for Ingress, whose reachability must be established separately.
     pub route_acceptance: Option<State>,
 }
+impl Observation {
+    pub fn status(&self) -> &'static str {
+        if self.rollout == State::Failed || self.route_acceptance == Some(State::Failed) {
+            "instance_failed"
+        } else if self.rollout == State::Ready && self.route_acceptance == Some(State::Ready) {
+            "controller_ready"
+        } else {
+            "instance_pending"
+        }
+    }
+}
 /// Authorize the complete request (including supplied pod spec and cluster).
 /// Namespace precedes Deployment, Service and route. Referenced secrets,
 /// service accounts, Gateway/TLS and other infrastructure must be supplied by
@@ -70,6 +81,8 @@ pub fn run(
     let tenant = scope.tenant;
     let namespace = format!("tenant-{tenant}");
     let hostname = format!("{}.{}", scope.slug, config.domain);
+    let external_url = format!("https://{hostname}");
+    let internal_url = format!("http://a2a-{tenant}-svc.{namespace}:{}", config.port);
     let resources =
         api::prepare(scope, config, tier, operation).map_err(tenant_instance_resources::remote)?;
     let mut plan = Object::new();
@@ -123,6 +136,9 @@ pub fn run(
         &[Some(cluster), Some(tenant), Some(&intent)],
     )?;
     one(&mut c,"SELECT jsonb_build_object('tenant_id',tenant_id) FROM tenant_instance_plans WHERE cluster_key=$1 AND tenant_id=$2 AND intent=$3::jsonb FOR UPDATE",&[Some(cluster),Some(tenant),Some(&intent)])?.ok_or(Error::Conflict)?;
+    // Bind endpoints atomically with the complete plan before cluster writes.
+    // An existing binding may only be refreshed by the exact same target.
+    one(&mut c,"WITH changed AS (UPDATE tenants SET instance_cluster_key=$2,k8s_namespace=$3,k8s_external_url=$4,k8s_internal_url=$5,instance_provisioning_status='instance_pending',instance_observed_at=NULL,updated_at=clock_timestamp() WHERE id=$1 AND ((instance_cluster_key IS NULL AND k8s_namespace IS NULL AND k8s_external_url IS NULL AND k8s_internal_url IS NULL) OR (instance_cluster_key=$2 AND k8s_namespace=$3 AND k8s_external_url=$4 AND k8s_internal_url=$5)) RETURNING id) SELECT to_jsonb(changed) FROM changed",&[Some(tenant),Some(cluster),Some(&namespace),Some(&external_url),Some(&internal_url)])?.ok_or(Error::Conflict)?;
     if !authorize() {
         return Err(Error::Forbidden);
     }
@@ -160,11 +176,18 @@ pub fn run(
     if !authorize() {
         return Err(Error::Forbidden);
     }
-    Ok(Observation {
+    let observation = Observation {
         namespace,
         hostname,
         resources: receipts,
         rollout: rollout.state,
         route_acceptance,
-    })
+    };
+    command(&mut c, "BEGIN", Transaction::InTransaction)?;
+    one(&mut c,"WITH changed AS (UPDATE tenants SET instance_provisioning_status=$6,instance_observed_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1 AND instance_cluster_key=$2 AND k8s_namespace=$3 AND k8s_external_url=$4 AND k8s_internal_url=$5 RETURNING id) SELECT to_jsonb(changed) FROM changed",&[Some(tenant),Some(cluster),Some(&observation.namespace),Some(&external_url),Some(&internal_url),Some(observation.status())])?.ok_or(Error::Conflict)?;
+    if !authorize() {
+        return Err(Error::Forbidden);
+    }
+    command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+    Ok(observation)
 }

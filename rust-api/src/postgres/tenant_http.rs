@@ -13,7 +13,10 @@ use crate::{
 
 const SELECT: &str = "SELECT to_jsonb(tenant_view) FROM (
     SELECT id, realm_name, display_name, plan, stripe_customer_id,
-           stripe_subscription_id, created_at, updated_at
+           stripe_subscription_id, created_at, updated_at,
+           k8s_namespace AS instance_namespace, k8s_external_url AS instance_url,
+           instance_provisioning_status AS provisioning_status,
+           instance_observed_at AS provisioning_observed_at
     FROM tenants WHERE id = $1 OR realm_name = $2
     ORDER BY CASE WHEN id = $1 THEN 0 ELSE 1 END LIMIT 1
 ) AS tenant_view";
@@ -85,12 +88,16 @@ pub fn handle(
             "stripe_subscription_id",
             "created_at",
             "updated_at",
+            "instance_namespace",
+            "instance_url",
+            "provisioning_status",
+            "provisioning_observed_at",
         ] {
             if !matches!(row.get(key), Some(Value::String(_) | Value::Null)) {
                 return Err(());
             }
         }
-        if row.len() != 8 {
+        if row.len() != 12 {
             return Err(());
         }
         Ok(Some(row))

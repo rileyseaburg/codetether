@@ -6675,5 +6675,23 @@ Successful signup responses include `instance_namespace` and the intended
 describe observed provisioning state; none asserts successful public TLS or
 application reachability. The registration page distinguishes these states.
 Retries use the original signup key and immutable operation, and inspect existing
-resources. Automatic completion polling, tenant endpoint persistence, secret and
-service-account provisioning, and final application health validation remain.
+resources. Automatic completion polling, secret and service-account provisioning, and
+final application health validation remain. Endpoint persistence is described below.
+
+Migration 134 adds durable instance cluster ownership and controller observation
+fields to tenants. The coordinator binds the existing `k8s_namespace`,
+`k8s_external_url`, and `k8s_internal_url` fields atomically with initial plan
+admission; it refuses to overwrite a different cluster or endpoint binding.
+The internal URL uses the namespace-qualified service name and configured port
+for in-cluster DNS resolution. Admission sets `instance_pending` and clears the
+observation timestamp. A completed controller read records the resulting state
+and timestamp in a separate transaction. A failed final commit can be recovered
+by repeating the same plan, which re-reads resources without creating them again.
+
+Authenticated `GET /v1/tenants/me` includes `instance_namespace`, `instance_url`,
+`provisioning_status`, and `provisioning_observed_at`. These fields can be null for
+older tenants or tenants without dedicated provisioning. The internal service
+URL and cluster key are not exposed by this endpoint. The status describes an
+observation at the supplied time, not a continuously monitored health guarantee.
+Native instance deletion clears the binding and records `deleted`. Automatic
+reconciliation and final public application reachability checks remain pending.

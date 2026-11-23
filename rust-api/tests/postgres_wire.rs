@@ -4233,7 +4233,7 @@ fn exercise_native_tenant_lookup(db: &Database, user: &codetether_api::json::Obj
                 panic!()
             };
             assert_eq!(tenant["id"], Value::String(expected.into()));
-            assert_eq!(tenant.len(), 8);
+            assert_eq!(tenant.len(), 12);
         } else {
             assert_eq!(result.status, 404);
         }
@@ -19705,6 +19705,7 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
     assert_eq!(result["instance_url"],if dns || instance {Value::String(format!("https://{realm}"))} else {Value::Null});
     assert_eq!(result["provisioning_status"],Value::String(if instance {"instance_pending"} else if dns {"shared"} else {"identity_ready"}.into()));
     assert_eq!(result["instance_namespace"],if instance {Value::String(format!("tenant-{tenant}"))} else {Value::Null});
+    if instance { exercise_signup_instance_lookup(config,tenant,&result); }
     assert!(!String::from_utf8_lossy(&first.body).contains("synthetic-password"));
     request.body=br#"{"org_name":"HTTP Signup","admin_email":"http-signup@example.test","admin_password":"different-password","plan":"free"}"#.to_vec();
     assert_eq!(signup_runtime::handle(&request,config,&opa,Some(&configured)).status,403);
@@ -19902,7 +19903,7 @@ fn exercise_tenant_instance_provisioning(db:&Database,database:&codetether_api::
         ("GET",resources[1].path().into(),200,Some(receipt(1))),
         ("GET",resources[3].path().into(),200,Some(receipt(3))),
     ];
-    for i in [0,1,2,3,1,3] { steps.push(("GET",resources[i].path().into(),200,Some(receipt(i)))); }
+    for i in [0,1,2,3,1,3,0,1,2,3,1,3] { steps.push(("GET",resources[i].path().into(),200,Some(receipt(i)))); }
     let server=std::thread::spawn(move||{
         for (method,path,status,response) in steps {
             let deadline=Instant::now()+Duration::from_secs(20);
@@ -19921,10 +19922,35 @@ fn exercise_tenant_instance_provisioning(db:&Database,database:&codetether_api::
     c.batch("DROP TRIGGER reject_kp_admission ON tenant_instance_plans; DROP FUNCTION reject_kp_admission()").unwrap();
     assert_eq!(provisioning::run(database,&client,request(Plan::Pro),||true),Err(Error::OutcomeUnknown));
     assert_eq!(provisioning::run(database,&client,request(Plan::Enterprise),||true),Err(Error::Conflict));
+    assert_eq!(c.query("SELECT instance_provisioning_status FROM tenants WHERE id='kp-owned'",&[]).unwrap().rows[0][0].as_deref(),Some("instance_pending"));
+    let mut foreign=request(Plan::Pro);foreign.cluster="different-cluster";
+    assert_eq!(provisioning::run(database,&client,foreign,||true),Err(Error::Conflict));
+    c.batch("CREATE FUNCTION reject_kp_observation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected observation failure'; END $$; CREATE CONSTRAINT TRIGGER reject_kp_observation AFTER UPDATE ON tenants DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.instance_provisioning_status='controller_ready') EXECUTE FUNCTION reject_kp_observation()").unwrap();
+    assert_eq!(provisioning::run(database,&client,request(Plan::Pro),||true),Err(Error::OutcomeUnknown));
+    c.batch("DROP TRIGGER reject_kp_observation ON tenants; DROP FUNCTION reject_kp_observation()").unwrap();
+    assert_eq!(c.query("SELECT instance_provisioning_status FROM tenants WHERE id='kp-owned'",&[]).unwrap().rows[0][0].as_deref(),Some("instance_pending"));
     let observed=provisioning::run(database,&client,request(Plan::Pro),||true).unwrap();
     assert_eq!(observed.namespace,"tenant-kp-owned");assert_eq!(observed.hostname,"org.example.test");assert_eq!(observed.rollout,State::Ready);assert_eq!(observed.route_acceptance,Some(State::Ready));assert_eq!(observed.resources.len(),4);
     assert_eq!(provisioning::run(database,&client,request(Plan::Pro),||true).unwrap(),observed);
+    let saved=c.query("SELECT k8s_namespace,k8s_external_url,k8s_internal_url,instance_cluster_key,instance_provisioning_status,instance_observed_at IS NOT NULL FROM tenants WHERE id='kp-owned'",&[]).unwrap();
+    assert_eq!(saved.rows[0],vec![Some("tenant-kp-owned".into()),Some("https://org.example.test".into()),Some("http://a2a-kp-owned-svc.tenant-kp-owned:8000".into()),Some("cluster-1".into()),Some("controller_ready".into()),Some("t".into())]);
     server.join().unwrap();
     assert_eq!(c.query("SELECT count(*) FROM tenant_instance_resources WHERE tenant_id='kp-owned' AND phase='confirmed'",&[]).unwrap().rows[0][0].as_deref(),Some("4"));
     c.batch("DELETE FROM tenant_instance_resources WHERE tenant_id='kp-owned'; DELETE FROM tenant_instance_plans WHERE tenant_id='kp-owned'; DELETE FROM tenants WHERE id='kp-owned'").unwrap();
+}
+
+fn exercise_signup_instance_lookup(config:&codetether_api::postgres::usage::Config,tenant:&str,signup:&codetether_api::json::Object) {
+    use codetether_api::{http::Request,json::{self,Object,Value},policy::{access::IdentityVerifier,input::RoleConfig},postgres::tenant_http,protocol::rpc::tasks::AccessError};
+    struct Identity(Object);
+    impl IdentityVerifier for Identity { fn verify(&self)->Result<Object,AccessError>{Ok(self.0.clone())} }
+    let Value::Object(mut user)=json::parse(r#"{"user_id":"fixture-owner","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap() else {panic!()};
+    user.insert("tenant_id".into(),Value::String(tenant.into()));
+    let request=Request{method:"GET".into(),target:"/v1/tenants/me?tenant_id=foreign".into(),headers:vec![],trailers:vec![],body:vec![]};
+    let response=tenant_http::handle(&request,&Identity(user),config,&RoleConfig::default()).unwrap();
+    assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+    let Value::Object(result)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else {panic!()};
+    assert_eq!(result["id"],Value::String(tenant.into()));
+    for key in ["instance_namespace","instance_url","provisioning_status"] {assert_eq!(result[key],signup[key]);}
+    assert!(matches!(result.get("provisioning_observed_at"),Some(Value::String(_))));
+    assert!(!result.contains_key("k8s_internal_url"));assert!(!result.contains_key("instance_cluster_key"));
 }

@@ -136,11 +136,7 @@ pub fn run(
         result.insert("provisioning_status".into(), Value::String("shared".into()));
     }
     if let Some(instance) = instance {
-        use crate::{
-            instance_scaling::Plan as Tier,
-            tenant_instance::{Scope, api::readiness::State},
-            tenant_signup::Plan,
-        };
+        use crate::{instance_scaling::Plan as Tier, tenant_instance::Scope, tenant_signup::Plan};
         let observed = super::tenant_instance_provisioning::run(
             services.database,
             instance.client,
@@ -162,17 +158,7 @@ pub fn run(
             },
             &mut allowed,
         )?;
-        let state = if observed.rollout == State::Failed
-            || observed.route_acceptance == Some(State::Failed)
-        {
-            "instance_failed"
-        } else if observed.rollout == State::Ready
-            && observed.route_acceptance == Some(State::Ready)
-        {
-            "controller_ready"
-        } else {
-            "instance_pending"
-        };
+        let state = observed.status();
         result.insert(
             "instance_namespace".into(),
             Value::String(observed.namespace),
