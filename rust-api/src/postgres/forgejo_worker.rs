@@ -1,0 +1,155 @@
+//! Runtime-owned, serial publication jobs with reloadable credential files.
+use super::{
+    conversation_runtime::{Authenticate, Runtime},
+    forgejo_runtime::verified,
+    forgejo_transcript::{Binding, Error},
+};
+use crate::{
+    forgejo::config::{self, Config},
+    http::{Header, Request},
+};
+use std::{
+    sync::{Arc, Condvar, Mutex, Weak},
+    thread::{self, JoinHandle},
+};
+
+pub struct Worker {
+    stop: Arc<(Mutex<bool>, Condvar)>,
+    thread: Option<JoinHandle<()>>,
+}
+impl Worker {
+    pub fn start<A: Authenticate + Send + Sync + 'static>(
+        runtime: Weak<Runtime<A>>,
+        config: Config,
+    ) -> Result<Self, String> {
+        let host = runtime.upgrade().ok_or("Forgejo runtime unavailable")?;
+        let request = credential(&config).map_err(|_| "Forgejo service credential unavailable")?;
+        let mut subjects = Vec::new();
+        for binding in &config.bindings {
+            let user = verified(&host, &request, &binding.tenant)
+                .map_err(|_| "Forgejo service credential verification failed")?;
+            subjects.push(
+                user.get("user_id")
+                    .cloned()
+                    .ok_or("Forgejo service identity missing")?,
+            );
+        }
+        token(&config).map_err(|_| "Forgejo token unavailable")?;
+        drop(host);
+        let stop = Arc::new((Mutex::new(false), Condvar::new()));
+        let signal = stop.clone();
+        let thread = thread::Builder::new()
+            .name("forgejo-publication".into())
+            .spawn(move || {
+                loop {
+                    for (job, subject) in config.bindings.iter().zip(&subjects) {
+                        if stopped(&signal) {
+                            return;
+                        }
+                        let Some(host) = runtime.upgrade() else {
+                            return;
+                        };
+                        let Ok(request) = credential(&config) else {
+                            eprintln!("Forgejo publisher halted: service credential unavailable");
+                            return;
+                        };
+                        let Ok(user) = verified(&host, &request, &job.tenant) else {
+                            eprintln!("Forgejo publisher halted: service credential rejected");
+                            return;
+                        };
+                        if user.get("user_id") != Some(subject) {
+                            eprintln!("Forgejo publisher halted: service identity changed");
+                            return;
+                        }
+                        let Ok(token) = token(&config) else {
+                            eprintln!("Forgejo publisher halted: token unavailable");
+                            return;
+                        };
+                        let binding = Binding {
+                            tenant: &job.tenant,
+                            task: &job.task,
+                            repository: &job.repository,
+                            remote_task: job.remote_task,
+                        };
+                        match host.publish_forgejo_transcript(
+                            &binding,
+                            config.address,
+                            &token,
+                            &request,
+                        ) {
+                            Ok(count) => {
+                                if count > 0 {
+                                    eprintln!("Published {count} Forgejo transcript events");
+                                }
+                            }
+                            Err(Error::Forbidden) => {
+                                eprintln!("Forgejo publisher halted: authorization rejected");
+                                return;
+                            }
+                            Err(error) => eprintln!("Forgejo publication deferred: {error:?}"),
+                        }
+                    }
+                    let (lock, wake) = &*signal;
+                    let Ok(guard) = lock.lock() else { return };
+                    let Ok((guard, _)) =
+                        wake.wait_timeout_while(guard, config.interval, |stop| !*stop)
+                    else {
+                        return;
+                    };
+                    if *guard {
+                        return;
+                    }
+                }
+            })
+            .map_err(|_| "cannot start Forgejo publication worker")?;
+        Ok(Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+    pub fn is_finished(&self) -> bool {
+        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+    pub fn shutdown(&mut self) {
+        if let Ok(mut stop) = self.stop.0.lock() {
+            *stop = true;
+            self.stop.1.notify_all();
+        }
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+fn stopped(stop: &(Mutex<bool>, Condvar)) -> bool {
+    stop.0.lock().map_or(true, |v| *v)
+}
+fn credential(config: &Config) -> Result<Request, ()> {
+    let token = config::read(&config.service_token, 16384)?;
+    let token = token.trim();
+    if token.is_empty() || token.bytes().any(|b| b <= 32 || b >= 127) {
+        return Err(());
+    }
+    Ok(Request {
+        method: "POST".into(),
+        target: "/internal/forgejo-publication".into(),
+        headers: vec![Header {
+            name: "authorization".into(),
+            value: format!("Bearer {token}").into_bytes(),
+        }],
+        trailers: vec![],
+        body: vec![],
+    })
+}
+fn token(config: &Config) -> Result<String, ()> {
+    let token = config::read(&config.forgejo_token, 4096)?.trim().to_owned();
+    crate::http::client::LocalClient::new(config.address, std::time::Duration::from_secs(30))
+        .map_err(|_| ())?
+        .with_token(&token)
+        .map_err(|_| ())?;
+    Ok(token)
+}

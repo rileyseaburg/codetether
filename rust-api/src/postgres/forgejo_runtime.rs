@@ -44,7 +44,7 @@ impl<A: Authenticate> Runtime<A> {
         )
     }
 }
-fn verified<A: Authenticate>(
+pub(super) fn verified<A: Authenticate>(
     runtime: &Runtime<A>,
     credential: &Request,
     tenant: &str,

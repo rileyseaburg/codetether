@@ -3,3 +3,4 @@ pub mod events;
 pub mod publisher;
 pub mod client;
 pub mod lifecycle;
+pub mod config;

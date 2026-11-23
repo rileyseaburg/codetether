@@ -141,3 +141,38 @@ fn forgejo_publication_authenticates_before_storage_or_remote_access() {
     );
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn configured_publisher_rejects_invalid_credentials_before_serving() {
+    let folder = std::env::temp_dir().join(format!(
+        "ct-forgejo-start-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&folder).unwrap();
+    let service = folder.join("service");
+    let config = folder.join("config.json");
+    std::fs::write(&service, "invalid-credential").unwrap();
+    std::fs::write(&config,format!(r#"{{"address":"127.0.0.1:1","forgejo_token_file":"{}","service_token_file":"{}","interval_seconds":20,"bindings":[{{"tenant_id":"t","task_id":"task","repository":"owner/repo","remote_task_id":7}}]}}"#,folder.join("token").display(),service.display())).unwrap();
+    let publication = codetether_api::forgejo::config::Config::load(&config).unwrap();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let dropped = Arc::new(AtomicBool::new(false));
+    let host = runtime(calls.clone(), dropped.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let error = host
+        .serve_with_publication(
+            listener,
+            ServerConfig::default(),
+            Arc::new(AtomicBool::new(false)),
+            Some(publication),
+        )
+        .unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert!(dropped.load(Ordering::SeqCst));
+    assert!(!error.to_string().contains("invalid-credential"));
+    std::fs::remove_dir_all(folder).unwrap();
+}

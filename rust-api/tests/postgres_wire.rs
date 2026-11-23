@@ -2231,6 +2231,8 @@ fn exercise_conversation_runtime(
     published.lock().unwrap().clear();
     let worker_connections = runtime.workers.clone();
     let runtime = Arc::new(runtime);
+    exercise_forgejo_worker(db, &runtime);
+    calls.store(0, Ordering::SeqCst);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let stop = Arc::new(AtomicBool::new(false));
@@ -6922,4 +6924,62 @@ fn forgejo_publication_pages_and_rechecks_authority() {
     assert_eq!(result,if revoke_before_link {Err(Error::Forbidden)} else {Ok(1)});
     server.join().unwrap();
     }
+}
+
+fn exercise_forgejo_worker<A: codetether_api::postgres::conversation_runtime::Authenticate + Send + Sync + 'static>(
+    db:&Database, runtime:&std::sync::Arc<codetether_api::postgres::conversation_runtime::Runtime<A>>,
+) {
+    use codetether_api::{forgejo::config::Config,postgres::forgejo_worker::Worker,json::{self,Value}};
+    let mut setup=db.connect();
+    setup.batch(r#"INSERT INTO sessions(id,workspace_id,tenant_id) VALUES ('forgejo-worker-session','w1','t1');
+        INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES ('forgejo-worker-task','t1','w1','Publish','Publish','completed','{"source":"forgejo-webhook","repo":"owner/repo","forgejo_agent_task_id":7,"session_id":"forgejo-worker-session"}');
+        INSERT INTO session_messages(id,session_id,role,content) VALUES ('forgejo-worker-message','forgejo-worker-session','assistant','hello');"#).unwrap();
+    let folder=directory("forgejo-worker");let service=folder.join("service");let token=folder.join("token");let configuration=folder.join("config.json");
+    fs::write(&service,"synthetic-test-credential").unwrap();fs::write(&token,"first-token").unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    fs::write(&configuration,format!(r#"{{"address":"{address}","forgejo_token_file":"{}","service_token_file":"{}","interval_seconds":1,"bindings":[{{"tenant_id":"t1","task_id":"forgejo-worker-task","repository":"owner/repo","remote_task_id":7}}]}}"#,token.display(),service.display())).unwrap();
+    let server_token=token.clone();let server_service=service.clone();
+    listener.set_nonblocking(true).unwrap();
+    let server=std::thread::spawn(move || {
+        let mut event_id=String::new();
+        for (index,method) in ["GET","POST","PATCH","GET","PATCH"].iter().enumerate() {
+            let deadline=Instant::now()+Duration::from_secs(20);
+            let socket=loop { match listener.accept() {
+                Ok((socket,_))=>break socket,
+                Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline,"publisher request missing");std::thread::sleep(Duration::from_millis(10));},
+                Err(e)=>panic!("{e}"),
+            }};
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(&request.method,method);
+            let auth=if index<3 {"token first-token"} else {"token rotated-token"};
+            assert_eq!(request.header_values("authorization").next(),Some(auth.as_bytes()));
+            let body=match *method {
+                "GET" if index==0=>r#"{"events":[]}"#.to_owned(),
+                "GET"=>format!(r#"{{"events":[{{"external_id":"{event_id}","sequence":1}}]}}"#),
+                "POST"=>{
+                    let Value::Object(data)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
+                    let Value::String(id)=&data["external_id"] else {panic!()};event_id=id.clone();
+                    r#"{"id":1,"sequence":1}"#.to_owned()
+                },
+                _=>r#"{"id":7,"external_task_id":"forgejo-worker-task","external_session_id":"forgejo-worker-session"}"#.to_owned(),
+            };
+            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            if index==2 {fs::write(&server_token,"rotated-token").unwrap();}
+            if index==4 {fs::write(&server_service,"revoked-credential").unwrap();}
+        }
+    });
+    let mut worker=Worker::start(std::sync::Arc::downgrade(runtime),Config::load(&configuration).unwrap()).unwrap();
+    let deadline=Instant::now()+Duration::from_secs(20);
+    while !worker.is_finished() {assert!(Instant::now()<deadline,"Forgejo worker did not halt after revocation");std::thread::sleep(Duration::from_millis(20));}
+    worker.shutdown();server.join().unwrap();
+    assert!(Worker::start(std::sync::Arc::downgrade(runtime),Config::load(&configuration).unwrap()).is_err());
+    fs::write(&service,"synthetic-test-credential").unwrap();
+    let updated=fs::read_to_string(&configuration).unwrap().replace("\"interval_seconds\":1","\"interval_seconds\":3600");
+    fs::write(&configuration,updated).unwrap();
+    let mut waiting=Worker::start(std::sync::Arc::downgrade(runtime),Config::load(&configuration).unwrap()).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let before=Instant::now();waiting.shutdown();assert!(before.elapsed()<Duration::from_secs(2));
+    setup.batch("DELETE FROM tasks WHERE id='forgejo-worker-task'; DELETE FROM sessions WHERE id='forgejo-worker-session';").unwrap();
+    fs::remove_dir_all(folder).unwrap();
 }

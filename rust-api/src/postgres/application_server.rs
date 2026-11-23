@@ -50,6 +50,17 @@ impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
         config: ServerConfig,
         shutdown: Arc<AtomicBool>,
     ) -> io::Result<()> {
+        self.serve_with_publication(listener, config, shutdown, None)
+    }
+
+    /// Serve with an optional owned Forgejo publisher, drained on shutdown.
+    pub fn serve_with_publication(
+        self,
+        listener: TcpListener,
+        config: ServerConfig,
+        shutdown: Arc<AtomicBool>,
+        publication: Option<crate::forgejo::config::Config>,
+    ) -> io::Result<()> {
         if !listener.local_addr()?.ip().is_loopback() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -57,23 +68,32 @@ impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
             ));
         }
         let runtime = Arc::new(self);
-        http::serve(
-            listener,
-            config,
-            shutdown,
-            move |request| match Timestamp::now_naive_utc() {
-                Ok(now) => runtime.respond_shared(request, &now),
-                Err(_) => {
-                    let mut response = Response::json(
-                        503,
-                        &crate::json::Value::String("server_clock_unavailable".into()),
-                    );
-                    response
-                        .headers
-                        .push(("Cache-Control".into(), "no-store".into()));
-                    response.into()
-                }
-            },
-        )
+        let mut worker = publication
+            .map(|config| super::forgejo_worker::Worker::start(Arc::downgrade(&runtime), config))
+            .transpose()
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        let result =
+            http::serve(
+                listener,
+                config,
+                shutdown,
+                move |request| match Timestamp::now_naive_utc() {
+                    Ok(now) => runtime.respond_shared(request, &now),
+                    Err(_) => {
+                        let mut response = Response::json(
+                            503,
+                            &crate::json::Value::String("server_clock_unavailable".into()),
+                        );
+                        response
+                            .headers
+                            .push(("Cache-Control".into(), "no-store".into()));
+                        response.into()
+                    }
+                },
+            );
+        if let Some(worker) = &mut worker {
+            worker.shutdown();
+        }
+        result
     }
 }

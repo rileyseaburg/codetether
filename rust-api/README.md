@@ -86,10 +86,48 @@ updates the external task/session link. This PATCH omits lifecycle state so a
 stage completion cannot reopen or complete its parent workflow. The separate
 `Client::set_workflow_state` operation accepts explicit workflow-owner state,
 result and error updates and validates the returned task/link/state receipt.
-Automatic scheduling, trusted binding provisioning, remote HTTPS, and workflow
-owner integration remain unfinished.
+Optional automatic scheduling uses an operator-owned binding file (below).
+Dynamic binding provisioning, remote HTTPS, and workflow-owner integration
+remain unfinished.
 Remote Forgejo transcript publication is not connected yet, so the Python
 output implementation remains until that replacement is verified.
+
+## Automatic Forgejo publication
+
+Set `CODETETHER_FORGEJO_PUBLICATION_FILE` to an absolute JSON file path before
+starting the Rust executable. Without this setting no publisher starts.
+
+```json
+{
+  "address": "127.0.0.1:3000",
+  "forgejo_token_file": "/run/codetether/forgejo-token",
+  "service_token_file": "/run/codetether/service-token",
+  "interval_seconds": 20,
+  "bindings": [
+    {
+      "tenant_id": "tenant-id",
+      "task_id": "codetether-task-id",
+      "repository": "owner/repository",
+      "remote_task_id": 7
+    }
+  ]
+}
+```
+
+The address must be loopback and serve the Forgejo agent API at `/api/v1`.
+Each token file contains only its token; the service token must be a signed
+credential accepted by the configured authentication provider, with matching
+tenant authority and OPA task/session read permissions. Files are bounded,
+absolute, and reloaded before each job. The worker pins the startup service
+identity: replacing a token may refresh it but cannot switch its user or tenant.
+
+Bindings must be unique by local tenant/task and remote repository/task. Up to
+128 jobs run serially; intervals range from 1 to 3600 seconds. Configuration
+changes require a restart. Failed or uncertain remote writes are retried on a
+later pass by relisting remote event IDs. Identity/access rejection halts the
+worker; repair credentials or policy and restart it. Shutdown interrupts the
+interval wait and drains any active bounded publication job. The publisher
+updates session links without taking ownership of workflow lifecycle status.
 
 ## Checks
 
