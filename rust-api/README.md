@@ -39,6 +39,16 @@ alongside the lease and checkpoint fields. Null checkpoint and sequence values
 mean no checkpoint update; an actual checkpoint requires both fields.
 The Python heartbeat routes and helper have been removed.
 
+## Durable worker discovery
+
+`GET /v1/worker/tasks/pending` also discovers eligible queued runs and expired
+running leases after a notification gap or server restart. Run-level agent,
+capability, and model routing takes precedence over task metadata. Discovery
+excludes foreign or ambiguous active runs, live leases, expired execution
+deadlines, and broker-dispatched work. It remains a read: workers must claim
+the task before executing it. This polling path is a prerequisite for replacing
+the remaining Python SSE claim loop, which is still present.
+
 ## Extended run claims
 
 `POST /v1/worker/tasks/claim-extended` and

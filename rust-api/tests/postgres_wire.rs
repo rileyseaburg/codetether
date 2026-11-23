@@ -4636,7 +4636,19 @@ fn exercise_pending_queue(db: &Database, now: &codetether_api::timestamp::Timest
             let Value::String(id) = &task["id"] else { panic!("id") }; id.clone()
         }).collect()
     };
+    assert_eq!(ids(worker_pending::read(&config, &worker, now).unwrap()), vec!["queue-run", "queue-first", "queue-second"]);
+    // Durable run routing is authoritative over task metadata.
+    probe.batch("UPDATE task_runs SET required_capabilities='[\"gpu\"]'::jsonb WHERE id='queue-active'").unwrap();
     assert_eq!(ids(worker_pending::read(&config, &worker, now).unwrap()), vec!["queue-first", "queue-second"]);
+    probe.batch("UPDATE task_runs SET required_capabilities=NULL,target_agent_name='Other' WHERE id='queue-active'").unwrap();
+    assert_eq!(ids(worker_pending::read(&config, &worker, now).unwrap()), vec!["queue-first", "queue-second"]);
+    probe.batch("UPDATE task_runs SET target_agent_name='Queue',model_ref='provider:queued' WHERE id='queue-active'").unwrap();
+    let routed=codetether_api::json::encode(&worker_pending::read(&config,&worker,now).unwrap());
+    assert!(routed.contains("provider:queued"));
+    probe.batch("UPDATE task_runs SET tenant_id='t2' WHERE id='queue-active'").unwrap();
+    assert_eq!(ids(worker_pending::read(&config, &worker, now).unwrap()), vec!["queue-first", "queue-second"]);
+    probe.batch("UPDATE task_runs SET tenant_id='t1',status='completed' WHERE id='queue-active'; UPDATE tasks SET status='completed' WHERE id='queue-run'").unwrap();
+
     let claimed = execution_claim::claim(&config, &worker, "queue-first", 60, now).unwrap();
     let Value::String(input_run) = &claimed["run_id"] else { panic!("run id") };
     use codetether_api::postgres::worker_input;
@@ -4667,6 +4679,9 @@ fn exercise_pending_queue(db: &Database, now: &codetether_api::timestamp::Timest
     let discovery = |after: &str| codetether_api::json::encode(&worker_runs::read(&config, &worker, after).unwrap());
     probe.query("UPDATE task_runs SET checkpoint='{\"cursor\":42}', checkpoint_seq=3, lease_expires_at='2020-01-01' WHERE task_id='queue-first'", &[]).unwrap();
     assert!(worker_input::read(&config, &worker, "queue-first", input_run, now).unwrap().is_none());
+    assert_eq!(ids(worker_pending::read(&config, &worker, now).unwrap()), vec!["queue-first", "queue-second"]);
+    // Polling exposes recovery work without extending or acquiring the lease.
+    assert_eq!(probe.query("SELECT lease_expires_at::date::text FROM task_runs WHERE id=$1",&[Some(input_run)]).unwrap().rows,vec![vec![Some("2020-01-01".into())]]);
     let discovered = discovery("");
     assert!(discovered.contains("queue-first"));
     assert!(discovered.contains("\"checkpoint_seq\":3"));
@@ -4679,6 +4694,7 @@ fn exercise_pending_queue(db: &Database, now: &codetether_api::timestamp::Timest
     probe.query("UPDATE tasks SET worker_id='queue-worker' WHERE id='queue-first'", &[]).unwrap();
     probe.batch("INSERT INTO task_runs(id,task_id,tenant_id,status,lease_owner) VALUES ('queue-conflicting','queue-first','t2','running','queue-worker');").unwrap();
     assert!(!discovery("").contains("queue-first"));
+    assert_eq!(ids(worker_pending::read(&config, &worker, now).unwrap()), vec!["queue-second"]);
     probe.query("DELETE FROM task_runs WHERE id='queue-conflicting'", &[]).unwrap();
     assert!(discovery("").contains("queue-first"));
     probe.batch("INSERT INTO tasks(id,title,prompt,tenant_id,workspace_id,status,worker_id) SELECT 'recovery-'||lpad(n::text,3,'0'),'Recovery','Prompt','t1','queue-own','running','queue-worker' FROM generate_series(1,101) n; INSERT INTO task_runs(id,task_id,tenant_id,status,lease_owner) SELECT id||'-run',id,'t1','running','queue-worker' FROM tasks WHERE id LIKE 'recovery-%';").unwrap();
