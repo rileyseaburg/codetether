@@ -683,3 +683,5 @@ pub mod admin_rbac;
 pub mod admin_rbac_users;
 
 pub mod admin_role_assignment;
+
+pub mod agent_identity_binding;

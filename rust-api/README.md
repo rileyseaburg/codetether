@@ -2869,3 +2869,24 @@ revoked authorization, pagination, and repeated IDs. Subject ownership and
 durable operation records are responsibilities of the enclosing provisioner;
 this helper alone does not expose an HTTP endpoint. The Python identity
 provisioning flow remains until native orchestration is completed and verified.
+
+### Native immutable identity bindings
+
+`postgres::agent_identity_binding::save` persists a verified provisioning receipt
+in the existing `agent_identity_bindings` schema. It validates normalized role
+and group claims, the SPIFFE ID, the policy-revision format, and the deterministic
+binding/provenance hashes before opening a transaction. The enclosing provisioner
+must authorize the request, validate roles against its policy snapshot, and
+verify ownership of the external identities before calling this function.
+
+An insert and exact replay verification execute in one transaction. All unique
+coordinates—provisioning ID, SPIFFE ID, Keycloak subject, binding ID, and provenance
+ID—must resolve to the same immutable row. Conflicting authority or identity
+values are rejected without replacing the stored binding. The realm's tenant
+mapping is locked while saving and included in replay verification; unmapped
+realms retain a null tenant, which does not grant native SPIFFE tenant access.
+
+PostgreSQL tests cover durable insert, exact and concurrent replay, persona
+conflicts, crossed SPIFFE/subject identities, forged provenance, changed tenant
+mapping, and unmapped realms. The Python repository remains in use until the
+native provisioning endpoint calls this writer and completes receipt publication.

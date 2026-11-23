@@ -2340,6 +2340,7 @@ fn exercise_conversation_runtime(
     exercise_admin_rbac(&runtime);
     exercise_admin_rbac_users(db,&runtime);
     exercise_admin_role_assignment(db,&runtime);
+    exercise_agent_identity_binding(db,&runtime);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -11418,4 +11419,27 @@ fn exercise_admin_role_assignment<A>(db:&Database,runtime:&codetether_api::postg
  assert_eq!(c.query("SELECT status FROM admin_role_operations WHERE id='role-uncertain'",&[]).unwrap().rows,vec![vec![Some("unknown".into())]]);
  assert!(c.query("SELECT user_id FROM rbac_user_roles WHERE user_id='uncertain-user'",&[]).unwrap().rows.is_empty());
  c.batch("DELETE FROM admin_role_operations WHERE actor_id='role-admin'; DELETE FROM rbac_user_roles WHERE user_id='assigned-user'").unwrap();
+}
+
+fn exercise_agent_identity_binding<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+ use codetether_api::{agent_identity::Request,json::{self,Value},postgres::{agent_identity_binding::save,execution_claim::Error}};
+ let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name) VALUES('binding-tenant','binding-realm')").unwrap();
+ let catalog=json::parse(r#"{"roles":{"viewer":{"permissions":["task:read"]}}}"#).unwrap();
+ let request=Request{provisioning_id:"native-binding-1".into(),persona_id:"manager".into(),display_name:"Manager".into(),realm_name:"binding-realm".into(),realm_roles:vec!["viewer".into()],groups:vec!["engineering".into()]};
+ let w=request.workload("a2a-server","codetether.run").unwrap();let receipt=request.receipt(&w,"native-binding-subject",&catalog).unwrap();
+ let first=save(&runtime.database,&receipt).unwrap();assert_eq!(first.get("tenant_id"),Some(&Value::String("binding-tenant".into())));
+ assert_eq!(save(&runtime.database,&receipt).unwrap(),first);
+ let config=&runtime.database;
+ std::thread::scope(|scope|{let a=scope.spawn(||save(config,&receipt));let b=scope.spawn(||save(config,&receipt));assert_eq!(a.join().unwrap().unwrap(),first);assert_eq!(b.join().unwrap().unwrap(),first);});
+ let Value::Object(mut changed)=receipt.clone()else{panic!()};changed.insert("persona_id".into(),Value::String("other".into()));assert_eq!(save(&runtime.database,&Value::Object(changed)),Err(Error::Conflict));
+ let second=Request{provisioning_id:"native-binding-2".into(),..request};let other_w=second.workload("a2a-server","codetether.run").unwrap();
+ // Same SPIFFE ID with a different provisioning key, then same subject with a different SPIFFE ID.
+ assert_eq!(save(&runtime.database,&second.receipt(&w,"other-subject",&catalog).unwrap()),Err(Error::Conflict));
+ assert_eq!(save(&runtime.database,&second.receipt(&other_w,"native-binding-subject",&catalog).unwrap()),Err(Error::Conflict));
+ let Value::Object(mut forged)=receipt.clone()else{panic!()};forged.insert("provenance_id".into(),Value::String("ctprov_forged".into()));assert_eq!(save(&runtime.database,&Value::Object(forged)),Err(Error::Invalid));
+ c.batch("UPDATE tenants SET realm_name='binding-moved' WHERE id='binding-tenant'").unwrap();assert_eq!(save(&runtime.database,&receipt),Err(Error::Conflict));
+ assert_eq!(c.query("SELECT count(*)::text FROM agent_identity_bindings WHERE provisioning_id LIKE 'native-binding-%'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+ c.batch("DELETE FROM agent_identity_bindings WHERE provisioning_id='native-binding-1'; DELETE FROM tenants WHERE id='binding-tenant'").unwrap();
+ let absent=save(&runtime.database,&receipt).unwrap();assert_eq!(absent.get("tenant_id"),Some(&Value::Null));
+ c.batch("DELETE FROM agent_identity_bindings WHERE provisioning_id='native-binding-1'").unwrap();
 }
