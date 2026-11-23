@@ -2895,6 +2895,21 @@ fn exercise_conversation_runtime(
     assert!(!observed.contains("foreign-http-run"));
     heartbeat_probe.query("DELETE FROM task_runs WHERE id='foreign-http-run'", &[]).unwrap();
     let completion = format!(r#"{{"run_id":"{run_id}","status":"completed","result":"finished over HTTP","tenant_id":"t2"}}"#);
+    let output_path = "/v1/agent/tasks/http-claim/output";
+    let output = format!(r#"{{"run_id":"{run_id}","output":"live progress","event":{{"type":"tool_call"}}}}"#);
+    assert_eq!(anonymous.post_json(output_path, output.as_bytes()).unwrap().status,401);
+    assert_eq!(client.post_json(output_path, br#"{"output":"missing run"}"#).unwrap().status,422);
+    assert_eq!(client.post_json(output_path, output.replace(&run_id,"stale-run").as_bytes()).unwrap().status,409);
+    assert_eq!(client.post_json("/v1/agent/tasks/http-claim-foreign/output", output.as_bytes()).unwrap().status,403);
+    assert_eq!(client.post_json(output_path, output.as_bytes()).unwrap().status,200);
+    assert_eq!(anonymous.get_json(output_path).unwrap().status,401);
+    assert_eq!(client.get_json("/v1/agent/tasks/http-claim-foreign/output").unwrap().status,404);
+    assert_eq!(client.get_json(&format!("{output_path}?since=-1")).unwrap().status,422);
+    let replay=client.get_json(output_path).unwrap();
+    assert_eq!(replay.status,200,"{}",String::from_utf8_lossy(&replay.body));
+    assert!(String::from_utf8(replay.body).unwrap().contains("live progress"));
+    let replay=client.get_json(&format!("{output_path}?since=1")).unwrap();
+    assert_eq!(replay.status,200);assert!(String::from_utf8(replay.body).unwrap().contains("\"outputs\":[]"));
     let renew_path = "/v1/agent/tasks/http-claim/renew";
     let renewal = format!(r#"{{"run_id":"{run_id}","lease_seconds":3600,"checkpoint_seq":1,"checkpoint":{{"cursor":7}}}}"#);
     assert_eq!(anonymous.post_json(renew_path, renewal.as_bytes()).unwrap().status, 401);
@@ -6675,4 +6690,56 @@ fn executable_spiffe_resolves_durable_authority_and_worker_ownership() {
     setup.query("UPDATE tenants SET realm_name='test' WHERE id='bound-tenant'",&[]).unwrap();
     setup.query("ALTER TABLE agent_identity_bindings RENAME TO unavailable_bindings",&[]).unwrap();
     assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,503);
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated output storage"]
+fn task_output_is_durable_serialized_and_run_fenced() {
+    use codetether_api::{conversations::worker_sync::WorkerIdentity,json::{Object,Value},postgres::{usage,task_output::{self,Chunk},execution_claim},timestamp::Timestamp};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut setup=db.connect();
+    setup.batch("INSERT INTO tenants(id,realm_name) VALUES ('output-tenant','output'); INSERT INTO workers(worker_id,name,tenant_id,status) VALUES ('output-worker','Output','output-tenant','active'); INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('output-task','output-tenant','Output','Prompt','pending');").unwrap();
+    let worker=WorkerIdentity{id:"output-worker".into(),tenant:"output-tenant".into()};
+    let now=Timestamp::from_value(&Value::String("2026-01-03T00:00:00Z".into())).unwrap();
+    let receipt=execution_claim::claim(&config,&worker,"output-task",600,&now).unwrap();
+    let Value::String(run)=&receipt["run_id"] else {panic!()};
+    let event=Object::from([("type".into(),Value::String("tool_call".into()))]);
+    let append=|run:&str|task_output::append(&config,&worker,"output-task",Chunk{run,output:"hello\nworld",event:Some(&event)},&now);
+    assert_eq!(append("stale-run"),Err(execution_claim::Error::Conflict));
+    let first=append(run).unwrap();
+    assert_eq!(first["cursor"],Value::from(1_i64));
+    std::thread::scope(|scope| {
+        let handles:Vec<_>=(0..8).map(|_|scope.spawn(||append(run))).collect();
+        let mut cursors:Vec<_>=handles.into_iter().map(|h|h.join().unwrap().unwrap()["cursor"].clone()).map(|v|codetether_api::json::encode(&v)).collect();
+        cursors.sort();assert_eq!(cursors,vec!["2","3","4","5","6","7","8","9"]);
+    });
+    assert!(task_output::read(&config,"foreign","output-task",0,|_|panic!("cross-tenant authorization" )).unwrap().is_none());
+    assert_eq!(task_output::read(&config,&worker.tenant,"output-task",0,|_|Err(execution_claim::Error::Forbidden)),Err(execution_claim::Error::Forbidden));
+    let page=task_output::read(&config,&worker.tenant,"output-task",1,|_|Ok(())).unwrap().unwrap();
+    let Value::Array(outputs)=&page["outputs"] else {panic!()};
+    assert_eq!(outputs.len(),8); assert_eq!(page["next_cursor"],Value::from(9_i64));
+    let Value::Object(output)=&outputs[0] else {panic!()};assert_eq!(output["event"],Value::Object(event.clone()));
+    setup.batch("CREATE FUNCTION reject_output() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER reject_output AFTER INSERT ON task_output_chunks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_output();").unwrap();
+    assert_eq!(append(run),Err(execution_claim::Error::OutcomeUnknown));
+    setup.batch("DROP TRIGGER reject_output ON task_output_chunks; DROP FUNCTION reject_output();").unwrap();
+    assert_eq!(append(run).unwrap()["cursor"],Value::from(10_i64));
+    setup.batch("INSERT INTO task_output_chunks(task_id,cursor,worker_id,output,timestamp) SELECT 'output-task',n,'output-worker','page','timestamp' FROM generate_series(11,115) n;").unwrap();
+    let page=task_output::read(&config,&worker.tenant,"output-task",0,|_|Ok(())).unwrap().unwrap();
+    assert_eq!(page["has_more"],Value::Bool(true));assert_eq!(page["next_cursor"],Value::from(100_i64));
+    let page=task_output::read(&config,&worker.tenant,"output-task",100,|_|Ok(())).unwrap().unwrap();
+    assert_eq!(page["has_more"],Value::Bool(false));assert_eq!(page["next_cursor"],Value::from(115_i64));
+    setup.batch("UPDATE task_runs SET lease_expires_at='2026-01-02' WHERE task_id='output-task';").unwrap();
+    assert_eq!(append(run),Err(execution_claim::Error::Conflict));
+    setup.batch("UPDATE tasks SET status='completed' WHERE id='output-task';").unwrap();
+    assert_eq!(append(run),Err(execution_claim::Error::Conflict));
+    let page=task_output::read(&config,&worker.tenant,"output-task",115,|_|Ok(())).unwrap().unwrap();
+    assert_eq!(page["status"],Value::String("completed".into()));assert_eq!(page["outputs"],Value::Array(vec![]));
+    setup.batch("INSERT INTO task_output_chunks(task_id,cursor,worker_id,output,timestamp) SELECT 'output-task',n,'output-worker',repeat('x',100000),'timestamp' FROM generate_series(116,145) n;").unwrap();
+    let page=task_output::read(&config,&worker.tenant,"output-task",115,|_|Ok(())).unwrap().unwrap();
+    assert_eq!(page["next_cursor"],Value::from(135_i64));assert_eq!(page["has_more"],Value::Bool(true));
+    setup.batch("INSERT INTO task_output_chunks(task_id,cursor,worker_id,output,timestamp) VALUES ('output-task',146,'output-worker',repeat('x',3000000),'timestamp');").unwrap();
+    assert_eq!(task_output::read(&config,&worker.tenant,"output-task",145,|_|Ok(())),Err(execution_claim::Error::Unavailable));
+
 }

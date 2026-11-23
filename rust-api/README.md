@@ -23,6 +23,26 @@ Missing/stale run IDs, stale checkpoint sequences, and mismatched worker/task
 assertions fail without renewing a lease. This implements claim, renewal, and
 release transport; other worker lifecycle and application cutover work remains.
 
+## Durable task output
+
+`POST /v1/agent/tasks/{id}/output` commits output to the existing
+`task_output_chunks` table. It requires a verified active worker, the currently
+owned task and live run, and a body containing `run_id`, `output`, and optional
+object `event`. Worker-ID headers and body fields are assertions only. Timestamps
+come from the server. Output text and encoded event are each limited to 64 KiB;
+the request body is limited to 256 KiB. A successful receipt contains the durable
+cursor. An uncertain commit returns an error; reconcile replay before retrying.
+
+`GET /v1/agent/tasks/{id}/output?since=0` returns committed chunks after the
+exclusive cursor, with `outputs`, `next_cursor`, `total`, `has_more`, and task
+`status`. Reads require tenant ownership and OPA `tasks:read` permission.
+Pages contain at most 100 chunks and 2 MiB of encoded chunk data. An oversized
+legacy chunk fails without skipping it. Completed tasks remain readable.
+
+The agent output sender still needs to include its run ID. Output SSE and
+Forgejo transcript publication are not connected yet, so the Python output
+implementation remains until those replacements are verified.
+
 ## Checks
 
 From the repository root:

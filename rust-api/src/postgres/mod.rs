@@ -475,3 +475,6 @@ mod agent_definition_mutation;
 pub mod workspace_registration;
 
 mod workspace_request;
+
+pub mod task_output;
+pub mod task_output_http;
