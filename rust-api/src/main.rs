@@ -29,7 +29,7 @@ fn run() -> Result<(), String> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Usage: codetether-api [--listen IP:PORT] --postgres-socket PATH --postgres-user USER --postgres-database DB [--migrations DIR] [--migrate-only]\n       codetether-api --probe-only [--listen IP:PORT]\n\nApplies bundled migrations (or --migrations DIR) before opening the loopback listener. PostgreSQL uses local peer/trust authentication. --migrate-only exits after migrations. --probe-only skips database setup for transport diagnostics.\n/health/live is liveness; /health and /health/ready remain 503 until services are wired."
+                    "Usage: codetether-api [--listen IP:PORT] (--postgres-socket PATH | --postgres-address IP:PORT) --postgres-user USER --postgres-database DB [--migrations DIR] [--migrate-only]\n       codetether-api --probe-only [--listen IP:PORT]\n\nApplies bundled migrations (or --migrations DIR) before opening the loopback listener. PostgreSQL uses local peer/trust authentication. TCP addresses must be loopback and support trust authentication; no TLS or passwords. --migrate-only exits after migrations. --probe-only skips database setup for transport diagnostics.\n/health/live is liveness; /health and /health/ready remain 503 until services are wired."
                 );
                 return Ok(());
             }
@@ -42,7 +42,11 @@ fn run() -> Result<(), String> {
             }
             "--probe-only" if !probe_only => probe_only = true,
             "--migrate-only" if !migrate_only => migrate_only = true,
-            "--postgres-socket" | "--postgres-user" | "--postgres-database" | "--migrations" => {
+            "--postgres-socket"
+            | "--postgres-address"
+            | "--postgres-user"
+            | "--postgres-database"
+            | "--migrations" => {
                 let value = args.next().ok_or("database option requires a value")?;
                 if value.is_empty()
                     || value.starts_with("--")
@@ -95,7 +99,20 @@ fn migrate(settings: &BTreeMap<String, String>) -> Result<(), String> {
             format!("{key} is required (or use --probe-only for transport diagnostics)")
         })
     };
-    let socket = get("--postgres-socket")?;
+    let socket = settings.get("--postgres-socket");
+    let address = settings.get("--postgres-address");
+    if socket.is_some() == address.is_some() {
+        return Err("exactly one of --postgres-socket or --postgres-address is required".into());
+    }
+    let address = address
+        .map(|s| {
+            s.parse::<SocketAddr>()
+                .map_err(|_| "invalid PostgreSQL address")
+        })
+        .transpose()?;
+    if address.is_some_and(|a| !a.ip().is_loopback() || a.port() == 0) {
+        return Err("PostgreSQL TCP requires a nonzero loopback address".into());
+    }
     let user = get("--postgres-user")?;
     let database = get("--postgres-database")?;
     // Validate and load the entire plan before connecting or mutating the database.
@@ -104,12 +121,21 @@ fn migrate(settings: &BTreeMap<String, String>) -> Result<(), String> {
             .map_err(|error| format!("migration discovery failed: {error:?}"))?,
         None => migrations::bundled(),
     };
-    let connection = postgres::migrations::Database::connect(
-        Path::new(socket),
-        user,
-        database,
-        Duration::from_secs(60),
-    )
+    let connection = if let Some(address) = address {
+        postgres::migrations::Database::connect_tcp(
+            address,
+            user,
+            database,
+            Duration::from_secs(60),
+        )
+    } else {
+        postgres::migrations::Database::connect(
+            Path::new(socket.expect("validated socket")),
+            user,
+            database,
+            Duration::from_secs(60),
+        )
+    }
     .map_err(|error| format!("migration connection failed: {error:?}"))?;
     let report = migrations::run(connection, &plan)
         .map_err(|error| format!("database migration failed: {error:?}"))?;

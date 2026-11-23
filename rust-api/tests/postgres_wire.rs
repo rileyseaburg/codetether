@@ -90,16 +90,15 @@ impl Drop for Database {
     }
 }
 impl Database {
-    fn start() -> Self {
+    fn start() -> Self { Self::start_transport(false) }
+    fn start_transport(tcp: bool) -> Self {
         let dir = directory("real");
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o777)).unwrap();
-        let output = Command::new("docker")
-            .args([
-                "run",
-                "--detach",
-                "--pull=never",
-                "--network",
-                "none",
+        let mut docker = Command::new("docker");
+        docker.args(["run", "--detach", "--pull=never"]);
+        if tcp { docker.args(["--publish", "127.0.0.1::5432"]); }
+        else { docker.args(["--network", "none"]); }
+        let output = docker.args([
                 "--tmpfs",
                 "/var/lib/postgresql/data",
                 "-e",
@@ -112,7 +111,7 @@ impl Database {
                 "-c",
                 "unix_socket_directories=/socket,/var/run/postgresql",
                 "-c",
-                "listen_addresses=",
+                if tcp { "listen_addresses=*" } else { "listen_addresses=" },
             ])
             .output()
             .unwrap();
@@ -5832,4 +5831,56 @@ fn exercise_workspace_details(db: &Database, address: std::net::SocketAddr) {
     probe.batch("UPDATE workspaces SET description=repeat('x',1100000) WHERE id='detail-own';").unwrap();
     assert_eq!(client.get_json(path).unwrap().status,413);
     probe.batch("DELETE FROM workspaces WHERE id IN ('detail-own','detail-foreign','detail-conflict'); DELETE FROM workers WHERE worker_id='detail-other-worker';").unwrap();
+}
+
+
+#[test]
+fn tcp_transport_rejects_remote_addresses_and_password_challenges() {
+    use std::net::TcpListener;
+    for address in ["192.0.2.1:5432","0.0.0.0:5432","[::]:5432","127.0.0.1:0"] {
+        assert!(matches!(Session::connect_tcp(address.parse().unwrap(),"u","d",Duration::from_secs(1)),Err(Error::InvalidInput)));
+    }
+    let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+    let address=listener.local_addr().unwrap();
+    let worker=std::thread::spawn(move || {
+        let (mut socket,_)=listener.accept().unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut size=[0;4];
+        socket.read_exact(&mut size).unwrap();
+        let mut startup=vec![0;u32::from_be_bytes(size) as usize-4];
+        socket.read_exact(&mut startup).unwrap();
+        assert_eq!(&startup[..4],&196610_u32.to_be_bytes());
+        socket.write_all(&[b'R',0,0,0,8,0,0,0,3]).unwrap();
+        let mut byte=[0];
+        assert_eq!(socket.read(&mut byte).unwrap(),0);
+    });
+    assert!(matches!(Session::connect_tcp(address,"u","d",Duration::from_secs(2)),Err(Error::UnsupportedAuth)));
+    worker.join().unwrap();
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated loopback TCP database"]
+fn tcp_transport_runs_real_queries_and_executable_migrations() {
+    let db=Database::start_transport(true);
+    let port=Command::new("docker").args(["port",&db.id,"5432/tcp"]).output().unwrap();
+    assert!(port.status.success());
+    let address=String::from_utf8(port.stdout).unwrap().trim().parse().unwrap();
+    let mut session=Session::connect_tcp(address,"postgres","postgres",Duration::from_secs(5)).unwrap();
+    assert_eq!(session.protocol_minor(),0);
+    let result=session.query("SELECT $1::text, $2::text",&[Some("bound ' value 世界"),None]).unwrap();
+    assert_eq!(result.rows,vec![vec![Some("bound ' value 世界".into()),None]]);
+    assert_eq!(session.query("BEGIN",&[]).unwrap().transaction,Transaction::InTransaction);
+    session.query("CREATE TABLE tcp_rollback(id int)",&[]).unwrap();
+    session.query("ROLLBACK",&[]).unwrap();
+    assert_eq!(session.query("SELECT to_regclass('tcp_rollback')::text",&[]).unwrap().rows,vec![vec![None]]);
+    let run=|| Command::new(env!("CARGO_BIN_EXE_codetether-api"))
+        .args(["--postgres-address",&address.to_string(),"--postgres-user","postgres","--postgres-database","postgres","--migrate-only"]).output().unwrap();
+    let migrated=run();
+    assert!(migrated.status.success(),"{}",String::from_utf8_lossy(&migrated.stderr));
+    assert!(session.query("SELECT id FROM workspaces LIMIT 1",&[]).is_ok());
+    let repeated=run();
+    assert!(repeated.status.success(),"{}",String::from_utf8_lossy(&repeated.stderr));
+    assert!(String::from_utf8_lossy(&repeated.stderr).contains("0 applied"));
+    assert!(matches!(session.query("SELECT no_such_tcp_column",&[]),Err(Error::Server(_))));
+    assert!(matches!(session.query("SELECT 1",&[]),Err(Error::Closed)));
 }

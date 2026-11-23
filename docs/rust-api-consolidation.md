@@ -1748,3 +1748,28 @@ Validation passed: strict all-target Clippy and the isolated PostgreSQL
 conversation/runtime integration test. New cases cover persisted Git fields,
 encoded IDs, tenant and worker ownership, query validation, non-VM and VM
 status requests, method checks, and oversized metadata.
+
+### Local PostgreSQL TCP startup (2026-11-23)
+
+The native PostgreSQL session now shares its framing, protocol negotiation,
+query binding, bounds, and connection-error handling across Unix sockets and
+loopback TCP. TCP uses a literal address, a nonzero port, and a bounded connect
+timeout; it performs no DNS resolution or automatic reconnection. It continues
+to refuse password/SASL authentication requests without sending credentials.
+This follows the same PostgreSQL wire protocol used over Unix sockets:
+https://www.postgresql.org/docs/18/protocol.html
+
+The executable accepts --postgres-address as an alternative to
+--postgres-socket for migration startup. Both or neither are rejected, and
+non-loopback addresses are rejected before migration. This permits a local
+trust-configured database but does not solve password-protected development
+database access. The shared application runtime still takes a Unix-socket
+configuration; production credential verification and TLS remain pending.
+
+Validation passed: strict all-target Clippy, four regular wire tests, and all
+13 isolated PostgreSQL tests (five schema and eight wire/runtime tests).
+The new TCP integration covers bound queries, rollback, close-on-error,
+executable migration startup, and idempotent repeat startup against a real
+disposable PostgreSQL server published only on loopback. Six invalid CLI
+configurations were also checked directly. Full PostgreSQL output is recorded
+in /tmp/pg-tcp-full-postgres.log for this session.

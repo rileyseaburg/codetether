@@ -13,7 +13,7 @@ From the repository root:
 ./rust-api/check.sh postgres
 ```
 
-The regular check runs the dependency guard, strict all-target Clippy, and Rust tests. It requires Cargo/Rust, `redis-server`, OPA, and Helm. The PostgreSQL check requires Cargo/Rust, Docker, OPA, and an already available `postgres:16-alpine` image. It runs the schema and wire integration suites serially in disposable containers with private Unix sockets; it does not use `DATABASE_URL` or the shared development database.
+The regular check runs the dependency guard, strict all-target Clippy, and Rust tests. It requires Cargo/Rust, `redis-server`, OPA, and Helm. The PostgreSQL check requires Cargo/Rust, Docker, OPA, and an already available `postgres:16-alpine` image. It runs the schema and wire integration suites serially in disposable containers with private Unix sockets or ephemeral loopback TCP ports; it does not use `DATABASE_URL` or the shared development database.
 
 Both modes run Cargo with `--locked --offline`; they do not install dependencies or pull images. Run Cargo against this crate's manifest, not the agent submodule's:
 
@@ -50,7 +50,17 @@ cargo run --manifest-path rust-api/Cargo.toml --locked --offline -- \
 
 Replace the socket, role, and database with the development instance's values. Add `--migrate-only` to exit after migration. Startup applies missing migrations under an advisory lock before opening the listener; failure exits with a nonzero status. Schema and migrations are bundled at build time, so a copied binary needs no Python source tree or external SQL files. Builds currently read numbered SQL from `a2a_server/migrations`. `--migrations DIR` selects an explicit replacement plan.
 
-The executable does not start PostgreSQL or read `DATABASE_URL`. Its database transport supports local Unix sockets with peer/trust authentication; TCP, password authentication, and TLS are not implemented.
+For a local PostgreSQL instance explicitly configured to trust its development
+connection, replace the socket option with --postgres-address 127.0.0.1:5432.
+The address must be a literal loopback IP with a nonzero port. This option also
+works with --migrate-only. Supplying both connection options is rejected.
+
+The executable does not start PostgreSQL or read DATABASE_URL. Its database
+transport supports local Unix sockets with peer/trust authentication and
+loopback TCP with trust authentication. Password authentication, remote TCP,
+and TLS are not implemented; password challenges fail without sending
+credentials. The shared application runtime still uses its Unix-socket
+configuration.
 
 ## Shared application runtime
 

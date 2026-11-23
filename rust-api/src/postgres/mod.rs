@@ -1,5 +1,7 @@
-//! PostgreSQL protocol over explicit local Unix sockets, std only. Peer/trust
-//! authentication only: no passwords, TCP, TLS, subprocesses or auto-reconnect.
+//! PostgreSQL protocol over explicit local transports, std only. Peer/trust
+//! authentication only: no passwords, TLS, subprocesses or auto-reconnect.
+mod transport;
+use transport::Transport;
 mod wire;
 mod batch;
 pub mod agent_start;
@@ -35,7 +37,7 @@ pub mod conversation_http;
 pub mod conversation_runtime;
 use std::{
     io::{Read, Write},
-    net::Shutdown,
+    net::{Shutdown, SocketAddr, TcpStream},
     os::unix::net::UnixStream,
     path::Path,
     time::{Duration, Instant},
@@ -64,7 +66,7 @@ pub struct ResultSet {
     pub transaction: Transaction,
 }
 pub struct Session {
-    socket: UnixStream,
+    socket: Transport,
     timeout: Duration,
     closed: bool,
     minor: u32,
@@ -76,8 +78,31 @@ impl Session {
         database: &str,
         timeout: Duration,
     ) -> Result<Self, Error> {
-        if !path.is_absolute()
-            || user.is_empty()
+        if !path.is_absolute() { return Err(Error::InvalidInput); }
+        Self::connect_with(user, database, timeout, || {
+            UnixStream::connect(path).map(Transport::Unix).map_err(|_| Error::Io)
+        })
+    }
+    /// Unencrypted local development connection. Never sends credentials and
+    /// never accepts a non-loopback destination or resolves a hostname.
+    pub fn connect_tcp(
+        address: SocketAddr,
+        user: &str,
+        database: &str,
+        timeout: Duration,
+    ) -> Result<Self, Error> {
+        if !address.ip().is_loopback() || address.port()==0 { return Err(Error::InvalidInput); }
+        Self::connect_with(user, database, timeout, || {
+            TcpStream::connect_timeout(&address, timeout).map(Transport::Tcp).map_err(|_| Error::Io)
+        })
+    }
+    fn connect_with(
+        user: &str,
+        database: &str,
+        timeout: Duration,
+        open: impl FnOnce() -> Result<Transport, Error>,
+    ) -> Result<Self, Error> {
+        if user.is_empty()
             || database.is_empty()
             || user.len() > 1024
             || database.len() > 1024
@@ -101,14 +126,14 @@ impl Session {
         body.push(0);
         let mut startup = ((body.len() + 4) as u32).to_be_bytes().to_vec();
         startup.extend(body);
-        let socket = UnixStream::connect(path).map_err(|_| Error::Io)?;
+        let deadline = Instant::now() + timeout;
+        let socket = open()?;
         let mut session = Self {
             socket,
             timeout,
             closed: false,
             minor: 2,
         };
-        let deadline = Instant::now() + timeout;
         session.send(&startup, deadline)?;
         let (mut authenticated, mut utf8, mut negotiated) = (false, false, false);
         let mut budget = 0;

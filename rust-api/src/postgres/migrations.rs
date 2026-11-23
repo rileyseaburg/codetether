@@ -22,6 +22,18 @@ impl Database {
             locked: false,
         })
     }
+    pub fn connect_tcp(
+        address: std::net::SocketAddr,
+        user: &str,
+        database: &str,
+        timeout: Duration,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            connection: Some(Connection::connect_tcp(address, user, database, timeout)
+                .map_err(|_| Error::SessionUnavailable)?),
+            locked: false,
+        })
+    }
     fn access<T>(
         &mut self,
         action: impl FnOnce(&mut Connection) -> Result<T, Error>,
