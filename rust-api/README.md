@@ -904,3 +904,15 @@ duplicate JSON keys, and uses the native parser's 1 MiB response budget.
 `LocalStatusSource` rereads credentials for each request and uses the existing
 literal-loopback HTTP client, without redirects or TLS fallback. Remote/HTTPS
 polling and integration into a complete native supervisor remain outstanding.
+
+`job_supervisor::process` owns a Linux worker session using `/usr/bin/setsid`,
+procfs, and bounded `/usr/bin/kill` invocations. Exit observation does not reap
+the leader. Shutdown gives the group five seconds after TERM, sends KILL, then
+reaps the leader within a further two seconds. Before group signals, it verifies
+the child's parent PID, session, group, and start time. Dropping an owned worker
+attempts immediate group shutdown. The supervisor must exclusively own child
+reaping and use default SIGCHLD handling; other policies are rejected. This
+module currently supports x86_64/aarch64 Linux Job hosts. Process groups do not
+contain descendants that deliberately escape their session; Job/container
+isolation remains responsible for that boundary. Full supervisor integration,
+private worker logs, and supervisor signal handling remain outstanding.
