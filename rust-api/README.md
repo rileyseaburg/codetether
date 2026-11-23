@@ -1285,3 +1285,25 @@ nosniff headers are sent. The HTML response is bounded to 4 MiB. Reads use a
 repeatable-read snapshot and a 15-second statement timeout.
 The Python page renderer, route, and verifier are removed. The Python URL
 builder and transcript helpers remain for legacy Forgejo callers.
+
+Stripe metering migration now has a standard-library wire module in
+`billing::meter`. It targets `POST /v1/billing/meter_events` with explicit API
+version `2026-11-18.endive`, form encoding, a durable caller-supplied event
+identifier, and the same value as the HTTP idempotency key. Its meter value is
+cents (the associated Stripe price must be $0.01 per unit); integer micro-cents
+are converted to exact four-decimal values, retaining sub-cent usage. Event
+names, customer IDs, identifiers, positive quantities, and timestamp windows are
+validated. Successful responses must echo the event, identifier, timestamp,
+customer, and value. Acceptance acknowledges ingestion, not final invoicing.
+There are no internal retries; uncertain results require caller reconciliation.
+
+This module is not yet a live reporter. Durable batch allocation, customer/meter
+configuration, bounded retry/reconciliation policy, scheduling, and verified
+TLS transport remain to wire. The legacy Python Stripe reporter remains until
+that replacement is complete. Do not assume indefinite deduplication: Stripe
+only guarantees identifier uniqueness for a rolling period of at least 24 hours.
+
+Verified against Stripe's official documentation on 2026-11-23:
+- [Create meter event](https://docs.stripe.com/api/billing/meter-event/create)
+- [Record usage, including decimal values and asynchronous processing](https://docs.stripe.com/billing/subscriptions/usage-based/recording-usage-api)
+- [Removal of legacy UsageRecords APIs](https://docs.stripe.com/changelog/basil/2025-03-31/deprecate-legacy-usage-based-billing)
