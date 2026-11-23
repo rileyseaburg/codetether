@@ -12,8 +12,11 @@ import sys
 import argparse
 import os
 
-from a2a_server.config import create_agent_config
-from a2a_server.agent_card import create_agent_card
+from dotenv import load_dotenv
+
+# Load legacy settings before importing the remaining application modules.
+load_dotenv()
+
 from a2a_server.server import A2AServer
 
 
@@ -35,22 +38,7 @@ async def create_server(
     port: int,
 ) -> A2AServer:
     """Create the remaining Python application."""
-    # Create agent configuration
-    agent_config = create_agent_config(
-        name=agent_name, description=agent_description, port=port
-    )
-
-    # The remaining Python app mounts webhook and worker routes only.
-    agent_card = create_agent_card(
-        name=agent_config.name,
-        description=agent_config.description,
-        url=agent_config.base_url or f'http://localhost:{port}',
-        organization=agent_config.organization,
-        organization_url=agent_config.organization_url,
-    ).build()
-    return A2AServer(
-        agent_card=agent_card,
-    )
+    return A2AServer(name=agent_name, description=agent_description)
 
 
 async def run_server(args):

@@ -2969,3 +2969,17 @@ Native workspace access continues through its authorized PostgreSQL path.
 This removes a duplicate Python persistence path without deleting existing
 Redis keys or database records. The remaining Python bridge and webhook
 implementations are still pending migration.
+
+## Retire the Python agent-card builder
+
+Removed the legacy agent-card builder and its unused server/agent configuration
+models. The remaining Python application takes a name and description directly;
+it does not build or advertise a protocol card. The runner retains explicit
+`.env` loading before application imports. Python protocol data models remain
+only where still referenced by other migration code.
+
+Native validated A2A cards and tenant-scoped registry discovery are authoritative.
+The removed Python fluent builder's capabilities and transport declarations are
+not copied into native discovery. Existing native registry tests verify card
+validation, round-tripping, model metadata and rejection of legacy or misnamed
+cards. This does not retire the remaining Python webhook/worker routes.

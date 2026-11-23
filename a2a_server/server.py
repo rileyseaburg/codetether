@@ -14,7 +14,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 
-from .agent_card import AgentCard
 from .monitor_api import (
     agent_router,
 )
@@ -94,15 +93,14 @@ class A2AServer:
 
     def __init__(
         self,
-        agent_card: AgentCard,
+        name: str = 'CodeTether legacy application',
+        description: str = 'Remaining Python routes during Rust migration',
     ):
-        self.agent_card = agent_card
-
         # Create FastAPI app
         self.app = FastAPI(
-            title=f'A2A Server - {agent_card.card.name}',
-            description=agent_card.card.description,
-            version=agent_card.card.version,
+            title=name,
+            description=description,
+            version='0.1.0',
         )
 
         # Middleware execution order is reverse of registration order in
