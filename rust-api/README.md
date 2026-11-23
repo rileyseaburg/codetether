@@ -467,11 +467,18 @@ host still needs to configure workflow cycles.
 `postgres::github_worker::Worker` provides an owned periodic runner around
 `tick_github_session`, retaining the scoped installation-token session across
 cycles. The host supplies a fresh service-credential callback and an explicit
-signing callback. Configuration is validated before spawning; a cycle-level
+signing callback. The first verified credential pins the worker's user ID and
+configured tenant. Later credentials must verify as that same principal;
+rotated token bytes are allowed, while revocation, a missing identity, or a
+different subject or tenant halts the worker before signing or workflow I/O.
+Every cycle still performs the workflow's live workspace and policy checks.
+Configuration is validated before spawning; a cycle-level
 failure halts the worker with its phase and error, while the latest completed
 report remains available. Shutdown wakes interval waits and joins an in-flight
-cycle. The binary startup path does not yet instantiate this worker because
-the production private-key signing backend remains unresolved.
+cycle. The binary startup path does not yet instantiate this worker. Vault
+Transit signing exists in the native credential path, but wiring repository
+configuration, signing, and owned worker startup remains necessary before
+retiring the Python progress service.
 
 `github::progress_comment` formats the separate periodic issue-comment view
 from stored run progress: a 20-cell bar, UTC elapsed time, resume count, and the

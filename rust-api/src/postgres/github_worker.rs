@@ -13,6 +13,8 @@ use crate::{
     },
     http::Request,
     identity::jwt::RsaPublicKey,
+    json::Value,
+    policy::access::IdentityVerifier,
 };
 use std::{
     net::SocketAddr,
@@ -94,6 +96,36 @@ pub struct Worker {
     thread: Option<JoinHandle<()>>,
     state: Arc<Mutex<State>>,
 }
+/// Pin only a verified identity. Refreshed bearer bytes are allowed, but a
+/// different subject may not inherit this worker's repository session.
+fn bind_identity(
+    authentication: &impl Authenticate,
+    tenant: &str,
+    subject: &mut Option<String>,
+    request: &Request,
+) -> Result<(), Error> {
+    let identity = authentication
+        .authenticate(request)
+        .map_err(|_| Error::Forbidden)?;
+    let user = identity.verify().map_err(|_| Error::Forbidden)?;
+    if user.get("tenant_id") != Some(&Value::String(tenant.into())) {
+        return Err(Error::Forbidden);
+    }
+    let Some(Value::String(current)) = user.get("user_id") else {
+        return Err(Error::Forbidden);
+    };
+    if current.is_empty() || current.len() > 4096 || current.chars().any(char::is_control) {
+        return Err(Error::Forbidden);
+    }
+    if let Some(expected) = subject {
+        if current != expected {
+            return Err(Error::Forbidden);
+        }
+    } else {
+        *subject = Some(current.clone());
+    }
+    Ok(())
+}
 impl Worker {
     pub fn start<A, C, S>(
         runtime: Arc<Runtime<A>>,
@@ -123,9 +155,20 @@ impl Worker {
                     }
                 };
                 let binding = options.repository.binding();
+                let mut subject = None;
                 run(receiver, &shared, options.interval, || {
                     let request = credential().map_err(|cause| Failure {
                         phase: "service_credential",
+                        cause,
+                    })?;
+                    bind_identity(
+                        &runtime.authentication,
+                        binding.tenant,
+                        &mut subject,
+                        &request,
+                    )
+                    .map_err(|cause| Failure {
+                        phase: "service_identity",
                         cause,
                     })?;
                     runtime.tick_github_session(
@@ -210,6 +253,95 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn service_identity_pin_allows_refresh_and_rejects_replacement() {
+        use crate::{conversations::worker_sync, json::Object, protocol::rpc::tasks::AccessError};
+        #[derive(Clone)]
+        struct Auth(Option<Object>);
+        impl IdentityVerifier for Auth {
+            fn verify(&self) -> Result<Object, AccessError> {
+                self.0.clone().ok_or(AccessError::Unauthenticated)
+            }
+        }
+        impl worker_sync::IdentityVerifier for Auth {
+            fn verify_worker(&self) -> Result<worker_sync::WorkerIdentity, worker_sync::Error> {
+                Err(worker_sync::Error::Unauthenticated)
+            }
+        }
+        impl Authenticate for Auth {
+            type Identity = Self;
+            fn authenticate(&self, _: &Request) -> Result<Self, AccessError> {
+                Ok(self.clone())
+            }
+        }
+        let auth = |tenant: &str, user: &str| {
+            Auth(Some(Object::from([
+                ("tenant_id".into(), Value::String(tenant.into())),
+                ("user_id".into(), Value::String(user.into())),
+            ])))
+        };
+        let mut request = Request {
+            method: "POST".into(),
+            target: "/".into(),
+            headers: vec![],
+            trailers: vec![],
+            body: vec![],
+        };
+        let mut subject = None;
+        for invalid in [auth("foreign", "service"), auth("tenant", ""), Auth(None)] {
+            assert_eq!(
+                bind_identity(&invalid, "tenant", &mut subject, &request),
+                Err(Error::Forbidden)
+            );
+            assert!(subject.is_none());
+        }
+        assert_eq!(
+            bind_identity(&auth("tenant", "service"), "tenant", &mut subject, &request),
+            Ok(())
+        );
+        // Rotating credential bytes does not change the verified service principal.
+        request.headers.push(crate::http::Header {
+            name: "Authorization".into(),
+            value: b"Bearer refreshed-fixture".to_vec(),
+        });
+        assert_eq!(
+            bind_identity(&auth("tenant", "service"), "tenant", &mut subject, &request),
+            Ok(())
+        );
+        for invalid in [
+            auth("tenant", "replacement"),
+            auth("foreign", "service"),
+            Auth(None),
+        ] {
+            assert_eq!(
+                bind_identity(&invalid, "tenant", &mut subject, &request),
+                Err(Error::Forbidden)
+            );
+            assert_eq!(subject.as_deref(), Some("service"));
+        }
+        let mut turns = 0;
+        let mut subject = None;
+        let mut worker = worker(Duration::from_millis(10), move || {
+            turns += 1;
+            let caller = auth("tenant", if turns == 1 { "service" } else { "replacement" });
+            bind_identity(&caller, "tenant", &mut subject, &request).map_err(|cause| Failure {
+                phase: "service_identity",
+                cause,
+            })?;
+            Ok(report())
+        });
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while worker.is_running() {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(worker.status().unwrap().completed_cycles, 1);
+        assert_eq!(
+            worker.status().unwrap().halted,
+            Some(("service_identity", Error::Forbidden))
+        );
+        worker.shutdown().unwrap();
+    }
     fn options(address: SocketAddr) -> Options {
         use crate::{
             github::publisher_mode::Mode,
@@ -284,7 +416,8 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let runtime = Arc::new(Runtime {
-            signup: None, tenant_billing: None,
+            signup: None,
+            tenant_billing: None,
             billing_portal: None,
             execution_publisher: Arc::new(|_: &crate::execution::AgentTask| Ok(())),
             loops: Default::default(),
@@ -344,7 +477,7 @@ mod tests {
                 Some(if fail_credential {
                     ("service_credential", Error::Unavailable)
                 } else {
-                    ("token_authorization", Error::Forbidden)
+                    ("service_identity", Error::Forbidden)
                 })
             );
             assert!(worker.take_report().unwrap().is_none());
@@ -401,10 +534,7 @@ mod tests {
         let state = worker.status().unwrap();
         assert_eq!(state.ticks, 3);
         assert_eq!(state.completed_cycles, 2);
-        assert_eq!(
-            state.halted,
-            Some(("token_authorization", Error::Forbidden))
-        );
+        assert_eq!(state.halted, Some(("token_authorization", Error::Forbidden)));
         assert!(worker.take_report().unwrap().is_some());
         assert!(worker.take_report().unwrap().is_none());
         assert!(!worker.is_running());
