@@ -9394,3 +9394,28 @@ allowing removal of the Python intervention route/model and unused store/service
 methods. The older Python general stream still serves its remaining Python A2A
 producers until those producers move to the native log. Full application cutover
 and migration of historical intervention-table records remain outstanding.
+
+### A2A input monitoring
+
+Accepted native A2A submissions now create their `External Client` monitoring
+records in the same transaction as the task. The first accepted submission in a
+tenant registers the stable `codetether-a2a` / `CodeTether A2A` monitor entry.
+Monitoring triggers publish the resulting records to the durable event log.
+Task publication still happens only after the database commit.
+
+The task's tenant/message ID remains the deduplication boundary: a duplicate
+submission adds no task, monitor record, agent registration, or event. Any
+monitoring insert failure rolls back task creation. The tenant is locked before
+workspace and worker ownership are checked, matching monitoring lock order.
+
+Inputs up to 64,000 UTF-8 bytes occupy one record. Larger accepted inputs are
+split at Unicode character boundaries into at most 16,000-character records,
+each at most 64,000 bytes. Metadata carries `task_id`, `workspace_id`,
+`message_id`, one-based `part_index`, and `part_count`; concatenating content in
+part order restores the complete prompt. This keeps individual monitoring and
+SSE payloads bounded without truncating an accepted A2A input. The native A2A
+prompt's newline-separated text-part convention is preserved.
+
+This covers accepted input, not completed agent responses. The remaining Python
+A2A monitoring producers stay until response logging and their retirement are
+complete.

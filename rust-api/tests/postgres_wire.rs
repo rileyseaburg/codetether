@@ -2511,6 +2511,7 @@ fn exercise_conversation_runtime(
         assert_eq!(task["contextId"],Value::String(id.clone()));
         assert!(String::from_utf8_lossy(&sent.body).contains("native-message-one"));
         assert_eq!(database.query("SELECT prompt,metadata->'a2a_request'->'message'->>'messageId' FROM tasks WHERE id=$1",&[Some(id)]).unwrap().rows[0],vec![Some("first\nsecond".into()),Some("native-message-one".into())]);
+        assert_eq!(database.query("SELECT content,metadata->>'message_id' FROM monitor_messages WHERE metadata->>'task_id'=$1",&[Some(id)]).unwrap().rows,vec![vec![Some("first\nsecond".into()),Some("native-message-one".into())]]);
         assert_eq!(published.lock().unwrap().last().unwrap().id(),id);
         let Value::Object(notification) = published.lock().unwrap().last().unwrap().notification_value() else {panic!()};
         let stored_model=database.query("SELECT metadata->>'model',metadata->>'model_ref' FROM tasks WHERE id=$1",&[Some(id)]).unwrap();
@@ -2532,6 +2533,10 @@ fn exercise_conversation_runtime(
         assert_eq!(runtime.handle(&request("SendMessage",&rejected),now).unwrap().status,503);
         assert_eq!(published.lock().unwrap().len(),publications);
         database.batch("ALTER TABLE tasks DROP CONSTRAINT a2a_reject_test;").unwrap();
+        assert_eq!(database.query("SELECT count(*)::text FROM monitor_messages WHERE metadata->>'task_id'=$1",&[Some(id)]).unwrap().rows,vec![vec![Some("1".into())]]);
+        database.query("DELETE FROM monitor_events WHERE tenant_id='t1' AND (payload->'metadata'->>'task_id'=$1 OR payload->>'agent_id'='codetether-a2a')",&[Some(id)]).unwrap();
+        database.query("DELETE FROM monitor_messages WHERE metadata->>'task_id'=$1",&[Some(id)]).unwrap();
+        database.batch("DELETE FROM monitor_agents WHERE tenant_id='t1' AND id='codetether-a2a'").unwrap();
         database.query("DELETE FROM tasks WHERE id=$1",&[Some(id)]).unwrap();
         database.batch("DELETE FROM workspaces WHERE id='a2a-submit-workspace'; DELETE FROM workers WHERE worker_id='a2a-submit-worker';").unwrap();
         published.lock().unwrap().clear();
@@ -21325,4 +21330,33 @@ fn exercise_monitor_stream<A:codetether_api::postgres::conversation_runtime::Aut
     let Outgoing::Events(stream)=checked.respond_shared(req(),now)else{panic!()};revoked.store(true,Ordering::SeqCst);
     let body=receive_native_resume_stream(stream);assert!(!body.contains("connected"));assert!(!body.contains("live-monitor-message"));
     c.batch("DELETE FROM monitor_messages WHERE metadata->>'target_agent'='monitor-stream-agent'; DELETE FROM monitor_interventions WHERE agent_id='monitor-stream-agent'; DELETE FROM monitor_agents WHERE id='monitor-stream-agent'").unwrap();
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated A2A monitoring"]
+fn a2a_submission_monitoring_is_atomic_and_complete() {
+    use codetether_api::postgres::usage;
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name) VALUES ('a2a-monitor','a2a-monitor'),('a2a-other','a2a-other'); INSERT INTO workers(worker_id,tenant_id,name,status) VALUES ('a2a-monitor-worker','a2a-monitor','Worker','active'); INSERT INTO workspaces(id,tenant_id,worker_id,name,path) VALUES ('a2a-monitor-workspace','a2a-monitor','a2a-monitor-worker','Workspace','/workspace')").unwrap();
+    let metadata=r#"{"a2a_request":{"message":{"messageId":"input-message"}}}"#;
+    let sql=include_str!("../sql/create_a2a_task.sql");
+    let args=|id:&str,prompt:&str|[Some(id.to_owned()),Some("a2a-monitor-workspace".into()),Some("a2a-monitor".into()),Some("Input".into()),Some(prompt.to_owned()),Some("build".into()),Some("0".into()),Some(metadata.into()),Some("2026-01-01T00:00:00Z".into())];
+    let run=|c:&mut codetether_api::postgres::Session,id:&str,prompt:&str|{let values=args(id,prompt);let values:Vec<_>=values.iter().map(|v|v.as_deref()).collect();c.query(sql,&values)};
+    assert_eq!(run(&mut c,"input-task","hello").unwrap().rows,vec![vec![Some("input-task".into())]]);
+    assert!(run(&mut c,"input-task","different replay").unwrap().rows.is_empty());
+    assert_eq!(c.query("SELECT content,metadata->>'part_count',metadata->>'message_id' FROM monitor_messages WHERE metadata->>'task_id'='input-task'",&[]).unwrap().rows,vec![vec![Some("hello".into()),Some("1".into()),Some("input-message".into())]]);
+    assert_eq!(c.query("SELECT count(*)::text FROM monitor_events WHERE tenant_id='a2a-monitor'",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+    let prompt="🦀".repeat(20000);run(&mut c,"large-input-task",&prompt).unwrap();
+    assert_eq!(c.query("SELECT string_agg(content,'' ORDER BY (metadata->>'part_index')::integer),max(octet_length(content))::text,count(*)::text FROM monitor_messages WHERE metadata->>'task_id'='large-input-task'",&[]).unwrap().rows,vec![vec![Some(prompt),Some("64000".into()),Some("2".into())]]);
+    let before=c.query("SELECT count(*)::text FROM monitor_events",&[]).unwrap().rows;
+    c.batch("ALTER TABLE monitor_messages ADD CONSTRAINT reject_a2a_monitor CHECK(content<>'reject monitor')").unwrap();
+    assert!(run(&mut c,"rejected-input-task","reject monitor").is_err());
+    c=db.connect(); // Native sessions close after a server error; inspect rollback on a fresh connection.
+    assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE id='rejected-input-task'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(c.query("SELECT count(*)::text FROM monitor_events",&[]).unwrap().rows,before);
+    c.batch("ALTER TABLE monitor_messages DROP CONSTRAINT reject_a2a_monitor").unwrap();
+    let mut foreign=args("foreign-input-task","secret");foreign[2]=Some("a2a-other".into());let params:Vec<_>=foreign.iter().map(|v|v.as_deref()).collect();assert!(c.query(sql,&params).unwrap().rows.is_empty());
+    assert_eq!(c.query("SELECT count(*)::text FROM monitor_messages WHERE tenant_id='a2a-other'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
 }
