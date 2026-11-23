@@ -1,5 +1,5 @@
 WITH filtered AS MATERIALIZED (
-    SELECT j.* FROM cronjobs j WHERE tenant_id=$1
+    SELECT j.* FROM cronjobs j WHERE deletion_requested_at IS NULL AND tenant_id=$1
       AND ($2::text IS NULL OR id::text=$2)
       AND (NOT $3::boolean OR enabled)
 ), page AS MATERIALIZED (

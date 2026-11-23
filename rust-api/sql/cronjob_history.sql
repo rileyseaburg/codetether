@@ -1,5 +1,5 @@
 WITH job AS (
-    SELECT id FROM cronjobs WHERE id::text=$1 AND tenant_id=$2
+    SELECT id FROM cronjobs WHERE deletion_requested_at IS NULL AND id::text=$1 AND tenant_id=$2
 ), page AS MATERIALIZED (
     SELECT r.id,r.cronjob_id,r.status,r.started_at,r.completed_at,
            r.duration_ms,r.output,r.error_message,r.task_id,r.created_at

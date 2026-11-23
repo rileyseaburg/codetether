@@ -50,7 +50,7 @@ pub fn handle(
     }) {
         return failure(405, "method_not_allowed");
     }
-    if driver == Driver::Disabled || (delete && driver == Driver::Knative) {
+    if driver == Driver::Disabled {
         return failure(
             503,
             if driver == Driver::Disabled {
@@ -91,13 +91,34 @@ pub fn handle(
         }
         let Some(mut stored) = one(
             &mut conn,
-            "SELECT jsonb_build_object('config',jsonb_build_object('name',name,'description',description,'cron_expression',cron_expression,'timezone',timezone,'enabled',enabled,'task_template',task_template),'next_run_at',next_run_at) FROM cronjobs WHERE id::text=$1 AND tenant_id=$2 FOR UPDATE",
+            "SELECT jsonb_build_object('config',jsonb_build_object('name',name,'description',description,'cron_expression',cron_expression,'timezone',timezone,'enabled',enabled,'task_template',task_template),'next_run_at',next_run_at,'deletion_requested_at',deletion_requested_at,'scheduler_resource_name',scheduler_resource_name) FROM cronjobs WHERE id::text=$1 AND tenant_id=$2 FOR UPDATE",
             &[Some(&id), Some(&tenant)],
         )?
         else {
             return Ok(None);
         };
-        let response = if delete {
+        let pending = stored
+            .get("deletion_requested_at")
+            .is_some_and(|v| *v != Value::Null);
+        if pending && !delete {
+            return Ok(None);
+        }
+        let cluster_cleanup = driver == Driver::Knative
+            || pending
+            || stored
+                .get("scheduler_resource_name")
+                .is_some_and(|v| *v != Value::Null);
+        let response = if delete && cluster_cleanup {
+            one(&mut conn,"WITH changed AS (UPDATE cronjobs SET enabled=false,deletion_requested_at=COALESCE(deletion_requested_at,$3::timestamptz),updated_at=$3::timestamptz WHERE id::text=$1 AND tenant_id=$2 RETURNING id) SELECT to_jsonb(changed) FROM changed",&[Some(&id),Some(&tenant),Some(&now.isoformat())])?.ok_or(Error::Unavailable)?;
+            Value::Object(Object::from([
+                ("success".into(), Value::Bool(true)),
+                ("cleanup_pending".into(), Value::Bool(true)),
+                (
+                    "message".into(),
+                    Value::String("Cronjob disabled; cluster cleanup pending".into()),
+                ),
+            ]))
+        } else if delete {
             one(&mut conn,"WITH removed AS (DELETE FROM cronjobs WHERE id::text=$1 AND tenant_id=$2 RETURNING id) SELECT jsonb_build_object('id',id) FROM removed",&[Some(&id),Some(&tenant)])?.ok_or(Error::Unavailable)?;
             Value::Object(Object::from([
                 ("success".into(), Value::Bool(true)),
@@ -169,7 +190,10 @@ pub fn handle(
         Ok(Some(response))
     })();
     match result {
-        Ok(Some(value)) => no_store(Response::json(200, &value)),
+        Ok(Some(value)) => {
+            let pending = matches!(&value,Value::Object(row) if row.get("cleanup_pending")==Some(&Value::Bool(true)));
+            no_store(Response::json(if pending { 202 } else { 200 }, &value))
+        }
         Ok(None) => failure(404, "cronjob_not_found"),
         Err(Error::Invalid) => failure(422, "invalid_cronjob_update"),
         Err(Error::Forbidden) => failure(403, "workspace_forbidden"),

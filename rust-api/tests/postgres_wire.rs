@@ -9295,8 +9295,11 @@ fn exercise_cronjob_create<A: codetether_api::postgres::conversation_runtime::Au
     assert_eq!(edited["scheduler_last_synced_at"],Value::Null);
     assert_eq!(edited["scheduler_namespace"],Value::String("default".into()));
     assert_eq!(cluster_edit("POST","/toggle","").status,200);
-    assert_eq!(cluster_edit("DELETE","","").status,503);
-    assert_eq!(cluster_edit("PUT","",r#"{"task_template":{"codebase_id":"w2"}}"#).status,403);
+    assert_eq!(cluster_edit("DELETE","","").status,202);
+    assert_eq!(cluster_edit("DELETE","","").status,202);
+    let mut hidden=request("");hidden.method="GET".into();hidden.target=format!("/v1/cronjobs/{cluster_id}");
+    assert_eq!(runtime.handle(&hidden,now).unwrap().status,404);
+    assert_eq!(cluster_edit("PUT","",r#"{"task_template":{"codebase_id":"w2"}}"#).status,404);
     conn.query("DELETE FROM cronjobs WHERE id=$1",&[Some(cluster_id)]).unwrap();
     let mutate=|method:&str,path:&str,body:&str| {
         let mut r=request(body);r.method=method.into();r.target=path.into();runtime.handle(&r,now).unwrap()
@@ -9544,7 +9547,7 @@ fn exercise_cronjob_reconcile<A>(db:&Database,runtime:&mut codetether_api::postg
         fn cronjob_exists(&mut self,_:&str,_:&str)->Result<(),ClusterError>{Err(ClusterError::NotFound)}
         fn patch(&mut self,_:&str,_:&str,_:&Value)->Result<(),ClusterError>{panic!()}
         fn create(&mut self,ns:&str,body:&Value)->Result<(),ClusterError>{assert_eq!(ns,"default");assert!(json::encode(body).contains("batch/v1"));self.writes+=1;if self.fail{Err(ClusterError::OutcomeUnknown)}else{Ok(())}}
-        fn delete(&mut self,_:&str,_:&str)->Result<(),ClusterError>{panic!()}
+        fn delete(&mut self,_:&str,_:&str)->Result<(),ClusterError>{self.writes+=1;if self.fail{Err(ClusterError::OutcomeUnknown)}else{Ok(())}}
     }
     let backend=cron::Runtime::from_lookup("default",true,|key|if key=="CRON_DRIVER"{Some("knative".into())}else{None});
     let config=cron::Config::from_lookup(|key|if key=="CRON_INTERNAL_TOKEN"{Some("test-only".into())}else{None}).unwrap();
@@ -9613,5 +9616,17 @@ fn exercise_cronjob_reconcile<A>(db:&Database,runtime:&mut codetether_api::postg
     wait(runtime,false);
     let started=std::time::Instant::now();runtime.loops.shutdown().unwrap();
     assert!(started.elapsed()<Duration::from_secs(2));assert!(runtime.loops.cron_reconcile_status("t1").unwrap().is_none());
-    conn.query("DELETE FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap();
+    conn.query("UPDATE cronjobs SET deletion_requested_at=NOW(),enabled=false WHERE id=$1",&[Some(job)]).unwrap();
+    conn.query("INSERT INTO cronjob_runs(id,cronjob_id,tenant_id,status) VALUES ('delete-reconcile-history',$1,'t1','completed')",&[Some(job)]).unwrap();
+    let run=|cluster:&mut Fake|reconcile(Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},&Identity,Request{job_id:job,backend:&backend,config:&config,now},cluster);
+    fake.fail=true;assert!(matches!(run(&mut fake),Err(Error::OutcomeUnknown)));
+    assert_eq!(conn.query("SELECT count(*)::text FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap().rows,vec![vec![Some("1".into())]]);
+    fake.fail=false;
+    conn.batch("CREATE FUNCTION reject_cron_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER reject_cron_delete AFTER DELETE ON cronjobs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_cron_delete();").unwrap();
+    assert!(matches!(run(&mut fake),Err(Error::OutcomeUnknown)));
+    assert_eq!(conn.query("SELECT count(*)::text FROM cronjob_runs WHERE id='delete-reconcile-history'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    conn.batch("DROP TRIGGER reject_cron_delete ON cronjobs; DROP FUNCTION reject_cron_delete();").unwrap();
+    assert_eq!(run(&mut fake).unwrap().action,cron::Action::Deleted);
+    assert_eq!(conn.query("SELECT count(*)::text FROM cronjob_runs WHERE id='delete-reconcile-history'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+
 }

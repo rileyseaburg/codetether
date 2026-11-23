@@ -70,6 +70,9 @@ pub fn dispatch<P: Publisher>(
         &[Some(job_id), Some(tenant)],
     )?
     .ok_or(Error::Forbidden)?;
+    if row.get("deletion_requested_at").is_some_and(|v| *v != Value::Null) {
+        return Err(Error::Forbidden);
+    }
     if matches!(trigger, Trigger::Scheduled) {
         if row.get("enabled") != Some(&Value::Bool(true)) {
             return Ok(None);

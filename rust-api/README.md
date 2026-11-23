@@ -1607,3 +1607,18 @@ Native Knative deletion remains unavailable pending durable cluster cleanup.
 
 Python cronjob creation, update, toggle, and their request/response models are
 removed. The remaining Python cron API contains only deletion.
+
+Knative cronjob deletion now records a durable cleanup request (migration 050).
+`DELETE /v1/cronjobs/{id}` returns 202 with `cleanup_pending=true`, disables the
+job, and removes it from normal reads/history. Repeated deletes remain safe;
+edits and manual/internal dispatch cannot revive it. Jobs with recorded cluster
+resources also use this cleanup path if the selected backend later changes.
+The tenant reconciler requires `cronjobs:delete`, deletes the cluster resource,
+and only then removes the job and cascading run history. Missing cluster objects
+are accepted. Cluster uncertainty or database commit failure retains the cleanup
+request and halts reconciliation; operators must resolve the outcome before
+resuming. Existing scheduled task rows are not canceled by deleting the schedule.
+
+The Python cron API and Knative cron module are removed, along with their router
+mount. Cron management, triggering, polling, and cluster reconciliation now live
+in the Rust API. Other Python application features remain under migration.

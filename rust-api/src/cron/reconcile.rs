@@ -35,6 +35,7 @@ pub trait Cluster {
 pub enum Action {
     Created,
     Updated,
+    Deleted,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reconciled {

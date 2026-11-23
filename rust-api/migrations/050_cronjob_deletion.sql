@@ -1,0 +1,1 @@
+ALTER TABLE cronjobs ADD COLUMN IF NOT EXISTS deletion_requested_at TIMESTAMPTZ;

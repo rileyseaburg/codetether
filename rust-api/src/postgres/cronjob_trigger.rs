@@ -60,7 +60,7 @@ pub fn handle<A>(
         command(&mut conn, "BEGIN", Transaction::InTransaction)?;
         let row = one(
             &mut conn,
-            "SELECT jsonb_build_object('workspace',COALESCE(NULLIF(task_template->>'workspace_id',''),NULLIF(task_template->>'codebase_id',''))) FROM cronjobs WHERE id::text=$1 AND tenant_id=$2",
+            "SELECT jsonb_build_object('workspace',COALESCE(NULLIF(task_template->>'workspace_id',''),NULLIF(task_template->>'codebase_id',''))) FROM cronjobs WHERE deletion_requested_at IS NULL AND id::text=$1 AND tenant_id=$2",
             &[Some(&id), Some(&tenant)],
         )?;
         command(&mut conn, "ROLLBACK", Transaction::Idle)?;

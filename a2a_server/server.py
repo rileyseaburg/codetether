@@ -682,15 +682,6 @@ class A2AServer:
             self.app.include_router(task_dispatch_router)
             logger.info('Task dispatch API mounted at /v1/tasks')
 
-        # Include cronjobs API for scheduled task management
-        try:
-            from .cronjobs_api import router as cronjobs_router
-
-            self.app.include_router(cronjobs_router)
-            logger.info('Cronjobs API router mounted at /v1/cronjobs')
-        except Exception as e:
-            logger.warning(f'Failed to mount cronjobs router: {e}')
-
         # Include proactive API for rules, health checks, and perpetual loops
         try:
             from .proactive_api import router as proactive_router

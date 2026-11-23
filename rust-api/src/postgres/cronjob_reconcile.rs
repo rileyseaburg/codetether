@@ -71,6 +71,33 @@ pub fn reconcile(
     if text(&row, "scheduler_resource_name")?.is_some_and(|s| s != name) {
         return Err(Error::Conflict);
     }
+    if row
+        .get("deletion_requested_at")
+        .is_some_and(|v| *v != Value::Null)
+    {
+        let (deleting_tenant, _) =
+            authorize(identity, &services, "cronjobs:delete").map_err(|_| Error::Forbidden)?;
+        if deleting_tenant != tenant {
+            return Err(Error::Forbidden);
+        }
+        match cron::delete(request.backend, request.job_id, &namespace, cluster) {
+            Ok(true) => (),
+            Err(ReconcileError::Cluster(ClusterError::OutcomeUnknown)) => {
+                return Err(Error::OutcomeUnknown);
+            }
+            Err(ReconcileError::Cluster(ClusterError::Forbidden)) => return Err(Error::Forbidden),
+            _ => return Err(Error::Unavailable),
+        }
+        one(&mut conn,"WITH removed AS (DELETE FROM cronjobs WHERE id::text=$1 AND tenant_id=$2 RETURNING id) SELECT to_jsonb(removed) FROM removed",&[Some(request.job_id),Some(&tenant)])
+            .map_err(|_|Error::OutcomeUnknown)?.ok_or(Error::OutcomeUnknown)?;
+        command(&mut conn, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+        return Ok(cron::Reconciled {
+            job_id: request.job_id.into(),
+            action: cron::Action::Deleted,
+            namespace,
+            resource_name: name,
+        });
+    }
     let expression = text(&row, "cron_expression")?.ok_or(Error::Invalid)?;
     let zone = text(&row, "timezone")?.unwrap_or("UTC");
     let enabled = match row.get("enabled") {
