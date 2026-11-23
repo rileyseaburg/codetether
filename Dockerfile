@@ -1,51 +1,30 @@
-# Multi-stage build: Builder stage
-# NOTE: Distroless `python3-debian12` currently ships Python 3.11 (see image entrypoint).
-# Build deps with the same Python minor version so compiled wheels (e.g. pydantic_core) match.
-FROM python:3.11-slim AS builder
+# Build the standard-library-only control plane. Override for another trusted
+# toolchain image with Rust 1.99+, a C linker, static libc, and readelf.
+ARG RUST_BUILDER=registry.quantum-forge.net/rust-builder/github-actions-rust-runner:rust-1.99.0-rustfmt-20261122T205454Z
+FROM ${RUST_BUILDER} AS builder
+USER root
+WORKDIR /build
+COPY rust-api/Cargo.toml rust-api/Cargo.lock rust-api/build.rs ./
+COPY rust-api/src ./src
+COPY rust-api/sql ./sql
+COPY rust-api/migrations ./migrations
+# Explicit target keeps host build scripts dynamically linked while making the
+# shipped executable static. Cargo never downloads application dependencies.
+RUN target="$(rustc -vV | sed -n 's/^host: //p')" && \
+    RUSTC_WRAPPER='' RUSTC_WORKSPACE_WRAPPER='' RUSTFLAGS='-C target-feature=+crt-static' cargo build \
+      --release --locked --offline --target "$target" --bin codetether-api && \
+    mkdir /out && cp "target/$target/release/codetether-api" /out/codetether-api && \
+    readelf -l /out/codetether-api > /out/program-headers && \
+    ! grep -q INTERP /out/program-headers
 
+FROM scratch
 WORKDIR /app
-
-# Install build dependencies
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends \
-        gcc \
-        g++ \
-        && rm -rf /var/lib/apt/lists/*
-
-# Copy requirements and install dependencies
-COPY requirements.txt .
-RUN pip install --no-cache-dir --target=/app/deps -r requirements.txt
-
-# Copy application code
-COPY . .
-
-# ============================================
-# Production stage: Distroless
-# ============================================
-FROM gcr.io/distroless/python3-debian12:nonroot
-
-WORKDIR /app
-
-# Copy installed dependencies from builder
-COPY --from=builder /app/deps /app/deps
-
-# Copy application code
-COPY --from=builder /app/a2a_server /app/a2a_server
-# Temporary Python runtime consumes the canonical Rust-owned migration files.
-COPY --from=builder /app/rust-api/migrations /app/rust-api/migrations
-COPY --from=builder /app/policies /app/policies
-COPY --from=builder /app/run_server.py /app/run_server.py
-# NOTE: legacy/agent_worker/ (legacy Python worker) is no longer shipped.
-# Workers now use the codetether Rust binary in SSE mode (codetether a2a).
-
-# Expose the default port
+COPY --from=builder /out/codetether-api /app/codetether-api
+COPY policies/data.json /app/policies/data.json
+USER 65532:65532
+ENV CODETETHER_POLICY_DATA_FILE=/app/policies/data.json
+# A proxy in the same network namespace must expose this listener. Native
+# non-loopback/TLS deployment is not yet implemented.
 EXPOSE 8000
-
-# Set environment variables
-ENV PYTHONPATH=/app:/app/deps
-ENV PYTHONUNBUFFERED=1
-
-# Distroless doesn't support HEALTHCHECK - use k8s probes instead
-
-# Default command - distroless uses exec form only
-CMD ["run_server.py", "run", "--host", "0.0.0.0", "--port", "8000"]
+ENTRYPOINT ["/app/codetether-api"]
+CMD ["--listen", "127.0.0.1:8000"]

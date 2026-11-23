@@ -682,3 +682,20 @@ transport verification. SendGrid documents OAuth and signed requests for
 Signature validation must use the unchanged request body before multipart
 parsing. Provider authentication alone must not be treated as user authorization
 for a CodeTether session.
+
+The root `Dockerfile` now builds a static Rust API executable and places it,
+plus policy role data, in a nonroot `scratch` image. Python, pip packages, a
+shell, and the old Python entry point are not included. The build context is
+restricted by `Dockerfile.dockerignore`; application compilation is offline.
+The default builder is the project's pinned Rust 1.99 image; use
+`--build-arg RUST_BUILDER=...` to select another trusted compatible toolchain.
+
+Build with `docker build --network=none -t codetether-native-api .` after making
+the builder image available locally. `docker run --rm codetether-native-api
+--help` displays the native CLI. Mount trusted key files read-only and supply
+the normal identity/database settings for application startup. Migrations are
+embedded in the executable. The default listener is `127.0.0.1:8000` **inside
+its network namespace**: publishing a Docker port alone does not expose it.
+Use a proxy sharing that namespace. PostgreSQL and OPA must also be reachable
+through supported local endpoints. The old Helm Python command overrides and
+cluster networking still need migration before deploying this image there.

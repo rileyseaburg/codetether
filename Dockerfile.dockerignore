@@ -1,0 +1,15 @@
+# The native API build receives only its own source and policy data.
+**
+!Dockerfile
+!rust-api/
+!rust-api/Cargo.toml
+!rust-api/Cargo.lock
+!rust-api/build.rs
+!rust-api/src/
+!rust-api/src/**
+!rust-api/sql/
+!rust-api/sql/**
+!rust-api/migrations/
+!rust-api/migrations/**
+!policies/
+!policies/data.json
