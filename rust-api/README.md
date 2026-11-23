@@ -8899,3 +8899,25 @@ This validator establishes request scope only. Native credential delivery still
 needs its workload/workspace authorization and Vault integration; this module
 does not expose or retrieve a secret. The existing Python credential endpoint
 has not yet been removed or replaced.
+
+### Versioned Git token storage
+
+`git_credentials::Binding` binds a Vault record to a tenant, workspace, and exact
+validated remote. Its key is `git-credentials/<SHA-256 of the JSON tenant/workspace
+pair>`; raw identifiers cannot alter the Vault path. Records also carry tenant,
+workspace, and remote fields, all checked before token delivery.
+
+Writes support PAT and OAuth tokens, optional expiration, and an explicit expected
+Vault version (zero means create-only). Reads resolve current metadata once, then
+read that exact immutable version. Deleted versions never fall back to older
+credentials. Expired tokens and control characters in token material are rejected.
+The existing worker credential-request scope validator runs before secret reads.
+Authorization is checked through Vault operations and again before returning
+material. Callers must revalidate workload identity, current workspace assignment,
+and the bound remote in that callback.
+
+This storage layer is not yet the HTTP credential endpoint. Native GitHub App
+installation-token minting for workspace credentials and endpoint wiring remain;
+the Python credential path is retained until they are implemented. Real Vault
+tests cover tenant separation, record ownership, repository mismatch, CAS conflicts,
+revocation, expiry, and deleted-latest-version behavior.
