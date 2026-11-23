@@ -894,3 +894,5 @@ pub mod github_session;
 pub mod github_statuses;
 
 pub mod github_status_publish;
+
+pub mod github_status_task;

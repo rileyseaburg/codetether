@@ -411,7 +411,14 @@ and requiring a workflow-state callback before reservation and immediately
 before sending. It records confirmed/rejected/unknown results using the private
 reservation capability. A failed result commit leaves an unresolved reservation,
 so a repeated call cannot issue another POST. The runtime integration test
-covers those paths; automatic task-lifecycle scheduling remains pending.
+covers those paths.
+`Runtime::report_github_task_status` derives a lifecycle update for a requested
+task from its immutable clone/build/review/fix admission and recorded run. It
+validates repository, installation, workspace, worker, and model bindings;
+mutable task metadata cannot redirect publication. Task and run states must
+agree before a queued, running, or terminal update is built. The runtime
+rechecks the derived operation and payload before reservation and before the
+POST. Automatic batch scheduling and publisher-mode selection remain pending.
 
 ## Agent provenance verifier
 
