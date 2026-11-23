@@ -170,6 +170,27 @@ impl<A: Authenticate> Authorization<'_, A> {
     }
 }
 impl<A: Authenticate> Runtime<A> {
+    pub fn queue_forgejo_ci_retry(
+        &self,
+        scope: &Scope<'_>,
+        client: &Client,
+        workspace: &str,
+        required: &[String],
+        credential: &Request,
+    ) -> Result<bool, Error> {
+        let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?.to_owned();
+        let auth = Authorization {
+            runtime: self,
+            scope,
+            workspace,
+            request: credential,
+            subject,
+        };
+        super::forgejo_owner_ci::queue(&self.database, scope, client, required, |owner| {
+            auth.check(owner, &auth.workspace()?)
+        })
+    }
     pub fn request_forgejo_retry(
         &self,
         scope: &Scope<'_>,

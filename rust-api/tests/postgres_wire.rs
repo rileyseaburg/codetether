@@ -14206,6 +14206,7 @@ fn exercise_forgejo_owner_progress<A: codetether_api::postgres::conversation_run
     listener.set_nonblocking(true).unwrap();
     let client=Client::new(listener.local_addr().unwrap(),"synthetic","owner/repo",1).unwrap();
     let stop=Arc::new(AtomicBool::new(false));let stopped=stop.clone();
+    let ci_enabled=Arc::new(AtomicBool::new(false));let ci_status=ci_enabled.clone();
     let server=std::thread::spawn(move || {
         let deadline=std::time::Instant::now()+Duration::from_secs(60);
         let (mut diffs,mut reviews,mut statuses)=(0,0,0);
@@ -14240,7 +14241,12 @@ fn exercise_forgejo_owner_progress<A: codetether_api::postgres::conversation_run
                 (200,if path.ends_with("/pulls/9") {
                     r#"{"number":9,"state":"open","head":{"sha":"1234567890123456789012345678901234567890","ref":"work"},"base":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"title":"Change","body":"Details","html_url":"https://forgejo.example/pr/9"}"#.into()
                 } else if path.ends_with("/pulls/9.diff") {diffs+=1;"+change\n".into()}
-                else if path.contains("/status?page=") {r#"{"sha":"","total_count":0,"statuses":[]}"#.into()}
+                else if path.contains("/status?page=") {
+                    if ci_status.load(Ordering::SeqCst) {
+                        if path.contains("page=2") {r#"{"sha":"1234567890123456789012345678901234567890","total_count":1,"statuses":[]}"#.into()}
+                        else {r#"{"sha":"1234567890123456789012345678901234567890","total_count":1,"statuses":[{"id":4,"context":"CI","status":"success","description":"Evidence"}]}"#.into()}
+                    } else {r#"{"sha":"","total_count":0,"statuses":[]}"#.into()}
+                }
                 else {assert!(path.contains("/reviews?page="));"[]".into()})
             };
             write!(reader.get_mut(),"HTTP/1.1 {code} Response\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
@@ -14276,6 +14282,14 @@ fn exercise_forgejo_owner_progress<A: codetether_api::postgres::conversation_run
         }
         assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(&owner)]).unwrap().rows,vec![vec![Some(if verdict=="BLOCKED" {"failed"}else{"completed"}.into())]]);
         }
+        if verdict=="BLOCKED" {
+            ci_enabled.store(true,Ordering::SeqCst);
+            let required=vec!["CI".into()];
+            assert!(matches!(runtime.queue_forgejo_ci_retry(&scope,&client,"w1",&required,&invalid),Err(Error::Forbidden)));
+            assert!(runtime.queue_forgejo_ci_retry(&scope,&client,"w1",&required,&credential).unwrap());
+            assert!(!runtime.queue_forgejo_ci_retry(&scope,&client,"w1",&required,&credential).unwrap());
+            ci_enabled.store(false,Ordering::SeqCst);
+        }
         if verdict=="APPROVED" {
             assert!(matches!(runtime.request_forgejo_retry(&scope,&client,"w1",2,&invalid),Err(Error::Forbidden)));
             assert_eq!(runtime.request_forgejo_retry(&scope,&client,"w1",2,&credential).unwrap(),2);
@@ -14294,6 +14308,7 @@ fn exercise_forgejo_owner_progress<A: codetether_api::postgres::conversation_run
         c.query("DELETE FROM forgejo_owner_pending WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
         c.query("DELETE FROM forgejo_owner_deadlines WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
         c.query("DELETE FROM forgejo_owner_retries WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
+        c.query("DELETE FROM forgejo_owner_ci_retries WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
         c.query("DELETE FROM tasks WHERE id=$1",&[Some(&owner)]).unwrap();
     }
     stop.store(true,Ordering::SeqCst);
@@ -14538,4 +14553,50 @@ fn exercise_forgejo_owner_scheduler<A: codetether_api::postgres::conversation_ru
     c.batch("DELETE FROM workers WHERE worker_id='scheduler-worker'").unwrap();
     if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
     fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; atomic settled-CI retries"]
+fn forgejo_ci_retry_is_atomic_and_deduplicated() {
+    use codetether_api::{postgres::{forgejo_owner_ci as ci,forgejo_review_snapshot::Scope,usage,execution_claim::Error},forgejo::client::Client};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('ci-tenant','ci');
+      INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES('ci-owner','ci-tenant','T','P','failed','{"source":"forgejo-review-owner","review_owner":true,"repo":"owner/repo","pr_number":9,"pr_head_sha":"1234567890123456789012345678901234567890","review_attempt":1,"review_verdict":"BLOCKED","recovery_task_id":"ci-writer","review_context":{"ci":[{"context":"CI","status":"pending"}]}}'),
+      ('ci-writer','ci-tenant','T','P','running','{}');"#).unwrap();
+    let scope=Scope{tenant:"ci-tenant",owner:"ci-owner",repository:"owner/repo",number:9,head:"1234567890123456789012345678901234567890"};
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client=Client::new(listener.local_addr().unwrap(),"synthetic","owner/repo",1).unwrap();
+    let required=vec!["CI".into()];
+    assert!(!ci::queue(&config,&scope,&client,&required,|_|Ok(())).unwrap());
+    c.batch("UPDATE tasks SET status='completed' WHERE id='ci-writer'").unwrap();
+    let server=std::thread::spawn(move || {
+        for _ in 0..3 {
+            for kind in ["head","checks","end","head"] {
+                let (socket,_)=listener.accept().unwrap();
+                socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut reader=std::io::BufReader::new(socket);
+                let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(request.method,"GET");
+                let expected=if kind=="head" {"/api/v1/repos/owner/repo/pulls/9".to_string()}else{format!("/api/v1/repos/owner/repo/commits/1234567890123456789012345678901234567890/status?page={}&limit=50",if kind=="end" {2}else{1})};
+                assert_eq!(request.target,expected);
+                let body=match kind {
+                    "head"=>r#"{"number":9,"state":"open","head":{"sha":"1234567890123456789012345678901234567890","ref":"work"},"base":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"title":"Change","body":"Details","html_url":"https://forgejo.example/pr/9"}"#,
+                    "checks"=>r#"{"sha":"1234567890123456789012345678901234567890","total_count":1,"statuses":[{"id":1,"context":"CI","status":"failure","description":"Evidence"}]}"#,
+                    _=>r#"{"sha":"1234567890123456789012345678901234567890","total_count":1,"statuses":[]}"#,
+                };
+                write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            }
+        }
+    });
+    let mut calls=0;
+    assert!(matches!(ci::queue(&config,&scope,&client,&required,|_|{calls+=1;if calls==7 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_owner_ci_retries",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_owner_retries",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert!(ci::queue(&config,&scope,&client,&required,|_|Ok(())).unwrap());
+    assert!(!ci::queue(&config,&scope,&client,&required,|_|Ok(())).unwrap());
+    server.join().unwrap();
+    assert_eq!(c.query("SELECT requested_epoch::text FROM forgejo_owner_retries",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+    assert_eq!(c.query("SELECT states->>'CI',requested_epoch::text FROM forgejo_owner_ci_retries",&[]).unwrap().rows,vec![vec![Some("failure".into()),Some("2".into())]]);
 }

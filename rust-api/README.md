@@ -3999,3 +3999,20 @@ This supplies background scheduling for explicitly enrolled PRs. Webhook-driven
 enrollment, CI-triggered retries, recovery coding workflows, and remote
 cancellation-status publication still require migration before removing the
 Python review-owner integration.
+
+Scheduled owner reviews now use the existing
+`FORGEJO_AUTO_MERGE_REQUIRED_CHECKS` repository mapping to trigger CI-based
+retries. Missing or malformed policy disables automatic CI retries. CodeTether
+checks are excluded; every remaining required check must be settled
+(success, failure, error, or warning). Pending, skipped, missing, or duplicate
+checks do not trigger a retry.
+
+Only failed BLOCKED owners qualify, and an active recorded recovery writer
+defers the retry. The current result must differ from the CI evidence already
+reviewed. A durable per-owner result signature and the retry signal commit
+together, preventing a crash between deduplication and enqueueing from losing
+the retry. A previously signaled result is not signaled again. Live PR binding
+and authorization are rechecked around the complete status scan.
+
+Webhook enrollment, recovery coding workflows, retry-window policy, and remote
+cancellation-status publication remain to be migrated.

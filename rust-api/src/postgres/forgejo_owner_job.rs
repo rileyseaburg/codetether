@@ -117,6 +117,11 @@ impl<A: Authenticate> Runtime<A> {
             number: job.number,
             head: &pr.head_sha,
         };
+        let required = crate::forgejo::retry_checks::required(
+            &std::env::var("FORGEJO_AUTO_MERGE_REQUIRED_CHECKS").unwrap_or_default(),
+            &job.repository,
+        );
+        self.queue_forgejo_ci_retry(&scope, client, &job.workspace, &required, credential)?;
         self.activate_forgejo_retry(&scope, client, &job.workspace, credential)?;
         check()?;
         let mut c = self.database.connect().map_err(|_| Error::Unavailable)?;
