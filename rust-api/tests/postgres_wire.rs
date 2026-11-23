@@ -7018,3 +7018,126 @@ fn standalone_migration_cli_creates_and_selects_databases() {
     assert!(!String::from_utf8_lossy(&invalid.stderr).contains("private-sentinel"));
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+#[ignore = "requires Docker, OPA and local postgres:16-alpine image; isolated native notification store"]
+fn notification_claims_fence_receipts_and_bound_retries() {
+    use codetether_api::{postgres::{notifications::{self, Channel, Outcome}, usage::Config, execution_claim::Error}, timestamp::Timestamp};
+    let db = Database::start();
+    let config = Config { password: db.password(), endpoint: db.endpoint(), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
+    codetether_api::migrations::run(
+        codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),
+        &codetether_api::migrations::bundled(),
+    ).unwrap();
+    let mut setup = db.connect();
+    setup.batch("INSERT INTO tenants(id,realm_name) VALUES ('nt','nt'),('foreign','foreign');
+        INSERT INTO tasks(id,title,prompt,tenant_id) VALUES ('notification-task','notify','notify','nt'),('foreign-task','private','private','foreign');
+        INSERT INTO task_runs(id,task_id,tenant_id,status,notify_email,notify_webhook_url) VALUES
+        ('notification-run','notification-task','nt','completed','a@example.test','https://example.test/hook'),
+        ('mismatch','foreign-task','nt','completed','secret@example.test',NULL),
+        ('not-terminal','notification-task','nt','running','a@example.test',NULL),
+        ('changed','notification-task','nt','completed','a@example.test',NULL),
+        ('legacy-pending','notification-task','nt','completed','a@example.test',NULL);
+        UPDATE task_runs SET notification_status='pending', notification_attempts=1, updated_at='2026-01-01T00:00:00Z' WHERE id='legacy-pending';").unwrap();
+    let time = |seconds| Timestamp::from_epoch_seconds(1767225600.0 + seconds).unwrap();
+    assert!(matches!(notifications::claim(&config,"foreign","notification-run",Channel::Email,&time(0.0)),Err(Error::Forbidden)));
+    assert!(matches!(notifications::claim(&config,"nt","mismatch",Channel::Email,&time(0.0)),Err(Error::Forbidden)));
+    assert!(notifications::claim(&config,"nt","not-terminal",Channel::Email,&time(0.0)).unwrap().is_none());
+    let contenders: Vec<_> = (0..6).map(|_| {
+        let config = config.clone();
+        std::thread::spawn(move || notifications::claim(&config,"nt","notification-run",Channel::Email,&Timestamp::from_epoch_seconds(1767225600.0).unwrap()).unwrap())
+    }).collect();
+    let mut winners: Vec<_> = contenders.into_iter().filter_map(|t|t.join().unwrap()).collect();
+    assert_eq!(winners.len(),1);
+    let old = winners.remove(0);
+    assert_eq!(old.run_id(),"notification-run");
+    assert_eq!(old.destination(),"a@example.test");
+    notifications::validate(&config,&old,&time(0.0)).unwrap();
+    assert_eq!(notifications::validate(&config,&old,&time(300.0)),Err(Error::Conflict));
+    // Updating unrelated run state cannot extend the native notification lease.
+    setup.batch("UPDATE task_runs SET updated_at='2030-01-01' WHERE id='notification-run'").unwrap();
+    let current = notifications::claim(&config,"nt","notification-run",Channel::Email,&time(301.0)).unwrap().unwrap();
+    assert_eq!(notifications::validate(&config,&old,&time(302.0)),Err(Error::Conflict));
+    assert_eq!(notifications::finish(&config,&old,Outcome::Sent,&time(302.0)),Err(Error::Conflict));
+    notifications::finish(&config,&current,Outcome::Sent,&time(302.0)).unwrap();
+    assert!(notifications::claim(&config,"nt","notification-run",Channel::Email,&time(999.0)).unwrap().is_none());
+    assert_eq!(notifications::finish(&config,&current,Outcome::Failed,&time(303.0)),Err(Error::Conflict));
+    // The two delivery channels have independent claims and retry schedules.
+    let webhook = notifications::claim(&config,"nt","notification-run",Channel::Webhook,&time(0.0)).unwrap().unwrap();
+    notifications::finish(&config,&webhook,Outcome::Failed,&time(0.0)).unwrap();
+    assert!(notifications::claim(&config,"nt","notification-run",Channel::Webhook,&time(59.0)).unwrap().is_none());
+    let webhook = notifications::claim(&config,"nt","notification-run",Channel::Webhook,&time(60.0)).unwrap().unwrap();
+    notifications::finish(&config,&webhook,Outcome::Failed,&time(60.0)).unwrap();
+    assert!(notifications::claim(&config,"nt","notification-run",Channel::Webhook,&time(359.0)).unwrap().is_none());
+    let webhook = notifications::claim(&config,"nt","notification-run",Channel::Webhook,&time(360.0)).unwrap().unwrap();
+    notifications::finish(&config,&webhook,Outcome::Failed,&time(360.0)).unwrap();
+    assert!(notifications::claim(&config,"nt","notification-run",Channel::Webhook,&time(9999.0)).unwrap().is_none());
+    assert_eq!(setup.query("SELECT notification_status,webhook_status,webhook_attempts::text,webhook_next_retry_at::text FROM task_runs WHERE id='notification-run'",&[]).unwrap().rows,
+        vec![vec![Some("sent".into()),Some("failed".into()),Some("3".into()),None]]);
+    let changed = notifications::claim(&config,"nt","changed",Channel::Email,&time(0.0)).unwrap().unwrap();
+    setup.batch("UPDATE task_runs SET notify_email='b@example.test' WHERE id='changed'").unwrap();
+    assert_eq!(notifications::finish(&config,&changed,Outcome::Sent,&time(1.0)),Err(Error::Conflict));
+    setup.batch("UPDATE task_runs SET notify_email='a@example.test',status='needs_input' WHERE id='changed'").unwrap();
+    assert_eq!(notifications::finish(&config,&changed,Outcome::Sent,&time(1.0)),Err(Error::Conflict));
+    assert!(notifications::claim(&config,"nt","legacy-pending",Channel::Email,&time(300.0)).unwrap().is_none());
+    let recovered = notifications::claim(&config,"nt","legacy-pending",Channel::Email,&time(301.0)).unwrap().unwrap();
+    notifications::finish(&config,&recovered,Outcome::Sent,&time(302.0)).unwrap();
+    exercise_notification_dispatch(&db, &config);
+}
+
+fn exercise_notification_dispatch(db: &Database, config: &codetether_api::postgres::usage::Config) {
+    use codetether_api::{
+        conversations::worker_sync, http::Request, json::{Object, Value}, policy::{Opa, Rule, access::IdentityVerifier},
+        postgres::{conversation_runtime::{Authenticate, Runtime}, notification_runtime::Delivery, notifications::Channel, execution_claim::Error},
+        protocol::rpc::tasks::AccessError,
+    };
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+    // Synthetic verified identity for testing runtime orchestration, not JWT verification.
+    struct Identity;
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> {
+            Ok(Object::from([("user_id".into(),Value::String("service".into())),("tenant_id".into(),Value::String("nt".into())),("roles".into(),Value::Array(vec![Value::String("admin".into())]))]))
+        }
+    }
+    impl worker_sync::IdentityVerifier for Identity {
+        fn verify_worker(&self) -> Result<worker_sync::WorkerIdentity,worker_sync::Error> { Err(worker_sync::Error::Unauthenticated) }
+    }
+    struct Auth(Arc<AtomicBool>);
+    impl Authenticate for Auth {
+        type Identity = Identity;
+        fn authenticate(&self,_: &Request) -> Result<Identity,AccessError> {
+            if self.0.load(Ordering::SeqCst) { Ok(Identity) } else { Err(AccessError::Unauthenticated) }
+        }
+    }
+    struct Process(std::process::Child);
+    impl Drop for Process { fn drop(&mut self) { let _=self.0.kill(); let _=self.0.wait(); } }
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address=listener.local_addr().unwrap(); drop(listener);
+    let mut policy=Process(Command::new("opa").args(["run","--server","--addr",&address.to_string(),"--log-level","error"])
+        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../policies")).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    let opa=Opa::new(address).unwrap();
+    let deadline=Instant::now()+Duration::from_secs(5);
+    while opa.evaluate(Rule::Access,&Object::new()).is_err() {
+        assert!(policy.0.try_wait().unwrap().is_none()); assert!(Instant::now()<deadline);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let allowed=Arc::new(AtomicBool::new(true));
+    let runtime=Runtime {
+        authentication:Auth(allowed.clone()), database:config.clone(), opa, roles:Default::default(), loops:Default::default(),
+        execution_publisher:Arc::new(|_: &codetether_api::execution::AgentTask|Err(())), mcp:None,
+        workers:codetether_api::workers::ConnectedRegistry::new(3,8).unwrap(), routing:Default::default(),local_bearer:None,local_runtime:None,
+    };
+    let mut setup=db.connect();
+    setup.batch("INSERT INTO task_runs(id,task_id,tenant_id,status,notify_email) VALUES
+        ('delivery-ok','notification-task','nt','completed','a@example.test'),
+        ('delivery-failed','notification-task','nt','completed','a@example.test'),
+        ('delivery-revoked','notification-task','nt','completed','a@example.test');").unwrap();
+    let request=Request { method:"POST".into(),target:"/internal".into(),headers:vec![],trailers:vec![],body:vec![] };
+    assert_eq!(runtime.deliver_notification("nt","delivery-ok",Channel::Email,&request,|c| { assert_eq!(c.destination(),"a@example.test"); Ok(()) }).unwrap(),Delivery::Sent);
+    assert_eq!(runtime.deliver_notification("nt","delivery-ok",Channel::Email,&request,|_|panic!("must not resend")).unwrap(),Delivery::NoWork);
+    assert_eq!(runtime.deliver_notification("nt","delivery-failed",Channel::Email,&request,|_|Err(())).unwrap(),Delivery::Failed);
+    assert_eq!(runtime.deliver_notification("nt","delivery-revoked",Channel::Email,&request,|_| {allowed.store(false,Ordering::SeqCst);Ok(())}),Err(Error::Forbidden));
+    assert_eq!(runtime.deliver_notification("nt","delivery-failed",Channel::Email,&request,|_|panic!("must not send after revocation")),Err(Error::Forbidden));
+    assert_eq!(setup.query("SELECT id,notification_status FROM task_runs WHERE id LIKE 'delivery-%' ORDER BY id",&[]).unwrap().rows,
+        vec![vec![Some("delivery-failed".into()),Some("failed".into())],vec![Some("delivery-ok".into()),Some("sent".into())],vec![Some("delivery-revoked".into()),Some("pending".into())]]);
+}

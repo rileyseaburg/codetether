@@ -422,3 +422,28 @@ All four queue inspection routes now belong to the Rust API. The replaced
 Python queue router and its summary methods have been removed; the remaining
 Python runtime does not serve these endpoints. Python queue execution and
 notification services still require migration before the full cutover.
+
+### Completion notification delivery
+
+The native notification store and `Runtime::deliver_notification` now manage
+email and webhook attempts independently. Claims require a tenant-owned task
+and run in `completed`, `failed`, or `needs_input` state. Each attempt gets a
+random claim token and a dedicated lease timestamp. Native senders recheck the
+claim before external I/O; receipts must match the current token, destination,
+task and run status. Stale receipts cannot mark a newer attempt sent or failed.
+
+The runtime verifies the service identity, pins its subject, and checks OPA
+`queue:write` and `tasks:read` before claiming, sending, and recording results.
+Transports must report success only on confirmed provider acceptance. Errors
+are stored as failed attempts with 60-second then 300-second retry delays;
+three failed attempts exhaust retries. A pending claim can be recovered after
+five minutes, including legacy pending rows without a dedicated timestamp.
+Unrelated task-run updates do not extend native claim leases.
+
+This is retryable, at-least-once delivery, not exactly-once delivery: a provider
+may accept a request before its response or the database receipt is lost. A
+revoked credential cannot record a receipt even if delivery already occurred.
+The provider transport and scheduling integration remain to be connected;
+Python notification code is still present. Do not run legacy Python and native
+notification senders against the same runs: legacy receipts have no claim-token
+fencing. No email or webhook is emitted merely by enabling the Rust API today.
