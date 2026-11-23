@@ -6,7 +6,6 @@ os.environ.setdefault(
     'DATABASE_URL', 'postgresql://test:test@localhost:5432/test'
 )
 
-from a2a_server import git_service
 from a2a_server.github_app import issue_prepare_completion
 from a2a_server.github_app import pr_prepare_completion
 from a2a_server.github_app import task_completion
@@ -486,53 +485,6 @@ async def test_issue_prepare_task_still_uses_issue_followup(monkeypatch):
     await task_completion.notify_issue_task_completion(task, 'wrk_456')
 
     assert calls == [(task, 'wrk_456')]
-
-
-@pytest.mark.asyncio
-async def test_git_credentials_fall_back_to_workspace_github_app(monkeypatch):
-    async def fake_get_git_credentials(workspace_id):
-        assert workspace_id == 'ws_private'
-        return None
-
-    async def fake_db_get_workspace(workspace_id):
-        assert workspace_id == 'ws_private'
-        return {
-            'git_url': 'https://github.com/rileyseaburg/spotlessbinco.git',
-            'agent_config': {},
-            'git_auth': {
-                'github_app': {
-                    'installation_id': '12345',
-                }
-            },
-        }
-
-    async def fake_installation_token(installation_id):
-        assert installation_id == 12345
-        return 'ghs_test_token', '2026-04-24T22:00:00Z'
-
-    from a2a_server import database as db
-    from a2a_server.github_app import auth
-
-    monkeypatch.setattr(
-        git_service, 'get_git_credentials', fake_get_git_credentials
-    )
-    monkeypatch.setattr(db, 'db_get_workspace', fake_db_get_workspace)
-    monkeypatch.setattr(auth, 'installation_token', fake_installation_token)
-
-    credentials = await git_service.issue_git_credentials(
-        'ws_private',
-        requested_host='github.com',
-        requested_path='rileyseaburg/spotlessbinco.git',
-    )
-
-    assert credentials == {
-        'username': 'x-access-token',
-        'password': 'ghs_test_token',
-        'expires_at': '2026-04-24T22:00:00Z',
-        'token_type': 'github_app',
-        'host': 'github.com',
-        'path': 'rileyseaburg/spotlessbinco.git',
-    }
 
 
 @pytest.mark.asyncio

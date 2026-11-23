@@ -15,7 +15,6 @@ from httpx import ASGITransport, AsyncClient
 
 from a2a_server import forgejo_inbox
 from a2a_server import forgejo_webhooks as fw
-from a2a_server.git_service import validate_git_url
 
 
 @pytest.mark.asyncio
@@ -417,16 +416,6 @@ async def test_edited_existing_mention_does_not_retrigger(app):
         'accepted': False,
         'reason': 'unsupported-or-no-mention',
     }
-
-
-def test_configured_forgejo_host_is_allowed_without_credential_injection(
-    monkeypatch,
-):
-    monkeypatch.setenv('FORGEJO_API_URL', 'https://forge.example/api/v1')
-    assert validate_git_url('https://forge.example/owner/repo.git')
-    assert not validate_git_url('https://token@forge.example/owner/repo.git')
-    assert not validate_git_url('http://forge.example/owner/repo.git')
-    assert not validate_git_url('https://evil.example/owner/repo.git')
 
 
 async def _post_control(app, payload, signature=None):

@@ -6,6 +6,7 @@ use codetether_api::{
 };
 pub fn exercise(store: &Store) {
     exercise_import(store);
+    exercise_forgejo_import(store);
     let now = Timestamp::from_value(&Value::String("2026-01-03T00:00:00Z".into())).unwrap();
     let url = "https://forgejo.example/owner/repo.git";
     let binding = Binding::new("tenant-a", "shared-workspace", url).unwrap();
@@ -255,4 +256,86 @@ fn exercise_import(store: &Store) {
             Err(Error::Invalid)
         ));
     }
+}
+
+fn exercise_forgejo_import(store: &Store) {
+    use codetether_api::git_credentials::import::{self, Import, Outcome};
+    let url = "https://forgejo.example/owner/migrated.git";
+    let legacy = Object::from([
+        (
+            "token".into(),
+            Value::String("synthetic-forgejo-token".into()),
+        ),
+        ("token_type".into(), Value::String("forgejo_pat".into())),
+        ("git_url".into(), Value::String(url.into())),
+    ]);
+    let source = store
+        .write("codetether/git/forgejo-import", &legacy, 0, || true)
+        .unwrap()
+        .reference();
+    let request = |apply| Import {
+        source_version: &source,
+        tenant: "forgejo-tenant",
+        workspace: "forgejo-import",
+        git_url: url,
+        apply,
+    };
+    let binding = Binding::new("forgejo-tenant", "forgejo-import", url).unwrap();
+    assert_eq!(
+        import::run(store, request(false), || true).unwrap().outcome,
+        Outcome::Preview
+    );
+    assert!(store.current(binding.key(), || true).unwrap().is_none());
+    assert!(matches!(
+        import::run(
+            store,
+            Import {
+                git_url: "https://other.example/owner/migrated.git",
+                ..request(true)
+            },
+            || true
+        ),
+        Err(Error::Forbidden)
+    ));
+    let receipt = import::run(store, request(true), || true).unwrap();
+    assert_eq!(receipt.outcome, Outcome::Imported);
+    assert_eq!(
+        import::run(store, request(true), || true).unwrap().outcome,
+        Outcome::AlreadyPresent
+    );
+    let saved = store
+        .read(&store.resolve(&receipt.destination).unwrap(), || true)
+        .unwrap()
+        .unwrap();
+    assert!(saved.data().get("token_type") == Some(&Value::String("pat".into())));
+    let original = store
+        .read(&store.resolve(&source).unwrap(), || true)
+        .unwrap()
+        .unwrap();
+    assert!(original.data() == &legacy);
+    let Value::Object(helper) = json::parse(r#"{"operation":"get","protocol":"https","host":"forgejo.example","path":"owner/migrated.git"}"#).unwrap() else { panic!() };
+    let now = Timestamp::from_value(&Value::String("2026-01-03T00:00:00Z".into())).unwrap();
+    let Value::Object(material) = binding
+        .read(store, &helper, &now, || true)
+        .unwrap()
+        .unwrap()
+        .into_value()
+    else {
+        panic!()
+    };
+    assert!(material.get("password") == legacy.get("token"));
+    assert!(material.get("token_type") == Some(&Value::String("pat".into())));
+    let mut wrong = helper.clone();
+    wrong.insert("host".into(), Value::String("other.example".into()));
+    assert!(matches!(
+        binding.read(store, &wrong, &now, || true),
+        Err(Error::Forbidden)
+    ));
+    let foreign = Binding::new("other-tenant", "forgejo-import", url).unwrap();
+    assert!(
+        foreign
+            .read(store, &helper, &now, || true)
+            .unwrap()
+            .is_none()
+    );
 }

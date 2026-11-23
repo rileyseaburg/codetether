@@ -9035,7 +9035,9 @@ they do not call a production GitHub installation.
 `codetether-import-git-token` copies one pinned Python-era Vault PAT/OAuth
 record into the tenant/workspace-scoped store. It previews by default and
 requires an explicit operator mapping because legacy records often contain
-only `token` and `token_type`:
+only `token` and `token_type`. The Python Forgejo webhook label `forgejo_pat`
+is normalized to the canonical `pat` type during import; source records remain
+unchanged, and any stored `git_url` must match the requested remote exactly:
 
 ```sh
 cargo run --manifest-path rust-api/Cargo.toml --locked --offline \
@@ -9065,8 +9067,11 @@ and their router wiring have been removed. Route this URL to the Rust API;
 there is no Python HTTP fallback. The native handler checks the authenticated
 worker, current tenant/workspace assignment, OPA permission, and exact Git
 remote before delivering PAT/OAuth or repository-limited GitHub App credentials.
-Legacy Python Git helpers remain temporarily for internal background callers;
-they are not exposed by the removed HTTP routes. Native credential management,
+The legacy Python Git helper module now retains only the generic credential-record
+writer and default workspace path helper for remaining webhook callers. Local
+clone/pull execution, token reads, credential URL injection, and fallback GitHub
+App credential issuance have been removed. Clone execution uses the worker task
+contract; credential delivery uses the native scoped broker. Native credential management,
 GitHub App signing configuration, and the explicit legacy-token importer are
 described above.
 

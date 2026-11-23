@@ -58,10 +58,17 @@ pub fn run(
         Some(Value::String(value)) => Some(value.as_str()),
         _ => return Err(Error::Invalid),
     };
+    // Python Forgejo webhooks labelled ordinary HTTPS PATs separately.
+    // Normalize only at the explicit import boundary; runtime records remain
+    // canonical and must still match the configured remote exactly.
+    let kind = match text(legacy, "token_type")? {
+        "forgejo_pat" => "pat",
+        other => other,
+    };
     // Shared validation rejects app installation tokens and SSH/deploy keys.
     let mut data = binding.data(Token {
         value: text(legacy, "token")?,
-        kind: text(legacy, "token_type")?,
+        kind,
         expires_at,
     })?;
     data.insert(
