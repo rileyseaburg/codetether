@@ -5,6 +5,7 @@ use codetether_api::{
     vault::{self, Store},
 };
 pub fn exercise(store: &Store) {
+    exercise_import(store);
     let now = Timestamp::from_value(&Value::String("2026-01-03T00:00:00Z".into())).unwrap();
     let url = "https://forgejo.example/owner/repo.git";
     let binding = Binding::new("tenant-a", "shared-workspace", url).unwrap();
@@ -129,4 +130,129 @@ pub fn exercise(store: &Store) {
         other.read(store, &request, &now, || true),
         Err(Error::Forbidden)
     ));
+}
+
+fn exercise_import(store: &Store) {
+    use codetether_api::git_credentials::import::{self, Import, Outcome};
+    let url = "https://forgejo.example/owner/import.git";
+    let legacy = Object::from([
+        ("token".into(), Value::String("synthetic-import".into())),
+        ("token_type".into(), Value::String("oauth".into())),
+    ]);
+    let first = store
+        .write("codetether/git/import-workspace", &legacy, 0, || true)
+        .unwrap();
+    let source = first.reference();
+    let request = |apply| Import {
+        source_version: &source,
+        tenant: "import-tenant",
+        workspace: "import-workspace",
+        git_url: url,
+        apply,
+    };
+    let binding = Binding::new("import-tenant", "import-workspace", url).unwrap();
+    assert!(import::run(store, request(true), || false).is_err());
+    assert!(store.current(binding.key(), || true).unwrap().is_none());
+    assert_eq!(
+        import::run(store, request(false), || true).unwrap().outcome,
+        Outcome::Preview
+    );
+    assert!(store.current(binding.key(), || true).unwrap().is_none());
+    // A newer legacy record must not change the explicitly pinned import.
+    let mut newer = legacy.clone();
+    newer.insert("token".into(), Value::String("newer-not-imported".into()));
+    store
+        .write("codetether/git/import-workspace", &newer, 1, || true)
+        .unwrap();
+    let receipt = import::run(store, request(true), || true).unwrap();
+    assert_eq!(receipt.outcome, Outcome::Imported);
+    let version = store.resolve(&receipt.destination).unwrap();
+    let saved = store.read(&version, || true).unwrap().unwrap();
+    assert!(saved.data().get("token") == legacy.get("token"));
+    assert!(saved.data().get("tenant_id") == Some(&Value::String("import-tenant".into())));
+    assert_eq!(
+        import::run(store, request(true), || true).unwrap().outcome,
+        Outcome::AlreadyPresent
+    );
+    let wrong_source = store
+        .version("codetether/git/other-workspace", 1)
+        .unwrap()
+        .reference();
+    assert!(matches!(
+        import::run(
+            store,
+            Import {
+                source_version: &wrong_source,
+                ..request(true)
+            },
+            || true
+        ),
+        Err(Error::Invalid)
+    ));
+    assert!(matches!(
+        import::run(
+            store,
+            Import {
+                git_url: "https://forgejo.example/other/repo.git",
+                ..request(true)
+            },
+            || true
+        ),
+        Err(Error::Vault(vault::Error::Rejected(409)))
+    ));
+    store.delete(&version, || true).unwrap();
+    assert!(matches!(
+        import::run(store, request(true), || true),
+        Err(Error::Vault(vault::Error::Rejected(409)))
+    ));
+    assert!(store.read(&first, || true).unwrap().is_some());
+    // Existing ownership metadata must match the explicit operator mapping.
+    for (index, field) in ["tenant_id", "workspace_id", "git_url"].iter().enumerate() {
+        let mut bad = legacy.clone();
+        bad.insert((*field).into(), Value::String("wrong".into()));
+        let v = store
+            .write(
+                "codetether/git/import-workspace",
+                &bad,
+                index as u64 + 2,
+                || true,
+            )
+            .unwrap()
+            .reference();
+        assert!(matches!(
+            import::run(
+                store,
+                Import {
+                    source_version: &v,
+                    ..request(false)
+                },
+                || true
+            ),
+            Err(Error::Forbidden)
+        ));
+    }
+    for (index, kind) in ["github_app", "deploy_key"].iter().enumerate() {
+        let mut bad = legacy.clone();
+        bad.insert("token_type".into(), Value::String((*kind).into()));
+        let v = store
+            .write(
+                "codetether/git/import-workspace",
+                &bad,
+                index as u64 + 5,
+                || true,
+            )
+            .unwrap()
+            .reference();
+        assert!(matches!(
+            import::run(
+                store,
+                Import {
+                    source_version: &v,
+                    ..request(false)
+                },
+                || true
+            ),
+            Err(Error::Invalid)
+        ));
+    }
 }

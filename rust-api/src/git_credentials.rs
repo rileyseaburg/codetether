@@ -1,5 +1,7 @@
 //! Versioned Git tokens scoped to a tenant, workspace, and exact HTTPS remote.
 //! Callers supply live authorization; this module never infers trust from IDs.
+pub mod import;
+
 use crate::{
     git_remote::Remote,
     json::{Object, Value},
@@ -71,6 +73,10 @@ impl<'a> Binding<'a> {
         expected_version: u64,
         authorize: impl FnOnce() -> bool,
     ) -> Result<Version, Error> {
+        let data = self.data(token)?;
+        Ok(store.write(&self.key, &data, expected_version, authorize)?)
+    }
+    fn data(&self, token: Token<'_>) -> Result<Object, Error> {
         if !matches!(token.kind, "pat" | "oauth")
             || token.value.is_empty()
             || token.value.len() > 16384
@@ -81,7 +87,7 @@ impl<'a> Binding<'a> {
         if let Some(expires) = token.expires_at {
             parse_time(expires)?;
         }
-        let data = Object::from([
+        Ok(Object::from([
             ("tenant_id".into(), Value::String(self.tenant.into())),
             ("workspace_id".into(), Value::String(self.workspace.into())),
             ("git_url".into(), Value::String(self.url.into())),
@@ -93,8 +99,7 @@ impl<'a> Binding<'a> {
                     .expires_at
                     .map_or(Value::Null, |s| Value::String(s.into())),
             ),
-        ]);
-        Ok(store.write(&self.key, &data, expected_version, authorize)?)
+        ]))
     }
     /// Resolve metadata once, then read only that immutable version. No legacy
     /// unscoped key fallback, stale-version fallback, or automatic write retry.

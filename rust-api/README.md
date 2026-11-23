@@ -9030,3 +9030,30 @@ legacy-record import and final client cutover are complete. Tests use a known RS
 fixture and local fake gateways to cover the combined signing/exchange path,
 invalid signatures, revoked authorization, and wrong repository/tenant bindings;
 they do not call a production GitHub installation.
+
+### Importing a legacy Git token
+
+`codetether-import-git-token` copies one pinned Python-era Vault PAT/OAuth
+record into the tenant/workspace-scoped store. It previews by default and
+requires an explicit operator mapping because legacy records often contain
+only `token` and `token_type`:
+
+```sh
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline \
+  --bin codetether-import-git-token -- \
+  --source '/v1/secret/data/codetether/git/WORKSPACE?version=1' \
+  --tenant TENANT --workspace WORKSPACE \
+  --git-url https://forgejo.example/owner/repository.git
+```
+
+Configure `CODETETHER_GIT_VAULT_FILE` as for native credential delivery. This
+operator utility uses that service's Vault permissions; it does not authenticate
+an end-user or query PostgreSQL. Verify the tenant, workspace, and exact current
+remote before adding `--apply`. Existing ownership/remote fields in the source
+must agree. It checks the exact source path and version, creates only an absent
+destination using CAS, and verifies the written version. Identical reimports
+are idempotent; different data or deletion history is a conflict. It never
+deletes the source or prints token bytes. An uncertain write requires inspecting
+the destination before retrying. Normal credential delivery has no legacy-key
+fallback. GitHub App records and SSH/deploy keys are rejected: configure the
+native GitHub App signer for installation credentials.
