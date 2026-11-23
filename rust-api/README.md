@@ -2911,3 +2911,28 @@ stores callback settings; delivery uses the notification subsystem. The Python
 creation models, global in-memory replay/rate stores, dead signing helpers, and
 legacy automation router mounts are removed. `automation_api.py` now contains
 only the remaining Knative dispatch routes.
+
+The native Knative publisher (`knative_event`) uses the released
+[CloudEvents v1.0.2 HTTP binding](https://github.com/cloudevents/spec/blob/v1.0.2/cloudevents/bindings/http-protocol-binding.md)
+in structured JSON mode: `Content-Type: application/cloudevents+json`, wire
+`specversion: "1.0"`, and UTC RFC 3339 timestamps. It retains the existing
+`codetether.task.created` type and `codetether:a2a-server` source. Caller-supplied
+stable event IDs and the exact serialized event can be persisted before sending.
+The builder overrides tenant/user/callback/timeout metadata with the explicit
+validated dispatch context; arbitrary metadata cannot select the execution owner.
+
+Publication uses an explicitly configured loopback gateway and its service
+credential, with permission checked immediately before sending. HTTP 2xx means
+broker acceptance only. Errors, missing acknowledgements, and non-2xx responses
+are uncertain outcomes: the publisher never redirects, retries, or falls back to
+a second executor. Knative itself can retry delivery as described in its
+[event-delivery contract](https://knative.dev/docs/eventing/event-delivery/), so
+consumer execution must continue to use task/run ownership fencing. The dispatch
+POST integration and durable publication state remain to be migrated; the
+Python publisher remains until that replacement is complete.
+
+`GET /v1/tasks/dispatch/{task_id}` is now native and requires `tasks:read` plus
+matching task tenancy. It retains the nine-field legacy response, including the
+legacy default timeout and unavailable publication metadata. Missing, foreign,
+and tenantless tasks return 404. Task metadata is not exposed. The replaced
+Python read handler is removed.

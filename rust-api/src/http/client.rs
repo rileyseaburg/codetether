@@ -55,6 +55,11 @@ impl LocalClient {
     pub fn post_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         self.request("POST", path, body, &[])
     }
+    /// Structured CloudEvents JSON; context attributes remain in the body.
+    /// No redirects or retries: callers must retain uncertain delivery state.
+    pub fn post_cloudevent(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
+        self.request_typed("POST", path, body, &[], "application/cloudevents+json")
+    }
     /// Explicit JSON replacement/update; no automatic retry.
     pub fn put_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         self.request("PUT", path, body, &[])

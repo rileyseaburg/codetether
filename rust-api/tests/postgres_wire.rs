@@ -2350,6 +2350,7 @@ fn exercise_conversation_runtime(
     exercise_automation_reads(db,&runtime,now);
     exercise_automation_cancellation(db,&runtime,now);
     exercise_automation_creation(db,&runtime,now);
+    exercise_dispatch_reads(db,&runtime,now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -12032,4 +12033,84 @@ fn exercise_automation_creation<A: Sync>(
         vec![vec![Some("4".into())]]
     );
     c.batch("DELETE FROM automation_creation_operations WHERE tenant_id='automation-create-tenant'; DELETE FROM task_runs WHERE tenant_id='automation-create-tenant'; DELETE FROM tasks WHERE tenant_id='automation-create-tenant'; DELETE FROM workspaces WHERE tenant_id='automation-create-tenant'; DELETE FROM users WHERE tenant_id='automation-create-tenant'; DELETE FROM tenants WHERE id='automation-create-tenant'").unwrap();
+}
+
+fn exercise_dispatch_reads<A: codetether_api::postgres::conversation_runtime::Authenticate>(
+    db: &Database,
+    runtime: &codetether_api::postgres::conversation_runtime::Runtime<A>,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{
+        http::Request,
+        json::{self, Object, Value},
+        policy::access::IdentityVerifier,
+        postgres::{
+            dispatch_read::{PREFIX, handle},
+            loop_http::Services,
+        },
+        protocol::rpc::tasks::AccessError,
+    };
+    struct Identity(&'static str);
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> {
+            Ok(Object::from([
+                ("user_id".into(), Value::String("dispatch-reader".into())),
+                ("tenant_id".into(), Value::String(self.0.into())),
+                ("auth_source".into(), Value::String("keycloak".into())),
+                (
+                    "roles".into(),
+                    Value::Array(vec![Value::String("viewer".into())]),
+                ),
+            ]))
+        }
+    }
+    let mut c = db.connect();
+    c.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status,result,metadata) VALUES ('dispatch-read-native','t1','Dispatch','Review this pull request','completed','Review complete','{\"internal_secret\":\"hidden\"}'),('dispatch-read-global',NULL,'Global','Secret','pending',NULL,'{}')").unwrap();
+    let request = |id: &str| Request {
+        method: "GET".into(),
+        target: format!("{PREFIX}{id}"),
+        body: vec![],
+        headers: vec![],
+        trailers: vec![],
+    };
+    let call = |id: &str, tenant| {
+        handle(
+            &request(id),
+            &Identity(tenant),
+            Services {
+                database: &runtime.database,
+                opa: &runtime.opa,
+                roles: &runtime.roles,
+            },
+        )
+    };
+    assert_eq!(
+        runtime
+            .handle(&request("dispatch-read-native"), now)
+            .unwrap()
+            .status,
+        401
+    );
+    let response = call("dispatch-read-native", "t1");
+    assert_eq!(
+        response.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&response.body)
+    );
+    let Value::Object(body) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(body.len(), 9);
+    assert_eq!(body["result"], Value::String("Review complete".into()));
+    assert_eq!(body["event_id"], Value::Null);
+    assert_eq!(body["task_timeout_seconds"], Value::from(600_u64));
+    assert!(!body.contains_key("metadata"));
+    assert_eq!(call("dispatch-read-native", "t2").status, 404);
+    assert_eq!(call("dispatch-read-global", "t1").status, 404);
+    assert_eq!(call("missing", "t1").status, 404);
+    assert_eq!(call("dispatch-read-native?tenant_id=t2", "t1").status, 422);
+    c.batch("DELETE FROM tasks WHERE id IN ('dispatch-read-native','dispatch-read-global')")
+        .unwrap();
 }
