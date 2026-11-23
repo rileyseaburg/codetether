@@ -14,6 +14,15 @@ pub fn pending(
     config: &Config,
     binding: &Binding<'_>,
     limit: u32,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Vec<String>, Error> {
+    pending_mode(config, binding, limit, false, authorize)
+}
+fn pending_mode(
+    config: &Config,
+    binding: &Binding<'_>,
+    limit: u32,
+    fallback_only: bool,
     mut authorize: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<Vec<String>, Error> {
     if !(1..=32).contains(&limit) {
@@ -42,6 +51,7 @@ pub fn pending(
             Some(binding.worker),
             Some(binding.model),
             Some(&limit.to_string()),
+            Some(if fallback_only { "true" } else { "false" }),
         ],
     )?;
     let mut tasks = Vec::new();
@@ -68,6 +78,25 @@ impl<A: Authenticate> Runtime<A> {
         credential: &Request,
         limit: u32,
     ) -> Result<Vec<Processed>, Error> {
+        self.process_github_status_mode(binding, gateway, credential, limit, false)
+    }
+    pub(super) fn process_github_status_fallbacks(
+        &self,
+        binding: &Binding<'_>,
+        gateway: &Gateway<'_>,
+        credential: &Request,
+        limit: u32,
+    ) -> Result<Vec<Processed>, Error> {
+        self.process_github_status_mode(binding, gateway, credential, limit, true)
+    }
+    fn process_github_status_mode(
+        &self,
+        binding: &Binding<'_>,
+        gateway: &Gateway<'_>,
+        credential: &Request,
+        limit: u32,
+        fallback_only: bool,
+    ) -> Result<Vec<Processed>, Error> {
         let identity = self
             .authentication
             .authenticate(credential)
@@ -79,7 +108,7 @@ impl<A: Authenticate> Runtime<A> {
         if text(&user, "tenant_id")? != Some(binding.tenant) {
             return Err(Error::Forbidden);
         }
-        let tasks = pending(&self.database, binding, limit, |w| {
+        let tasks = pending_mode(&self.database, binding, limit, fallback_only, |w| {
             self.authorize_github_workspace(binding, credential, subject, w)
         })?;
         Ok(tasks

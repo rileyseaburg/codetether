@@ -40,9 +40,14 @@ pub struct Failure {
     pub cause: Error,
 }
 #[derive(Debug)]
+pub struct CheckPublications {
+    pub checks: Vec<github_check_scheduler::Processed>,
+    pub fallback: Vec<github_status_scheduler::Processed>,
+}
+#[derive(Debug)]
 pub enum Publications {
     Off,
-    Checks(Vec<github_check_scheduler::Processed>),
+    Checks(CheckPublications),
     Statuses(Vec<github_status_scheduler::Processed>),
 }
 #[derive(Debug)]
@@ -70,15 +75,22 @@ impl<A: Authenticate> Runtime<A> {
         options.validate()?;
         match options.publisher {
             Mode::Off => Ok(Publications::Off),
-            Mode::Checks => self
-                .process_github_checks(
+            Mode::Checks => {
+                let checks = self.process_github_checks(
                     binding,
                     gateway,
                     credential,
                     &options.app_slug,
                     options.batch_size,
-                )
-                .map(Publications::Checks),
+                )?;
+                let fallback = self.process_github_status_fallbacks(
+                    binding,
+                    gateway,
+                    credential,
+                    options.batch_size,
+                )?;
+                Ok(Publications::Checks(CheckPublications { checks, fallback }))
+            }
             Mode::Statuses => self
                 .process_github_statuses(binding, gateway, credential, options.batch_size)
                 .map(Publications::Statuses),

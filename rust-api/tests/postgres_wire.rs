@@ -17556,7 +17556,9 @@ fn github_check_publications_bind_creation_and_updates() {
     assert!(matches!(reserve(&config,&binding,"retry-completed",&completed,Some(17),|_|Ok(())),Err(Error::Conflict)));
     let Admission::Send(other_ticket)=reserve(&config,&binding,"create-other",&other,None,|_|Ok(())).unwrap() else{panic!("other")};
     assert!(matches!(finish(&config,&other_ticket,Outcome::Sent(17)),Err(Error::Unavailable)));
-    finish(&config,&other_ticket,Outcome::Rejected(403)).unwrap();
+    finish(&config,&other_ticket,Outcome::PermissionDenied).unwrap();
+    assert!(matches!(finish(&config,&other_ticket,Outcome::Rejected(403)),Err(Error::Conflict)));
+    assert_eq!(c.query("SELECT permission_denied::text FROM github_check_publications WHERE operation='create-other'",&[]).unwrap().rows,vec![vec![Some("true".into())]]);
     assert!(matches!(reserve(&config,&binding,"create-other",&other,None,|_|Ok(())).unwrap(),Admission::Existing(s) if s=="rejected"));
     let foreign=Binding{tenant:"foreign",..binding};
     assert!(matches!(reserve(&config,&foreign,"create",&publication,None,|_|Ok(())),Err(Error::Forbidden)));
@@ -17710,22 +17712,36 @@ fn exercise_github_check_batch<A:codetether_api::postgres::conversation_runtime:
     let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();let monitor=listener.try_clone().unwrap();
     let server=std::thread::spawn(move||{
         listener.set_nonblocking(true).unwrap();
-        for index in 0..count {
+        let mut denied_head=String::new();
+        for index in 0..=count {
             let deadline=std::time::Instant::now()+Duration::from_secs(15);
             let mut stream=loop {match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock && std::time::Instant::now()<deadline=>std::thread::sleep(Duration::from_millis(5)),Err(e)=>panic!("missing batch check: {e}")}};
             stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();
-            assert_eq!(line,"POST /repos/owner/repo/check-runs HTTP/1.1\r\n");
+            if index<count {assert_eq!(line,"POST /repos/owner/repo/check-runs HTTP/1.1\r\n");}
+            else {assert_eq!(line,format!("POST /repos/owner/repo/statuses/{denied_head} HTTP/1.1\r\n"));}
             let mut length=0;loop{line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}
                 if let Some(n)=line.strip_prefix("Content-Length: "){length=n.trim().parse::<usize>().unwrap();}}
             let mut bytes=vec![0;length];reader.read_exact(&mut bytes).unwrap();
             let Value::Object(mut payload)=json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap() else{panic!()};
-            assert!(expected.iter().any(|t|payload.get("external_id")==Some(&Value::String(t.clone()))));
-            let id=1001+index as u64;
-            payload.insert("id".into(),Value::from(id));
-            payload.insert("url".into(),Value::String(format!("https://api.github.com/repos/owner/repo/check-runs/{id}")));
-            payload.insert("app".into(),Value::Object([("slug".into(),Value::String("codetether".into()))].into()));
-            if !payload.contains_key("conclusion") {payload.insert("conclusion".into(),Value::Null);}
+            if index==0 {
+                let Value::String(head)=&payload["head_sha"] else{panic!()};denied_head=head.clone();
+                let body=r#"{"message":"Resource not accessible by integration"}"#;
+                write!(stream,"HTTP/1.1 403 Forbidden\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+                continue;
+            }
+            if index<count {
+                assert!(expected.iter().any(|t|payload.get("external_id")==Some(&Value::String(t.clone()))));
+                let id=1001+index as u64;
+                payload.insert("id".into(),Value::from(id));
+                payload.insert("url".into(),Value::String(format!("https://api.github.com/repos/owner/repo/check-runs/{id}")));
+                payload.insert("app".into(),Value::Object([("slug".into(),Value::String("codetether".into()))].into()));
+                if !payload.contains_key("conclusion") {payload.insert("conclusion".into(),Value::Null);}
+            } else {
+                assert_eq!(payload["state"],Value::String("success".into()));
+                payload.insert("id".into(),Value::from(2001u64));
+                payload.insert("url".into(),Value::String(format!("https://api.github.com/repos/owner/repo/statuses/{denied_head}")));
+            }
             let body=json::encode(&Value::Object(payload));
             write!(stream,"HTTP/1.1 201 Created\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
         }
@@ -17734,11 +17750,14 @@ fn exercise_github_check_batch<A:codetether_api::postgres::conversation_runtime:
     assert!(matches!(runtime.publish_github_progress(binding,&gateway,credential,&options).unwrap(),Publications::Off));
     let options=Options{publisher:Mode::Checks,..options};
     let Publications::Checks(outcomes)=runtime.publish_github_progress(binding,&gateway,credential,&options).unwrap() else{panic!("checks mode")};
-    assert_eq!(outcomes.len(),count);
-    assert!(outcomes.iter().all(|p|matches!(p.result,Ok(Outcome::Sent(_)))));
-    assert!(outcomes.iter().all(|p|candidates.contains(&p.task)));
+    assert_eq!(outcomes.checks.len(),count);
+    assert_eq!(outcomes.checks.iter().filter(|p|matches!(p.result,Ok(Outcome::PermissionDenied))).count(),1);
+    assert!(outcomes.checks.iter().all(|p|matches!(p.result,Ok(Outcome::Sent(_)|Outcome::PermissionDenied))));
+    assert!(outcomes.checks.iter().all(|p|candidates.contains(&p.task)));
+    assert_eq!(outcomes.fallback.len(),1);
+    assert!(matches!(outcomes.fallback[0].result,Ok(codetether_api::postgres::github_status_publish::Outcome::Sent(_))));
     server.join().unwrap();
     let Publications::Checks(outcomes)=runtime.publish_github_progress(binding,&gateway,credential,&options).unwrap() else{panic!("checks mode")};
-    assert!(outcomes.is_empty());
+    assert!(outcomes.checks.is_empty());assert!(outcomes.fallback.is_empty());
     monitor.set_nonblocking(true).unwrap();assert!(monitor.accept().is_err());
 }

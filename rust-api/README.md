@@ -365,8 +365,8 @@ the head and external task ID; updates first GET the check and verify its
 repository, head, name, external ID, and App slug. Authorization runs immediately
 before each write. Success requires a matching receipt including output and
 state; malformed responses and lost connections remain uncertain, with no retry
-or status fallback. This transport accepts prepared output; rich-check workflow hooks and automatic commit-status fallback still need to
-be connected before removing the Python check publisher.
+or automatic status writes. An explicit integration-permission denial is
+classified separately so the workflow can apply its fallback policy.
 `postgres::github_checks` now reserves exact check payloads in PostgreSQL.
 Creation is unique per external task ID; updates require a confirmed creation
 receipt with the same repository, workspace, worker/model, app, commit, and
@@ -450,8 +450,13 @@ The workflow options select `Checks`, `Statuses`, or `Off`. The parser retains
 `GITHUB_APP_STATUS_PUBLISHER` aliases and the Checks default without implicitly
 reading process environment. `tick_github_workflow` invokes the selected bounded
 publisher after its task stages and includes publication errors in its report.
-The service host still needs to configure and schedule workflow cycles; automatic
-permission-based fallback from Checks to commit statuses remains pending.
+Checks mode also runs a bounded commit-status fallback batch for tasks whose
+check creation received GitHub's explicit integration-permission denial. That
+reason is durably recorded; generic 403 responses, uncertain writes, malformed
+receipts, and denied updates do not enable fallback. The fallback uses the
+recorded repository/commit binding and the normal status ledger, so restarts
+and later lifecycle phases do not retry a confirmed status write. The service
+host still needs to configure and schedule workflow cycles.
 
 ## Agent provenance verifier
 

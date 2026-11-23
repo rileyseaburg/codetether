@@ -23,6 +23,7 @@ pub enum Admission {
 pub enum Outcome {
     Sent(u64),
     Rejected(u16),
+    PermissionDenied,
     Unknown,
 }
 
@@ -136,7 +137,9 @@ pub fn reserve(
 /// after the reservation committed. Repeating the same result is idempotent;
 /// conflicting evidence never overwrites a recorded result.
 pub fn finish(config: &Config, ticket: &Ticket, outcome: Outcome) -> Result<(), Error> {
+    let permission_denied = matches!(outcome, Outcome::PermissionDenied);
     let (state, id, status) = match outcome {
+        Outcome::PermissionDenied => ("rejected", None, Some("403".into())),
         Outcome::Sent(id) if id > 0 && id <= i64::MAX as u64 => {
             ("sent", Some(id.to_string()), None)
         }
@@ -167,11 +170,12 @@ pub fn finish(config: &Config, ticket: &Ticket, outcome: Outcome) -> Result<(), 
         if text(&row, "state")? != Some(state)
             || row.get("check_id") != Some(&numeric(id.as_deref())?)
             || row.get("rejection_status") != Some(&numeric(status.as_deref())?)
+            || row.get("permission_denied") != Some(&Value::Bool(permission_denied))
         {
             return Err(Error::Conflict);
         }
     } else {
-        one(&mut c,"WITH updated AS (UPDATE github_check_publications SET state=$3,check_id=$4::bigint,rejection_status=$5::integer,updated_at=NOW() WHERE tenant_id=$1 AND attempt=$2 RETURNING attempt) SELECT to_jsonb(updated) FROM updated",&[Some(&ticket.tenant),Some(&ticket.attempt),Some(state),id.as_deref(),status.as_deref()])?.ok_or(Error::Unavailable)?;
+        one(&mut c,"WITH updated AS (UPDATE github_check_publications SET state=$3,check_id=$4::bigint,rejection_status=$5::integer,permission_denied=$6::boolean,updated_at=NOW() WHERE tenant_id=$1 AND attempt=$2 RETURNING attempt) SELECT to_jsonb(updated) FROM updated",&[Some(&ticket.tenant),Some(&ticket.attempt),Some(state),id.as_deref(),status.as_deref(),Some(if permission_denied {"true"}else{"false"})])?.ok_or(Error::Unavailable)?;
     }
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)
 }

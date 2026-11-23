@@ -31,5 +31,10 @@ LEFT JOIN github_status_scan scan ON scan.tenant_id=$1 AND scan.installation_id=
 WHERE lifecycle.phase IS NOT NULL AND a.metadata->>'target_agent_name'=$5 AND a.metadata->>'model_ref'=$6
   AND NOT EXISTS (SELECT 1 FROM github_status_publications p WHERE p.tenant_id=$1
     AND p.installation_id=$2::bigint AND p.repository=$3 AND p.operation=op.operation)
+  AND (NOT $8::boolean OR EXISTS (SELECT 1 FROM github_check_publications denied
+    WHERE denied.tenant_id=$1 AND denied.installation_id=$2::bigint AND denied.repository=$3
+      AND denied.workspace_id=$4 AND denied.worker=$5 AND denied.model=$6
+      AND denied.external_id=t.id AND denied.existing_id IS NULL AND denied.permission_denied
+      AND denied.commit_sha=COALESCE(a.metadata->>'github_check_head_sha',a.metadata->>'pr_head_sha',a.metadata->>'head_sha')))
 ORDER BY scan.checked_at NULLS FIRST,t.created_at,t.id
 LIMIT $7::integer FOR UPDATE OF t SKIP LOCKED

@@ -66,6 +66,7 @@ pub enum Error {
     Unavailable,
     Mismatch,
     Rejected(u16),
+    PermissionDenied,
     OutcomeUnknown,
 }
 #[derive(Debug, PartialEq, Eq)]
@@ -183,6 +184,16 @@ impl Client {
             self.http.post_github_json(&path, body.as_bytes())
         }
         .map_err(|_| Error::OutcomeUnknown)?;
+        if response.status == 403
+            && parse(&response.body).ok().is_some_and(|row| {
+                row.get("message")
+                    == Some(&Value::String(
+                        "Resource not accessible by integration".into(),
+                    ))
+            })
+        {
+            return Err(Error::PermissionDenied);
+        }
         if response.status != if existing.is_some() { 200 } else { 201 } {
             return Err(match response.status {
                 400 | 401 | 403 | 404 | 409 | 422 | 429 => Error::Rejected(response.status),
@@ -264,6 +275,48 @@ mod tests {
         thread,
         time::Duration,
     };
+    #[test]
+    fn distinguishes_explicit_integration_permission_denial() {
+        assert_eq!(
+            execute(
+                None,
+                State::Queued,
+                vec![(
+                    "POST",
+                    403,
+                    r#"{"message":"Resource not accessible by integration"}"#.into()
+                )],
+                false
+            ),
+            Err(Error::PermissionDenied)
+        );
+        assert_eq!(
+            execute(
+                None,
+                State::Queued,
+                vec![(
+                    "POST",
+                    403,
+                    r#"{"message":"Resource not accessible by integration: unrelated"}"#.into()
+                )],
+                false
+            ),
+            Err(Error::Rejected(403))
+        );
+        assert_eq!(
+            execute(
+                None,
+                State::Queued,
+                vec![(
+                    "POST",
+                    500,
+                    r#"{"message":"Resource not accessible by integration"}"#.into()
+                )],
+                false
+            ),
+            Err(Error::OutcomeUnknown)
+        );
+    }
     fn check(state: State) -> Check<'static> {
         Check {
             name: "CodeTether / review",

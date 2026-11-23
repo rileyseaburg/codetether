@@ -24,6 +24,7 @@ pub enum Outcome {
     Sent(check_run::Receipt),
     Existing(String),
     Rejected(u16),
+    PermissionDenied,
 }
 impl<A: Authenticate> Runtime<A> {
     pub fn publish_github_check_checked(
@@ -109,6 +110,10 @@ impl<A: Authenticate> Runtime<A> {
             Ok(receipt) => (
                 github_checks::Outcome::Sent(receipt.id),
                 Ok(Outcome::Sent(receipt)),
+            ),
+            Err(check_run::Error::PermissionDenied) => (
+                github_checks::Outcome::PermissionDenied,
+                Ok(Outcome::PermissionDenied),
             ),
             Err(check_run::Error::Rejected(status)) => (
                 github_checks::Outcome::Rejected(status),
