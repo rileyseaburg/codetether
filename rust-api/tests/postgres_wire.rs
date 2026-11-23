@@ -10842,6 +10842,11 @@ fn exercise_marketing_automation<A>(db:&Database,runtime:&codetether_api::postgr
     c.batch("UPDATE marketing_automation_quota SET week_start='2000-01-01'").unwrap();
     assert!(run(services(),&Identity("admin"),"auto-next-week",1,now,&mut fake).is_ok());assert_eq!(fake.actions.len(),8);
     assert_eq!(c.query("SELECT reserved::text FROM marketing_automation_quota",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    let request=codetether_api::http::Request{method:"GET".into(),target:codetether_api::postgres::marketing_status::PATH.into(),headers:vec![],trailers:vec![],body:vec![]};
+    let response=codetether_api::postgres::marketing_status::handle(&request,&Identity("admin"),services(),&runtime.loops,now);
+    assert_eq!(response.status,200);let Value::Object(status)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};
+    assert_eq!(status.get("videos_this_week"),Some(&Value::from(1u64)));assert_eq!(status.get("running"),Some(&Value::Bool(false)));assert_eq!(status.get("unresolved_runs"),Some(&Value::from(0u64)));
+    assert_eq!(codetether_api::postgres::marketing_status::handle(&request,&Identity("viewer"),services(),&runtime.loops,now).status,403);
     fake.unknown=true;
     assert!(run(services(),&Identity("admin"),"auto-unknown",1,now,&mut fake).is_ok());let count=fake.actions.len();
     assert_eq!(run(services(),&Identity("admin"),"auto-blocked",1,now,&mut fake),Err(Error::Conflict));assert_eq!(fake.actions.len(),count);
@@ -10863,6 +10868,10 @@ fn exercise_marketing_worker<A>(db:&Database,runtime:&codetether_api::postgres::
     let deadline=std::time::Instant::now()+Duration::from_secs(5);
     loop{let state=local.loops.marketing_status().unwrap().unwrap();if state.halted.is_some(){assert_eq!(state.halted,Some(Error::OutcomeUnknown));assert_eq!(state.cycles,1);assert!(state.last_run.is_some());break;}assert!(std::time::Instant::now()<deadline,"marketing worker did not halt");std::thread::sleep(Duration::from_millis(10));}
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst),2);
+    let request=codetether_api::http::Request{method:"GET".into(),target:codetether_api::postgres::marketing_status::PATH.into(),headers:vec![],trailers:vec![],body:vec![]};
+    let now=codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
+    let response=codetether_api::postgres::marketing_status::handle(&request,&Identity("admin"),codetether_api::postgres::loop_http::Services{database:&local.database,opa:&local.opa,roles:&local.roles},&local.loops,&now);
+    assert_eq!(response.status,200);let Value::Object(status)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};assert_eq!(status.get("halted"),Some(&Value::Bool(true)));assert_eq!(status.get("enabled"),Some(&Value::Bool(true)));assert_eq!(status.get("max_videos_per_week"),Some(&Value::from(3u64)));assert_eq!(status.get("poll_interval_seconds"),Some(&Value::from(3600u64)));
     assert_eq!(local.loops.stop_marketing().unwrap().unwrap().halted,Some(Error::OutcomeUnknown));
     assert!(local.loops.marketing_status().unwrap().is_none());
     db.connect().batch("DELETE FROM marketing_automation_actions WHERE run_id IN (SELECT id FROM marketing_automation_runs WHERE actor_id='marketing-worker-admin'); DELETE FROM marketing_automation_runs WHERE actor_id='marketing-worker-admin'; DELETE FROM autonomous_decisions WHERE source='marketing_automation' AND user_id='marketing-worker-admin'; DELETE FROM marketing_automation_quota").unwrap();

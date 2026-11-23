@@ -2350,3 +2350,18 @@ Proactive health reflects whether its thread is running. Low-ROAS rule-event
 delivery and the dedicated marketing-status response remain to migrate, so the
 Python automation module is still present. Enable only one implementation in a
 deployment while completing that cutover.
+
+`GET /v1/proactive/marketing/status` is served by Rust with global-admin
+authorization. `running` comes from the runtime thread, while `enabled` records
+whether the runtime owns a configured worker. `halted`, `last_run`, and
+`unresolved_runs` distinguish a stopped worker from unresolved durable work.
+The response retains `last_report`, `last_report_roas`, `last_cycle`, and weekly
+video accounting across restarts. `videos_this_week` counts reserved attempts,
+including uncertain launches, so failures cannot silently reopen quota.
+A disabled runtime may still expose persisted history to its authorized operator.
+Database failures return 503 rather than a misleading disabled/empty response.
+
+The final Python proactive API module and its router registration are removed.
+The marketing automation background service remains until native rule-event
+delivery is connected. PostgreSQL/OPA integration verifies persisted quota
+reporting, viewer denial, and the enabled-but-halted worker response.

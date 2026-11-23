@@ -39,6 +39,7 @@ pub struct Status {
     pub delivery: Delivery,
 }
 impl Services {
+    pub fn marketing_health(&self)->Option<Object>{self.marketing.as_ref().map(|w|w.health())}
     pub fn marketing_status(&self)->Result<Option<super::marketing_worker::Status>,Error>{self.marketing.as_ref().map(|w|w.status()).transpose()}
     pub fn stop_marketing(&mut self)->Result<Option<super::marketing_worker::Status>,Error>{let Some(mut worker)=self.marketing.take() else{return Ok(None)};worker.shutdown()?;worker.status().map(Some)}
     pub fn billing_status(&self)->Result<Option<super::billing_worker::Status>,Error>{self.billing.as_ref().map(|w|w.status()).transpose()}

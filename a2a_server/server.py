@@ -649,15 +649,6 @@ class A2AServer:
             self.app.include_router(task_dispatch_router)
             logger.info('Task dispatch API mounted at /v1/tasks')
 
-        # Include proactive API for rules, health checks, and perpetual loops
-        try:
-            from .proactive_api import router as proactive_router
-
-            self.app.include_router(proactive_router)
-            logger.info('Proactive API router mounted at /v1/proactive')
-        except Exception as e:
-            logger.warning(f'Failed to mount proactive router: {e}')
-
         # Mount static files for analytics.js and other assets
         import os
 

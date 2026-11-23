@@ -41,6 +41,8 @@ pub struct Status {
     pub halted: Option<Error>,
 }
 pub struct Worker {
+    interval_seconds: u64,
+    max_videos: u32,
     stop: Option<mpsc::Sender<()>>,
     thread: Option<JoinHandle<()>>,
     state: Arc<Mutex<Status>>,
@@ -56,6 +58,8 @@ impl Worker {
         mut executor: E,
     ) -> Result<Self, Error> {
         options.validate()?;
+        let interval_seconds = options.interval.as_secs();
+        let max_videos = options.max_videos;
         authorize(
             &Services {
                 database: &runtime.database,
@@ -91,6 +95,8 @@ impl Worker {
             }
         }).map_err(|_|Error::Unavailable)?;
         Ok(Self {
+            interval_seconds,
+            max_videos,
             stop: Some(stop),
             thread: Some(thread),
             state,
@@ -107,6 +113,14 @@ impl Worker {
     }
     pub fn health(&self) -> Object {
         Object::from([
+            (
+                "poll_interval_seconds".into(),
+                Value::from(self.interval_seconds),
+            ),
+            (
+                "max_videos_per_week".into(),
+                Value::from(u64::from(self.max_videos)),
+            ),
             ("running".into(), Value::Bool(self.is_running())),
             ("enabled".into(), Value::Bool(true)),
         ])

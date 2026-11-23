@@ -654,3 +654,5 @@ pub mod tenant_subscription_write;
 pub mod marketing_automation;
 
 pub mod marketing_worker;
+
+pub mod marketing_status;
