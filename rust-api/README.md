@@ -9479,6 +9479,48 @@ headers are sent. Delivery uses 64 KiB chunks and a known Content-Length, with
 authorization checked before headers and each chunk. Revocation, shutdown, or
 the 15-minute export-and-download deadline stops delivery. Failed staging
 returns an error without publishing a partial download. Legacy Python archive
-export routes remain for extracting old SQLite/MinIO history.
+export routes are retired; see the archive extraction instructions below.
 Large JSON exports must be split into bounded message arrays before using the
 current bounded import utility.
+
+### Moving legacy monitoring archives into PostgreSQL
+
+The Rust monitoring API replaces the Python monitoring service and its export
+routes. It does not open legacy SQLite databases or load a partial MinIO cache
+at startup. Keep original archives and backups until migration is verified.
+Legacy archives have no trustworthy tenant ownership: an operator must select
+the destination tenant explicitly.
+
+For SQLite, use the SQLite command-line tool on a consistent backup. The supplied
+query reads all messages and emits one JSON object per line, including escaped
+line breaks and parsed metadata. SQLite is an optional extraction tool, not a
+Rust dependency or an API runtime requirement. Run from the repository root:
+
+```sh
+# Choose a new output path. noclobber prevents overwriting an existing export.
+(umask 077; set -C; sqlite3 -readonly -batch -bail -noheader /path/to/monitor-backup.db \
+  < rust-api/sql/legacy/export_monitor.sql > /path/to/messages.jsonl)
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline \
+  --bin codetether-import-monitor -- TENANT /path/to/messages.jsonl --json-lines
+# Apply only after inspecting the preview and confirming the selected tenant.
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline \
+  --bin codetether-import-monitor -- TENANT /path/to/messages.jsonl --json-lines --apply
+```
+
+Check extraction exit status before importing; a failed extraction can leave a
+partial output file. The importer never modifies its input. Each JSON-lines
+record is atomic and checks existing IDs. A later invalid record stops the run;
+earlier successful records remain committed. Retrying identical input skips
+identical records and rejects conflicting content or ownership. Preview checks
+each record independently against current database state; it does not simulate
+conflicts between new records in the same file. Memory is bounded per record,
+while total archive size is unrestricted. The existing per-message field limits
+still apply; malformed or oversized messages fail rather than being truncated.
+
+For MinIO, export the complete `messages/` object prefix using your object-store
+backup tooling, then normalize each message object to a single JSON line and
+use the same importer. Do not use `messages_index.json` as an inventory: it only
+contains recent IDs. Preserve `stats.json`, SQLite `stats` and `interventions`,
+and all original objects separately. This importer transfers messages only;
+legacy aggregate counters and intervention records are not imported. Native
+statistics are derived from the tenant's PostgreSQL records.

@@ -21444,3 +21444,31 @@ fn monitor_export_is_snapshot_consistent_and_published_atomically() {
     let failed=dir.join("failed.json");assert!(!run("export-owner",&failed).status.success());assert!(!failed.exists());assert_eq!(fs::read_dir(&dir).unwrap().count(),1);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+#[ignore = "requires Docker, local postgres:16-alpine image, and sqlite3 for legacy extraction"]
+fn monitor_json_lines_import_preserves_legacy_records_and_retries() {
+    use codetether_api::postgres::usage;
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name) VALUES ('archive-owner','archive-owner'),('archive-other','archive-other')").unwrap();
+    let dir=directory("monitor-archive");let sqlite=dir.join("legacy.db");let source=dir.join("messages.jsonl");
+    let setup=Command::new("sqlite3").arg(&sqlite).arg("CREATE TABLE messages(id,timestamp,type,agent_name,content,metadata,response_time,tokens,error); INSERT INTO messages VALUES ('legacy-a','2026-01-01','human','A','quoted \"text\"'||char(10)||'next line','{\"label\":\"✓\"}',2.5,7,NULL),('legacy-b','2026-01-02','agent','B','second','',NULL,NULL,'oops');").output().unwrap();assert!(setup.status.success(),"{}",String::from_utf8_lossy(&setup.stderr));
+    let original=fs::read(&sqlite).unwrap();
+    let extraction=Command::new("sqlite3").args(["-readonly","-batch","-noheader"]).arg(&sqlite).stdin(std::process::Stdio::from(fs::File::open(concat!(env!("CARGO_MANIFEST_DIR"),"/sql/legacy/export_monitor.sql")).unwrap())).output().unwrap();assert!(extraction.status.success(),"{}",String::from_utf8_lossy(&extraction.stderr));
+    assert_eq!(fs::read(&sqlite).unwrap(),original);assert_eq!(String::from_utf8_lossy(&extraction.stdout).lines().count(),2);
+    fs::write(&source,&extraction.stdout).unwrap();
+    let usage::Endpoint::Tcp(address)=db.endpoint()else{panic!()};let url=format!("postgresql://postgres@{address}/postgres?sslmode=disable");
+    let run=|tenant:&str,apply:bool|{let mut cmd=Command::new(env!("CARGO_BIN_EXE_codetether-import-monitor"));cmd.arg(tenant).arg(&source).arg("--json-lines").env("DATABASE_URL",&url);if apply{cmd.arg("--apply");}cmd.output().unwrap()};
+    let preview=run("archive-owner",false);assert!(preview.status.success(),"{}",String::from_utf8_lossy(&preview.stderr));assert!(String::from_utf8_lossy(&preview.stdout).contains("2 new messages"));
+    assert_eq!(c.query("SELECT count(*)::text FROM monitor_messages",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    let mut damaged=extraction.stdout.clone();damaged.extend_from_slice(b"invalid final record\n");fs::write(&source,&damaged).unwrap();
+    assert!(!run("archive-owner",true).status.success());
+    assert_eq!(c.query("SELECT count(*)::text FROM monitor_messages WHERE tenant_id='archive-owner'",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+    fs::write(&source,&extraction.stdout).unwrap();let retry=run("archive-owner",true);assert!(retry.status.success());assert!(String::from_utf8_lossy(&retry.stdout).contains("2 identical messages"));
+    assert_eq!(c.query("SELECT content,metadata->>'label',tokens::text FROM monitor_messages WHERE id='legacy-a'",&[]).unwrap().rows,vec![vec![Some("quoted \"text\"\nnext line".into()),Some("✓".into()),Some("7".into())]]);
+    assert!(!run("archive-other",true).status.success());
+    assert_eq!(fs::read(&source).unwrap(),extraction.stdout);assert_eq!(fs::read(&sqlite).unwrap(),original);
+    fs::remove_dir_all(dir).unwrap();
+}
