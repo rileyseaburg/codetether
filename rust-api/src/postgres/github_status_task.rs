@@ -27,8 +27,6 @@ pub struct Prepared {
 pub(super) struct Snapshot {
     pub suffix: String,
     pub plan: check_plan::Plan,
-    pub run: Object,
-    pub metadata: Object,
 }
 pub fn prepare(
     config: &Config,
@@ -48,13 +46,20 @@ pub fn prepare(
         publication: Publication::from_plan(&snapshot.plan).map_err(|_| Error::Invalid)?,
     })
 }
-pub(super) fn prepare_plan(
+pub(super) struct AdmissionSnapshot {
+    pub task: Object,
+    pub run: Object,
+    pub metadata: Object,
+}
+
+/// Resolve routing and run ownership independently of a commit publication.
+/// Issue progress does not require a commit SHA or a check-run payload.
+pub(super) fn admission_snapshot(
     config: &Config,
     binding: &Binding<'_>,
     task_id: &str,
-    now: &Timestamp,
     mut authorize: impl FnMut(&Object) -> Result<(), Error>,
-) -> Result<Snapshot, Error> {
+) -> Result<AdmissionSnapshot, Error> {
     if task_id.is_empty() || task_id.len() > 100 || task_id.chars().any(char::is_control) {
         return Err(Error::Invalid);
     }
@@ -111,6 +116,28 @@ pub(super) fn prepare_plan(
         &[Some(run_id), Some(task_id), Some(binding.tenant)],
     )?
     .ok_or(Error::Conflict)?;
+    let snapshot = AdmissionSnapshot {
+        task,
+        run,
+        metadata: metadata.clone(),
+    };
+    authorize(&workspace)?;
+    command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+    Ok(snapshot)
+}
+pub(super) fn prepare_plan(
+    config: &Config,
+    binding: &Binding<'_>,
+    task_id: &str,
+    now: &Timestamp,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Snapshot, Error> {
+    let AdmissionSnapshot {
+        task,
+        run,
+        metadata,
+    } = admission_snapshot(config, binding, task_id, authorize)?;
+    let run_id = text(&run, "id")?.ok_or(Error::Invalid)?;
     let (phase, label) = match (text(&task, "status")?, text(&run, "status")?) {
         (Some("pending"), Some("queued")) => (Phase::Queued, "queued"),
         (Some("running"), Some("running")) => (Phase::InProgress, "in_progress"),
@@ -119,17 +146,13 @@ pub(super) fn prepare_plan(
         | (Some("cancelled"), Some("cancelled")) => (Phase::Completed, "completed"),
         _ => return Err(Error::Conflict),
     };
-    let plan = check_plan::build(&task, metadata, phase, now).map_err(|_| Error::Invalid)?;
-    let prepared = Snapshot {
+    let plan = check_plan::build(&task, &metadata, phase, now).map_err(|_| Error::Invalid)?;
+    Ok(Snapshot {
         suffix: format!("{task_id}:{run_id}:{label}"),
         plan,
-        run,
-        metadata: metadata.clone(),
-    };
-    authorize(&workspace)?;
-    command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
-    Ok(prepared)
+    })
 }
+
 impl<A: Authenticate> Runtime<A> {
     pub fn report_github_task_status(
         &self,

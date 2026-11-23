@@ -70,7 +70,48 @@ pub fn exercise() {
         INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_progress) VALUES('host-run','host-task','cron-tenant','running',NOW()-interval '1 minute','{"progress_pct":50,"status_message":"Compiling"}');
         INSERT INTO github_review_admissions(tenant_id,parent_task_id,parent_run_id,task_id,run_id,workspace_id,installation_id,repository,metadata)
         VALUES('cron-tenant','parent','parent-run','host-task','host-run','cron-space',7,'owner/repo',
-        '{"source":"github-app","repo":"owner/repo","workspace_id":"cron-space","target_agent_name":"safe-worker","model_ref":"model","github_installation_id":7,"pr_number":42,"workflow_stage":"review","pr_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}');"#).unwrap();
+        '{"source":"github-app","repo":"owner/repo","workspace_id":"cron-space","target_agent_name":"safe-worker","model_ref":"model","github_installation_id":7,"pr_number":42,"workflow_stage":"review"}');"#).unwrap();
+
+    // Issue progress needs no commit SHA. Mutable task/run fields cannot redirect it.
+    c.batch(r#"UPDATE tasks SET metadata='{"repo":"attacker/repo","pr_number":999}' WHERE id='host-task';
+        UPDATE task_runs SET github_issue_url='https://github.com/attacker/repo/issues/999' WHERE id='host-run';"#).unwrap();
+    let binding = codetether_api::postgres::github_inbox::Binding {
+        tenant: "cron-tenant",
+        installation: 7,
+        repository: "owner/repo",
+        workspace: "cron-space",
+        worker: "safe-worker",
+        model: "model",
+    };
+    use codetether_api::postgres::{execution_claim::Error, github_progress, github_status_task};
+    let now = Timestamp::now_naive_utc().unwrap();
+    let mut authorized = 0;
+    let progress = github_progress::prepare(&config, &binding, "host-task", 300, &now, |_| {
+        authorized += 1;
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(authorized, 2);
+    assert_eq!(progress.number, 42);
+    assert!(progress.body.contains("50%"));
+    assert!(matches!(
+        github_status_task::prepare(&config, &binding, "host-task", |_| Ok(())),
+        Err(Error::Invalid)
+    ));
+    assert!(matches!(
+        github_progress::prepare(&config, &binding, "host-task", 300, &now, |_| Err(
+            Error::Forbidden
+        )),
+        Err(Error::Forbidden)
+    ));
+    let foreign = codetether_api::postgres::github_inbox::Binding {
+        tenant: "foreign",
+        ..binding
+    };
+    assert!(matches!(
+        github_progress::prepare(&config, &foreign, "host-task", 300, &now, |_| Ok(())),
+        Err(Error::Forbidden)
+    ));
 
     // Ephemeral signing key exists only in this test directory; production uses Vault.
     let key_path = db.dir.join("app-key.pem");

@@ -6,11 +6,11 @@ use super::{
     execution_claim::{Error, command, one, text},
     github_inbox::Binding,
     github_publish::{Gateway, Message, Outcome},
-    github_status_task::prepare_plan,
+    github_status_task::admission_snapshot,
     usage::Config,
 };
 use crate::{
-    github::{check_run::State, progress_comment},
+    github::progress_comment,
     http::Request,
     json::{Object, Value},
     policy::access::IdentityVerifier,
@@ -44,8 +44,10 @@ pub fn prepare(
     if !(60..=3600).contains(&interval_seconds) {
         return Err(Error::Invalid);
     }
-    let snapshot = prepare_plan(config, binding, task, now, authorize)?;
-    if snapshot.plan.state != State::InProgress {
+    let snapshot = admission_snapshot(config, binding, task, authorize)?;
+    if text(&snapshot.task, "status")? != Some("running")
+        || text(&snapshot.run, "status")? != Some("running")
+    {
         return Err(Error::Conflict);
     }
     let number = ["pr_number", "issue_number"]

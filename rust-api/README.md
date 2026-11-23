@@ -10056,6 +10056,11 @@ The worker runs the full admitted repository workflow, including progress,
 review and completion handling; `auto_merge` must explicitly enable merges.
 Shutdown signals every worker before joining its in-flight cycle.
 
+Native GitHub issue progress reads its destination from the durable admission and
+its display content from the admitted run. It does not require a commit SHA;
+commit status and check publication still do. Mutable task metadata and stored
+issue URLs cannot redirect progress comments.
+
 The configured progress path is tested through the actual API executable,
 PostgreSQL, OPA, and local Vault/GitHub gateways. The test performs real RSA
 signing with an ephemeral test key, checks each outbound credential, confirms
