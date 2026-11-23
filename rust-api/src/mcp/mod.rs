@@ -2,6 +2,7 @@
 //! execution are separate; client metadata is never authenticated identity.
 use crate::json::{self, Object, Value};
 pub mod dispatch;
+pub mod authorization;
 mod execution_endpoint;
 pub mod http;
 pub mod task_tools;

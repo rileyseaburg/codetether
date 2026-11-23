@@ -2,7 +2,7 @@
 OAuth 2.1 Authorization Server for MCP Protocol compliance.
 
 Implements the MCP Authorization spec (2025-11-25):
-- OAuth 2.0 Protected Resource Metadata (RFC 9728)
+- Protected Resource Metadata (RFC 9728) is now served by the Rust API
 - OAuth 2.0 Authorization Server Metadata (RFC 8414)
 - OAuth 2.0 Dynamic Client Registration (RFC 7591)
 - OAuth 2.1 Authorization Code + PKCE flow
@@ -122,33 +122,7 @@ def _issue_access_token(
 # 1. Protected Resource Metadata (RFC 9728)
 # ══════════════════════════════════════════════════════════════════
 
-@router.get("/.well-known/oauth-protected-resource")
-async def protected_resource_metadata_base(request: Request):
-    """RFC 9728 — Protected Resource Metadata (origin-level fallback)."""
-    return JSONResponse({
-        "resource": _SERVER_URL,
-        "authorization_servers": [_ISSUER],
-        "scopes_supported": SUPPORTED_SCOPES,
-        "bearer_methods_supported": ["header"],
-        "resource_documentation": f"{_SERVER_URL}/docs",
-    })
-
-
-@router.get("/.well-known/oauth-protected-resource/{path:path}")
-async def protected_resource_metadata_path(request: Request, path: str):
-    """RFC 9728 — Protected Resource Metadata (path-specific).
-
-    Per RFC 9728, the 'resource' field MUST match the protected resource URL.
-    For /.well-known/oauth-protected-resource/mcp, resource is {origin}/mcp.
-    """
-    resource_url = f"{_SERVER_URL}/{path}"
-    return JSONResponse({
-        "resource": resource_url,
-        "authorization_servers": [_ISSUER],
-        "scopes_supported": SUPPORTED_SCOPES,
-        "bearer_methods_supported": ["header"],
-        "resource_documentation": f"{_SERVER_URL}/docs",
-    })
+# Protected resource discovery is served by the native Rust API.
 
 
 # ══════════════════════════════════════════════════════════════════

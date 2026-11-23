@@ -84,6 +84,7 @@ impl<A: Authenticate> Runtime<A> {
     /// Known routes fail closed on identity or dependency failures.
     pub fn handle(&self, request: &Request, now: &Timestamp) -> Option<Response> {
         let path = request.path();
+        if crate::mcp::authorization::recognizes(path) { return Some(crate::mcp::authorization::from_env(request)); }
         if path == super::auth_status::PATH { return Some(super::auth_status::handle(request, &self.authentication)); }
         if super::auth_status::retired(path) { return Some(super::auth_status::retired_response()); }
         if super::auth_oidc::recognizes(path) {
@@ -204,14 +205,16 @@ impl<A: Authenticate> Runtime<A> {
                 discovery: &config.discovery,
                 allowed_origins: &origins,
             };
-            return Some(super::execution_http::handle_extended(
+            let mut response = super::execution_http::handle_extended(
                 &endpoint,
                 request,
                 &self.database,
                 |task: &crate::execution::AgentTask| self.execution_publisher.publish(task),
                 now,
                 |call,user|super::mcp_ralph::invoke(call,user,self,now),
-            ));
+            );
+            crate::mcp::authorization::challenge_from_env(&mut response);
+            return Some(response);
         }
         let sync =
             worker_sync_http::route(path).is_some() || session_sync_http::route(path).is_some();

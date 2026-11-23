@@ -7805,3 +7805,28 @@ The real HTTP authentication integration test covers public provider status,
 method/query rejection, retired shim responses and absence of reflected codes.
 Remaining Python server and monitoring modules pass syntax validation after
 removing the mounts and exports.
+
+## MCP authorization discovery
+
+The native runtime now serves `/.well-known/oauth-protected-resource` and
+`/.well-known/oauth-protected-resource/mcp` from `mcp::authorization`. Configure
+`MCP_SERVER_URL` as the exact public HTTPS origin without a trailing slash or
+path, and `KEYCLOAK_ISSUER` as the trusted HTTPS authorization-server issuer.
+Metadata uses these values, never request Host/forwarded headers. The root
+resource is the configured origin; the path-specific resource is that origin
+plus `/mcp`. Unknown resource paths return 404; queries and non-GET methods are
+rejected. Missing or invalid configuration returns 503.
+
+Documents advertise Keycloak in `authorization_servers`, header bearer tokens,
+and the `mcp:read`/`mcp:write` scopes checked by the native MCP endpoint. When
+configured, MCP 401 responses include a `WWW-Authenticate` challenge pointing to
+the path-specific metadata document. Other response statuses are unchanged.
+The two Python protected-resource metadata handlers have been removed.
+
+This follows [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728.html) and the
+[MCP 2026-07-28 authorization-server discovery specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/basic/authorization/authorization-server-discovery.mdx).
+This change provides discovery, not a claim of complete OAuth conformance. The
+legacy Python authorization-server, registration and token endpoints still need
+to be retired, and Keycloak resource-audience/client-registration integration
+remains migration work. Clients must obtain tokens accepted by the configured
+native verifier; discovery itself grants no authority.
