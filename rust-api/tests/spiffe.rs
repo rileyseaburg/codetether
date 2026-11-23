@@ -122,3 +122,98 @@ fn signed_svids_require_the_bound_domain_audience_time_and_header_profile() {
         assert!(TrustedBundle::new(domain, "a2a-server", None, &bundle, 2500).is_err());
     }
 }
+
+#[test]
+fn file_bundle_rotation_removes_old_keys_without_extending_trust() {
+    use codetether_api::identity::spiffe_bundle_file::BundleFile;
+    use std::{
+        fs,
+        path::PathBuf,
+        time::{SystemTime, UNIX_EPOCH},
+    };
+    struct Temp(PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let directory = Temp(
+        std::env::temp_dir().join(format!(
+            "ct-spiffe-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )),
+    );
+    fs::create_dir(&directory.0).unwrap();
+    let path = directory.0.join("bundle.json");
+    let fixture = |raw| {
+        let Value::Object(value) = json::parse(raw).unwrap() else {
+            panic!()
+        };
+        value
+    };
+    let old = fixture(include_str!("fixtures/spiffe-rs256.json"));
+    let new = fixture(include_str!("fixtures/spiffe-http.json"));
+    let token = |value: &codetether_api::json::Object| {
+        let Value::Object(tokens) = &value["tokens"] else {
+            panic!()
+        };
+        let Value::String(token) = &tokens["valid"] else {
+            panic!()
+        };
+        token.clone()
+    };
+    let rotate = |value: &Value| {
+        let next = directory.0.join("next.json");
+        fs::write(&next, json::encode(value)).unwrap();
+        fs::rename(next, &path).unwrap();
+    };
+    rotate(&old["bundle"]);
+    let source = BundleFile::new(
+        path.clone(),
+        "example.org".into(),
+        "a2a-server".into(),
+        None,
+        2500,
+    )
+    .unwrap();
+    assert!(source.verify(&token(&old), 1000).is_ok());
+    assert!(source.verify(&token(&new), 1000).is_err());
+    rotate(&new["bundle"]);
+    assert!(source.verify(&token(&old), 1000).is_err());
+    assert!(source.verify(&token(&new), 1000).is_ok());
+    assert!(matches!(
+        source.verify(&token(&new), 2500),
+        Err(Error::ExpiredBundle)
+    ));
+    fs::write(&path, "{").unwrap();
+    assert!(matches!(
+        source.verify(&token(&new), 1000),
+        Err(Error::Configuration)
+    ));
+    fs::write(&path, vec![b'x'; 262145]).unwrap();
+    assert!(matches!(
+        source.verify(&token(&new), 1000),
+        Err(Error::BundleUnavailable)
+    ));
+    fs::remove_file(&path).unwrap();
+    assert!(matches!(
+        source.verify(&token(&new), 1000),
+        Err(Error::BundleUnavailable)
+    ));
+    rotate(&old["bundle"]);
+    assert!(source.verify(&token(&old), 1000).is_ok());
+    assert!(
+        BundleFile::new(
+            "relative".into(),
+            "example.org".into(),
+            "a2a-server".into(),
+            None,
+            2500
+        )
+        .is_err()
+    );
+}

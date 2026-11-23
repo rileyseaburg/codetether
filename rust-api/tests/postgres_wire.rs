@@ -6623,6 +6623,17 @@ fn executable_spiffe_resolves_durable_authority_and_worker_ownership() {
     let address=line.strip_prefix("Rust API listening on http://").unwrap().split(';').next().unwrap().parse().unwrap();
     let client=LocalClient::new(address,Duration::from_secs(5)).unwrap().with_bearer(token("valid")).unwrap();
     assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,200);
+    // Replace the bundle atomically while this same executable stays running.
+    let rotate=|contents:&str| {let next=db.dir.join("next-bundle.json");fs::write(&next,contents).unwrap();fs::rename(next,&bundle_path).unwrap();};
+    let Value::Object(other)=json::parse(include_str!("fixtures/spiffe-rs256.json")).unwrap() else {panic!()};
+    rotate(&json::encode(&other["bundle"]));
+    assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,401);
+    rotate("{");
+    assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,503);
+    fs::remove_file(&bundle_path).unwrap();
+    assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,503);
+    rotate(&json::encode(&fixture["bundle"]));
+    assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,200);
     assert_eq!(client.post_json("/v1/worker/tasks/claim",br#"{"task_id":"bound-task","worker_id":"foreign-worker"}"#).unwrap().status,403);
     assert_eq!(client.post_json("/v1/worker/tasks/claim",br#"{"task_id":"foreign-task"}"#).unwrap().status,403);
     let claimed=client.post_json("/v1/worker/tasks/claim",br#"{"task_id":"bound-task"}"#).unwrap();

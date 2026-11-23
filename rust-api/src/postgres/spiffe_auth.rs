@@ -12,8 +12,20 @@ use crate::{
 };
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+enum Bundle {
+    Snapshot(TrustedBundle),
+    File(crate::identity::spiffe_bundle_file::BundleFile),
+}
+impl Bundle {
+    fn verify(&self, token: &str, now: i64) -> Result<spiffe::VerifiedSvid, spiffe::Error> {
+        match self {
+            Self::Snapshot(bundle) => bundle.verify(token, now),
+            Self::File(bundle) => bundle.verify(token, now),
+        }
+    }
+}
 pub struct SpiffeAuthentication {
-    bundle: TrustedBundle,
+    bundle: Bundle,
     database: Config,
 }
 /// Request-scoped authority. No fields can be supplied by an HTTP caller.
@@ -50,7 +62,19 @@ impl worker_sync::IdentityVerifier for AuthenticatedWorkload {
 }
 impl SpiffeAuthentication {
     pub fn new(bundle: TrustedBundle, database: Config) -> Self {
-        Self { bundle, database }
+        Self {
+            bundle: Bundle::Snapshot(bundle),
+            database,
+        }
+    }
+    pub fn from_file(
+        bundle: crate::identity::spiffe_bundle_file::BundleFile,
+        database: Config,
+    ) -> Self {
+        Self {
+            bundle: Bundle::File(bundle),
+            database,
+        }
     }
 }
 impl Authenticate for SpiffeAuthentication {
@@ -65,9 +89,9 @@ impl Authenticate for SpiffeAuthentication {
             .bundle
             .verify(bearer(request)?, now)
             .map_err(|e| match e {
-                spiffe::Error::Configuration | spiffe::Error::ExpiredBundle => {
-                    AccessError::Unavailable
-                }
+                spiffe::Error::Configuration
+                | spiffe::Error::ExpiredBundle
+                | spiffe::Error::BundleUnavailable => AccessError::Unavailable,
                 _ => AccessError::Unauthenticated,
             })?;
         let deadline =

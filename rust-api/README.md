@@ -225,8 +225,12 @@ and an optional configured issuer. A verified SVID grants no tenant or role by
 itself. Enable it in the executable with an absolute `SPIFFE_BUNDLE_FILE`,
 `SPIFFE_BUNDLE_VALID_UNTIL` (UTC epoch seconds), `SPIFFE_TRUST_DOMAIN`, and
 `SPIFFE_AUDIENCE`. Optional `SPIFFE_ISSUER` pins the issuer claim. The bundle
-file is bounded and must contain SPIFFE `use=jwt-svid` keys. It is loaded once
-at startup; expiry fails closed. Keycloak user configuration is still required.
+file is bounded and must contain SPIFFE `use=jwt-svid` keys. Startup validates
+it, and every workload authentication reloads it. Replace it atomically to
+rotate keys; removed keys stop authenticating new requests. Missing or invalid
+files fail closed without cached-key fallback. Rotation does not extend
+`SPIFFE_BUNDLE_VALID_UNTIL`; restarting with a newly authorized deadline is
+required. Keycloak user configuration is still required.
 
 Workloads must have a stored `agent_identity_bindings` entry whose tenant and
 Keycloak realm still match the tenant table. Roles come from that binding.
@@ -238,5 +242,5 @@ is no legacy shared-token or path-derived authority fallback.
 Worker stream deadlines cannot outlive either the signed token or bundle
 snapshot. Existing stream registration checks still apply; authority bindings
 are resolved per new request, not continuously reauthorized on an open stream.
-Other signing algorithms, live bundle refresh, transport security, and identity
+Other signing algorithms, automatic SPIRE bundle acquisition, transport security, and identity
 provisioning remain required work before replacing the Python SPIFFE path.

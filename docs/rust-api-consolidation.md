@@ -2425,3 +2425,24 @@ bounds stream identity expiry, and fails closed on stale tenant mapping and
 unavailable bindings. Seventeen scoped identity/startup/host tests, strict
 all-target Clippy, and whitespace checks passed. Issuer keys are synthetic;
 no live SPIRE deployment or browser login is claimed.
+
+## Reload mounted SPIFFE bundles for each authentication (2026-11-23)
+
+Executable SPIFFE authentication now uses `BundleFile`, which validates the
+operator-provisioned file at startup and reloads a bounded regular-file snapshot
+for every authentication. Atomic file replacement adds/removes trusted keys
+without restarting the process. Missing, corrupt, oversized, or unusable files
+fail closed; previously accepted keys are never retained as a fallback.
+
+Domain, audience, optional issuer, and `SPIFFE_BUNDLE_VALID_UNTIL` remain pinned
+to startup configuration. Updating keys cannot extend that deadline. Existing
+streams still have their original verified deadline and are not retroactively
+reauthenticated by this change. The source of mounted bundle updates remains an
+external trusted operator/service; automatic SPIRE acquisition is unfinished.
+
+Validation: three SPIFFE tests passed, including replacement by a different
+signing key, old-key rejection, recovery, size/missing/corrupt-file handling, and
+fixed-deadline enforcement. The executable PostgreSQL test verifies key removal
+returns 401, broken/missing bundles return 503, and restoring the bundle succeeds
+without restart. The Keycloak HTTP regression, six startup/host tests, strict
+all-target Clippy, and scoped whitespace checks also passed.

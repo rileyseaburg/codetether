@@ -9,6 +9,7 @@ pub enum Error {
     Configuration,
     Identity,
     ExpiredBundle,
+    BundleUnavailable,
     Token(jwt::Error),
     Claims,
     Signature,

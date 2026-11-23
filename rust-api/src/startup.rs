@@ -13,7 +13,7 @@ use std::{path::Path, sync::Arc};
 
 pub struct Application {
     issuer: TrustedIssuer,
-    spiffe: Option<codetether_api::identity::spiffe::TrustedBundle>,
+    spiffe: Option<codetether_api::identity::spiffe_bundle_file::BundleFile>,
     roles: RoleConfig,
     opa: Opa,
     cron: Option<(std::path::PathBuf, Vec<String>)>,
@@ -63,22 +63,6 @@ impl Application {
             TrustedIssuer::from_file(issuer, realm, audiences, Path::new(&path), valid_until)
                 .map_err(|_| "invalid or unavailable trusted Keycloak key configuration")?;
         let spiffe = if let Some(path) = optional("SPIFFE_BUNDLE_FILE")? {
-            use std::io::Read;
-            if !Path::new(&path).is_absolute() {
-                return Err("SPIFFE_BUNDLE_FILE must be absolute".into());
-            }
-            let file = std::fs::File::open(&path).map_err(|_| "SPIFFE bundle unavailable")?;
-            if !file
-                .metadata()
-                .map_err(|_| "SPIFFE bundle unavailable")?
-                .is_file()
-            {
-                return Err("SPIFFE bundle must be a regular file".into());
-            }
-            let mut bundle = String::new();
-            file.take(262145)
-                .read_to_string(&mut bundle)
-                .map_err(|_| "SPIFFE bundle unavailable")?;
             let deadline = required("SPIFFE_BUNDLE_VALID_UNTIL")?
                 .parse::<i64>()
                 .map_err(|_| "invalid SPIFFE_BUNDLE_VALID_UNTIL")?;
@@ -86,11 +70,11 @@ impl Application {
                 return Err("trusted SPIFFE bundle has expired".into());
             }
             Some(
-                codetether_api::identity::spiffe::TrustedBundle::new(
-                    &required("SPIFFE_TRUST_DOMAIN")?,
-                    &required("SPIFFE_AUDIENCE")?,
+                codetether_api::identity::spiffe_bundle_file::BundleFile::new(
+                    path.into(),
+                    required("SPIFFE_TRUST_DOMAIN")?,
+                    required("SPIFFE_AUDIENCE")?,
                     optional("SPIFFE_ISSUER")?,
-                    &bundle,
                     deadline,
                 )
                 .map_err(|_| "invalid SPIFFE bundle configuration")?,
@@ -185,7 +169,7 @@ impl Application {
             authentication: codetether_api::postgres::authentication::Authentication {
                 users: Arc::new(KeycloakAuthentication::new(self.issuer, database.clone())),
                 workloads: self.spiffe.map(|bundle| {
-                    codetether_api::postgres::spiffe_auth::SpiffeAuthentication::new(
+                    codetether_api::postgres::spiffe_auth::SpiffeAuthentication::from_file(
                         bundle,
                         database.clone(),
                     )
