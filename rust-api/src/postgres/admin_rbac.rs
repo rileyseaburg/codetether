@@ -69,6 +69,9 @@ pub fn handle(
     fallback: &str,
     policy_path: &Path,
 ) -> Response {
+    if super::admin_role_assignment::matches(request.path()) {
+        return super::admin_role_assignment::handle(request, identity, services, client, fallback, policy_path);
+    }
     if request.path() == super::admin_rbac_users::USERS {
         return super::admin_rbac_users::handle(request, identity, services, client, fallback, policy_path);
     }

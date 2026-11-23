@@ -681,3 +681,5 @@ pub mod admin_policy;
 pub mod admin_rbac;
 
 pub mod admin_rbac_users;
+
+pub mod admin_role_assignment;

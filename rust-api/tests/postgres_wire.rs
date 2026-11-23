@@ -2339,6 +2339,7 @@ fn exercise_conversation_runtime(
     exercise_admin_policy(&runtime);
     exercise_admin_rbac(&runtime);
     exercise_admin_rbac_users(db,&runtime);
+    exercise_admin_role_assignment(db,&runtime);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -11361,4 +11362,60 @@ fn exercise_admin_rbac_users<A>(db:&Database,runtime:&codetether_api::postgres::
  let mut c=db.connect();
  assert_eq!(c.query("SELECT roles::text FROM rbac_user_roles WHERE tenant_id='t1' AND user_id='native-rbac-user'",&[]).unwrap().rows,vec![vec![Some("{viewer}".into())]]);
  c.batch("DELETE FROM rbac_user_roles WHERE tenant_id='t1' AND user_id='native-rbac-user'").unwrap();
+}
+
+fn exercise_admin_role_assignment<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+ use codetether_api::{json::{self,Object,Value},http::{Request,Header,client::LocalClient},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{admin_role_assignment::handle,loop_http::Services}};
+ struct Identity(&'static str);
+ impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{
+  let Value::Object(mut o)=json::parse(r#"{"user_id":"role-admin","tenant_id":"t1","realm_name":"r1","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap()else{panic!()};
+  o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)
+ }}
+ let services=||Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles};
+ let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
+ let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap();
+ let policy=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../policies/data.json");
+ let call=|target:&str,key:&str,body:&str,role|handle(&Request{method:"PUT".into(),target:format!("/v1/admin/rbac/users/{target}/roles"),headers:vec![Header{name:"idempotency-key".into(),value:key.as_bytes().to_vec()}],trailers:vec![],body:body.as_bytes().to_vec()},&Identity(role),services(),&client,"r2",&policy);
+ let body=r#"{"roles":["viewer"],"sync_missing_roles":false}"#;
+ assert_eq!(call("assigned-user","role-denied",body,"viewer").status,403);
+ assert_eq!(call("assigned-user","role-invalid",r#"{"roles":["not-a-role"]}"#,"admin").status,422);
+ std::thread::scope(|scope|{
+  let server=scope.spawn(||{
+   let mut c=db.connect();
+   for user in ["assigned-user","uncertain-user"]{for step in (if user=="assigned-user"{-1}else{0})..5{
+    let deadline=Instant::now()+Duration::from_secs(10);
+    let (mut socket,_)=loop{match listener.accept(){Ok(s)=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
+    socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let request=codetether_api::http::read_request(&mut std::io::BufReader::new(&socket)).unwrap();
+    assert_eq!(c.query("SELECT status FROM admin_role_operations WHERE user_id=$1",&[Some(user)]).unwrap().rows,vec![vec![Some("running".into())]]);
+    if step == -1 {
+     assert_eq!(request.target,"/admin/realms/r1/roles?first=0&max=200&briefRepresentation=true");
+     let Value::Object(catalog)=codetether_api::policy::editor::catalog(&policy).unwrap()else{panic!()};
+     let Some(Value::Object(roles))=catalog.get("roles")else{panic!()};
+     let roles=roles.keys().map(|name|Value::Object(Object::from([("name".into(),Value::String(name.clone())),("id".into(),Value::String(format!("id-{name}"))),("clientRole".into(),Value::Bool(false))]))).collect();
+     codetether_api::http::write_response(&mut socket,&codetether_api::http::Response::json(200,&Value::Array(roles)),false).unwrap();
+     continue;
+    }
+    let response=match step{
+     1=>{assert_eq!(request.target,"/admin/realms/r1/roles/viewer");r#"{"name":"viewer","id":"viewer-id","clientRole":false}"#},
+     3=>{assert_eq!(request.method,"POST");assert_eq!(json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap(),json::parse(r#"[{"name":"viewer","id":"viewer-id"}]"#).unwrap());"{}"},
+     4 if user=="assigned-user"=>r#"[{"name":"viewer","id":"viewer-id","clientRole":false}]"#,
+     _=>"[]"
+    };
+    if step!=1{assert_eq!(request.target,format!("/admin/realms/r1/users/{user}/role-mappings/realm"));}
+    codetether_api::http::write_response(&mut socket,&codetether_api::http::Response::json(if step==3{500}else{200},&json::parse(response).unwrap()),false).unwrap();
+   }}
+  });
+  let response=call("assigned-user","role-assigned",r#"{"roles":["viewer"]}"#,"admin");assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+  let replay=call("assigned-user","role-assigned",r#"{"roles":["viewer"]}"#,"admin");assert_eq!(replay.status,200);assert_eq!(json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap(),json::parse(std::str::from_utf8(&replay.body).unwrap()).unwrap());
+  assert_eq!(call("assigned-user","role-assigned",r#"{"roles":[],"sync_missing_roles":false}"#,"admin").status,409);
+  assert_eq!(call("uncertain-user","role-uncertain",body,"admin").status,503);
+  server.join().unwrap();
+ });
+ assert_eq!(call("uncertain-user","role-new",body,"admin").status,409);
+ let mut c=db.connect();
+ assert_eq!(c.query("SELECT roles::text FROM rbac_user_roles WHERE tenant_id='t1' AND user_id='assigned-user'",&[]).unwrap().rows,vec![vec![Some("{viewer}".into())]]);
+ assert_eq!(c.query("SELECT status FROM admin_role_operations WHERE id='role-uncertain'",&[]).unwrap().rows,vec![vec![Some("unknown".into())]]);
+ assert!(c.query("SELECT user_id FROM rbac_user_roles WHERE user_id='uncertain-user'",&[]).unwrap().rows.is_empty());
+ c.batch("DELETE FROM admin_role_operations WHERE actor_id='role-admin'; DELETE FROM rbac_user_roles WHERE user_id='assigned-user'").unwrap();
 }

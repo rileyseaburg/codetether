@@ -2647,7 +2647,7 @@ The response preserves the UI's OPA-role list, Keycloak-role list, missing-role
 list, and metadata fields.
 
 The Python role-catalog route and its response model are removed.
-Role assignment remains under migration. Tests cover native
+Role assignment is served by the native durable handler described below. Tests cover native
 HTTP pagination/repeated-page rejection, permission denial, realm precedence,
 cross-realm tenant lookup, unmapped realms, and response filtering.
 
@@ -2718,6 +2718,34 @@ attempts durably for reconciliation.
 
 This transport is tested for no-op assignments, unmanaged-role preservation,
 wrong role resolution, concurrent mapping changes, failed removal/addition,
-uncertain writes, and revoked authorization. The Python role-assignment API
-remains until the native HTTP handler and durable operation record are wired
-and verified; the transport alone is not the completed endpoint migration.
+uncertain writes, and revoked authorization. The native durable HTTP handler described below supplies the operation record
+and PostgreSQL snapshot commit around this transport.
+
+### Durable admin role assignments
+
+`PUT /v1/admin/rbac/users/{user_id}/roles` is implemented by the native
+`admin_role_assignment` handler. The body retains `roles`, optional
+`realm_name`, and `sync_missing_roles` (default true). Requested roles must
+exist in the configured policy file. Both admin permissions are required;
+Keycloak writes use the configured authenticated local gateway.
+
+Migration 067 records each assignment before external work begins. An optional
+`Idempotency-Key` selects an operation; otherwise the API generates one and
+returns it in `X-CodeTether-Operation-Id`. Repeating a completed operation with
+the same actor, realm, user, policy roles and request returns its saved result.
+A changed request with the same key returns 409. An unresolved operation blocks
+new assignments for the same realm/user, including after a server restart.
+
+After Keycloak verification, the tenant role snapshot and completed operation
+result commit in one PostgreSQL transaction. Unmapped realms receive no tenant
+snapshot. Failed or uncertain operations remain `unknown` (or `running` if the
+process dies), requiring operator reconciliation with Keycloak before another
+assignment is admitted. No automatic write retry or administrative reconciliation
+endpoint is provided yet. Listing users can still refresh observed snapshots;
+it does not clear unresolved assignment operations.
+
+The legacy `a2a_server/admin_api.py` module and its now-unused Keycloak role
+service methods are removed. Workload-identity administration still has a
+separate Python router awaiting migration. Integration tests cover the default
+role synchronization step, pre-write durable records, verified assignment,
+snapshot commit, cached replay, key conflicts, and uncertain-write blocking.

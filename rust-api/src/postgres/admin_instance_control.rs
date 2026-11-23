@@ -223,7 +223,7 @@ pub fn run(
     }
     result
 }
-fn operation_id(request: &Request) -> Result<String, Error> {
+pub(super) fn operation_id(request: &Request) -> Result<String, Error> {
     let mut keys = request.header_values("idempotency-key");
     let key = match keys.next() {
         Some(v) => std::str::from_utf8(v)
