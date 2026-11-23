@@ -2577,6 +2577,7 @@ fn exercise_conversation_runtime(
     exercise_forgejo_owner_progress(db, &runtime);
     exercise_forgejo_owner_scheduler(db, &runtime);
     exercise_forgejo_review_intake(db, &runtime);
+    exercise_forgejo_recovery_dispatch(db, &runtime);
     calls.store(0, Ordering::SeqCst);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -14904,4 +14905,64 @@ fn forgejo_recovery_admission_is_atomic_and_replayable() {
     assert!(matches!(admission::admit(&config,&scope,&changed,&writer,&now,|_|Ok(())),Err(Error::Conflict)));
     c.batch("UPDATE tasks SET prompt='tampered' WHERE metadata->>'workflow_stage'='review_recovery'").unwrap();
     assert!(matches!(admission::admit(&config,&scope,&options,&writer,&now,|_|Ok(())),Err(Error::Conflict)));
+}
+
+fn exercise_forgejo_recovery_dispatch<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>) {
+    use codetether_api::{postgres::{forgejo_recovery_runtime::{Target,Outcome},forgejo_review_snapshot::Scope,execution_claim::Error},http::{Request,Header}};
+    use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+    let mut c=db.connect();
+    let added=c.query("INSERT INTO users(id,email,password_hash,tenant_id,status,tasks_limit,concurrency_limit) VALUES('test','recovery-runtime@example.test','unused','t1','active',1000,1000) ON CONFLICT(id) DO NOTHING",&[]).unwrap().command=="INSERT 0 1";
+    c.batch(r#"INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,result,metadata) VALUES
+        ('runtime-recovery-owner','t1','w1','Review','P','completed','Fix parser','{"source":"forgejo-review-owner","review_owner":true,"repo":"org/repo","pr_number":9,"pr_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","branch_name":"repair","review_attempt":1,"review_verdict":"CHANGES_REQUESTED"}'),
+        ('runtime-recovery-source','t1','w1','Source','P','completed',NULL,'{"source":"forgejo-webhook","repo":"org/repo","forgejo_published_pr":{"number":9},"issue_number":3,"forgejo_agent_task_id":7}');"#).unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();let address=listener.local_addr().unwrap();
+    let stop=Arc::new(AtomicBool::new(false));let stopped=stop.clone();
+    let cancelled=Arc::new(AtomicBool::new(false));let remote_cancelled=cancelled.clone();
+    let branch_changed=Arc::new(AtomicBool::new(false));let remote_branch=branch_changed.clone();
+    let server=std::thread::spawn(move||{
+        let deadline=std::time::Instant::now()+Duration::from_secs(90);
+        let mut requests=0;
+        while !stopped.load(Ordering::SeqCst) {
+            assert!(std::time::Instant::now()<deadline,"recovery dispatch fixture timed out");
+            let socket=match listener.accept() {
+                Ok((s,_))=>s,
+                Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{std::thread::sleep(Duration::from_millis(5));continue},
+                Err(e)=>panic!("{e}"),
+            };
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();
+            assert_eq!(request.method,"GET");requests+=1;
+            let body=if request.target=="/api/v1/repos/org/repo/agent/tasks/7" {
+                format!(r#"{{"id":7,"issue_index":3,"operation":"fix","status":"{}","branch":"repair"}}"#,if remote_cancelled.load(Ordering::SeqCst) {"cancelled"}else{"completed"})
+            }else{
+                assert_eq!(request.target,"/api/v1/repos/org/repo/pulls/9");
+                r#"{"number":9,"state":"open","head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ref":"repair","repo":{"full_name":"org/repo"}},"base":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"title":"Repair","body":"","html_url":"https://forgejo.example/org/repo/pulls/9"}"#.to_owned()
+            };
+            let body=if remote_branch.load(Ordering::SeqCst) {body.replace("repair","different-branch")}else{body};
+            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+        requests
+    });
+    let target=Target{address,api_base:"https://forgejo.example",model:"provider:model"};
+    let scope=Scope{tenant:"t1",owner:"runtime-recovery-owner",repository:"org/repo",number:9,head:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"};
+    let mut credential=Request{method:"POST".into(),target:"/".into(),headers:vec![],trailers:vec![],body:vec![]};
+    assert!(matches!(runtime.start_forgejo_recovery(&scope,&target,"synthetic",&credential),Err(Error::Forbidden)));
+    credential.headers.push(Header{name:"Authorization".into(),value:"Bearer synthetic-test-credential".into()});
+    let Outcome::Dispatched(first)=runtime.start_forgejo_recovery(&scope,&target,"synthetic",&credential).unwrap() else {panic!()};
+    assert!(first.created);assert!(!first.notified);
+    let Outcome::Dispatched(replay)=runtime.start_forgejo_recovery(&scope,&target,"synthetic",&credential).unwrap() else {panic!()};
+    assert!(!replay.created);assert_eq!(first.task_id,replay.task_id);assert_eq!(first.run_id,replay.run_id);
+    assert!(!replay.notified);
+    branch_changed.store(true,Ordering::SeqCst);
+    assert!(matches!(runtime.start_forgejo_recovery(&scope,&target,"synthetic",&credential),Err(Error::Conflict)));
+    branch_changed.store(false,Ordering::SeqCst);
+    cancelled.store(true,Ordering::SeqCst);
+    assert!(matches!(runtime.start_forgejo_recovery(&scope,&target,"synthetic",&credential),Err(Error::Unavailable)));
+    stop.store(true,Ordering::SeqCst);assert_eq!(server.join().unwrap(),35);
+    assert_eq!(c.query("SELECT status FROM task_runs WHERE id=$1",&[Some(&first.run_id)]).unwrap().rows,vec![vec![Some("queued".into())]]);
+    c.query("DELETE FROM task_runs WHERE id=$1",&[Some(&first.run_id)]).unwrap();
+    c.query("DELETE FROM forgejo_review_admissions WHERE task_id=$1",&[Some(&first.task_id)]).unwrap();
+    c.query("DELETE FROM tasks WHERE id=$1 OR id IN ('runtime-recovery-owner','runtime-recovery-source')",&[Some(&first.task_id)]).unwrap();
+    if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
 }

@@ -802,3 +802,4 @@ pub mod forgejo_review_consume;
 pub mod forgejo_execution_ownership;
 pub mod forgejo_recovery_context;
 pub mod forgejo_recovery_admission;
+pub mod forgejo_recovery_runtime;

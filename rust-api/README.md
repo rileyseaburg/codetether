@@ -4197,3 +4197,17 @@ The admission control callback must revalidate the current writer/PR observation
 source authorization and pause controls, including while ownership is held.
 Runtime integration, post-commit notification, and recovery outcome verification
 remain to be connected before removing the Python recovery path.
+
+The authenticated runtime now exposes `start_forgejo_recovery`. It discovers the
+managed native request from the tenant-scoped source, checks task and workspace
+permissions, and re-reads the PR/native writer binding before and during the
+ownership transaction. Both the PR and originating issue respect automation
+pause controls. The service identity is pinned for the entire operation.
+
+After a confirmed admission commit, the runtime rechecks the writer and
+permissions before publishing the task and notifying a worker. Notification
+failure returns `notified: false` with the durable task/run IDs; another call
+reuses that admission. A cancelled native request prevents further dispatch.
+This entry point is not yet called by the recovery scheduler, and the watcher
+that cancels already-admitted work and verifies repair outcomes remains to be
+migrated.
