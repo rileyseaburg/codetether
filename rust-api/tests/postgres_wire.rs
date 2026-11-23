@@ -2283,6 +2283,40 @@ fn exercise_conversation_runtime(
     exercise_health_scheduler(db,&mut runtime,&loop_identity);
     exercise_cron_worker(db,&mut runtime,&loop_identity);
     published.lock().unwrap().clear();
+    // A2A and worker REST share committed execution rows and the same OPA scope.
+    {
+        use codetether_api::json::{self, Value};
+        let mut database = db.connect();
+        database.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('native-a2a-own','t1','A2A','private prompt','pending'),('native-a2a-foreign','t2','Foreign','secret','pending');").unwrap();
+        let request = |method: &str, params: &str| Request {
+            method: "POST".into(), target: "/v1/a2a".into(), trailers: vec![],
+            headers: [("content-type", "application/json"), ("a2a-version", "1.0"), ("authorization", "Bearer synthetic-test-credential")].into_iter().map(|(name,value)|http::Header{name:name.into(),value:value.as_bytes().to_vec()}).collect(),
+            body: format!(r#"{{"jsonrpc":"2.0","id":"a2a-test","method":"{method}","params":{params}}}"#).into_bytes(),
+        };
+        let own = request("GetTask", r#"{"id":"native-a2a-own"}"#);
+        let response = runtime.handle(&own, now).unwrap();
+        assert_eq!(response.status,200);
+        let Value::Object(envelope)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else {panic!()};
+        assert_eq!(envelope["id"],Value::String("a2a-test".into()));
+        let Value::Object(task)=&envelope["result"] else {panic!()};
+        assert_eq!(task["id"],Value::String("native-a2a-own".into()));
+        assert!(!String::from_utf8_lossy(&response.body).contains("private prompt"));
+        assert_eq!(runtime.handle(&request("GetTask",r#"{"id":"native-a2a-foreign"}"#),now).unwrap().status,403);
+        assert_eq!(runtime.handle(&request("GetTask",r#"{"id":"native-a2a-own","tenant":"t2"}"#),now).unwrap().status,403);
+        let mut anonymous=own; anonymous.headers.retain(|h|h.name!="authorization");
+        assert_eq!(runtime.handle(&anonymous,now).unwrap().status,401);
+        let list=runtime.handle(&request("ListTasks","{}"),now).unwrap();
+        assert_eq!(list.status,200);
+        assert!(!String::from_utf8_lossy(&list.body).contains("native-a2a-foreign"));
+        assert!(String::from_utf8_lossy(&list.body).contains("native-a2a-own"));
+        let cancelled=runtime.handle(&request("CancelTask",r#"{"id":"native-a2a-own"}"#),now).unwrap();
+        assert_eq!(cancelled.status,200);
+        assert!(String::from_utf8_lossy(&cancelled.body).contains("TASK_STATE_CANCELED"));
+        assert_eq!(database.query("SELECT status FROM tasks WHERE id='native-a2a-own'",&[]).unwrap().rows[0][0].as_deref(),Some("cancelled"));
+        assert_eq!(published.lock().unwrap().last().unwrap().id(),"native-a2a-own");
+        published.lock().unwrap().clear();
+        database.batch("DELETE FROM tasks WHERE id IN ('native-a2a-own','native-a2a-foreign');").unwrap();
+    }
     let worker_connections = runtime.workers.clone();
     let runtime = Arc::new(runtime);
     exercise_forgejo_worker(db, &runtime);

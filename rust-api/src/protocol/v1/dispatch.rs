@@ -62,7 +62,7 @@ pub fn handle(request: &Request, services: &mut impl Services) -> Response {
         Err(response) => response,
     }
 }
-pub(super) fn handle_call(
+pub(crate) fn handle_call(
     request: &Request,
     services: &mut impl Services,
     call: super::rpc_call::Call,
@@ -172,7 +172,7 @@ pub(super) fn limit_history(task: &mut Task, limit: Option<i32>) {
         task.history.drain(..remove);
     }
 }
-pub(super) fn failure(id: Value, status: u16, code: i64, message: &str) -> Response {
+pub(crate) fn failure(id: Value, status: u16, code: i64, message: &str) -> Response {
     envelope(
         id,
         "error",

@@ -1,5 +1,6 @@
 //! A2A 1.0 wire models, kept distinct from the legacy Python-compatible models.
-//! These codecs do not advertise or install a live 1.0 endpoint.
+//! The PostgreSQL runtime wires task reads/listing/cancellation; submission and
+//! streaming require further application integration.
 mod card;
 mod message;
 pub use card::AgentCard;
@@ -118,6 +119,8 @@ pub mod version;
 pub use list::{ListTasksRequest, ListTasksResponse};
 pub mod http_dispatch;
 mod list_page;
-mod rpc_call;
+pub(crate) mod rpc_call;
 pub mod stream_access;
 pub mod subscription;
+
+pub mod execution_services;

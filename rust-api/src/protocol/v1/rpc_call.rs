@@ -4,7 +4,7 @@ use crate::{
     http::{Request, Response},
     json::{self, Object, Value},
 };
-pub(super) struct Call {
+pub(crate) struct Call {
     pub id: Value,
     pub method: String,
     pub params: Value,

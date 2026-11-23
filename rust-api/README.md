@@ -173,7 +173,7 @@ curl http://127.0.0.1:8003/health/live
 curl -i http://127.0.0.1:8003/health/ready
 ```
 
-Liveness returns 200. Readiness and `/health` remain 503 while application cutover is incomplete. The A2A entry points are also still unconnected. Non-loopback listeners are rejected.
+Liveness returns 200. Readiness and `/health` remain 503 while application cutover is incomplete. A2A 1.0 task reads, listing, and queued-task cancellation are connected; message submission and streaming remain unavailable. Non-loopback listeners are rejected.
 
 Run `make dev` from the repository root to prepare local PostgreSQL, build the Rust API offline, and launch the UI. The root `.env` supplies configuration. `make dev-no-worker` uses an already configured database. The API binds an available loopback port and the UI proxies browser API traffic to it; the launcher prints the UI’s HTTPS LAN URL when Next.js is ready. If either process exits, the other is stopped. There is no Python watcher or automatic SDK generation on this path. Restart after editing Rust. OPA and trusted Keycloak keys must be provisioned separately.
 
@@ -721,3 +721,13 @@ optional issuer restriction. Both mounts use read-only directories without
 `subPath`, allowing Kubernetes to project updated keys for the runtime to
 reload. These Secrets are not created by the chart. Missing or expired keys
 still fail closed; replacing keys does not extend the configured deadline.
+
+The `/v1/a2a` and `/a2a/jsonrpc` endpoints now route A2A 1.0 `GetTask`,
+`ListTasks`, and `CancelTask` to the same PostgreSQL executions as worker
+REST and MCP. Requests require `A2A-Version: 1.0`, JSON-RPC envelopes, and
+verified credentials. Tenant and resource OPA checks apply before access;
+cancellation uses the existing atomic cancellation and post-commit publisher.
+Existing execution IDs have stable task-scoped context IDs, independent of
+worker session changes. Results appear as artifacts; internal routing metadata
+and prompts are not exported. `SendMessage` reports unsupported operation;
+message submission, conversation history, and A2A streaming remain to be wired.
