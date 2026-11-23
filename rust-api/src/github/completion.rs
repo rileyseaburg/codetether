@@ -25,6 +25,7 @@ pub struct Proof {
     pub number: u64,
     pub url: String,
     pub head: String,
+    pub base_head: String,
     pub branch: String,
     pub base_branch: String,
 }
@@ -52,9 +53,19 @@ impl Client {
                 .map_err(Error::Remote)?
                 .ok_or(Error::MissingPullRequest)?
         };
-        let pr = self
-            .pull_request(number, &mut authorize)
+        let snapshot = self
+            .read(&format!("{}/pulls/{number}", self.path), &mut authorize)
             .map_err(Error::Remote)?;
+        let pr = checkout::Checkout::pull_request(&self.repository, number, &snapshot)
+            .map_err(|e| Error::Remote(RemoteError::Snapshot(e)))?;
+        let Some(Value::Object(base)) = snapshot.get("base") else {
+            return Err(Error::Mismatch);
+        };
+        let Some(Value::String(base_head)) = base.get("sha") else {
+            return Err(Error::Mismatch);
+        };
+        let base_head = checkout::sha(base_head).map_err(|_| Error::Mismatch)?;
+        authorize().map_err(Error::Remote)?;
         if pr.work_branch != expected.branch || pr.base_branch != expected.base_branch {
             return Err(Error::Mismatch);
         }
@@ -84,6 +95,7 @@ impl Client {
             number,
             url: format!("https://github.com/{}/pull/{number}", self.repository),
             head: pr.head_sha,
+            base_head,
             branch: pr.work_branch,
             base_branch: pr.base_branch,
         })
@@ -130,7 +142,7 @@ mod tests {
     }
     fn pr(branch: &str) -> String {
         format!(
-            r#"{{"number":55,"title":"Fix","state":"open","merged":false,"head":{{"ref":"{branch}","sha":"{}","repo":{{"full_name":"owner/repo"}}}},"base":{{"ref":"main","repo":{{"full_name":"owner/repo"}}}}}}"#,
+            r#"{{"number":55,"title":"Fix","state":"open","merged":false,"head":{{"ref":"{branch}","sha":"{}","repo":{{"full_name":"owner/repo"}}}},"base":{{"ref":"main","sha":"cccccccccccccccccccccccccccccccccccccccc","repo":{{"full_name":"owner/repo"}}}}}}"#,
             "b".repeat(40)
         )
     }

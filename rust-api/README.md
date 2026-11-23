@@ -105,6 +105,17 @@ a rejection that commits first therefore prevents a stale success publication.
 Transport failures and inconsistent remote snapshots do not fail the task.
 Corrected failures become eligible for the existing failure reporter.
 
+`github::review_plan::build` constructs the reviewer prompt and metadata from a
+verified completion proof and trusted routing. Completion proof now retains the
+PR's base commit as well as its head commit. The review envelope binds repository,
+issue, PR, branch, installation, parent task, and both commits. Its session intent
+hash matches the existing Python canonical JSON format, including Unicode
+escaping. The reviewer's delegated capability permits `github:review_pr` only;
+merge remains a separate, narrower stage. The plan requires complete, allowed
+local provenance and preserves the Issue DoD checklist and terminal-verdict
+contract. Database admission, review publication, and merge continuation remain
+to be connected; building a plan does not dispatch work.
+
 ## Agent provenance verifier
 
 `provenance::verify` implements the local Agent Provenance Framework checks

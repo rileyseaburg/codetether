@@ -16595,7 +16595,7 @@ fn exercise_github_success<A:codetether_api::postgres::conversation_runtime::Aut
     let replies=vec![
         (lookup,"[]".into(),200),
         (lookup,r#"[{"number":55,"state":"open","head":{"ref":"codetether/issue-42","repo":{"full_name":"owner/repo"}}}]"#.into(),200),
-        ("GET /repos/owner/repo/pulls/55",format!(r#"{{"number":55,"title":"Fix","state":"open","merged":false,"head":{{"ref":"codetether/issue-42","sha":"{sha}","repo":{{"full_name":"owner/repo"}}}},"base":{{"ref":"main","repo":{{"full_name":"owner/repo"}}}}}}"#),200),
+        ("GET /repos/owner/repo/pulls/55",format!(r#"{{"number":55,"title":"Fix","state":"open","merged":false,"head":{{"ref":"codetether/issue-42","sha":"{sha}","repo":{{"full_name":"owner/repo"}}}},"base":{{"ref":"main","sha":"cccccccccccccccccccccccccccccccccccccccc","repo":{{"full_name":"owner/repo"}}}}}}"#),200),
         ("GET /repos/owner/repo/git/ref/heads/codetether%2Fissue-42",format!(r#"{{"ref":"refs/heads/codetether/issue-42","object":{{"type":"commit","sha":"{sha}"}}}}"#),200),
         ("POST /repos/owner/repo/issues/42/comments",response,201),
     ];

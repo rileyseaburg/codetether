@@ -10,3 +10,4 @@ pub mod app_jwt;
 pub mod task_plan;
 pub mod comment;
 pub mod completion;
+pub mod review_plan;
