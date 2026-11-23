@@ -42,3 +42,5 @@ pub mod check_plan;
 pub mod commit_status;
 
 pub mod publisher_mode;
+
+pub mod progress_comment;

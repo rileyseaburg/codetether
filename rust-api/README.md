@@ -466,6 +466,15 @@ report remains available. Shutdown wakes interval waits and joins an in-flight
 cycle. The binary startup path does not yet instantiate this worker because
 the production private-key signing backend remains unresolved.
 
+`github::progress_comment` formats the separate periodic issue-comment view
+from stored run progress: a 20-cell bar, UTC elapsed time, resume count, and the
+last five checkpoint steps. Display text is redacted and bounded; unrelated
+checkpoint fields are omitted. Malformed scalar fields fail explicitly, and
+out-of-range percentages are clamped. This renderer does not establish task
+ownership or route a comment. Its authorized scan/publication path remains to
+be wired; the Python service currently calls `find_runs_needing_github_comment`,
+for which the repository's SQL contains no definition.
+
 ## Agent provenance verifier
 
 `provenance::verify` implements the local Agent Provenance Framework checks
