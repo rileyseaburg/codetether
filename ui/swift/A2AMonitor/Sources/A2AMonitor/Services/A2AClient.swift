@@ -693,7 +693,8 @@ class A2AClient: ObservableObject {
         components.queryItems = items
 
         let request = authenticatedRequest(for: components.url!)
-        let (data, _) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request)
+        try checkHTTPResponse(response)
         return try jsonDecoder.decode(RuntimeSessionsResponse.self, from: data)
     }
 
@@ -701,7 +702,8 @@ class A2AClient: ObservableObject {
     func fetchRuntimeSession(sessionId: String) async throws -> RuntimeSession {
         let url = baseURL.appendingPathComponent("/v1/agent/runtime/sessions/\(sessionId)")
         let request = authenticatedRequest(for: url)
-        let (data, _) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request)
+        try checkHTTPResponse(response)
         return try jsonDecoder.decode(RuntimeSessionResponse.self, from: data).session
     }
 
@@ -717,7 +719,8 @@ class A2AClient: ObservableObject {
         ]
 
         let request = authenticatedRequest(for: components.url!)
-        let (data, _) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request)
+        try checkHTTPResponse(response)
         return try jsonDecoder.decode(RuntimeSessionMessagesResponse.self, from: data).messages
     }
 

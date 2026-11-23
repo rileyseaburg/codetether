@@ -8169,3 +8169,35 @@ shown to the user instead of being ignored. The run action is labeled
 The dedicated `web/jest.okr.config.cjs` suite is included in `npm run test:ui`.
 Its component tests cover a 101-objective collection across two pages, global
 counts, null rates and failure feedback for all four mutation actions.
+
+### Native runtime session catalog
+
+The six Python `/v1/agent/runtime/...` routes and their local JSON-file readers
+are removed from `monitor_api.py`. The native `runtime_sessions` module serves
+status, projects, paginated sessions, individual session metadata and paginated
+message history from PostgreSQL. Every route requires a verified tenant and OPA
+`sessions:read`; workspace and session ownership remain locked for the read
+transaction, and authorization is rechecked before returning data. Foreign
+sessions and sessions with a conflicting explicit tenant return 404. Legacy
+null-tenant session rows are visible only through their owning workspace.
+
+Status reports catalog availability and tenant counts, not installed binaries
+or process liveness; `storage_path` is null. Projects are registered workspaces.
+Session timestamps remain epoch milliseconds, and existing `sessions`, `total`,
+`session`, and `messages` wrappers remain compatible with the Swift client.
+Session lists accept `project_id` (a stored project ID or workspace ID), `limit`
+(1–500, default 50), and `offset` (0–1,000,000). Message lists use the same paging
+bounds. Message responses include stored `content` and `tool_calls`; token totals
+are integers when stored in a supported numeric form, otherwise null.
+
+The raw filesystem `/parts` route returns 410 for an authorized session and
+points clients to stored message content. No arbitrary filesystem chunks are
+fabricated. Unregistered files must be synchronized through the existing worker
+protocol before they appear. This migration does not delete those files.
+
+The Swift runtime fetch methods now check HTTP errors before decoding JSON.
+Their change follows the client's existing error-handling method, but Swift
+compilation was not run because this environment has no Swift toolchain.
+The real-PostgreSQL/OPA suite passed with catalog counts, pagination, preserved
+response shapes, message content, tenant isolation, conflicting tenant rows,
+revocation, and the retired parts route covered. All-target Clippy passed.

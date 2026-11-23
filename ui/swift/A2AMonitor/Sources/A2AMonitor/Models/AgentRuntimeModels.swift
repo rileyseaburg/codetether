@@ -9,7 +9,7 @@ import Foundation
 
 // MARK: - Runtime Session
 
-/// A codetether-agent session as stored in the agent runtime session store
+/// A synchronized codetether-agent session in the tenant-scoped server catalog
 /// (surfaced by `GET /v1/agent/runtime/sessions`). Distinct from
 /// `SessionSummary`, which models the opencode codebase session shape.
 struct RuntimeSession: Codable, Identifiable, Hashable {

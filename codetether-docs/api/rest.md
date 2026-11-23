@@ -43,16 +43,16 @@ Endpoints used by Agent Workers.
 
 ## CodeTether Runtime API
 
-Direct access to local CodeTether sessions without codebase registration.
+Authenticated, tenant-scoped access to registered workspaces and synchronized sessions in PostgreSQL. Requires `sessions:read`; no API-host filesystem scanning.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | /v1/agent/runtime/status | Check if CodeTether is available locally |
-| GET | /v1/agent/runtime/projects | List all local projects |
+| GET | /v1/agent/runtime/status | Catalog availability and tenant counts |
+| GET | /v1/agent/runtime/projects | List registered workspaces |
 | GET | /v1/agent/runtime/sessions | List all sessions (paginated) |
 | GET | /v1/agent/runtime/sessions/{id} | Get session details |
 | GET | /v1/agent/runtime/sessions/{id}/messages | Get session messages |
-| GET | /v1/agent/runtime/sessions/{id}/parts | Get message content parts |
+| GET | /v1/agent/runtime/sessions/{id}/parts | Retired (410); read content/tool_calls from messages |
 
 ## Health
 

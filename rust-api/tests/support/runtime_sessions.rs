@@ -1,0 +1,144 @@
+use super::Database;
+use codetether_api::{
+    http::{Request, Response},
+    json::{self, Object, Value},
+    policy::{Opa, access::IdentityVerifier, input::RoleConfig},
+    postgres::{loop_http::Services, runtime_sessions, usage::Config},
+    protocol::rpc::tasks::AccessError,
+};
+use std::cell::Cell;
+struct Identity {
+    tenant: &'static str,
+    revoke: bool,
+    calls: Cell<u32>,
+}
+impl IdentityVerifier for Identity {
+    fn verify(&self) -> Result<Object, AccessError> {
+        let n = self.calls.get();
+        self.calls.set(n + 1);
+        if self.revoke && n > 0 {
+            return Err(AccessError::Forbidden);
+        }
+        Ok(Object::from([
+            ("user_id".into(), Value::String("reader".into())),
+            ("tenant_id".into(), Value::String(self.tenant.into())),
+            (
+                "roles".into(),
+                Value::Array(vec![Value::String("viewer".into())]),
+            ),
+            ("auth_source".into(), Value::String("keycloak".into())),
+        ]))
+    }
+}
+fn decode(r: &Response) -> Object {
+    let Value::Object(o) = json::parse(std::str::from_utf8(&r.body).unwrap()).unwrap() else {
+        panic!()
+    };
+    o
+}
+pub(super) fn exercise(db: &Database, config: &Config, opa: &Opa) {
+    let mut c = db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('runtime-tenant','runtime-test'),('runtime-other','runtime-foreign'); INSERT INTO workspaces(id,name,path,tenant_id) VALUES('runtime-workspace','Own','/own','runtime-tenant'),('runtime-foreign','Foreign','/private','runtime-other'); INSERT INTO sessions(id,workspace_id,tenant_id,project_id,title,created_at,updated_at) VALUES('runtime-one','runtime-workspace','runtime-tenant','runtime-project','One','2026-01-01Z','2026-01-02Z'),('runtime-two','runtime-workspace',NULL,'runtime-project','Two','2026-01-01Z','2026-01-01Z'),('runtime-poison','runtime-workspace','runtime-other','runtime-project','Secret','2026-01-01Z','2026-01-01Z'),('runtime-secret','runtime-foreign','runtime-other','runtime-project','Secret','2026-01-01Z','2026-01-01Z'); INSERT INTO session_messages(id,session_id,role,content,tokens,created_at) VALUES('runtime-message','runtime-one','user','Hello from durable storage','{\"total\":7}','2026-01-01Z'),('runtime-secret-message','runtime-secret','user','Private text','{}','2026-01-01Z')").unwrap();
+    let roles = RoleConfig::default();
+    let call = |path: &str, tenant, revoke| {
+        runtime_sessions::handle(
+            &Request {
+                method: "GET".into(),
+                target: format!("/v1/agent/runtime/{path}"),
+                headers: vec![],
+                trailers: vec![],
+                body: vec![],
+            },
+            &Identity {
+                tenant,
+                revoke,
+                calls: Cell::new(0),
+            },
+            Services {
+                database: config,
+                opa,
+                roles: &roles,
+            },
+        )
+    };
+    let response = call("status", "runtime-tenant", false);
+    assert_eq!(response.status, 200, "{:?}", decode(&response));
+    let body = decode(&response);
+    assert_eq!(body["projects"], Value::from(1u64));
+    assert_eq!(body["sessions"], Value::from(2u64));
+    assert_eq!(body["storage_path"], Value::Null);
+    let response = call("projects", "runtime-tenant", false);
+    assert_eq!(response.status, 200);
+    let body = decode(&response);
+    let Value::Array(projects) = &body["projects"] else {
+        panic!()
+    };
+    assert_eq!(projects.len(), 1);
+    assert!(!json::encode(&Value::Object(body)).contains("/private"));
+    let response = call(
+        "sessions?project_id=runtime-project&limit=1&offset=0",
+        "runtime-tenant",
+        false,
+    );
+    assert_eq!(response.status, 200, "{:?}", decode(&response));
+    let body = decode(&response);
+    assert_eq!(body["total"], Value::from(2u64));
+    let Value::Array(sessions) = &body["sessions"] else {
+        panic!()
+    };
+    assert_eq!(sessions.len(), 1);
+    let Value::Object(session) = &sessions[0] else {
+        panic!()
+    };
+    assert_eq!(session["id"], Value::String("runtime-one".into()));
+    assert!(matches!(session["created_at"], Value::Number(_)));
+    let response = call("sessions/runtime-one", "runtime-tenant", false);
+    assert_eq!(response.status, 200);
+    assert_eq!(decode(&response)["session"], Value::Object(session.clone()));
+    let response = call("sessions/runtime-one/messages", "runtime-tenant", false);
+    assert_eq!(response.status, 200, "{:?}", decode(&response));
+    let body = decode(&response);
+    assert_eq!(body["total"], Value::from(1u64));
+    let Value::Array(messages) = &body["messages"] else {
+        panic!()
+    };
+    let Value::Object(message) = &messages[0] else {
+        panic!()
+    };
+    assert_eq!(message["tokens"], Value::from(7u64));
+    assert_eq!(
+        message["content"],
+        Value::String("Hello from durable storage".into())
+    );
+    for path in [
+        "sessions/runtime-secret",
+        "sessions/runtime-secret/messages",
+        "sessions/runtime-poison",
+        "sessions/runtime-secret/parts",
+    ] {
+        assert_eq!(call(path, "runtime-tenant", false).status, 404);
+    }
+    assert_eq!(
+        call("sessions/runtime-one/parts", "runtime-tenant", false).status,
+        410
+    );
+    for path in [
+        "status",
+        "projects",
+        "sessions",
+        "sessions/runtime-one",
+        "sessions/runtime-one/messages",
+    ] {
+        assert_eq!(call(path, "runtime-tenant", true).status, 403);
+    }
+    for path in [
+        "sessions?limit=0",
+        "sessions?offset=-1",
+        "sessions?limit=1&limit=2",
+        "sessions/runtime-one/messages?unknown=x",
+        "sessions/..%2Fprivate/messages",
+    ] {
+        assert_eq!(call(path, "runtime-tenant", false).status, 422);
+    }
+    c.batch("DELETE FROM workspaces WHERE id IN ('runtime-workspace','runtime-foreign'); DELETE FROM tenants WHERE id IN ('runtime-tenant','runtime-other')").unwrap();
+}

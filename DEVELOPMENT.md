@@ -634,26 +634,20 @@ The server provides REST endpoints for CodeTether agent management:
 
 ### Runtime Sessions API
 
-Direct access to local agent sessions without requiring codebase registration:
+The native API reads registered workspaces and synchronized sessions from PostgreSQL.
+Requests require authentication and tenant-scoped `sessions:read` permission.
+It does not scan the API host's home directory or expose unregistered local files.
 
-- **`GET /v1/agent/runtime/status`** - Check if agent runtime is available
-- **`GET /v1/agent/runtime/projects`** - List all local projects
-- **`GET /v1/agent/runtime/sessions`** - List all sessions (with pagination)
-- **`GET /v1/agent/runtime/sessions/{id}`** - Get session details
-- **`GET /v1/agent/runtime/sessions/{id}/messages`** - Get conversation history
-- **`GET /v1/agent/runtime/sessions/{id}/parts`** - Get message content parts
+- **`GET /v1/agent/runtime/status`** — Catalog availability and tenant-scoped counts.
+- **`GET /v1/agent/runtime/projects`** — Registered workspaces with session counts.
+- **`GET /v1/agent/runtime/sessions`** — Paginated sessions; optional `project_id`, `limit` (1–500), and `offset`.
+- **`GET /v1/agent/runtime/sessions/{id}`** — Session metadata.
+- **`GET /v1/agent/runtime/sessions/{id}/messages`** — Stored history, including `content` and `tool_calls`.
+- **`GET /v1/agent/runtime/sessions/{id}/parts`** — Retired (410); use the messages endpoint.
 
-```bash
-# Check runtime status (shows session count immediately)
-curl http://localhost:8000/v1/agent/runtime/status
-# {"available": true, "projects": 3, "sessions": 247}
-
-# List all sessions
-curl http://localhost:8000/v1/agent/runtime/sessions?limit=10
-
-# Get messages for a specific session
-curl http://localhost:8000/v1/agent/runtime/sessions/{session_id}/messages
-```
+Timestamps remain epoch milliseconds for existing native clients. Catalog
+availability does not indicate that a worker process is running. Local agent
+sessions must be synchronized through the worker/session protocol first.
 
 ### Authentication Endpoints
 
