@@ -1185,5 +1185,13 @@ with optional `provider` filtering; an empty filter lists all providers.
 Decimal prices are returned directly from PostgreSQL. A zero reasoning-token
 price stays zero, while null continues to mean the output price applies.
 Malformed filters return 422 and database errors return 503. The Python listing
-route, response model, and service method are removed; pricing writes remain
-pending migration.
+route, response model, and service method are removed.
+
+`PUT /v1/token-billing/pricing` is also native and requires `billing:write`.
+It atomically inserts or updates global prices by provider/model while retaining
+existing IDs and active/inactive status. Input and output prices are required;
+cache prices default to zero and reasoning price to null. Values must be
+nonnegative and fit the existing six-decimal PostgreSQL price columns
+(maximum 999999.999999). Invalid requests return 422; database failures return
+503. The Python pricing-write route, request model, and service method are
+removed.

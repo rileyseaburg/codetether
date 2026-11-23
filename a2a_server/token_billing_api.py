@@ -45,16 +45,6 @@ class AddCreditsResponse(BaseModel):
     new_balance_dollars: float
 
 
-class UpsertModelPricingRequest(BaseModel):
-    provider: str
-    model: str
-    input_cost_per_m: float = Field(..., ge=0)
-    output_cost_per_m: float = Field(..., ge=0)
-    cache_read_cost_per_m: float = Field(default=0, ge=0)
-    cache_write_cost_per_m: float = Field(default=0, ge=0)
-    reasoning_cost_per_m: Optional[float] = Field(None, ge=0)
-
-
 # ========================================
 # Usage Endpoints
 # ========================================
@@ -102,31 +92,3 @@ async def add_credits(
         raise HTTPException(status_code=500, detail='Failed to add credits')
 
     return AddCreditsResponse(new_balance_dollars=new_balance / MICRO_CENTS_PER_DOLLAR)
-
-
-# ========================================
-# Model Pricing Endpoints (admin)
-# ========================================
-
-
-@router.put('/pricing')
-async def upsert_model_pricing(
-    request: UpsertModelPricingRequest,
-    user: UserSession = Depends(require_auth),
-    billing: TokenBillingService = Depends(get_token_billing_service),
-):
-    """Add or update model pricing (admin only)."""
-    success = await billing.upsert_model_pricing(
-        provider=request.provider,
-        model=request.model,
-        input_cost_per_m=request.input_cost_per_m,
-        output_cost_per_m=request.output_cost_per_m,
-        cache_read_cost_per_m=request.cache_read_cost_per_m,
-        cache_write_cost_per_m=request.cache_write_cost_per_m,
-        reasoning_cost_per_m=request.reasoning_cost_per_m,
-    )
-
-    if not success:
-        raise HTTPException(status_code=500, detail='Failed to update pricing')
-
-    return {'status': 'ok', 'provider': request.provider, 'model': request.model}

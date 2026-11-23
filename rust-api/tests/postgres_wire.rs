@@ -8227,6 +8227,26 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
     let mut anonymous = request("/v1/token-billing/pricing");
     anonymous.headers.clear();
     assert_eq!(runtime.handle(&anonymous,now).unwrap().status, 401);
+    let save_price = |body: &str| {
+        let mut r = request("/v1/token-billing/pricing"); r.method = "PUT".into(); r.body = body.as_bytes().to_vec();
+        runtime.handle(&r,now).unwrap()
+    };
+    let id = first["id"].clone();
+    assert_eq!(save_price(r#"{"provider":"pricing-test","model":"a","input_cost_per_m":0.000001,"output_cost_per_m":999999.999999,"reasoning_cost_per_m":0}"#).status,200);
+    let updated = read("/v1/token-billing/pricing?provider=pricing-test");
+    let Value::Object(updated) = &updated[0] else { panic!() };
+    assert_eq!(updated["id"],id);
+    assert_eq!(json::encode(&updated["input_cost_per_m"]).parse::<f64>().unwrap(),0.000001);
+    assert_eq!(json::encode(&updated["output_cost_per_m"]).parse::<f64>().unwrap(),999999.999999);
+    assert_eq!(save_price(r#"{"provider":"pricing-test","model":"new","input_cost_per_m":1.234567,"output_cost_per_m":2}"#).status,200);
+    assert_eq!(read("/v1/token-billing/pricing?provider=pricing-test").len(),3);
+    assert_eq!(save_price(r#"{"provider":"pricing-test","model":"hidden","input_cost_per_m":1,"output_cost_per_m":2}"#).status,200);
+    assert_eq!(read("/v1/token-billing/pricing?provider=pricing-test").len(),3); // Update preserves inactive status.
+    for body in [r#"{"provider":"pricing-test","model":"a","input_cost_per_m":1000000,"output_cost_per_m":2}"#, r#"{"provider":"pricing-test","model":"a","input_cost_per_m":-1,"output_cost_per_m":2}"#, r#"{"provider":"pricing-test","model":"a","input_cost_per_m":1}"#, r#"{"provider":"","model":"a","input_cost_per_m":1,"output_cost_per_m":2}"#] {
+        assert_eq!(save_price(body).status,422);
+    }
+    let mut denied = request("/v1/token-billing/pricing"); denied.method="PUT".into(); denied.body=br#"{"provider":"pricing-test","model":"a","input_cost_per_m":1,"output_cost_per_m":2}"#.to_vec(); denied.headers.clear();
+    assert_eq!(runtime.handle(&denied,now).unwrap().status,401);
     connection.batch("DELETE FROM model_pricing WHERE provider='pricing-test'").unwrap();
     let breakdown = read("/v1/finops/cost-breakdown");
     assert_eq!(breakdown.len(), 1);

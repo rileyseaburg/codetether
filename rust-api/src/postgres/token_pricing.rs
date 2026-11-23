@@ -42,13 +42,16 @@ pub fn handle(
     identity: &impl IdentityVerifier,
     services: Services<'_>,
 ) -> Response {
+    if request.method == "PUT" {
+        return super::token_pricing_write::handle(request, identity, services);
+    }
     let _ = match authorize(identity, &services, "billing:read") {
         Ok(v) => v,
         Err(r) => return r,
     };
     if request.method != "GET" {
         let mut r = failure(405, "method_not_allowed");
-        r.headers.push(("Allow".into(), "GET".into()));
+        r.headers.push(("Allow".into(), "GET, PUT".into()));
         return r;
     }
     let provider = match provider(request) {

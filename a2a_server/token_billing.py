@@ -319,46 +319,6 @@ class TokenBillingService:
     # =========================================================================
 
 
-    async def upsert_model_pricing(
-        self,
-        provider: str,
-        model: str,
-        input_cost_per_m: float,
-        output_cost_per_m: float,
-        cache_read_cost_per_m: float = 0,
-        cache_write_cost_per_m: float = 0,
-        reasoning_cost_per_m: Optional[float] = None,
-    ) -> bool:
-        """Add or update pricing for a model."""
-        pool = await get_pool()
-        if not pool:
-            return False
-
-        try:
-            async with pool.acquire() as conn:
-                await conn.execute(
-                    """
-                    INSERT INTO model_pricing (provider, model, input_cost_per_m, output_cost_per_m,
-                        cache_read_cost_per_m, cache_write_cost_per_m, reasoning_cost_per_m)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7)
-                    ON CONFLICT (provider, model) DO UPDATE SET
-                        input_cost_per_m = EXCLUDED.input_cost_per_m,
-                        output_cost_per_m = EXCLUDED.output_cost_per_m,
-                        cache_read_cost_per_m = EXCLUDED.cache_read_cost_per_m,
-                        cache_write_cost_per_m = EXCLUDED.cache_write_cost_per_m,
-                        reasoning_cost_per_m = EXCLUDED.reasoning_cost_per_m,
-                        updated_at = NOW()
-                    """,
-                    provider, model, input_cost_per_m, output_cost_per_m,
-                    cache_read_cost_per_m, cache_write_cost_per_m, reasoning_cost_per_m,
-                )
-            logger.info(f'Upserted pricing for {provider}/{model}')
-            return True
-
-        except Exception as e:
-            logger.error(f'Failed to upsert model pricing: {e}')
-            return False
-
     # =========================================================================
     # Stripe Metered Billing Sync
     # =========================================================================
