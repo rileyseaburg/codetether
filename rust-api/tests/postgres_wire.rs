@@ -7377,6 +7377,31 @@ fn exercise_executable_service(mode: &str) {
         assert_eq!(client.post_json(path,b"").unwrap().status,405);
         setup.batch("UPDATE workspaces SET tenant_id='prd-foreign' WHERE id='prd-owned'").unwrap();
         assert_eq!(client.get_json(path).unwrap().status,403);
+
+        setup.batch("UPDATE workspaces SET tenant_id='cron-tenant' WHERE id='prd-owned'").unwrap();
+        let chat=br#"{"message":"Build a project","codebase_id":"prd-owned","conversation_id":"test-chat","history":[{"role":"user","content":"Earlier"}]}"#;
+        assert_eq!(viewer.post_json("/v1/ralph/chat",chat).unwrap().status,403);
+        assert_eq!(client.post_json("/v1/ralph/chat",br#"{"message":""}"#).unwrap().status,422);
+        assert_eq!(client.post_json("/v1/ralph/chat",br#"{"message":"Hi","codebase_id":"prd-other"}"#).unwrap().status,403);
+        setup.batch("CREATE FUNCTION fail_prd_chat() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER fail_prd_chat AFTER INSERT ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.metadata->>'prd_chat'='true') EXECUTE FUNCTION fail_prd_chat()").unwrap();
+        let failed=client.post_json("/v1/ralph/chat",chat).unwrap();assert_eq!(failed.status,503);
+        assert!(String::from_utf8_lossy(&failed.body).contains("chat_commit_unknown"));
+        assert_eq!(setup.query("SELECT count(*)::text FROM prd_chat_sessions WHERE conversation_id='test-chat'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+        setup.batch("DROP TRIGGER fail_prd_chat ON tasks; DROP FUNCTION fail_prd_chat()").unwrap();
+        std::thread::scope(|scope|{
+            let first=scope.spawn(||client.post_json("/v1/ralph/chat",chat).unwrap());
+            let second=scope.spawn(||client.post_json("/v1/ralph/chat",chat).unwrap());
+            for response in [first.join().unwrap(),second.join().unwrap()] { assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body)); }
+        });
+        assert_eq!(setup.query("SELECT count(*)::text FROM prd_chat_sessions WHERE conversation_id='test-chat'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+        let chat_session=setup.query("SELECT session_id FROM prd_chat_sessions WHERE conversation_id='test-chat'",&[]).unwrap().rows[0][0].clone().unwrap();
+        assert_eq!(setup.query("SELECT count(*)::text FROM session_messages WHERE session_id=$1",&[Some(&chat_session)]).unwrap().rows[0][0].as_deref(),Some("2"));
+        assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE metadata->>'session_id'=$1 AND tenant_id='cron-tenant' AND workspace_id='prd-owned' AND prompt LIKE '%User: Earlier%' AND agent_type='general'",&[Some(&chat_session)]).unwrap().rows[0][0].as_deref(),Some("2"));
+        setup.query("UPDATE sessions SET tenant_id='prd-foreign' WHERE id=$1",&[Some(&chat_session)]).unwrap();
+        assert_eq!(client.post_json("/v1/ralph/chat",chat).unwrap().status,403);
+        let global=client.post_json("/v1/ralph/chat",br#"{"message":"Global PRD"}"#).unwrap();assert_eq!(global.status,200);
+        assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE metadata->>'prd_chat'='true' AND workspace_id IS NULL AND tenant_id='cron-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+        setup.batch("DELETE FROM tasks WHERE metadata->>'prd_chat'='true'; DELETE FROM session_messages WHERE session_id IN (SELECT id FROM sessions WHERE workspace_id='prd-owned'); DELETE FROM prd_chat_sessions WHERE workspace_id='prd-owned'; DELETE FROM sessions WHERE workspace_id='prd-owned'").unwrap();
         setup.batch("UPDATE workspaces SET tenant_id='cron-tenant' WHERE id='prd-owned'; DELETE FROM prd_chat_sessions WHERE workspace_id='prd-owned'; DELETE FROM session_messages WHERE id LIKE 'prd-message-%'; DELETE FROM sessions WHERE id IN ('prd-own','prd-legacy','prd-conflict','prd-cross'); DELETE FROM workspaces WHERE id IN ('prd-other','prd-owned'); DELETE FROM tenants WHERE id='prd-foreign'").unwrap();
 
         assert_eq!(client.post_json("/v1/ralph/recover",b"{}").unwrap().status,422);

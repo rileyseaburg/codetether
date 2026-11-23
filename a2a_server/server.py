@@ -64,7 +64,6 @@ from .tenant_middleware import TenantContextMiddleware
 from .policy_middleware import PolicyAuthorizationMiddleware
 from .tenant_api import router as tenant_router
 from .user_auth import router as user_auth_router
-from .ralph_api import ralph_router
 from .okr_api import okr_router
 
 try:
@@ -461,9 +460,6 @@ class A2AServer:
         # Include agent integration routes (/v1/agent/*)
         self.app.include_router(agent_router)
         logger.info('Agent API router mounted at /v1/agent')
-
-        # Include Ralph autonomous development routes
-        self.app.include_router(ralph_router)
 
         # Include OKR management routes
         self.app.include_router(okr_router)

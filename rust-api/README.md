@@ -5401,7 +5401,7 @@ unbound active attempt fails closed rather than dispatching a duplicate.
 
 The Python execution loop and its manual recovery handler are removed. Startup
 runs the native managed worker for explicitly configured workspaces, as described
-below. PRD chat and chat-session endpoints remain to be migrated.
+below. PRD chat submission and session discovery are also native.
 
 The runtime can now own a Ralph poller through `start_ralph_worker(identity,
 workspace, options)`. There is one poller per workspace in a runtime; duplicate
@@ -5510,8 +5510,25 @@ that workspace and tenant (legacy null-tenant sessions inherit workspace
 ownership). Orphaned and conflicting links are excluded before counting
 messages. Results use descending update time and ID, with `limit` defaulting to
 50 and restricted to 1–200. The Python listing endpoint is removed; PRD chat
-submission remains to be migrated.
+submission also runs natively.
 
 Ralph sweeps skip a candidate deleted since page selection; this no longer halts
 the workspace poller. A still-existing run with conflicting ownership continues
 to fail authorization.
+
+`POST /v1/ralph/chat` submits PRD chat through the native task queue. It keeps
+`message`, `history`, `conversation_id`, `codebase_id`, `model`, and `worker_id`
+and the existing `{task_id, status}` response. The PRD prompt is unchanged.
+Workspace chats require session-write authorization in addition to `ralph:write`
+and `tasks:write`. Global chats remain supported without a workspace session.
+Explicit worker IDs must belong to the caller's tenant. Model selection uses the
+server's routing configuration; notifications use the existing worker contract.
+
+Migration 124 adds a durable conversation key to PRD session links. Concurrent
+submissions for the same workspace and conversation reuse one session. Existing
+links without a key remain readable; they are not guessed into a conversation.
+Session creation, the user message, and task creation commit together. Notifications
+follow a confirmed commit. An uncertain commit returns 503 with the generated task
+ID for reconciliation; retrying a submission is not automatically idempotent.
+Requests are bounded to 256 KiB, 1,000 history entries, and a 512 KiB assembled
+prompt. The Python Ralph API module is removed.

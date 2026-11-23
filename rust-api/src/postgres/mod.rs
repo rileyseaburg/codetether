@@ -947,3 +947,6 @@ pub mod ralph_cancel;
 pub mod ralph_recover;
 
 pub mod prd_sessions;
+
+pub mod prd_input;
+pub mod prd_chat;
