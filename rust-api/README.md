@@ -39,6 +39,29 @@ alongside the lease and checkpoint fields. Null checkpoint and sequence values
 mean no checkpoint update; an actual checkpoint requires both fields.
 The Python heartbeat routes and helper have been removed.
 
+## Extended run claims
+
+`POST /v1/worker/tasks/claim-extended` and
+`POST /v1/worker/tasks/claim/extended` select an eligible queued or expired
+run before claiming it through the Rust execution repository. The body may
+include `worker_id`, `agent_name`, `capabilities`, and `models_supported`.
+Worker and agent headers and the legacy `worker_id` query parameter are
+assertions, never identity grants. Capabilities can narrow registered
+capabilities but cannot add them. Model-specific runs require an exact match
+in `models_supported`. Knative-only workers cannot use this persistent queue.
+
+Selection preserves priority order and is bounded to 128 candidates per
+request. Every candidate is checked again under claim locks, including its
+run ID, model, tenant, worker eligibility, live lease, and deadline. A stale
+selection cannot acquire a different run or return an already acquired run
+as a new claim. An uncertain commit stops the request without retrying.
+An exhausted full candidate page returns 503 for reconciliation rather than
+claiming that the queue is empty. Empty results contain null task/run IDs and
+`success: false`; successful results contain the durable run receipt.
+
+The Python worker-progress route module is removed. Its remaining internal
+persistent-claim loop will be replaced separately.
+
 ## Resume existing executions
 
 `POST /v1/worker/tasks/resume` accepts `task_id`, an optional matching

@@ -24,7 +24,7 @@ pub fn claim(
     lease_seconds: u32,
     now: &Timestamp,
 ) -> Result<Object, Error> {
-    claim_inner(config, worker, task_id, lease_seconds, now, false)
+    claim_inner(config, worker, task_id, lease_seconds, now, false, None)
 }
 
 /// Resume an existing execution only; never create a run as a side effect.
@@ -35,7 +35,22 @@ pub fn resume(
     lease_seconds: u32,
     now: &Timestamp,
 ) -> Result<Object, Error> {
-    claim_inner(config, worker, task_id, lease_seconds, now, true)
+    claim_inner(config, worker, task_id, lease_seconds, now, true, None)
+}
+
+pub struct Selection<'a> {
+    pub run: &'a str,
+    pub model: Option<&'a str>,
+    pub capabilities: Option<&'a [String]>,
+}
+pub fn claim_selected(
+    config: &Config,
+    worker: &WorkerIdentity,
+    task: &str,
+    now: &Timestamp,
+    selection: &Selection<'_>,
+) -> Result<Object, Error> {
+    claim_inner(config, worker, task, 3600, now, false, Some(selection))
 }
 
 fn claim_inner(
@@ -45,6 +60,7 @@ fn claim_inner(
     lease_seconds: u32,
     now: &Timestamp,
     resume: bool,
+    selection: Option<&Selection<'_>>,
 ) -> Result<Object, Error> {
     if task_id.is_empty()
         || task_id.len() > 1024
@@ -128,12 +144,30 @@ fn claim_inner(
     {
         return Err(Error::Forbidden);
     }
+    let model = run
+        .as_ref()
+        .map(|r| text(r, "model_ref"))
+        .transpose()?
+        .flatten()
+        .or(text(&metadata, "model_ref")?)
+        .or(text(&task, "model")?);
+    if let Some(selected) = selection {
+        let existing = run.as_ref().ok_or(Error::Conflict)?;
+        if text(existing, "id")? != Some(selected.run) || model != selected.model {
+            return Err(Error::Conflict);
+        }
+    }
     let required = caps(
         run.as_ref()
             .and_then(|r| r.get("required_capabilities"))
             .filter(|v| !matches!(v, Value::Null))
             .or_else(|| metadata.get("required_capabilities")),
     )?;
+    if let Some(offered) = selection.and_then(|s| s.capabilities)
+        && required.iter().any(|cap| !offered.contains(cap))
+    {
+        return Err(Error::Forbidden);
+    }
     let target_agent = run
         .as_ref()
         .map(|r| text(r, "target_agent_name"))
@@ -191,6 +225,23 @@ fn claim_inner(
     if status == "running" && run.is_none() {
         return Err(Error::Conflict);
     }
+    if selection.is_some()
+        && !expired
+        && run
+            .as_ref()
+            .map(|r| text(r, "lease_owner"))
+            .transpose()?
+            .flatten()
+            .is_some()
+    {
+        return Err(Error::Conflict);
+    }
+    let response_model = model
+        .map(|s| Value::String(s.into()))
+        .unwrap_or(Value::Null);
+    let response_target = target_agent
+        .map(|s| Value::String(s.into()))
+        .unwrap_or(Value::Null);
     let now = now.isoformat();
     let run_id = if let Some(run) = run {
         text(&run, "id")?.ok_or(Error::Unavailable)?.to_owned()
@@ -205,7 +256,7 @@ fn claim_inner(
         id
     };
     let lease = lease_seconds.to_string();
-    let receipt = one(
+    let mut receipt = one(
         &mut connection,
         include_str!("../../sql/claim_execution_run.sql"),
         &[
@@ -222,6 +273,12 @@ fn claim_inner(
     if updated.command != "UPDATE 1" || updated.transaction != Transaction::InTransaction {
         return Err(Error::Unavailable);
     }
+    receipt.insert("model_ref".into(), response_model);
+    receipt.insert("target_agent_name".into(), response_target);
+    receipt.insert(
+        "priority".into(),
+        task.get("priority").cloned().unwrap_or(Value::Null),
+    );
     command(&mut connection, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(receipt)
 }

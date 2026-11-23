@@ -50,7 +50,6 @@ from .worker_persistent_claim_loop import (
 )
 from .worker_auth import verify_auth as _verify_auth
 from .worker_auth import verify_worker_or_user_auth as _verify_worker_or_user_auth
-from .worker_progress_routes import worker_progress_router
 from .stream_emit import format_event
 from .sequencer_store import SequencerStore
 from .stream_resume_handshake import resume_frames
@@ -92,7 +91,6 @@ async def _attach_claim_worker_id(task_id: str, worker_id: str) -> bool:
 
 # Router for worker SSE endpoints
 worker_sse_router = APIRouter(prefix='/v1/worker', tags=['worker-sse'])
-worker_sse_router.include_router(worker_progress_router)
 
 
 @dataclass

@@ -3214,6 +3214,27 @@ fn exercise_conversation_runtime(
     write!(mismatched,"POST {worker_claim} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer synthetic-test-credential\r\nX-Worker-ID: other\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
     assert_eq!(codetether_api::http::client::read_response(&mut std::io::BufReader::new(mismatched)).unwrap().status,403);
     assert_eq!(heartbeat_probe.query("SELECT status,worker_id,tenant_id FROM tasks WHERE id='http-claim'", &[]).unwrap().rows, vec![vec![Some("running".into()),Some("worker-two".into()),Some("t1".into())]]);
+    for path in ["/v1/worker/tasks/claim-extended","/v1/worker/tasks/claim/extended"] {
+        heartbeat_probe.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status,priority,metadata) VALUES ('http-next-a','t1','Next','Prompt','pending',100,'{\"target_worker_id\":\"worker-two\"}'),('http-next-b','t1','Unsupported','Prompt','pending',100,'{\"target_worker_id\":\"worker-two\"}'); INSERT INTO task_runs(id,task_id,tenant_id,status,model_ref) VALUES ('http-next-run-a','http-next-a','t1','queued','next:model-a'),('http-next-run-b','http-next-b','t1','queued','next:model-b')").unwrap();
+        let body=br#"{"worker_id":"worker-two","models_supported":["next:model-a"]}"#;
+        assert_eq!(anonymous.post_json(path,body).unwrap().status,401);
+        assert_eq!(client.get_json(path).unwrap().status,405);
+        assert_eq!(client.post_json(path,br#"{"worker_id":"forged"}"#).unwrap().status,403);
+        assert_eq!(client.post_json(path,br#"{"capabilities":["nonexistent-capability"]}"#).unwrap().status,403);
+        assert_eq!(client.post_json(path,br#"{"tenant_id":"t2"}"#).unwrap().status,422);
+        let previous_caps=heartbeat_probe.query("SELECT capabilities::text FROM workers WHERE worker_id='worker-two'",&[]).unwrap().rows[0][0].clone();
+        heartbeat_probe.batch("UPDATE workers SET capabilities='[\"knative\"]'::jsonb WHERE worker_id='worker-two'").unwrap();
+        let excluded=client.post_json(path,br#"{"capabilities":[],"models_supported":["next:model-a"]}"#).unwrap();
+        assert_eq!(excluded.status,200);
+        assert!(String::from_utf8(excluded.body).unwrap().contains("\"success\":false"));
+        heartbeat_probe.query("UPDATE workers SET capabilities=$1::jsonb WHERE worker_id='worker-two'",&[previous_caps.as_deref()]).unwrap();
+        let result=client.post_json(path,body).unwrap();
+        assert_eq!(result.status,200,"{}",String::from_utf8_lossy(&result.body));
+        let result=String::from_utf8(result.body).unwrap();
+        assert!(result.contains("http-next-run-a"),"{result}");
+        assert_eq!(heartbeat_probe.query("SELECT status,lease_owner FROM task_runs WHERE id='http-next-run-b'",&[]).unwrap().rows,vec![vec![Some("queued".into()),None]]);
+        heartbeat_probe.batch("DELETE FROM task_runs WHERE id IN ('http-next-run-a','http-next-run-b'); DELETE FROM tasks WHERE id IN ('http-next-a','http-next-b')").unwrap();
+    }
     let finish_path = "/v1/agent/tasks/http-claim/complete";
     let run_id = heartbeat_probe.query("SELECT id FROM task_runs WHERE task_id='http-claim'", &[]).unwrap().rows[0][0].clone().unwrap();
     let input_path = format!("/v1/agent/tasks/http-claim/input?run_id={run_id}");
@@ -4154,6 +4175,20 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
     for task in ["claim-pinned", "claim-caps", "claim-foreign"] {
         assert_eq!(claim(&config, &a, task, 600, now), Err(Error::Forbidden));
     }
+    probe.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('claim-selected','t1','Selected','Prompt','pending'); INSERT INTO task_runs(id,task_id,tenant_id,status,model_ref) VALUES ('selected-run','claim-selected','t1','queued','provider:model')").unwrap();
+    use codetether_api::postgres::execution_claim::{Selection,claim_selected};
+    let wrong=Selection{run:"selected-run",model:Some("changed:model"),capabilities:None};
+    assert_eq!(claim_selected(&config,&a,"claim-selected",now,&wrong),Err(Error::Conflict));
+    let wrong=Selection{run:"another-run",model:Some("provider:model"),capabilities:None};
+    assert_eq!(claim_selected(&config,&a,"claim-selected",now,&wrong),Err(Error::Conflict));
+    let selected=Selection{run:"selected-run",model:Some("provider:model"),capabilities:None};
+    probe.batch("UPDATE task_runs SET required_capabilities='[\"build\"]'::jsonb WHERE id='selected-run'").unwrap();
+    let narrowed=Selection{run:"selected-run",model:Some("provider:model"),capabilities:Some(&[])};
+    assert_eq!(claim_selected(&config,&a,"claim-selected",now,&narrowed),Err(Error::Forbidden));
+    let selected_receipt=claim_selected(&config,&a,"claim-selected",now,&selected).unwrap();
+    assert_eq!(selected_receipt["model_ref"],Value::String("provider:model".into()));
+    assert_eq!(claim_selected(&config,&a,"claim-selected",now,&selected),Err(Error::Conflict));
+    probe.batch("DELETE FROM task_runs WHERE id='selected-run'; DELETE FROM tasks WHERE id='claim-selected'").unwrap();
     let receipt = claim(&config, &a, "claim-first", 600, now).unwrap();
     assert_eq!(receipt["lease_owner"], Value::String("claim-a".into()));
     assert_eq!(

@@ -187,6 +187,7 @@ impl<A: Authenticate> Runtime<A> {
         let heartbeat = super::worker_heartbeat::route(path).is_some();
         let unregister = super::worker_unregister::route(path).is_some();
         let execution = super::execution_rest::route(path).is_some();
+        let extended_claim = super::extended_claim::recognizes(path);
         let claim = super::execution_claim_http::recognizes(path);
         let finish = super::execution_finish_http::recognizes(path);
         let renew = super::execution_renew_http::recognizes(path);
@@ -278,6 +279,7 @@ impl<A: Authenticate> Runtime<A> {
             && !heartbeat
             && !unregister
             && !execution
+            && !extended_claim
             && !claim
             && !finish
             && !renew
@@ -657,6 +659,9 @@ impl<A: Authenticate> Runtime<A> {
         }
         if worker_run {
             return super::worker_run::handle(request, &identity, &self.database);
+        }
+        if extended_claim {
+            return Some(super::extended_claim::handle(request, &identity, &self.database, now));
         }
         if renew {
             return super::execution_renew_http::handle(request, &identity, &self.database, now);

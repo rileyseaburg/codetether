@@ -822,3 +822,5 @@ mod task_job_scheduler;
 pub mod task_progress;
 
 pub mod silent_runs;
+
+pub mod extended_claim;
