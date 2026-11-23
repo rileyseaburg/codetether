@@ -2983,3 +2983,17 @@ The removed Python fluent builder's capabilities and transport declarations are
 not copied into native discovery. Existing native registry tests verify card
 validation, round-tripping, model metadata and rejection of legacy or misnamed
 cards. This does not retire the remaining Python webhook/worker routes.
+
+## Remove the unused Python protocol model layer
+
+Removed `a2a_server/models.py`, its unused `a2a_types.py` state mappings,
+the model-only Python tests and the old Python A2A example CLI. After retiring
+the Python transport, broker and task managers, no remaining application module
+imports these models. The similarly named Temporal models are separate and
+remain with that pending integration.
+
+Native protocol models, state transitions and JSON-RPC errors are covered by
+the Rust wire-model, protocol-error and A2A tests. The current authenticated
+`SendMessage` example is in the getting-started quickstart; it replaces the old
+CLI's legacy `message/send` payload. Removing Python model definitions does
+not change stored task records or finish the remaining application migration.
