@@ -1,4 +1,4 @@
-//! Follow only journaled review children; never trust a task-supplied redirect.
+//! Follow journaled review/fix chains; never trust a task-supplied redirect.
 use super::{
     Transaction,
     conversation_runtime::{Authenticate, Runtime},
@@ -23,6 +23,38 @@ impl<A: Authenticate> Runtime<A> {
     ) -> Result<Option<String>, Error> {
         let user = verified(self, credential, seed.tenant).map_err(|_| Error::Forbidden)?;
         let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?;
+        let mut current = seed.task.to_owned();
+        let mut visited = std::collections::HashSet::new();
+        for _ in 0..128 {
+            if !visited.insert(current.clone()) {
+                return Err(Error::Conflict);
+            }
+            let user = verified(self, credential, seed.tenant).map_err(|_| Error::Forbidden)?;
+            if text(&user, "user_id")? != Some(subject) {
+                return Err(Error::Forbidden);
+            }
+            let binding = Binding {
+                task: &current,
+                ..*seed
+            };
+            match self.forgejo_handoff_step(&binding, address, token, credential)? {
+                Some(next) if next == current => return Ok(Some(current)),
+                Some(next) => current = next,
+                None => return Ok(None),
+            }
+        }
+        Err(Error::Conflict)
+    }
+
+    fn forgejo_handoff_step(
+        &self,
+        seed: &Binding<'_>,
+        address: SocketAddr,
+        token: &str,
+        credential: &Request,
+    ) -> Result<Option<String>, Error> {
+        let user = verified(self, credential, seed.tenant).map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?;
         let mut c = self.database.connect().map_err(|_| Error::Unavailable)?;
         command(&mut c, "BEGIN", Transaction::InTransaction)?;
         let found = rows(
@@ -39,6 +71,9 @@ impl<A: Authenticate> Runtime<A> {
         }
         let receipt = &found[0];
         let child = text(receipt, "task_id")?.ok_or(Error::Unavailable)?;
+        if child == seed.task {
+            return Err(Error::Conflict);
+        }
         let parent = one(
             &mut c,
             "SELECT to_jsonb(t) FROM tasks t WHERE id=$1 AND tenant_id=$2",
@@ -108,7 +143,7 @@ impl<A: Authenticate> Runtime<A> {
             return Err(Error::Invalid);
         };
         if text(meta, "parent_task_id")? != Some(seed.task)
-            || text(meta, "workflow_stage")? != Some("review")
+            || !valid_transition(&parent, meta)?
             || text(&parent, "workspace_id")? != text(&task, "workspace_id")?
         {
             return Err(Error::Conflict);
@@ -121,7 +156,7 @@ impl<A: Authenticate> Runtime<A> {
             let published = self.execution_publisher.publish(&pending).is_ok();
             let notified = super::dispatch_create::notify(self, seed.tenant, &pending).is_ok();
             if !published || !notified {
-                eprintln!("Review task remains queued; notification deferred");
+                eprintln!("Forgejo task remains queued; notification deferred");
             }
         }
         if let Some(gateway) = text(receipt, "handoff_gateway")? {
@@ -170,7 +205,7 @@ impl<A: Authenticate> Runtime<A> {
             return Err(Error::Invalid);
         };
         if text(locked_meta, "parent_task_id")? != Some(seed.task)
-            || text(locked_meta, "workflow_stage")? != Some("review")
+            || !valid_transition(&locked_parent, locked_meta)?
         {
             return Err(Error::Conflict);
         }
@@ -186,4 +221,17 @@ fn ready(task: &Object, child: &str) -> Option<String> {
     };
     matches!(metadata.get("session_id"),Some(Value::String(id)) if !id.is_empty())
         .then(|| child.into())
+}
+
+fn valid_transition(parent: &Object, child: &Object) -> Result<bool, Error> {
+    let Some(Value::Object(meta)) = parent.get("metadata") else {
+        return Err(Error::Invalid);
+    };
+    Ok(matches!(
+        (
+            text(meta, "workflow_stage")?,
+            text(child, "workflow_stage")?
+        ),
+        (Some("code" | "fix"), Some("review")) | (Some("review"), Some("fix"))
+    ))
 }

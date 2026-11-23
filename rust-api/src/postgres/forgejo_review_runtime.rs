@@ -1,4 +1,4 @@
-//! Authenticated code-to-review handoff with post-commit worker notification.
+//! Authenticated review/fix handoffs with post-commit worker notification.
 use super::{
     Transaction,
     conversation_runtime::{Authenticate, Runtime},
@@ -27,7 +27,7 @@ pub struct Outcome {
     pub notified: bool,
 }
 impl<A: Authenticate> Runtime<A> {
-    pub fn start_forgejo_review(
+    pub fn start_forgejo_followup(
         &self,
         binding: &Binding<'_>,
         target: &Target<'_>,
@@ -84,12 +84,22 @@ impl<A: Authenticate> Runtime<A> {
             return Err(Error::Invalid);
         };
         if text(&parent, "status")? != Some("completed")
-            || !matches!(text(meta, "workflow_stage")?, Some("code" | "fix"))
+            || !matches!(
+                text(meta, "workflow_stage")?,
+                Some("code" | "fix" | "review")
+            )
             || !matches!(
                 meta.get("temporal_orchestrated"),
                 None | Some(Value::Bool(false))
             )
             || meta.get("review_owner") == Some(&Value::Bool(true))
+        {
+            return Ok(None);
+        }
+        let fix = text(meta, "workflow_stage")? == Some("review");
+        if fix
+            && crate::forgejo::review::verdict(text(&parent, "result")?.unwrap_or(""))
+                != Some("CHANGES_REQUESTED")
         {
             return Ok(None);
         }
@@ -119,7 +129,12 @@ impl<A: Authenticate> Runtime<A> {
             repository: binding.repository,
         };
         let now = Timestamp::now_naive_utc().map_err(|_| Error::Unavailable)?;
-        let admitted = forgejo_review_admission::admit(
+        let admit = if fix {
+            forgejo_review_admission::admit_fix
+        } else {
+            forgejo_review_admission::admit
+        };
+        let admitted = admit(
             &self.database,
             &scope,
             &snapshot,

@@ -94,11 +94,11 @@ impl Worker {
                                         address:config.address,number:review.number,
                                         options:super::forgejo_review_admission::Options{model:&review.model,priority:review.priority,timeout:review.timeout},
                                     };
-                                    match host.start_forgejo_review(&binding,&target,&token,&request){
-                                        Ok(Some(result)) if !result.notified=>eprintln!("Review task committed; worker notification deferred"),
+                                    match host.start_forgejo_followup(&binding,&target,&token,&request){
+                                        Ok(Some(result)) if !result.notified=>eprintln!("Forgejo followup committed; worker notification deferred"),
                                         Ok(_)=>(),
-                                        Err(super::execution_claim::Error::Forbidden)=>{eprintln!("Forgejo publisher halted: review authorization rejected");return;}
-                                        Err(error)=>eprintln!("Review handoff deferred: {error:?}"),
+                                        Err(super::execution_claim::Error::Forbidden)=>{eprintln!("Forgejo publisher halted: followup authorization rejected");return;}
+                                        Err(error)=>eprintln!("Forgejo followup deferred: {error:?}"),
                                     }
                                 }
                                 if let Some(settings) = &job.temporal {

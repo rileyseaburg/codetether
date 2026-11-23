@@ -3670,7 +3670,7 @@ requests and unjournaled legacy duplicates conflict. Authorization must cover
 the supplied parent/workspace pair and is rechecked before commit. Callers may publish or wake workers only after a confirmed commit.
 
 
-A Forgejo publication binding can now enable the Rust code-to-review handoff:
+A Forgejo publication binding can enable Rust review/fix handoffs:
 
 ```json
 "review": {
@@ -3685,18 +3685,21 @@ After transcript publication, the worker verifies its pinned service identity,
 `tasks:write`, automation permission, and write access to the task workspace.
 For a completed standalone code/fix task it reads the configured PR, admits the
 review atomically, then publishes the committed task and wakes matching workers.
+A completed review requesting changes admits and dispatches a fix against the
+same open PR head. A completed fix must advance the head before another review.
 A lost wakeup does not lose the queued run; later sweeps replay admission and
 retry notification for pending tasks. Temporal/review-owner tasks are skipped.
 This currently requires a known PR number and does not create PRs, request human
 reviewers, or request review-owner orchestration.
 
 
-For bindings with review handoff enabled, the publisher now follows the single
-review child recorded in the admission journal. Before following it, Rust
+For bindings with review handoff enabled, the publisher follows the chain of
+review/fix children recorded in the admission journal. Before each hop, Rust
 verifies both tasks and workspace access, PATCHes the bound Forgejo task with
-the review ID/head/branch/state, and records the acknowledged gateway in
+the child ID/head/branch/state, and records the acknowledged gateway in
 migration 084. Unknown receipts are retried as the same idempotent handoff.
-Multiple children or a changed acknowledged gateway require reconciliation;
+Multiple children, cycles, invalid stage transitions, chains exceeding 128 hops,
+or a changed acknowledged gateway require reconciliation;
 they are not silently selected. A queued child without a session is left queued,
 with notification retried on later sweeps. Once it has a session, publication
 uses the child's transcript and no longer resets the remote task to the parent.
@@ -3712,5 +3715,6 @@ existing `forgejo_review_admissions` journal stores both kinds of handoff,
 distinguished by workflow stage and work key. Retries return the original
 attempt; altered review evidence or options conflict. Completed legacy fixes
 count toward the five-attempt limit, and active fixes prevent a second review
-from starting overlapping work. Worker dispatch and following the full
-review/fix chain are still pending.
+from starting overlapping work. The publication worker dispatches committed
+fixes and follows their sessions on later sweeps. Posting formal PR reviews
+and review-owner orchestration remain separate migration work.

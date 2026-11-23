@@ -7585,20 +7585,21 @@ fn exercise_forgejo_worker<A: codetether_api::postgres::conversation_runtime::Au
     setup.batch("UPDATE tasks SET metadata=metadata || '{\"temporal_orchestrated\":false,\"workflow_stage\":\"code\",\"workspace_id\":\"w1\",\"pr_number\":9}'::jsonb WHERE id='forgejo-worker-task'").unwrap();
     let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let review_address=listener.local_addr().unwrap();listener.set_nonblocking(true).unwrap();
     let settings=fs::read_to_string(&configuration).unwrap().replace(&temporal_address.to_string(),&review_address.to_string()).replace("\"terminal_issue\":9",r#""terminal_issue":9,"review":{"number":9,"model":"provider:model","priority":7,"timeout_seconds":3600}"#);
-    fs::write(&configuration,settings).unwrap();
+    fs::write(&configuration,settings.replace("\"terminal_issue\":9,", "")).unwrap();
     let server_service=service.clone();
     let mut updates=db.connect();
     let server=std::thread::spawn(move || {
         let mut child=String::new();
-        for (index,method) in ["GET","POST","PATCH","GET","PATCH","GET","POST","PATCH"].iter().enumerate(){
+        let mut fix=String::new();
+        for (index,method) in ["GET","POST","PATCH","GET","PATCH","GET","POST","PATCH","GET","PATCH","GET","POST","PATCH"].iter().enumerate(){
             let deadline=Instant::now()+Duration::from_secs(20);
             let socket=loop {match listener.accept(){Ok((socket,_))=>break socket,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(10));},Err(e)=>panic!("{e}")}};
             socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(&request.method,method);
             let body=match index {
                 0=>r#"{"events":[]}"#.to_owned(),
-                1|6=>{let Value::Object(data)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};let Value::String(id)=&data["external_id"] else {panic!()};assert!(!id.is_empty());r#"{"id":1,"sequence":1}"#.to_owned()},
-                3=>{assert_eq!(request.target,"/api/v1/repos/owner/repo/pulls/9");r#"{"number":9,"state":"open","head":{"sha":"1234567890123456789012345678901234567890","ref":"work"},"title":"Review me","body":"Details","html_url":"https://forgejo.example/pr/9"}"#.to_owned()},
+                1|6|11=>{let Value::Object(data)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};let Value::String(id)=&data["external_id"] else {panic!()};assert!(!id.is_empty());r#"{"id":1,"sequence":1}"#.to_owned()},
+                3|8=>{assert_eq!(request.target,"/api/v1/repos/owner/repo/pulls/9");r#"{"number":9,"state":"open","head":{"sha":"1234567890123456789012345678901234567890","ref":"work"},"title":"Review me","body":"Details","html_url":"https://forgejo.example/pr/9"}"#.to_owned()},
                 4=>{
                     let Value::Object(mut data)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
                     let Value::String(id)=&data["external_task_id"] else {panic!()};child=id.clone();
@@ -7607,24 +7608,58 @@ fn exercise_forgejo_worker<A: codetether_api::postgres::conversation_runtime::Au
                     updates.query("UPDATE tasks SET status='running',metadata=jsonb_set(metadata,'{session_id}','\"review-child-session\"') WHERE id=$1",&[Some(&child)]).unwrap();
                     data.insert("id".into(),7_u64.into());json::encode(&Value::Object(data))
                 },
-                5=>r#"{"events":[]}"#.to_owned(),
+                5|10=>r#"{"events":[]}"#.to_owned(),
                 7=>{
                     let Value::Object(data)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
                     assert_eq!(data["external_task_id"],Value::String(child.clone()));
+                    updates.query("UPDATE tasks SET status='completed',result='FINAL VERDICT: CHANGES_REQUESTED' WHERE id=$1",&[Some(&child)]).unwrap();
                     format!(r#"{{"id":7,"external_task_id":"{child}","external_session_id":"review-child-session"}}"#)
+                },
+                9=>{
+                    let Value::Object(mut data)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
+                    let Value::String(id)=&data["external_task_id"] else {panic!()};fix=id.clone();
+                    assert_ne!(fix,child);
+                    assert_eq!(data["status"],Value::String("running".into()));
+                    updates.batch("INSERT INTO sessions(id,workspace_id,tenant_id) VALUES('fix-child-session','w1','t1'); INSERT INTO session_messages(id,session_id,role,content) VALUES('fix-child-message','fix-child-session','assistant','Fixing the patch')").unwrap();
+                    updates.query("UPDATE tasks SET status='running',metadata=jsonb_set(metadata,'{session_id}','\"fix-child-session\"') WHERE id=$1",&[Some(&fix)]).unwrap();
+                    data.insert("id".into(),7_u64.into());json::encode(&Value::Object(data))
+                },
+                12=>{
+                    let Value::Object(data)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
+                    assert_eq!(data["external_task_id"],Value::String(fix.clone()));
+                    format!(r#"{{"id":7,"external_task_id":"{fix}","external_session_id":"fix-child-session"}}"#)
                 },
                 _=>r#"{"id":7,"external_task_id":"forgejo-worker-task","external_session_id":"forgejo-worker-session"}"#.to_owned(),
             };
             write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
-            if index==7{fs::write(&server_service,"revoked-credential").unwrap();}
+            if index==12{fs::write(&server_service,"revoked-credential").unwrap();}
         }
+        (child,fix)
     });
     let mut worker=Worker::start(std::sync::Arc::downgrade(runtime),Config::load(&configuration).unwrap()).unwrap();
     let deadline=Instant::now()+Duration::from_secs(20);
     while !worker.is_finished(){assert!(Instant::now()<deadline,"Review publisher did not halt");std::thread::sleep(Duration::from_millis(20));}
-    worker.shutdown();server.join().unwrap();
-    assert_eq!(setup.query("SELECT t.status,r.status,r.model_ref,j.handoff_gateway FROM forgejo_review_admissions j JOIN tasks t ON t.id=j.task_id JOIN task_runs r ON r.id=j.run_id WHERE j.parent_task_id='forgejo-worker-task'",&[]).unwrap().rows,vec![vec![Some("running".into()),Some("queued".into()),Some("provider:model".into()),Some(review_address.to_string())]]);
-    setup.batch("DELETE FROM task_runs WHERE id IN (SELECT run_id FROM forgejo_review_admissions WHERE parent_task_id='forgejo-worker-task'); DELETE FROM tasks WHERE id IN (SELECT task_id FROM forgejo_review_admissions WHERE parent_task_id='forgejo-worker-task'); DELETE FROM forgejo_review_admissions WHERE parent_task_id='forgejo-worker-task'; DELETE FROM sessions WHERE id='review-child-session'").unwrap();
+    worker.shutdown();let (child,fix)=server.join().unwrap();
+    assert_eq!(setup.query("SELECT t.status,r.status,r.model_ref,j.handoff_gateway FROM forgejo_review_admissions j JOIN tasks t ON t.id=j.task_id JOIN task_runs r ON r.id=j.run_id WHERE j.parent_task_id='forgejo-worker-task'",&[]).unwrap().rows,vec![vec![Some("completed".into()),Some("queued".into()),Some("provider:model".into()),Some(review_address.to_string())]]);
+    assert_eq!(setup.query("SELECT t.agent_type,t.status,r.status,j.handoff_gateway FROM forgejo_review_admissions j JOIN tasks t ON t.id=j.task_id JOIN task_runs r ON r.id=j.run_id WHERE j.parent_task_id=$1",&[Some(&child)]).unwrap().rows,vec![vec![Some("build".into()),Some("running".into()),Some("queued".into()),Some(review_address.to_string())]]);
+    // Corrupt redirects cannot be followed, even with acknowledged receipts.
+    let request=codetether_api::http::Request {
+        method:"POST".into(),target:"/internal/forgejo-publication".into(),body:vec![],trailers:vec![],
+        headers:vec![codetether_api::http::Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}],
+    };
+    let binding=codetether_api::postgres::forgejo_transcript::Binding{tenant:"t1",task:"forgejo-worker-task",repository:"owner/repo",remote_task:7};
+    setup.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{workflow_stage}','\"code\"') WHERE id=$1",&[Some(&fix)]).unwrap();
+    assert!(matches!(runtime.active_forgejo_task(&binding,review_address,"synthetic",&request),Err(codetether_api::postgres::execution_claim::Error::Conflict)));
+    setup.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{workflow_stage}','\"fix\"') WHERE id=$1",&[Some(&fix)]).unwrap();
+    setup.query("UPDATE forgejo_review_admissions SET parent_task_id=task_id WHERE task_id=$1",&[Some(&fix)]).unwrap();
+    let self_link=codetether_api::postgres::forgejo_transcript::Binding{task:&fix,..binding};
+    assert!(matches!(runtime.active_forgejo_task(&self_link,review_address,"synthetic",&request),Err(codetether_api::postgres::execution_claim::Error::Conflict)));
+    for sql in [
+        "DELETE FROM task_runs WHERE task_id IN ($1,$2)",
+        "DELETE FROM tasks WHERE id IN ($1,$2)",
+        "DELETE FROM forgejo_review_admissions WHERE task_id IN ($1,$2)",
+    ] { setup.query(sql,&[Some(&child),Some(&fix)]).unwrap(); }
+    setup.batch("DELETE FROM sessions WHERE id IN ('review-child-session','fix-child-session')").unwrap();
     if added_user {setup.batch("DELETE FROM users WHERE id='test'").unwrap();}
     fs::write(&service,"synthetic-test-credential").unwrap();
     let updated=fs::read_to_string(&configuration).unwrap().replace("\"interval_seconds\":1","\"interval_seconds\":3600");
