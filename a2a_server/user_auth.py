@@ -1175,18 +1175,6 @@ class CheckoutResponse(BaseModel):
     checkout_url: str
 
 
-class PortalRequest(BaseModel):
-    """Request for billing portal session."""
-
-    return_url: str = Field(..., description='URL to return to after portal')
-
-
-class PortalResponse(BaseModel):
-    """Billing portal session response."""
-
-    portal_url: str
-
-
 class BillingStatusResponse(BaseModel):
     """User's billing status."""
 
@@ -1286,44 +1274,4 @@ async def create_checkout(
         )
     except Exception as e:
         logger.error(f'Checkout error: {e}')
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.post('/billing/portal', response_model=PortalResponse)
-async def create_billing_portal(
-    request: PortalRequest,
-    user: Dict[str, Any] = Depends(require_user),
-):
-    """
-    Create a Stripe Billing Portal session.
-
-    Allows user to manage payment methods, view invoices, and cancel subscription.
-    """
-    if not user.get('stripe_customer_id'):
-        raise HTTPException(
-            status_code=400,
-            detail='No billing account. Subscribe first via /billing/checkout.',
-        )
-
-    try:
-        from .user_billing import create_user_billing_portal_session
-
-        portal_url = await create_user_billing_portal_session(
-            user_id=user['id'],
-            return_url=request.return_url,
-        )
-
-        if not portal_url:
-            raise HTTPException(
-                status_code=500, detail='Failed to create portal session'
-            )
-
-        return PortalResponse(portal_url=portal_url)
-
-    except ImportError:
-        raise HTTPException(
-            status_code=503, detail='Billing module not available'
-        )
-    except Exception as e:
-        logger.error(f'Portal error: {e}')
         raise HTTPException(status_code=500, detail=str(e))

@@ -2010,7 +2010,8 @@ the worker and expose the conversion ID through `conversion_halted`;
 independently of inbox processing. The superseded Python webhook router, user
 webhook handlers, conversion tracker, and their startup hooks are removed. Route
 `/v1/webhooks/stripe` to the native listener and enable its inbox and billing worker.
-Checkout creation and billing portal endpoints still reside in Python.
+Checkout creation and tenant billing portal endpoints still reside in Python;
+the user billing portal now runs in Rust.
 `CONVERSION_TRACKING_ENABLED=false` retains the legacy opt-out: automatic billing
 conversion recording and the worker conversion pass are disabled. The newer
 `CODETETHER_BILLING_CONVERSIONS_ENABLED=false` disables only the worker pass.
@@ -2086,5 +2087,24 @@ owner, tenant, request, and customer still match.
 The PostgreSQL integration fixture covers a viewer's own billing, durable claim
 visibility before sending, duplicate suppression, invalid origins, uncertain
 responses, identity revocation, and customer replacement during the remote call.
-The service entry point is not yet registered on the public HTTP router; Python
-portal routes remain until that connection and configuration are complete.
+The service is registered at `POST /v1/users/billing/portal`; the superseded
+Python user-portal route and helper have been removed. The separate tenant portal
+at `/v1/billing/portal` remains in Python.
+
+
+Enable the native user billing portal with `CODETETHER_BILLING_PORTAL_ENABLED=true`,
+`CODETETHER_STRIPE_GATEWAY_ADDR`, `CODETETHER_STRIPE_GATEWAY_TOKEN`, and
+`CODETETHER_BILLING_RETURN_ORIGINS` (comma-separated exact origins, without trailing
+slashes or paths). The gateway must be an explicit nonzero loopback address.
+The portal is independent of the background billing worker. Invalid enabled
+configuration fails startup; a disabled portal returns 503 after authentication.
+For LAN development an origin can be `https://192.168.50.101:3004`.
+
+The request remains `{"return_url":"https://app.example/account"}` and the response
+remains `{"portal_url":"https://billing.stripe.com/..."}`. Clients should send a
+fresh UUID in `Idempotency-Key` for each intended session and reuse that key when
+retrying the same request. Without a key, the server generates one for compatibility;
+it cannot deduplicate a retry that omits the original key. The response includes
+the operation key and uses `Cache-Control: no-store`. Conflicting or previously
+uncertain operations return 409; unknown remote outcomes return 503. Never log
+returned session URLs.

@@ -1,6 +1,7 @@
-"""User checkout creation, billing portal sessions, and task limits.
+"""User checkout creation and task limits.
 
-Stripe webhook processing and conversion delivery are owned by rust-api.
+Stripe webhook processing, user billing portal sessions, and conversion delivery
+are owned by rust-api.
 """
 
 import logging
@@ -193,45 +194,4 @@ async def create_user_checkout_session(
 
     except Exception as e:
         logger.error(f'Failed to create checkout session: {e}')
-        return None
-
-
-async def create_user_billing_portal_session(
-    user_id: str,
-    return_url: str,
-) -> Optional[str]:
-    """
-    Create a Stripe Billing Portal session for user to manage subscription.
-
-    Returns:
-        Portal session URL, or None on error
-    """
-    from .user_auth import get_user_by_id
-
-    user = await get_user_by_id(user_id)
-    if not user:
-        logger.error(f'User {user_id} not found')
-        return None
-
-    customer_id = user.get('stripe_customer_id')
-    if not customer_id:
-        logger.error(f'User {user_id} has no Stripe customer ID')
-        return None
-
-    try:
-        import stripe
-        from .billing_service import get_billing_service
-
-        billing = await get_billing_service()
-        await billing._ensure_initialized()
-
-        session = stripe.billing_portal.Session.create(
-            customer=customer_id,
-            return_url=return_url,
-        )
-
-        return session.url
-
-    except Exception as e:
-        logger.error(f'Failed to create billing portal session: {e}')
         return None

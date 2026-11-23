@@ -630,3 +630,5 @@ pub mod conversion_rules;
 pub mod stripe_creation;
 
 pub mod billing_portal;
+
+pub mod billing_portal_http;

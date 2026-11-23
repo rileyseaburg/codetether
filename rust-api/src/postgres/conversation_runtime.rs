@@ -36,6 +36,7 @@ pub struct McpConfig {
 }
 
 pub struct Runtime<A> {
+    pub billing_portal: Option<super::billing_portal_http::Config>,
     pub execution_publisher: std::sync::Arc<dyn crate::execution::store::Publisher<Error = ()> + Send + Sync>,
     pub loops: super::loop_runtime::Services,
     pub mcp: Option<McpConfig>,
@@ -161,6 +162,7 @@ impl<A: Authenticate> Runtime<A> {
         let token_config = path == super::token_config::PATH;
         let token_pricing = path == super::token_pricing::PATH;
         let token_credits = path == super::token_credits::PATH;
+        let billing_portal = path == super::billing_portal_http::PATH;
         let billing_usage = path == super::billing_usage::PATH;
         let token_budget = path == super::token_budget::PATH;
         let transcript_ingest = super::transcript_ingest::route(path).is_some();
@@ -224,6 +226,7 @@ impl<A: Authenticate> Runtime<A> {
             && !token_config
             && !token_pricing
             && !token_credits
+            && !billing_portal
             && !billing_usage
             && !token_budget
             && !transcript_ingest
@@ -278,6 +281,9 @@ impl<A: Authenticate> Runtime<A> {
             return Some(super::token_credits::handle(request, &identity, super::loop_http::Services {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
             }));
+        }
+        if billing_portal {
+            return Some(super::billing_portal_http::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},now,self.billing_portal.as_ref()));
         }
         if billing_usage {
             return Some(super::billing_usage::handle(request, &identity, super::loop_http::Services {

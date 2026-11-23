@@ -2267,7 +2267,7 @@ fn exercise_conversation_runtime(
     let events = published.clone();
     let mut runtime = Runtime {
         loops: Default::default(),
-        execution_publisher: Arc::new(move |task: &codetether_api::execution::AgentTask| {
+        billing_portal:None,execution_publisher: Arc::new(move |task: &codetether_api::execution::AgentTask| {
             events.lock().unwrap().push(task.clone());
             Err(())
         }),
@@ -2327,6 +2327,13 @@ fn exercise_conversation_runtime(
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_billing_portal(db, &runtime, now);
+    {
+        let request=codetether_api::http::Request{method:"POST".into(),target:codetether_api::postgres::billing_portal_http::PATH.into(),headers:vec![],trailers:vec![],body:br#"{"return_url":"https://app.example/account"}"#.to_vec()};
+        assert_eq!(runtime.handle(&request,now).unwrap().status,401);
+        let mut request=request;request.headers.push(codetether_api::http::Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()});
+        assert_eq!(runtime.handle(&request,now).unwrap().status,503);
+    }
+
     exercise_playbook_admission(db, &runtime, now);
     exercise_funnel_state(db, &runtime, now);
     exercise_conversion_stats(db, &runtime, now);
@@ -6571,7 +6578,7 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
     assert!(matches!(unavailable.authenticate(&duplicate),Err(AccessError::Unauthenticated)));
     let runtime=Runtime {
         authentication:auth,database:config,opa:Opa::new("127.0.0.1:1".parse().unwrap()).unwrap(),roles:Default::default(),loops:Default::default(),
-        execution_publisher:Arc::new(|_:&codetether_api::execution::AgentTask|Err(())),mcp:None,
+        billing_portal:None,execution_publisher:Arc::new(|_:&codetether_api::execution::AgentTask|Err(())),mcp:None,
         workers:codetether_api::workers::ConnectedRegistry::new(3,8).unwrap(),routing:Default::default(),local_bearer:None,local_runtime:None,
     };
     let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -7557,7 +7564,7 @@ fn exercise_notification_dispatch(db: &Database, config: &codetether_api::postgr
     let allowed=Arc::new(AtomicBool::new(true));
     let runtime=Runtime {
         authentication:Auth(allowed.clone()), database:config.clone(), opa, roles:Default::default(), loops:Default::default(),
-        execution_publisher:Arc::new(|_: &codetether_api::execution::AgentTask|Err(())), mcp:None,
+        billing_portal:None,execution_publisher:Arc::new(|_: &codetether_api::execution::AgentTask|Err(())), mcp:None,
         workers:codetether_api::workers::ConnectedRegistry::new(3,8).unwrap(), routing:Default::default(),local_bearer:None,local_runtime:None,
     };
     let mut setup=db.connect();
@@ -9309,7 +9316,7 @@ fn exercise_funnel_state<A: codetether_api::postgres::conversation_runtime::Auth
     use codetether_api::postgres::{conversation_runtime::Runtime,funnel_worker::Options};
     struct Live(Arc<AtomicBool>);
     impl IdentityVerifier for Live {fn verify(&self)->Result<Object,AccessError>{let role=if self.0.load(Ordering::SeqCst){"admin"}else{"viewer"};let Value::Object(v)=json::parse(&format!(r#"{{"user_id":"snapshot-service","tenant_id":"t1","roles":["{role}"],"auth_source":"keycloak","scopes":[]}}"#)).unwrap()else{panic!()};Ok(v)}}
-    let mut worker_runtime=Runtime{execution_publisher:runtime.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:runtime.database.clone(),opa:runtime.opa.clone(),roles:runtime.roles.clone(),workers:runtime.workers.clone(),routing:runtime.routing.clone(),local_bearer:None,local_runtime:None};
+    let mut worker_runtime=Runtime{billing_portal:None,execution_publisher:runtime.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:runtime.database.clone(),opa:runtime.opa.clone(),roles:runtime.roles.clone(),workers:runtime.workers.clone(),routing:runtime.routing.clone(),local_bearer:None,local_runtime:None};
     let live=Arc::new(AtomicBool::new(true));let identity=Arc::new(Live(live.clone()));
     let report=||Report::parse(br#"{"funnelBrain":{},"adBrain":{}}"#);
     let options=||Options{interval:Duration::from_secs(3600),initial_delay:Duration::ZERO};
@@ -10464,5 +10471,26 @@ fn exercise_billing_portal<A>(db:&Database,runtime:&codetether_api::postgres::co
         Ok(Session{id:"bps_stale".into(),url:"https://billing.stripe.com/stale".into()})
     }),Err(Error::Conflict)));
     assert!(matches!(create_with(&services,&identity,request("portal-native-1"),now,|_,_,_|panic!("stale cached result")),Err(Error::Conflict)));
+    // Exercise the actual HTTP handler and wire adapter, including response replay.
+    {
+        use codetether_api::{http::{self,Header,client::LocalClient},postgres::billing_portal_http::{self,Config}};
+        use std::io::{BufReader,Write};
+        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let config=Config::new(LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(5)).unwrap().with_bearer("test-gateway").unwrap(),vec!["https://app.example".into()]).unwrap();
+        let gateway=std::thread::spawn(move||{
+            let (mut socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let req=http::read_request(&mut BufReader::new(&mut socket)).unwrap();
+            assert_eq!(req.target,"/v1/billing_portal/sessions");assert!(String::from_utf8(req.body).unwrap().contains("customer=cus_changed"));
+            let body=r#"{"id":"bps_http","object":"billing_portal.session","customer":"cus_changed","url":"https://billing.stripe.com/session/http"}"#;
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        });
+        let mut req=http::Request{method:"POST".into(),target:billing_portal_http::PATH.into(),headers:vec![Header{name:"Idempotency-Key".into(),value:b"portal-http".to_vec()}],trailers:vec![],body:br#"{"return_url":"https://app.example/account"}"#.to_vec()};
+        let run=|req:&http::Request|billing_portal_http::handle(req,&identity,Services{database:services.database,opa:services.opa,roles:services.roles},now,Some(&config));
+        let first=run(&req);assert_eq!(first.status,200);assert_eq!(json::parse(std::str::from_utf8(&first.body).unwrap()).unwrap(),json::parse(r#"{"portal_url":"https://billing.stripe.com/session/http"}"#).unwrap());
+        gateway.join().unwrap();
+        assert_eq!(run(&req).status,200); // Gateway is gone: cache must serve the result.
+        req.headers.push(Header{name:"idempotency-key".into(),value:b"duplicate".to_vec()});assert_eq!(run(&req).status,422);
+        req.method="GET".into();assert_eq!(run(&req).status,405);
+    }
     c.batch("DELETE FROM stripe_creation_operations WHERE user_id='portal-native'; DELETE FROM users WHERE id='portal-native'").unwrap();
 }

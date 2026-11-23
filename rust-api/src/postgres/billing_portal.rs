@@ -61,7 +61,7 @@ fn customer(services: &Services<'_>, user: &str, tenant: &str) -> Result<String,
         .ok_or(Error::Conflict)?
         .into())
 }
-fn allowed(url: &str, origins: &[&str]) -> bool {
+pub(super) fn allowed(url: &str, origins: &[&str]) -> bool {
     if url.len() > 4096
         || url.chars().any(|c| c.is_control() || c.is_whitespace())
         || url.contains('\\')
