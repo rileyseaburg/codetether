@@ -15,6 +15,32 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
+## Rules and health integration checkpoint (2026-11-23)
+
+At implementation commit ae9ae3c3, both full reproducible checks pass:
+
+- ./rust-api/check.sh check: 294 tests passed, zero failed, with the 12
+  PostgreSQL tests intentionally deferred to the isolated database suite.
+  Strict all-target Clippy and the offline zero-dependency guard also pass.
+- ./rust-api/check.sh postgres: all 12 tests passed, covering five schema
+  tests and seven PostgreSQL transport/runtime tests.
+
+The runtime integration test now includes health-check CRUD, tenant-scoped
+dashboard counts and decision history, owned queue-health monitors, atomic rule
+dispatch, paginated rule discovery, and authorized worker notification.
+These are expanded cases within the existing integration test, so the top-level
+test count does not reflect the number of covered scenarios. Full logs for this
+checkpoint are /tmp/rust-rules-full-check.log and
+/tmp/rust-rules-full-postgres.log on the verification host.
+
+This does not establish application cutover. Direct inspection confirms that
+main.rs still exposes the migration/probe entry point, make dev still starts
+run_server.py, and a2a_server still contains 251 Python source files. The shared
+runtime requires a supplied credential verifier. Security transport/verification
+integration, automatic event and health-rule wiring, cron evaluation, remaining
+API/services/tooling migration, UI cutover, and Python retirement remain open.
+The overall migration goal is incomplete.
+
 ## Authorized runtime rule evaluation (2026-11-23)
 
 Runtime::evaluate_rule_page now connects native rule discovery and atomic
