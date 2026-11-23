@@ -7,11 +7,15 @@ WITH tenant_owner AS MATERIALIZED (
     JOIN tenant_owner owner ON owner.id=w.tenant_id
     JOIN workers worker ON worker.worker_id=w.worker_id AND worker.tenant_id=$3
     WHERE w.id=$2 AND w.tenant_id=$3 AND worker.status='active'
+    AND ($10::text IS NULL OR EXISTS (
+        SELECT 1 FROM tasks root WHERE root.id=$10 AND root.tenant_id=$3
+        AND root.workspace_id=$2 AND COALESCE(root.a2a_context_id,root.id)=root.id
+    ))
     FOR SHARE OF w, worker
 ), created AS (
     INSERT INTO tasks (id,workspace_id,tenant_id,title,prompt,agent_type,status,
-                       priority,metadata,created_at,updated_at)
-    SELECT $1,id,$3,$4,$5,$6,'pending',$7,$8::jsonb,$9,$9 FROM authorized
+                       priority,metadata,created_at,updated_at,a2a_context_id,a2a_input_text)
+    SELECT $1,id,$3,$4,$5,$6,'pending',$7,$8::jsonb,$9,$9,COALESCE($10,$1),$11 FROM authorized
     ON CONFLICT (id) DO NOTHING
     RETURNING id,tenant_id,workspace_id,prompt,metadata,created_at
 ), registered AS (

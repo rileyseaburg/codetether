@@ -102,7 +102,7 @@ pub(crate) fn project(record: &AgentTask) -> Result<Task, Error> {
         ProtoTimestamp::from_stored(record.updated_at()).map_err(|_| Error::InvalidResponse)?;
     // A worker may attach/change its session after creation. That must not
     // change an A2A context already returned to a caller.
-    let context_id = record.id().to_owned();
+    let context_id = record.a2a_context_id().to_owned();
     let artifacts = match row.get("result") {
         None | Some(Value::Null) => vec![],
         Some(value) => vec![Artifact {

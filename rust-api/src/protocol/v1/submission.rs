@@ -1,4 +1,4 @@
-//! New A2A text messages become durable tasks through a verified workspace.
+//! A2A text messages become durable tasks through a verified workspace/context.
 use super::{Content, Role, SendMessageRequest, WireModel, dispatch::Error};
 use crate::{
     conversations::{access::WorkspaceBinding, message_write::CommitError, resume_task::Created},
@@ -25,12 +25,19 @@ pub fn workspace(request: &SendMessageRequest) -> Result<&str, Error> {
     {
         return Err(Error::InvalidParams);
     }
-    if request.message.context_id.is_some()
-        || request.message.task_id.is_some()
+    if request.message.task_id.is_some()
         || !request.message.reference_task_ids.is_empty()
         || !request.message.extensions.is_empty()
     {
         return Err(Error::UnsupportedOperation);
+    }
+    if request
+        .message
+        .context_id
+        .as_ref()
+        .is_some_and(|id| id.is_empty() || id.len() > 1024 || id.chars().any(char::is_control))
+    {
+        return Err(Error::InvalidParams);
     }
     let config = request
         .configuration
@@ -73,6 +80,7 @@ pub fn prepare(
     binding: &WorkspaceBinding,
     config: &routing::Config,
     now: &Timestamp,
+    history: Option<&str>,
 ) -> Result<Write, Error> {
     if workspace(request)? != binding.id() || !binding.may_write() {
         return Err(Error::Forbidden);
@@ -93,7 +101,16 @@ pub fn prepare(
             _ => unreachable!(),
         })
         .collect();
-    let prompt = text.join("\n");
+    let message = text.join("\n");
+    if message.trim().is_empty() || request.message.context_id.is_some() != history.is_some() {
+        return Err(Error::InvalidParams);
+    }
+    let prompt = match history {
+        Some(history) => {
+            format!("Previous conversation (JSON):\n{history}\n\nNew message:\n{message}")
+        }
+        None => message.clone(),
+    };
     if prompt.trim().is_empty()
         || prompt.len() > 1024 * 1024
         || prompt.contains('\0')
@@ -146,8 +163,15 @@ pub fn prepare(
         ]),
         routing,
     };
-    let task = AgentTask::from_prepared(&prepared, &id, now, |w| w == binding.id())
+    let mut task = AgentTask::from_prepared(&prepared, &id, now, |w| w == binding.id())
         .map_err(|_| Error::InvalidParams)?;
+    task.set_a2a_context(
+        request
+            .message
+            .context_id
+            .clone()
+            .unwrap_or_else(|| id.clone()),
+    );
     let row = task.database_values(now);
     let mut parameters = vec![
         Value::String(id),
@@ -159,6 +183,15 @@ pub fn prepare(
     }
     parameters.push(Value::String(json::encode(&row["metadata"])));
     parameters.push(Value::String(now.isoformat()));
+    parameters.push(
+        request
+            .message
+            .context_id
+            .clone()
+            .map(Value::String)
+            .unwrap_or(Value::Null),
+    );
+    parameters.push(Value::String(message));
     Ok(Write { task, parameters })
 }
 impl Write {
@@ -193,7 +226,7 @@ mod tests {
         assert_eq!(workspace(&request()).unwrap(), "workspace");
         let mut input = request();
         input.message.context_id = Some("context".into());
-        assert_eq!(workspace(&input).err(), Some(Error::UnsupportedOperation));
+        assert_eq!(workspace(&input).unwrap(), "workspace");
         let mut input = request();
         input.message.task_id = Some("task".into());
         assert_eq!(workspace(&input).err(), Some(Error::UnsupportedOperation));

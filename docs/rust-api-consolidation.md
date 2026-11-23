@@ -2834,3 +2834,20 @@ authorized task operations, asynchronous/streaming submission and subscription.
 The remaining Python root JSON-RPC server, agent wrappers and worker systems
 are separate migration work. This removal does not claim completion of all
 A2A features or of the overall application cutover.
+
+## Native A2A context continuation
+
+The native submission path now accepts context-only follow-ups, creating a new
+execution while preserving the context returned for the original task. Context
+identity is stored outside mutable worker metadata and protected against updates
+by migration 146. History is loaded only from the authorized tenant/workspace;
+new-task insertion rechecks root ownership. Read permission is required in
+addition to the existing write and budget checks. History is bounded and
+oversized contexts fail before dispatch.
+
+This follows the distinction in the [A2A specification](https://a2a-protocol.org/latest/specification/)
+between a new task in an existing context and a message to an existing task.
+Same-task continuation and the other previously unsupported submission modes
+remain separate work. Integration coverage verifies durable context projection,
+original-result inheritance, metadata mutation resistance, cross-scope denial,
+root reference integrity and duplicate-message suppression.

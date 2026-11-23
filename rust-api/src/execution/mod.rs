@@ -54,6 +54,7 @@ pub enum Error {
 pub struct AgentTask {
     fields: Object,
     updated_at: Timestamp,
+    a2a_context_id: Option<String>,
 }
 impl AgentTask {
     /// Build a new execution record after routing, without committing it.
@@ -227,7 +228,19 @@ impl AgentTask {
             }
             Some(_) => return Err(Error::InvalidTimestamp),
         };
-        Ok(Self { fields, updated_at })
+        let a2a_context_id = match row.get("a2a_context_id") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(id)) if !id.is_empty() && id.len() <= 1024
+                && !id.chars().any(char::is_control) => Some(id.clone()),
+            _ => return Err(Error::InvalidRecord),
+        };
+        Ok(Self { fields, updated_at, a2a_context_id })
+    }
+    pub fn a2a_context_id(&self) -> &str {
+        self.a2a_context_id.as_deref().unwrap_or_else(|| self.id())
+    }
+    pub(crate) fn set_a2a_context(&mut self, context: String) {
+        self.a2a_context_id = Some(context);
     }
     pub fn to_value(&self) -> Value {
         Value::Object(self.fields.clone())

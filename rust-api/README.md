@@ -10177,3 +10177,26 @@ not verify the signature, audience, or user login; `signature_verified` and
 printed. Redirects and discovery-supplied token endpoints are not followed.
 To compare a different transport, configure a different local gateway address;
 the old `--compare-internal` flag and implicit `KEYCLOAK_URL` routing are retired.
+
+### A2A context-only follow-ups
+
+`SendMessage` and `SendStreamingMessage` accept a previously returned
+`contextId` without a `taskId` to create a new text task in the same conversation.
+Use a new `messageId`, `metadata.codetetherWorkspaceId`, and
+`configuration.returnImmediately=true` as for initial submissions. The caller
+needs read and write permission in the original tenant and workspace. Unknown,
+foreign, or different-workspace contexts are denied; an arbitrary client-created
+context ID is not adopted.
+
+Migration 146 stores context identity and the original input separately from
+worker-editable metadata. Follow-ups reuse original inputs rather than
+recursively embedding earlier expanded prompts.
+The original task ID remains the context ID. Follow-up prompts include stored
+conversation inputs, task states and results. Contexts exceeding 100 tasks or
+512 KiB of serialized history are rejected without dispatch rather than silently
+truncated. A root task cannot be deleted while another task references its
+context. Repeating a message ID does not create or publish another task.
+
+This adds new tasks within a context; messages targeting an existing `taskId`,
+blocking completion, non-text inputs, reference-task lists and push notification
+configuration remain unsupported by this submission path.
