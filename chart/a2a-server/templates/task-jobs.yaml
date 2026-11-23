@@ -31,13 +31,16 @@ data:
         "containers":[{
           "name":"worker",
           "image":{{ printf "%s:%s" .Values.harvester.image.repository .Values.harvester.image.tag | toJson }},
-          "command":["python3","/runner/job_worker.py"],
+          "command":["/usr/local/bin/codetether-job-supervisor"],
           "terminationMessagePath":"/tmp/job-result.json",
           "terminationMessagePolicy":"File",
           "securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}},
           "env":[
             {"name":"PATH","value":"/runner:/usr/local/cargo/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"},
-            {"name":"CODETETHER_SERVER","value":"http://a2a-server:8000"},
+            {"name":"CODETETHER_SERVER","value":{{ .Values.taskJobs.serverUrl | default "http://a2a-server:8000" | toJson }}},
+            {{- if .Values.taskJobs.apiGateway }}
+            {"name":"JOB_API_GATEWAY","value":{{ .Values.taskJobs.apiGateway | toJson }}},
+            {{- end }}
             {{- if $spire }}
             {"name":"CODETETHER_SVID_PATH","value":"/svid/jwt_svid.token"},
             {{- else }}
@@ -87,8 +90,6 @@ kind: ConfigMap
 metadata:
   name: {{ include "a2a-server.fullname" . }}-task-job-runner
 data:
-  job_worker.py: |
-{{ .Files.Get "files/job_worker.py" | indent 4 }}
   codetether: |
 {{ .Files.Get "files/codetether-safe-help.sh" | indent 4 }}
 ---

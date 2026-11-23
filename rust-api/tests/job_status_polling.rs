@@ -108,11 +108,7 @@ fn uses_encoded_task_path_bearer_and_never_follows_redirects() {
     );
     thread.join().unwrap();
     assert!(matches!(redirect.accept(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock));
-    for server in [
-        "https://127.0.0.1",
-        "http://192.0.2.1",
-        "http://example.invalid",
-    ] {
+    for server in ["https://127.0.0.1", "http://example.invalid"] {
         assert_eq!(
             LocalStatusSource::new(config(server)).err(),
             Some("job_transport_unavailable")
@@ -233,4 +229,69 @@ fn reloads_svid_for_each_http_request() {
         Err(PollError::Credential)
     );
     server.join().unwrap();
+}
+
+#[test]
+fn resolves_configured_http_names_and_uses_explicit_https_gateway() {
+    for secure in [false, true] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let authority = if secure {
+            "api.example.invalid".to_owned()
+        } else {
+            format!("localhost:{}", address.port())
+        };
+        let url = format!(
+            "{}://{authority}/prefix",
+            if secure { "https" } else { "http" }
+        );
+        let mut settings = config(&url);
+        if secure {
+            settings.poll_gateway = Some(address);
+        }
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let headers = request(&stream);
+            assert!(headers.contains(&format!("Host: {authority}\r\n")));
+            assert!(headers.starts_with("GET /prefix/v1/agent/tasks/task%3A1 HTTP/1.1\r\n"));
+            let body = r#"{"id":"task:1","status":"completed"}"#;
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let mut source = LocalStatusSource::new(settings).unwrap();
+        assert_eq!(
+            source.read(Duration::from_secs(2)),
+            Ok(TaskStatus::Completed)
+        );
+        server.join().unwrap();
+    }
+}
+
+#[test]
+fn gateway_must_be_an_explicit_loopback_socket() {
+    for gateway in [
+        "192.0.2.1:443",
+        "127.0.0.1:0",
+        "localhost:443",
+        "https://127.0.0.1:443",
+    ] {
+        let env = BTreeMap::from([
+            ("JOB_TASK_ID".into(), "task".into()),
+            ("JOB_WORKER_NAME".into(), "worker".into()),
+            (
+                "CODETETHER_SERVER".into(),
+                "https://api.example.invalid".into(),
+            ),
+            ("CODETETHER_TOKEN".into(), "token".into()),
+            ("JOB_API_GATEWAY".into(), gateway.into()),
+        ]);
+        assert!(Config::from_env(&env).is_err());
+    }
+    let mut settings = config("https://api.example.invalid");
+    settings.poll_gateway = Some("192.0.2.1:443".parse().unwrap());
+    assert!(LocalStatusSource::new(settings).is_err());
 }

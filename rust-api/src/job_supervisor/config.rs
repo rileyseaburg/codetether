@@ -21,6 +21,7 @@ pub struct Config {
     pub task_id: String,
     pub worker_name: String,
     pub server: String,
+    pub poll_gateway: Option<std::net::SocketAddr>,
     pub deadline: Duration,
     pub read_only: bool,
     pub workspace: Option<PathBuf>,
@@ -47,6 +48,16 @@ impl Config {
         if !valid_server(server) {
             return Err(INVALID);
         }
+        let poll_gateway = env
+            .get("JOB_API_GATEWAY")
+            .map(|value| {
+                let address: std::net::SocketAddr = value.parse().map_err(|_| INVALID)?;
+                if !address.ip().is_loopback() || address.port() == 0 {
+                    return Err(INVALID);
+                }
+                Ok(address)
+            })
+            .transpose()?;
         let seconds = env
             .get("JOB_DEADLINE_SECONDS")
             .map_or("3600", String::as_str)
@@ -98,6 +109,7 @@ impl Config {
             task_id: task_id.into(),
             worker_name: worker_name.into(),
             server: server.into(),
+            poll_gateway,
             deadline,
             read_only,
             workspace,

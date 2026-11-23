@@ -134,14 +134,20 @@ leaves cleanup ineligible, so rebuild/select the harvester image together with
 the updated supervisor ConfigMap.
 
 The image also contains `/usr/local/bin/codetether-job-supervisor`, integrating
-the native lifecycle for literal-loopback HTTP backends. It sets up blocked
+the native lifecycle for configured HTTP backends and explicit HTTPS gateways. It sets up blocked
 termination signals automatically, launches one targeted worker, polls the API,
 shuts down the worker group, audits coding workspaces, and publishes private
 JSON metadata. Optional absolute `JOB_WORKER_EXECUTABLE`,
 `JOB_WORKING_DIRECTORY`, and `JOB_WORKSPACE_ROOT` support isolated runs.
-The controller still selects the Python supervisor because remote/HTTPS
-transport is not yet supported by this executable. Unsupported URLs fail
-before worker startup; there is no silent fallback to unencrypted remote HTTP.
+The Job template selects this executable; the Python supervisor and its
+ConfigMap copy have been removed. Rebuild/select the harvester image before
+deploying the template. `taskJobs.serverUrl` defaults to
+`http://a2a-server:8000`. HTTP service names resolve under a bounded startup
+wait. For HTTPS, provision a local TLS-verifying gateway and set
+`taskJobs.apiGateway` (the `JOB_API_GATEWAY` environment variable) to its
+loopback socket, for example `127.0.0.1:8443`. This does not provision a gateway
+or alter the worker binary’s server URL. HTTPS without a gateway fails before
+worker startup; neither transport follows redirects or falls back to plaintext.
 
 After building the image, run
 `scripts/harvester/test-native-supervisor-container.sh IMAGE` to check local API

@@ -849,8 +849,7 @@ TERM/KILL escalation. Captured stdout and stderr each have a caller-selected
 limit (at most 4 MiB); errors contain no command output. This requires GNU
 coreutils in the Job image. It is intended for one-shot tools in an isolated
 Job, not for sandboxing hostile commands that escape their process group.
-The native Job bootstrap uses this module; Python job supervision remains
-migration work.
+The native Job bootstrap and supervisor use this module.
 
 `codetether-job-bootstrap` now replaces the Python Job bootstrap. It reserves
 a fresh directory, verifies the pinned Git head before creating a target
@@ -867,8 +866,9 @@ for the native supervisor. Worker exit alone cannot establish success;
 termination and elapsed deadlines override a received completion, and shutdown
 must be confirmed. The `codetether-job-supervisor` executable integrates these
 rules with polling, process ownership, signal handling, and workspace auditing.
-The Python supervisor remains the deployed entrypoint while remote/HTTPS
-transport is unfinished.
+The Job template selects this Rust executable; both Python supervisor copies
+and their superseded tests have been removed. Rebuild/select the harvester image
+before deploying the updated template.
 
 `job_supervisor::audit` implements the native local workspace check with bounded
 Git subprocesses, an explicit environment, and a shared deadline/cancellation
@@ -891,9 +891,10 @@ regular files only, and never falls back to an environment token. Credentials
 use the HTTP client's 4 KiB bearer limit; SVID files may end in LF or CRLF.
 Readiness waiting checks cancellation and an explicit deadline. Server URLs
 support HTTP/HTTPS, DNS/IPv4/bracketed IPv6, and plain path prefixes; credentials,
-queries, fragments, escaping, and traversal segments are rejected. This does
-not implement HTTPS transport: the native client transport boundary is still
-unresolved, and the Python supervisor remains active.
+queries, fragments, escaping, and traversal segments are rejected. HTTPS polling uses an explicit loopback gateway selected by
+`JOB_API_GATEWAY=127.0.0.1:PORT`; the gateway must provide upstream TLS and
+certificate verification. Without that gateway, HTTPS fails before worker
+startup. No TLS library or automatic plaintext fallback is added.
 
 `job_supervisor::polling` adds a single-threaded status poller with one queued
 observation, 2-second intervals, and request timeouts capped at 10 seconds or
@@ -902,9 +903,12 @@ waiting for an in-flight request. Responses received after the deadline are
 discarded; the supervisor must also check its deadline after dequeuing one.
 Status decoding requires the exact task ID and a recognized state, rejects
 duplicate JSON keys, and uses the native parser's 1 MiB response budget.
-`LocalStatusSource` rereads credentials for each request and uses the existing
-literal-loopback HTTP client, without redirects or TLS fallback. Remote/HTTPS
-polling remains outstanding; the executable currently supports local HTTP only.
+`LocalStatusSource` rereads credentials for each request. Configured HTTP URLs
+support DNS, IPv4 and IPv6; DNS resolves once under a ten-second/startup-deadline
+bound and its addresses remain pinned. Connections share the request deadline
+and preserve the configured Host header. HTTPS requires the explicit local
+gateway above. Neither path follows redirects or inherits proxy settings.
+Other service integrations retain their loopback-only HTTP constructor.
 
 `job_supervisor::process` owns a Linux worker session using `/usr/bin/setsid`,
 procfs, and bounded Bash `kill` builtin invocations (with fixed positional
@@ -927,7 +931,7 @@ unblocked INT/TERM/CHLD before creating its session. Shutdown can forward either
 INT or TERM before KILL; the supervisor can preserve exit codes 130/143.
 If both signals are already pending at observation, TERM takes precedence.
 Real-process tests exercise each signal and confirm the worker is reaped.
-This launcher/monitor has not yet replaced the Python supervisor entrypoint.
+The Job template now uses this launcher/monitor.
 
 `job_supervisor::files` creates private Job files in the destination directory.
 The bootstrap uses its atomic JSON result writer, which flushes file data and
@@ -944,8 +948,10 @@ and termination exit codes. Default worker and working paths are
 `/usr/local/bin/codetether`, `/work`, and `/var/lib/codetether/repos`; isolated
 setups may override `JOB_WORKER_EXECUTABLE`, `JOB_WORKING_DIRECTORY`, and
 `JOB_WORKSPACE_ROOT` with absolute paths. `JOB_MIN_FREE_BYTES` enables the
-free-space check. It ships in the harvester image but is not yet selected by
-the controller: unsupported remote/HTTPS URLs fail before worker startup.
+free-space check. It ships in the harvester image and is selected by the Job
+template. Helm settings `taskJobs.serverUrl` and `taskJobs.apiGateway` configure
+the API URL and optional polling gateway; the default uses the cluster HTTP
+service. Gateways must be provisioned separately.
 
 `GET /v1/agent/workflows/github-app` supplies the workflow dashboard from one
 read-only database snapshot. It returns repository/status totals, grouped
@@ -4425,8 +4431,7 @@ already happened.
 Finite Kubernetes Job orchestration now runs in Rust. The Python controller,
 its startup hook and its superseded controller tests have been removed.
 `a2a_server/task_jobs.py` retains only the routing adapter required by the
-remaining Python dispatch caller. The worker supervisor migration is separate;
-this controller change does not replace the supervisor command in templates.
+remaining Python dispatch caller. The Job template also selects the Rust worker supervisor.
 
 Enable scheduling through `CODETETHER_FORGEJO_PUBLICATION_FILE`. The legacy
 `HARVESTER_JOB_REPOS` setting still controls Python dispatch routing, but no

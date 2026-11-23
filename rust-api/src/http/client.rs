@@ -9,6 +9,7 @@ use std::{
 #[derive(Clone)]
 pub struct LocalClient {
     address: SocketAddr,
+    host: String,
     timeout: Duration,
     bearer: Option<String>,
     scheme: &'static str,
@@ -26,12 +27,25 @@ impl LocalClient {
         }
         Ok(Self {
             address,
+            host: address.to_string(),
             timeout,
             bearer: None,
             scheme: "Bearer",
             response_limit: MAX_BODY,
             accept: "application/json",
         })
+    }
+    /// Explicit operator-configured HTTP destination. Only the Job supervisor
+    /// uses DNS/remote HTTP; ordinary service integrations stay loopback-only.
+    pub(crate) fn configured_http(address: SocketAddr, host: &str, timeout: Duration) -> Result<Self, Error> {
+        if address.port() == 0 || timeout.is_zero() || host.is_empty() || host.len() > 320
+            || !host.bytes().all(|b| b.is_ascii_alphanumeric() || b".:-[]".contains(&b)) {
+            return Err(Error::BadRequest);
+        }
+        let mut client = Self::new("127.0.0.1:1".parse().map_err(|_|Error::BadRequest)?, timeout)?;
+        client.address = address;
+        client.host = host.into();
+        Ok(client)
     }
     /// Explicit service credential, never ambient environment or request headers.
     pub fn with_bearer(mut self, token: &str) -> Result<Self, Error> {
@@ -178,7 +192,7 @@ impl LocalClient {
         write!(
             stream,
             "{method} {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: {content_type}\r\nAccept: {}\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Length: {}\r\n",
-            self.address,
+            self.host,
             self.accept,
             body.len()
         )?;

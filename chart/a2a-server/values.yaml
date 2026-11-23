@@ -908,6 +908,9 @@ reviewHarvester:
 
 taskJobs:
   enabled: false
+  serverUrl: "http://a2a-server:8000"
+  # Optional loopback socket for a separately provisioned HTTPS polling gateway.
+  apiGateway: ""
 
 # Public verification keys only. Mounted directories support atomic rotation.
 # Deadlines are fixed UTC epoch seconds; key rotation does not extend them.

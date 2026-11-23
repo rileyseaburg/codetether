@@ -6,7 +6,7 @@ use crate::{
     json::{self, Value},
 };
 use std::{
-    net::{IpAddr, SocketAddr},
+    net::{SocketAddr, ToSocketAddrs},
     sync::mpsc::{self, Receiver, SyncSender, TrySendError},
     thread,
     time::{Duration, Instant},
@@ -65,31 +65,34 @@ pub trait StatusSource: Send + 'static {
 
 pub struct LocalStatusSource {
     config: Config,
-    address: SocketAddr,
+    addresses: Vec<SocketAddr>,
+    host: String,
     path: String,
 }
 impl LocalStatusSource {
-    /// Supports only the native client's literal loopback HTTP transport.
-    /// HTTPS and remote hosts are rejected; there is no downgrade or fallback.
+    /// Direct configured HTTP, or an explicit loopback TLS gateway for HTTPS.
+    /// DNS resolves once before starting the worker, under a bounded wait.
     pub fn new(config: Config) -> Result<Self, &'static str> {
-        let rest = config
-            .server
-            .strip_prefix("http://")
-            .ok_or("job_transport_unavailable")?;
-        let (authority, prefix) = rest.split_once('/').unwrap_or((rest, ""));
-        let address = authority
-            .parse::<SocketAddr>()
-            .or_else(|_| {
-                authority
-                    .trim_start_matches('[')
-                    .trim_end_matches(']')
-                    .parse::<IpAddr>()
-                    .map(|ip| SocketAddr::new(ip, 80))
-            })
-            .map_err(|_| "job_transport_unavailable")?;
-        if !address.ip().is_loopback() {
+        let (secure, rest) = if let Some(rest) = config.server.strip_prefix("http://") {
+            (false, rest)
+        } else if let Some(rest) = config.server.strip_prefix("https://") {
+            (true, rest)
+        } else {
             return Err("job_transport_unavailable");
-        }
+        };
+        let (authority, prefix) = rest.split_once('/').unwrap_or((rest, ""));
+        let addresses = if let Some(gateway) = config.poll_gateway {
+            if !gateway.ip().is_loopback() || gateway.port() == 0 {
+                return Err("job_transport_unavailable");
+            }
+            vec![gateway]
+        } else {
+            if secure {
+                return Err("job_transport_unavailable");
+            }
+            resolve(authority, config.deadline.min(Duration::from_secs(10)))?
+        };
+        let host = authority.to_owned();
         let prefix = if prefix.is_empty() {
             String::new()
         } else {
@@ -109,7 +112,8 @@ impl LocalStatusSource {
         let path = format!("{prefix}/v1/agent/tasks/{task}");
         Ok(Self {
             config,
-            address,
+            addresses,
+            host,
             path,
         })
     }
@@ -117,20 +121,69 @@ impl LocalStatusSource {
 impl StatusSource for LocalStatusSource {
     fn read(&mut self, timeout: Duration) -> Observation {
         let token = self.config.bearer().map_err(|_| PollError::Credential)?;
-        let response = LocalClient::new(self.address, timeout)
-            .map_err(|_| PollError::Transport)?
-            .with_bearer(&token)
-            .map_err(|_| PollError::Credential)?
-            .get_json(&self.path)
-            .map_err(|error| match error {
-                http::Error::PayloadTooLarge => PollError::ResponseTooLarge,
-                _ => PollError::Transport,
-            })?;
+        let start = Instant::now();
+        let mut response = None;
+        for address in &self.addresses {
+            let Some(remaining) = timeout
+                .checked_sub(start.elapsed())
+                .filter(|t| !t.is_zero())
+            else {
+                break;
+            };
+            match LocalClient::configured_http(*address, &self.host, remaining)
+                .map_err(|_| PollError::Transport)?
+                .with_bearer(&token)
+                .map_err(|_| PollError::Credential)?
+                .get_json(&self.path)
+            {
+                Ok(found) => {
+                    response = Some(found);
+                    break;
+                }
+                Err(http::Error::PayloadTooLarge) => return Err(PollError::ResponseTooLarge),
+                Err(_) => (),
+            }
+        }
+        let response = response.ok_or(PollError::Transport)?;
         if response.status != 200 {
             return Err(PollError::Http(response.status));
         }
         decode_status(&response.body, &self.config.task_id)
     }
+}
+
+fn resolve(authority: &str, timeout: Duration) -> Result<Vec<SocketAddr>, &'static str> {
+    let input = if authority.parse::<SocketAddr>().is_ok() {
+        authority.to_owned()
+    } else if authority.starts_with('[') {
+        format!("{authority}:80")
+    } else if authority.contains(':') {
+        authority.to_owned()
+    } else {
+        format!("{authority}:80")
+    };
+    let (send, receive) = mpsc::sync_channel(1);
+    thread::Builder::new()
+        .name("job-api-resolve".into())
+        .spawn(move || {
+            let result = input
+                .to_socket_addrs()
+                .map(|addresses| addresses.take(16).collect::<Vec<_>>());
+            let _ = send.send(result);
+        })
+        .map_err(|_| "job_transport_unavailable")?;
+    let addresses = receive
+        .recv_timeout(timeout)
+        .map_err(|_| "job_transport_unavailable")?
+        .map_err(|_| "job_transport_unavailable")?;
+    if addresses.is_empty()
+        || addresses
+            .iter()
+            .any(|a| a.port() == 0 || a.ip().is_unspecified() || a.ip().is_multicast())
+    {
+        return Err("job_transport_unavailable");
+    }
+    Ok(addresses)
 }
 
 pub struct Poller {

@@ -25,8 +25,8 @@ real SVID would have been rejected. `deploy/argocd/application.yaml` now uses
 2. A `spiffe-helper` native sidecar (init container, `restartPolicy: Always`)
    fetches a JWT-SVID with audience `a2a-server` and keeps
    `/svid/jwt_svid.token` (in-memory emptyDir) fresh before expiry.
-3. `job_worker.py` sets `CODETETHER_SVID_PATH` instead of `CODETETHER_TOKEN`,
-   waits for the first SVID, re-reads it on every request, and passes the
+3. The Job template sets `CODETETHER_SVID_PATH` for `codetether-job-supervisor`,
+   which waits for the first SVID, re-reads it on every request, and passes the
    current value to the worker process.
 4. The server validates signature (SPIRE JWKS), `aud`, `iss`, `exp`, and trust
    domain, then requires the SPIFFE ID to be in `SPIFFE_WORKER_IDS`. Any other
