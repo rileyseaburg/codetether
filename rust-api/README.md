@@ -7308,3 +7308,35 @@ operator-managed installation option; its README uses the native registration
 API instead of the deleted Python adapter. Cloudflare removal preserves other
 hosts, and namespace deletion uses the observed UID rather than deleting a
 replacement resource by name.
+
+## Native administrator role tool
+
+Build `codetether-make-admin` with the other native binaries, then use an existing
+authorized administrator token to grant the realm `admin` role:
+
+```sh
+cargo build --manifest-path rust-api/Cargo.toml --locked --offline --bin codetether-make-admin
+CODETETHER_API_ADDR=127.0.0.1:8003 \
+CODETETHER_ADMIN_TOKEN_FILE=/run/secrets/codetether-admin-token \
+  rust-api/target/debug/codetether-make-admin person@example.test my-realm admin-grant-001
+```
+
+The realm and operation key are explicit. The token is read from a bounded file,
+never from a command argument. The client connects only to a nonzero loopback
+API address; use the existing local gateway boundary for remote deployments.
+This is an authenticated administration tool, not an initial-admin bootstrap.
+
+The tool searches bounded pages, requires exactly one case-insensitive exact
+email match, and sends one `PUT /v1/admin/rbac/users/{id}/roles` with
+`roles:["admin"]`, `add_only:true` and the supplied `Idempotency-Key`. The API
+retains OPA authorization, durable operation records, role creation when needed,
+and verified Keycloak readback. Add-only updates preserve other current roles
+and store the full observed managed-role snapshot in PostgreSQL. Existing PUTs
+without `add_only` retain replacement semantics.
+
+No failed or uncertain write is automatically repeated. Keep the operation key
+for a retry; a completed operation replays its recorded receipt, while an
+unresolved operation requires reconciliation. The tool reports success only
+when the receipt names the requested realm, resolved user ID and `admin` role.
+The former `scripts/make_admin.py` and its unused Python tenant service are
+retired in favor of this path and native signup/provisioning.

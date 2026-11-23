@@ -12779,22 +12779,23 @@ fn exercise_admin_role_assignment<A>(db:&Database,runtime:&codetether_api::postg
     let response=match step{
      1=>{assert_eq!(request.target,"/admin/realms/r1/roles/viewer");r#"{"name":"viewer","id":"viewer-id","clientRole":false}"#},
      3=>{assert_eq!(request.method,"POST");assert_eq!(json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap(),json::parse(r#"[{"name":"viewer","id":"viewer-id"}]"#).unwrap());"{}"},
-     4 if user=="assigned-user"=>r#"[{"name":"viewer","id":"viewer-id","clientRole":false}]"#,
+     4 if user=="assigned-user"=>r#"[{"name":"editor","id":"editor-id","clientRole":false},{"name":"viewer","id":"viewer-id","clientRole":false}]"#,
+     _ if user=="assigned-user"=>r#"[{"name":"editor","id":"editor-id","clientRole":false}]"#,
      _=>"[]"
     };
     if step!=1{assert_eq!(request.target,format!("/admin/realms/r1/users/{user}/role-mappings/realm"));}
     codetether_api::http::write_response(&mut socket,&codetether_api::http::Response::json(if step==3{500}else{200},&json::parse(response).unwrap()),false).unwrap();
    }}
   });
-  let response=call("assigned-user","role-assigned",r#"{"roles":["viewer"]}"#,"admin");assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
-  let replay=call("assigned-user","role-assigned",r#"{"roles":["viewer"]}"#,"admin");assert_eq!(replay.status,200);assert_eq!(json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap(),json::parse(std::str::from_utf8(&replay.body).unwrap()).unwrap());
+  let response=call("assigned-user","role-assigned",r#"{"roles":["viewer"],"add_only":true}"#,"admin");assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+  let replay=call("assigned-user","role-assigned",r#"{"roles":["viewer"],"add_only":true}"#,"admin");assert_eq!(replay.status,200);assert_eq!(json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap(),json::parse(std::str::from_utf8(&replay.body).unwrap()).unwrap());
   assert_eq!(call("assigned-user","role-assigned",r#"{"roles":[],"sync_missing_roles":false}"#,"admin").status,409);
   assert_eq!(call("uncertain-user","role-uncertain",body,"admin").status,503);
   server.join().unwrap();
  });
  assert_eq!(call("uncertain-user","role-new",body,"admin").status,409);
  let mut c=db.connect();
- assert_eq!(c.query("SELECT roles::text FROM rbac_user_roles WHERE tenant_id='t1' AND user_id='assigned-user'",&[]).unwrap().rows,vec![vec![Some("{viewer}".into())]]);
+ assert_eq!(c.query("SELECT roles::text FROM rbac_user_roles WHERE tenant_id='t1' AND user_id='assigned-user'",&[]).unwrap().rows,vec![vec![Some("{editor,viewer}".into())]]);
  assert_eq!(c.query("SELECT status FROM admin_role_operations WHERE id='role-uncertain'",&[]).unwrap().rows,vec![vec![Some("unknown".into())]]);
  assert!(c.query("SELECT user_id FROM rbac_user_roles WHERE user_id='uncertain-user'",&[]).unwrap().rows.is_empty());
  c.batch("DELETE FROM admin_role_operations WHERE actor_id='role-admin'; DELETE FROM rbac_user_roles WHERE user_id='assigned-user'").unwrap();

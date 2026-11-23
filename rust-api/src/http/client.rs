@@ -80,6 +80,11 @@ impl LocalClient {
         self.request_typed("POST", path, body, &[], "application/cloudevents+json")
     }
     /// Explicit JSON replacement/update; no automatic retry.
+    /// Caller supplies and retains the operation key; never retries a PUT.
+    pub fn put_idempotent_json(&self,path:&str,body:&[u8],key:&str)->Result<ClientResponse,Error>{
+        if key.is_empty()||key.len()>128||!key.bytes().all(|b|b.is_ascii_alphanumeric()||b"-_.".contains(&b)){return Err(Error::BadRequest);}
+        self.request_typed("PUT",path,body,&[("Idempotency-Key",key.into())],"application/json")
+    }
     pub fn put_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         self.request("PUT", path, body, &[])
     }

@@ -53,10 +53,12 @@ pub fn handle(
         else {
             return Err(Error::Invalid);
         };
-        if body
-            .keys()
-            .any(|k| !matches!(k.as_str(), "roles" | "realm_name" | "sync_missing_roles"))
-        {
+        if body.keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "roles" | "realm_name" | "sync_missing_roles" | "add_only"
+            )
+        }) {
             return Err(Error::Invalid);
         }
         let realm = match body.get("realm_name") {
@@ -101,6 +103,11 @@ pub fn handle(
             }
             desired.insert(s.to_string());
         }
+        let add_only = match body.get("add_only") {
+            None | Some(Value::Bool(false)) => false,
+            Some(Value::Bool(true)) => true,
+            _ => return Err(Error::Invalid),
+        };
         let actor = text(&user, "user_id")?
             .filter(|s| !s.is_empty())
             .ok_or(Error::Forbidden)?;
@@ -108,11 +115,15 @@ pub fn handle(
         operation = Some(id.clone());
         let values =
             |set: &BTreeSet<String>| Value::Array(set.iter().cloned().map(Value::String).collect());
-        let intent = Value::Object(Object::from([
+        let mut intent = Object::from([
             ("roles".into(), values(&desired)),
             ("managed".into(), values(&managed)),
             ("sync_missing_roles".into(), Value::Bool(sync)),
-        ]));
+        ]);
+        if add_only {
+            intent.insert("add_only".into(), Value::Bool(true));
+        }
+        let intent = Value::Object(intent);
         let mut c = services
             .database
             .connect()
@@ -164,12 +175,27 @@ pub fn handle(
                 }
             }
             let Value::Object(changed) = crate::keycloak_role_assignment::assign(
-                client, &realm, &target, &managed, &desired, &mut check,
+                client,
+                &realm,
+                &target,
+                if add_only { &desired } else { &managed },
+                &desired,
+                &mut check,
             )
             .map_err(|_| Error::OutcomeUnknown)?
             else {
                 return Err(Error::OutcomeUnknown);
             };
+            let Some(Value::Array(current)) = changed.get("current") else {
+                return Err(Error::OutcomeUnknown);
+            };
+            let snapshot = Value::Array(
+                current
+                    .iter()
+                    .filter(|v| matches!(v,Value::String(role) if managed.contains(role)))
+                    .cloned()
+                    .collect(),
+            );
             allowed(identity, &services)?;
             command(&mut c, "BEGIN", Transaction::InTransaction)?;
             let info=one(&mut c,"SELECT jsonb_build_object('tenant_id',(SELECT id FROM tenants WHERE realm_name=$1),'postgres_rls_enabled',COALESCE((SELECT relrowsecurity FROM pg_class WHERE oid=to_regclass('rbac_user_roles')),false))",&[Some(&realm)])?.ok_or(Error::Unavailable)?;
@@ -180,7 +206,7 @@ pub fn handle(
                     "SELECT jsonb_build_object('tenant',set_config('app.current_tenant_id',$1,true))",
                     &[Some(t)],
                 )?;
-                c.query("INSERT INTO rbac_user_roles(tenant_id,realm_name,user_id,roles,source,updated_by) VALUES($1,$2,$3,ARRAY(SELECT jsonb_array_elements_text($4::jsonb)),'admin_update',$5) ON CONFLICT(tenant_id,user_id) DO UPDATE SET realm_name=EXCLUDED.realm_name,roles=EXCLUDED.roles,source=EXCLUDED.source,updated_by=EXCLUDED.updated_by,updated_at=NOW()",&[Some(t),Some(&realm),Some(&target),Some(&json::encode(&values(&desired))),Some(actor)]).map_err(|_|Error::OutcomeUnknown)?;
+                c.query("INSERT INTO rbac_user_roles(tenant_id,realm_name,user_id,roles,source,updated_by) VALUES($1,$2,$3,ARRAY(SELECT jsonb_array_elements_text($4::jsonb)),'admin_update',$5) ON CONFLICT(tenant_id,user_id) DO UPDATE SET realm_name=EXCLUDED.realm_name,roles=EXCLUDED.roles,source=EXCLUDED.source,updated_by=EXCLUDED.updated_by,updated_at=NOW()",&[Some(t),Some(&realm),Some(&target),Some(&json::encode(&snapshot)),Some(actor)]).map_err(|_|Error::OutcomeUnknown)?;
             }
             let mut meta = info.clone();
             meta.insert("opa_managed_roles".into(), values(&managed));
