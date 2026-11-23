@@ -1,5 +1,6 @@
 //! Bounded, direct loopback HTTP requests for local service integrations.
 pub mod proxy;
+pub mod event_stream;
 pub mod object_head;
 use super::{Error, MAX_BODY, MAX_HEADERS, chunked, fields};
 use std::{

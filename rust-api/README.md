@@ -9182,3 +9182,25 @@ are ignored. These explicit resource limits supplement the event grammar.
 The decoder does not open connections, follow redirects, reconnect, authorize
 messages, or generate outbound `Last-Event-ID` headers. HTTP body framing and
 local-agent stream connection wiring are the next layer still to implement.
+
+### Pollable local-agent SSE transport
+
+`http::client::LocalClient::open_events` opens an explicitly configured loopback
+HTTP event stream. It sends the client's explicit credential, validates a 200
+`text/event-stream` response, and incrementally handles connection-close,
+content-length, or chunked framing. Redirects, compressed responses, conflicting
+framing, and forbidden framing/authentication trailers are rejected. Chunk
+payloads are streamed rather than allocated from their declared size.
+
+Each `Connection::poll` processes at most 65,536 input bytes and waits at most
+100 ms for an idle socket. Partial chunk headers, delimiters, and SSE fields
+survive a pending poll. The caller can recheck identity and workspace binding
+between polls and before forwarding messages. The overall connection lifetime
+is capped at 900 seconds, including the bounded handshake. EOF discards an
+incomplete SSE event; truncated HTTP framing fails. Errors and drop shut down
+the socket. The transport does not retry or choose a new destination.
+
+Loopback TCP tests cover explicit headers, all three body-framing modes,
+chunk metadata split across idle polls, malformed framing, MIME/status checks,
+and idle/deadline behavior. Binding this connection to a verified local-agent
+workspace and forwarding its messages remains the next migration step.
