@@ -4457,4 +4457,38 @@ fn exercise_loop_http(db: &Database, address: std::net::SocketAddr) {
     assert_eq!(put(path,r#"{"status":"running"}"#).status,200);
     assert_eq!(put(path,r#"{"status":"stopped"}"#).status,200);
     assert_eq!(probe.query("SELECT status FROM perpetual_loops WHERE id='control-foreign'",&[]).unwrap().rows,vec![vec![Some("running".into())]]);
+    probe.batch("UPDATE perpetual_loops SET persona_slug='control-test',created_at='2020-01-01',status='stopped' WHERE id IN ('control-loop','control-foreign'); INSERT INTO perpetual_loops(id,tenant_id,persona_slug,status,created_at) VALUES ('control-second','t1','control-test','stopped','2020-01-01'); INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,input_state,output_state) VALUES ('control-iteration-one','control-loop',1,'{}','{}'),('control-iteration-two','control-loop',2,'[]','[]'),('control-private','control-foreign',1,'{}','{}');").unwrap();
+    let collection="/v1/proactive/loops";
+    assert_eq!(anonymous.get_json(collection).unwrap().status,401);
+    assert_eq!(client.post_json(collection,b"{}").unwrap().status,405);
+    let page=client.get_json("/v1/proactive/loops?persona_slug=control%2Dtest&status=stopped&limit=1").unwrap();
+    assert_eq!(page.status,200);
+    let text=String::from_utf8(page.body).unwrap();
+    assert!(text.contains("control-loop"));
+    assert!(!text.contains("control-second"));
+    assert!(!text.contains("control-foreign"));
+    assert!(!text.contains("iterations_today_reset_at"));
+    let page=client.get_json("/v1/proactive/loops?persona_slug=control-test&status=stopped&limit=1&offset=1").unwrap();
+    assert_eq!(page.status,200);
+    assert!(String::from_utf8(page.body).unwrap().contains("control-second"));
+    for query in ["limit=201","offset=-1","limit=1&limit=2","tenant_id=t2","persona_slug=%00"] {
+        assert_eq!(client.get_json(&format!("{collection}?{query}")).unwrap().status,422);
+    }
+    let history="/v1/proactive/loops/control-loop/iterations";
+    let page=client.get_json(&format!("{history}?limit=1")).unwrap();
+    assert_eq!(page.status,200);
+    let text=String::from_utf8(page.body).unwrap();
+    assert!(text.contains("control-iteration-two"));
+    assert!(text.contains(r#""input_state":{}"#));
+    assert!(!text.contains("control-iteration-one"));
+    let page=client.get_json(&format!("{history}?limit=1&offset=1")).unwrap();
+    assert_eq!(page.status,200);
+    assert!(String::from_utf8(page.body).unwrap().contains("control-iteration-one"));
+    assert_eq!(client.get_json("/v1/proactive/loops/control-foreign/iterations").unwrap().status,404);
+    assert_eq!(client.get_json("/v1/proactive/loops/absent-loop/iterations").unwrap().status,404);
+    assert_eq!(client.get_json(&format!("{history}?status=running")).unwrap().status,422);
+    probe.batch("INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,output_state) SELECT 'control-large-'||n,'control-loop',n,jsonb_build_object('payload',repeat('x',600000)) FROM generate_series(3,4) n;").unwrap();
+    assert_eq!(client.get_json(&format!("{history}?limit=2")).unwrap().status,413);
+    assert_eq!(client.get_json(&format!("{history}?limit=1")).unwrap().status,200);
+
 }

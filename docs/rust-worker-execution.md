@@ -358,6 +358,19 @@ changes with dispatch; a committed pause prevents subsequent dispatches but
 does not cancel tasks already running. An uncertain commit returns the loop
 ID for a subsequent read.
 
-Loop collection listing, creation, deletion, and iteration-history routes
-still require native implementations. These detail/control routes are wired
+Loop creation and deletion still require native implementations. These detail/control routes are wired
 into the shared runtime; standalone authenticated startup remains unfinished.
+
+### Loop listing and history
+
+GET /v1/proactive/loops now lists the verified tenant's loops, with optional
+status and persona_slug filters. GET /v1/proactive/loops/{id}/iterations
+returns history only after verifying that the parent loop belongs to that
+tenant. Both routes require proactive:read and accept limit (1–200, default 50)
+and nonnegative offset. Ordering includes an ID tie-breaker for stable pages.
+Duplicate, unknown, or invalid query parameters are rejected.
+
+Listings share the detail response projection and hide internal reset
+timestamps. History normalizes non-object state snapshots to empty objects,
+matching the existing response model. Responses larger than one MiB return
+413 so callers can request a smaller page; they are never silently truncated.

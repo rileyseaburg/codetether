@@ -21,9 +21,20 @@ pub struct Services<'a> {
     pub opa: &'a Opa,
     pub roles: &'a RoleConfig,
 }
-pub fn route(path: &str) -> Option<String> {
-    let id = path.strip_prefix("/v1/proactive/loops/")?;
-    crate::conversations::worker_sync_http::segment(id)
+pub enum Route {
+    Collection,
+    Detail(String),
+    Iterations(String),
+}
+pub fn route(path: &str) -> Option<Route> {
+    if path == "/v1/proactive/loops" {
+        return Some(Route::Collection);
+    }
+    let rest = path.strip_prefix("/v1/proactive/loops/")?;
+    if let Some(id) = rest.strip_suffix("/iterations") {
+        return crate::conversations::worker_sync_http::segment(id).map(Route::Iterations);
+    }
+    crate::conversations::worker_sync_http::segment(rest).map(Route::Detail)
 }
 fn patch(body: &[u8]) -> Result<[Option<String>; 5], ()> {
     if body.len() > 256 * 1024 {
@@ -80,7 +91,11 @@ pub fn handle(
     services: Services<'_>,
     now: &Timestamp,
 ) -> Option<Response> {
-    let id = route(request.path())?;
+    let route = route(request.path())?;
+    let id = match &route {
+        Route::Collection => String::new(),
+        Route::Detail(id) | Route::Iterations(id) => id.clone(),
+    };
     let user = match identity.verify() {
         Ok(user) => user,
         Err(error) => return Some(access_failure(error)),
@@ -113,6 +128,14 @@ pub fn handle(
         Ok(true) => (),
         Ok(false) => return Some(failure(403, "forbidden")),
         Err(_) => return Some(failure(503, "policy_unavailable")),
+    }
+    if !matches!(route, Route::Detail(_)) {
+        return Some(super::loop_listing::handle(
+            request,
+            services.database,
+            tenant,
+            route,
+        ));
     }
     if !matches!(request.method.as_str(), "GET" | "PUT") {
         let mut response = failure(405, "method_not_allowed");
@@ -180,44 +203,7 @@ pub fn handle(
         Ok::<_, Error>(row)
     })();
     Some(match result {
-        Ok(Some(mut row)) => {
-            row.insert(
-                "codebase_id".into(),
-                row.get("workspace_id").cloned().unwrap_or(Value::Null),
-            );
-            if !matches!(row.get("state"), Some(Value::Object(_))) {
-                row.insert("state".into(), Value::Object(Object::new()));
-            }
-            // Project the public response; keep internal reset timestamps private.
-            let row: Object = row
-                .iter()
-                .filter(|(key, _)| {
-                    [
-                        "id",
-                        "tenant_id",
-                        "user_id",
-                        "persona_slug",
-                        "codebase_id",
-                        "status",
-                        "state",
-                        "iteration_count",
-                        "iterations_today",
-                        "iteration_interval_seconds",
-                        "max_iterations_per_day",
-                        "daily_cost_ceiling_cents",
-                        "cost_today_cents",
-                        "cost_total_cents",
-                        "last_iteration_at",
-                        "last_heartbeat",
-                        "created_at",
-                        "updated_at",
-                    ]
-                    .contains(&key.as_str())
-                })
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect();
-            no_store(Response::json(200, &Value::Object(row)))
-        }
+        Ok(Some(row)) => no_store(Response::json(200, &response_row(row))),
         Ok(None) => failure(404, "loop_not_found"),
         Err(Error::OutcomeUnknown) => no_store(Response::json(
             503,
@@ -231,4 +217,43 @@ pub fn handle(
         )),
         Err(_) => failure(503, "loop_unavailable"),
     })
+}
+
+pub(super) fn response_row(mut row: Object) -> Value {
+    row.insert(
+        "codebase_id".into(),
+        row.get("workspace_id").cloned().unwrap_or(Value::Null),
+    );
+    if !matches!(row.get("state"), Some(Value::Object(_))) {
+        row.insert("state".into(), Value::Object(Object::new()));
+    }
+    // Project the public response; keep internal reset timestamps private.
+    let row: Object = row
+        .iter()
+        .filter(|(key, _)| {
+            [
+                "id",
+                "tenant_id",
+                "user_id",
+                "persona_slug",
+                "codebase_id",
+                "status",
+                "state",
+                "iteration_count",
+                "iterations_today",
+                "iteration_interval_seconds",
+                "max_iterations_per_day",
+                "daily_cost_ceiling_cents",
+                "cost_today_cents",
+                "cost_total_cents",
+                "last_iteration_at",
+                "last_heartbeat",
+                "created_at",
+                "updated_at",
+            ]
+            .contains(&key.as_str())
+        })
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    Value::Object(row)
 }
