@@ -347,3 +347,6 @@ mod loop_mutation;
 pub mod decision_http;
 
 pub mod proactive_status;
+
+mod health_config;
+pub mod health_http;

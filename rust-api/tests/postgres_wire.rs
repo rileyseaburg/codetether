@@ -4493,6 +4493,7 @@ fn exercise_loop_http(db: &Database, address: std::net::SocketAddr) {
     exercise_loop_crud(db,address);
     exercise_decision_history(db,address);
     exercise_proactive_status(db,address);
+    exercise_health_crud(db,address);
 
 }
 
@@ -4608,4 +4609,88 @@ fn exercise_proactive_status(db:&Database,address:std::net::SocketAddr) {
     for key in ["active_health_checks","failed_health_checks","running_loops","loop_iterations_today","marketing_decisions_today"] {
         assert_eq!(after[key],before[key]);
     }
+}
+
+fn exercise_health_crud(db:&Database,address:std::net::SocketAddr) {
+    use codetether_api::{http::client::{LocalClient,read_response},json::{self,Value}};
+    use std::io::{Write,BufReader};
+    let client=LocalClient::new(address,Duration::from_secs(5)).unwrap().with_bearer("synthetic-test-credential").unwrap();
+    let path="/v1/proactive/health-checks";
+    let send=|method:&str,path:&str,body:&str| {
+        let mut socket=std::net::TcpStream::connect(address).unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(socket,"{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer synthetic-test-credential\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        read_response(&mut BufReader::new(socket)).unwrap()
+    };
+    let object=|bytes:&[u8]|{
+        let Value::Object(row)=json::parse(std::str::from_utf8(bytes).unwrap()).unwrap() else {panic!("object");};
+        row
+    };
+    assert_eq!(LocalClient::new(address,Duration::from_secs(5)).unwrap().get_json(path).unwrap().status,401);
+    assert_eq!(send("DELETE",path,"").status,405);
+    for body in [
+        r#"{}"#, r#"{"name":"probe","check_type":"invalid"}"#,
+        r#"{"name":"probe","check_type":"http","tenant_id":"t2"}"#,
+        r#"{"name":"probe","check_type":"http","user_id":"spoof"}"#,
+        r#"{"name":"probe","check_type":"http","interval_seconds":9}"#,
+        r#"{"name":"probe","check_type":"http","interval_seconds":2147483648}"#,
+        r#"{"name":"probe","check_type":"http","enabled":"true"}"#,
+        r#"{"name":"probe","check_type":"http","check_config":null}"#,
+    ] {assert_eq!(client.post_json(path,body.as_bytes()).unwrap().status,422,"{body}");}
+    let body=br#"{"name":"native-health","check_type":"http","check_config":{"url":"https://example.test/status"}}"#;
+    let mut probe=db.connect();
+    probe.batch("CREATE FUNCTION reject_health_create() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name='native-health' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_health_create AFTER INSERT ON health_checks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_health_create();").unwrap();
+    let rejected=client.post_json(path,body).unwrap();
+    assert_eq!(rejected.status,503);
+    assert!(matches!(object(&rejected.body)["health_check_id"],Value::String(_)));
+    assert_eq!(probe.query("SELECT count(*)::text FROM health_checks WHERE name='native-health'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    probe.batch("DROP TRIGGER reject_health_create ON health_checks; DROP FUNCTION reject_health_create();").unwrap();
+    let created=client.post_json(path,body).unwrap();
+    assert_eq!(created.status,201);
+    let created=object(&created.body);
+    let Value::String(id)=&created["id"] else {panic!("id");};
+    assert_eq!(created["tenant_id"],Value::String("t1".into()));
+    assert!(matches!(created["user_id"],Value::String(_)));
+    assert_eq!(created["interval_seconds"],300_i64.into());
+    assert_eq!(created["enabled"],Value::Bool(true));
+    assert_eq!(created["last_status"],Value::String("unknown".into()));
+    assert_eq!(created["next_check_at"],created["created_at"]);
+    let detail=format!("{path}/{id}");
+    probe.query("UPDATE health_checks SET last_status='failed',consecutive_failures=7,last_result='{\"reason\":\"fixture\"}'::jsonb WHERE id=$1",&[Some(id)]).unwrap();
+    assert_eq!(send("PUT",&detail,r#"{"check_type":"metric"}"#).status,422);
+    assert_eq!(send("PUT",&detail,r#"{"last_status":"healthy"}"#).status,422);
+    assert_eq!(send("PUT",&detail,r#"{}"#).status,422);
+    let updated=send("PUT",&detail,r#"{"enabled":false,"interval_seconds":60,"description":"edited"}"#);
+    assert_eq!(updated.status,200);
+    let updated=object(&updated.body);
+    assert_eq!(updated["enabled"],Value::Bool(false));
+    assert_eq!(updated["interval_seconds"],60_i64.into());
+    assert_eq!(updated["last_status"],Value::String("failed".into()));
+    assert_eq!(updated["consecutive_failures"],7_i64.into());
+    assert_eq!(updated["next_check_at"],created["next_check_at"]);
+    probe.batch("INSERT INTO health_checks(id,tenant_id,name,check_type,last_status,created_at) VALUES ('health-a-foreign','t2','foreign','metric','degraded','2099-01-01'),('health-b-own','t1','own','metric','degraded','2099-01-01'),('health-c-own','t1','own2','metric','degraded','2099-01-01');").unwrap();
+    let foreign=format!("{path}/health-a-foreign");
+    assert_eq!(client.get_json(&foreign).unwrap().status,404);
+    assert_eq!(send("PUT",&foreign,r#"{"name":"changed"}"#).status,404);
+    assert_eq!(send("DELETE",&foreign,"").status,404);
+    let listed=client.get_json(&format!("{path}?check_type=metric&last_status=degraded&limit=1&offset=1")).unwrap();
+    assert_eq!(listed.status,200);
+    let Value::Array(listed)=json::parse(std::str::from_utf8(&listed.body).unwrap()).unwrap() else {panic!("array");};
+    assert_eq!(listed.len(),1);
+    let Value::Object(row)=&listed[0] else {panic!("row");};
+    assert_eq!(row["id"],Value::String("health-c-own".into()));
+    for q in ["tenant_id=t2","limit=0","limit=201","offset=-1","limit=1&limit=2","last_status=oops","check_type=%00"] {
+        assert_eq!(client.get_json(&format!("{path}?{q}")).unwrap().status,422);
+    }
+    probe.batch("CREATE FUNCTION reject_health_change() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.name='native-health' THEN RAISE EXCEPTION 'test'; END IF; RETURN OLD; END $$; CREATE CONSTRAINT TRIGGER reject_health_change AFTER UPDATE OR DELETE ON health_checks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_health_change();").unwrap();
+    assert_eq!(send("PUT",&detail,r#"{"name":"lost"}"#).status,503);
+    assert_eq!(send("DELETE",&detail,"").status,503);
+    assert_eq!(object(&client.get_json(&detail).unwrap().body)["name"],Value::String("native-health".into()));
+    probe.batch("DROP TRIGGER reject_health_change ON health_checks; DROP FUNCTION reject_health_change();").unwrap();
+    assert_eq!(send("DELETE",&detail,"").status,204);
+    assert_eq!(send("DELETE",&detail,"").status,404);
+    assert_eq!(client.get_json(&detail).unwrap().status,404);
+    probe.batch("UPDATE health_checks SET last_result=jsonb_build_object('large',repeat('x',600000)) WHERE id IN ('health-b-own','health-c-own');").unwrap();
+    assert_eq!(client.get_json(&format!("{path}?check_type=metric&last_status=degraded")).unwrap().status,413);
+    assert_eq!(client.get_json(&format!("{path}?check_type=metric&last_status=degraded&limit=1")).unwrap().status,200);
 }

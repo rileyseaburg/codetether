@@ -15,6 +15,31 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
+## Health-check management in shared Rust runtime (2026-11-23)
+
+The shared runtime implements create/list/get/update/delete at
+/v1/proactive/health-checks. Every operation verifies identity and requires the
+corresponding OPA proactive permission; all SQL is scoped to the verified tenant.
+Creates persist the verified user, generate the ID, and set the initial due time.
+Configuration edits preserve recorded results, failure counters, and due times.
+Callers cannot change ownership, check type, or execution state through updates.
+
+Configuration input is bounded to 256 KiB, with typed fields, a minimum ten-second
+interval, and rejection of unknown fields and explicit nulls. Lists accept bounded
+limit/offset and check-type/status filters, order deterministically, and cap the
+encoded response at 1 MiB. Mutations return success only after confirmed commit;
+an uncertain commit response includes the check ID for inspection. Oversized
+responses abort before committing a mutation.
+
+The PostgreSQL HTTP integration test covers create defaults and identity,
+validation, foreign-tenant isolation, pagination, preserved execution state,
+delete semantics, response limits, and deferred commit failures for all three
+mutations. It and strict all-target Clippy pass.
+
+Probe execution and process-health reporting remain separate, unfinished
+integration work. Rule creation also still needs the native cron evaluator.
+The standalone server has not cut over, so the live Python handlers remain.
+
 ## Proactive summary in shared Rust runtime (2026-11-23)
 
 The authenticated GET /v1/proactive/status route now returns database counts

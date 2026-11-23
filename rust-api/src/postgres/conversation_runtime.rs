@@ -92,6 +92,7 @@ impl<A: Authenticate> Runtime<A> {
         let read = history_http::route(path).is_some()
             || session_details_http::route(path).is_some()
             || session_listing_http::route(path).is_some();
+        let health_config = super::health_http::route(path).is_some();
         let proactive_status = path == super::proactive_status::PATH;
         let decisions = path == super::decision_http::PATH;
         let loop_control = super::loop_http::route(path).is_some();
@@ -111,6 +112,7 @@ impl<A: Authenticate> Runtime<A> {
         if !sync
             && !resume
             && !read
+            && !health_config
             && !proactive_status
             && !decisions
             && !loop_control
@@ -134,6 +136,11 @@ impl<A: Authenticate> Runtime<A> {
             Ok(identity) => identity,
             Err(error) => return Some(failure(error)),
         };
+        if health_config {
+            return super::health_http::handle(request,&identity,super::loop_http::Services {
+                database:&self.database,opa:&self.opa,roles:&self.roles,
+            },now);
+        }
         if proactive_status {
             return Some(super::proactive_status::handle(request,&identity,super::loop_http::Services {
                 database:&self.database,opa:&self.opa,roles:&self.roles,
