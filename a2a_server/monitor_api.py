@@ -1813,10 +1813,6 @@ class AgentTaskCreate(BaseModel):
     worker_personality: Optional[str] = None
 
 
-class WatchModeConfig(BaseModel):
-    """Request model for configuring watch mode."""
-
-    interval: int = 5  # Seconds between task checks
 
 
 # Agent API Router (primary - used by codetether-agent workers via SSE)
@@ -4820,82 +4816,6 @@ async def _read_local_session_messages(
     if session_data:
         return session_data.get('messages', [])
     return []
-
-
-# ========================================
-# Watch Mode Endpoints (Persistent Workers)
-# ========================================
-
-
-@agent_router_alias.post('/workspaces/{workspace_id}/watch/start')
-async def start_watch_mode(
-    workspace_id: str, config: Optional[WatchModeConfig] = None
-):
-    """
-    Start watch mode for a workspace - agent will automatically process tasks.
-
-    The agent will poll for pending tasks and execute them in order of priority.
-    """
-    bridge = get_agent_bridge()
-    if bridge is None:
-        raise HTTPException(
-            status_code=503, detail='Agent bridge not available'
-        )
-
-    workspace = bridge.get_workspace(workspace_id)
-    if not workspace:
-        raise HTTPException(status_code=404, detail='Workspace not found')
-
-    interval = config.interval if config else 5
-
-    success = await bridge.start_watch_mode(workspace_id, interval=interval)
-    if not success:
-        raise HTTPException(
-            status_code=500, detail='Failed to start watch mode'
-        )
-
-    await monitoring_service.log_message(
-        agent_name='CodeTether Agent',
-        content=f'Watch mode started for {workspace.name} (interval: {interval}s)',
-        message_type='system',
-        metadata={'workspace_id': workspace_id, 'interval': interval},
-    )
-
-    return {
-        'success': True,
-        'message': f'Watch mode started for {workspace.name}',
-        'interval': interval,
-    }
-
-
-@agent_router_alias.post('/workspaces/{workspace_id}/watch/stop')
-async def stop_watch_mode(workspace_id: str):
-    """Stop watch mode for a workspace."""
-    bridge = get_agent_bridge()
-    if bridge is None:
-        raise HTTPException(
-            status_code=503, detail='Agent bridge not available'
-        )
-
-    workspace = bridge.get_workspace(workspace_id)
-    if not workspace:
-        raise HTTPException(status_code=404, detail='Workspace not found')
-
-    success = await bridge.stop_watch_mode(workspace_id)
-    if not success:
-        raise HTTPException(status_code=500, detail='Failed to stop watch mode')
-
-    await monitoring_service.log_message(
-        agent_name='CodeTether Agent',
-        content=f'Watch mode stopped for {workspace.name}',
-        message_type='system',
-        metadata={'workspace_id': workspace_id},
-    )
-
-    return {
-        'success': True,
-        'message': f'Watch mode stopped for {workspace.name}',
-    }
 
 
 # Helper function to integrate monitoring with existing A2A server

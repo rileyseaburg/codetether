@@ -3204,11 +3204,12 @@ continues; status distinguishes this using `configured:false`.
 
 Watch status reports durable pending/running counts, the stored interval, and
 whether an active worker is registered. Workspace agent status reads the same
-watch settings. The legacy Python local-process watch loop remains to be replaced;
-these controls consolidate execution through registered workers and do not yet
-replace that local process launcher.
-The Python watch-status route has been removed. Python start/stop and its local
-watch execution code remain until local process supervision is migrated too.
+watch settings. All Python watch routes and the local polling/execution loop have
+been removed. Queued work now requires a registered worker, including for local
+execution. Enabling watch mode does not implicitly launch a local agent. This is
+an intentional consolidation of execution onto the worker claim/lease protocol.
+The unused Python trigger implementation and its Knative dispatch path have also
+been removed; Rust trigger admission owns queue and Knative dispatch.
 
 To enable the existing Rust local-agent supervisor at API startup, set
 `CODETETHER_LOCAL_AGENT_CONFIG` to an absolute JSON file path:
@@ -3244,8 +3245,8 @@ database or adopts a process owned by another API replica. `process_stopped`
 distinguishes stopping a child from an already-stopped/not-owned result;
 `success` also requires successful ownership-checked database cleanup.
 
-This activates local session-resume supervision; the legacy local watch loop
-still needs its task polling and execution moved onto the Rust runtime.
+This activates local session-resume supervision. Queued task execution uses
+registered workers separately from the supervised interactive session process.
 The superseded Python workspace stop route has been removed; bridge shutdown
 cleanup remains until its other Python callers are migrated.
 
@@ -3302,3 +3303,9 @@ The acknowledgment covers the directly owned agent process. It is not a
 process-group or remote-worker termination acknowledgment; independently spawned
 tool processes require their own lifecycle handling.
 The Python workspace interrupt route and bridge interrupt method have been removed.
+
+The agent also exposes `/api/realtime/session/{id}` over WebSocket. Its existing
+`{"type":"cancel"}` command cancels the turn started on that same connection.
+A new connection must begin with a prompt, so this is not a cross-connection
+interrupt endpoint and cannot cancel a turn submitted through the HTTP prompt
+route. The API supervisor still uses owned process termination for that case.
