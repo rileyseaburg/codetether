@@ -1408,35 +1408,6 @@ class AgentBridge:
 
         return []
 
-    async def get_agent_status(
-        self, codebase_id: str
-    ) -> Optional[Dict[str, Any]]:
-        """Get the current status of an agent."""
-        codebase = self._codebases.get(codebase_id)
-        if not codebase:
-            return None
-
-        result = codebase.to_dict()
-
-        # If running, try to get more info from agent API
-        if codebase.agent_port and codebase.session_id:
-            try:
-                session = await self._get_session()
-                base_url = self._get_agent_base_url(codebase.agent_port)
-
-                async with session.get(
-                    f'{base_url}/session/{codebase.session_id}/message',
-                    params={'limit': 10},
-                ) as resp:
-                    if resp.status == 200:
-                        messages = await resp.json()
-                        result['recent_messages'] = messages
-
-            except Exception as e:
-                logger.debug(f'Could not fetch session info: {e}')
-
-        return result
-
     async def send_message(
         self,
         codebase_id: str,

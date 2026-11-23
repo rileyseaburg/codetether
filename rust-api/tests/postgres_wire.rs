@@ -12690,6 +12690,7 @@ fn exercise_agent_trigger_admission<A>(db:&Database,runtime:&codetether_api::pos
     assert!(journal::inspect(config,Scope{tenant:"t1",user:"trigger-admit-user",workspace:workspace.id(),key:"fail"}).unwrap().is_none());
     exercise_agent_trigger_http(runtime, now, &Identity, &request);
     exercise_agent_trigger_queue(db,runtime,now,&Identity);
+    exercise_workspace_agent_status(db,runtime,&Identity);
     assert_eq!(c.query("SELECT tenant_id,workspace_id FROM sessions WHERE id='trigger-session'",&[]).unwrap().rows,vec![vec![Some("t1".into()),Some("trigger-admit-workspace".into())]]);
     c.batch("DELETE FROM agent_trigger_operations WHERE user_id='trigger-admit-user'; DELETE FROM task_runs WHERE user_id='trigger-admit-user'; DELETE FROM tasks WHERE workspace_id='trigger-admit-workspace'; DELETE FROM workspaces WHERE id='trigger-admit-workspace'; DELETE FROM users WHERE id='trigger-admit-user'").unwrap();
 }
@@ -12792,4 +12793,20 @@ fn exercise_agent_trigger_queue<A>(db:&Database,runtime:&codetether_api::postgre
     request.body=br#"{"prompt":"Changed"}"#.to_vec();assert_eq!(agent_trigger_queue::handle(runtime,&request,identity,now).status,409);
     request.body=br#"{"prompt":"Queued work","metadata":{"session_id":"missing"}}"#.to_vec();assert_eq!(agent_trigger_queue::handle(runtime,&request,identity,now).status,403);
     c.batch("UPDATE workspaces SET worker_id=NULL WHERE id='trigger-admit-workspace'; DELETE FROM workers WHERE worker_id='trigger-queue-worker'").unwrap();
+}
+
+fn exercise_workspace_agent_status<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,identity:&impl codetether_api::policy::access::IdentityVerifier){
+    use codetether_api::{http::Request,json::{self,Value},postgres::{workspace_agent_status,loop_http::Services}};
+    let mut c=db.connect();
+    c.batch("INSERT INTO session_messages(id,session_id,role,content) SELECT 'status-message',session_id,'user','owned-message' FROM workspaces WHERE id='trigger-admit-workspace'; INSERT INTO workspaces(id,name,path,tenant_id) VALUES('foreign-status-workspace','Foreign','/foreign-status','t2'); INSERT INTO sessions(id,workspace_id,tenant_id) VALUES('foreign-status-session','foreign-status-workspace','t2'); INSERT INTO session_messages(id,session_id,role,content) VALUES('foreign-status-message','foreign-status-session','user','private-message')").unwrap();
+    let mut request=Request{method:"GET".into(),target:"/v1/agent/workspaces/trigger-admit-workspace/status".into(),headers:vec![],body:vec![],trailers:vec![]};
+    let read=|r:&Request|workspace_agent_status::handle(r,identity,Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles});
+    let response=read(&request);assert_eq!(response.status,200);let body=String::from_utf8(response.body).unwrap();assert!(body.contains("owned-message"));assert!(!body.contains("private-message"));
+    let Value::Object(value)=json::parse(&body).unwrap() else{panic!()};assert_ne!(value["session_id"],Value::Null);
+    c.batch("UPDATE workspaces SET session_id='foreign-status-session' WHERE id='trigger-admit-workspace'").unwrap();
+    let response=read(&request);assert_eq!(response.status,200);let Value::Object(value)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else{panic!()};assert_eq!(value["session_id"],Value::Null);assert_eq!(value["recent_messages"],Value::Array(vec![]));
+    request.target="/v1/agent/workspaces/foreign-status-workspace/status".into();assert_eq!(read(&request).status,404);
+    request.target="/v1/agent/workspaces/trigger-admit-workspace/status?unexpected=1".into();assert_eq!(read(&request).status,422);
+    request.method="POST".into();assert_eq!(read(&request).status,405);
+    c.batch("DELETE FROM workspaces WHERE id='foreign-status-workspace'").unwrap();
 }

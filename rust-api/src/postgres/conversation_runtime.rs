@@ -154,6 +154,7 @@ impl<A: Authenticate> Runtime<A> {
         let decisions = path == super::decision_http::PATH || path == super::decision_http::MARKETING_PATH;
         let loop_control = super::loop_http::route(path).is_some();
         let tenant = path == "/v1/tenants/me";
+        let workspace_status = super::workspace_agent_status::route(path).is_some();
         let workspaces = super::workspace_http::recognizes(path);
         let workers = super::worker_http::route(path).is_some();
         let heartbeat = super::worker_heartbeat::route(path).is_some();
@@ -238,6 +239,7 @@ impl<A: Authenticate> Runtime<A> {
             && !decisions
             && !loop_control
             && !tenant
+            && !workspace_status
             && !workspaces
             && !workers
             && !heartbeat
@@ -580,6 +582,7 @@ impl<A: Authenticate> Runtime<A> {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
             }));
         }
+        if workspace_status {return Some(super::workspace_agent_status::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));}
         if agent_trigger {return Some(super::agent_trigger_http::from_environment(self,request,&identity,now));}
         if dispatch_create {return Some(super::dispatch_create::from_environment(self,request,&identity,now));}
         if dispatch_read {return Some(super::dispatch_read::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));}

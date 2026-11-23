@@ -3460,22 +3460,6 @@ async def stop_agent(workspace_id: str):
     return {'success': success}
 
 
-@agent_router_alias.get('/workspaces/{workspace_id}/status')
-async def get_agent_status(workspace_id: str):
-    """Get the current status of an agent."""
-    bridge = get_agent_bridge()
-    if bridge is None:
-        raise HTTPException(
-            status_code=503, detail='Agent bridge not available'
-        )
-
-    status = await bridge.get_agent_status(workspace_id)
-    if not status:
-        raise HTTPException(status_code=404, detail='Workspace not found')
-
-    return status
-
-
 def _parse_agent_output_line(
     line: str,
     task_id: str,

@@ -718,3 +718,5 @@ pub mod agent_trigger_config;
 pub mod agent_trigger_http;
 
 pub mod agent_trigger_queue;
+
+pub mod workspace_agent_status;

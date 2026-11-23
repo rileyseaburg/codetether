@@ -3171,3 +3171,16 @@ polling workers and the response includes `X-CodeTether-Publication-Errors`.
 An invalid backend setting or failed Knative delivery never falls back to the
 queue. The workspace trigger endpoint now belongs to Rust; other Python worker
 lifecycle callers still need replacement before the full application cutover.
+
+
+`GET /v1/agent/workspaces/{workspace_id}/status` reads durable workspace state
+and the ten latest stored messages for its current session. It requires both
+`codebases:read` and `sessions:read`. Session and worker joins enforce tenant
+ownership; a stale or cross-workspace session pointer contributes neither its ID
+nor messages. Responses are uncached and capped at 1 MB. The endpoint makes no
+requests to ports or addresses stored in workspace data. Messages reflect the
+latest synchronized transcript, not a direct live-agent query.
+
+Trigger admission updates the workspace's current session in the same transaction
+as its task and run. Idempotent replays do not overwrite a newer session pointer.
+The former Python status route and its bridge method have been removed.

@@ -137,6 +137,11 @@ fn admit_inner(
     c.query("INSERT INTO sessions(id,workspace_id,tenant_id) VALUES($1,$2,$3) ON CONFLICT(id) DO NOTHING",&[Some(a.session),Some(a.scope.workspace),Some(a.scope.tenant)]).map_err(|_|Error::Unavailable)?;
     one(&mut c,"SELECT jsonb_build_object('id',id) FROM sessions WHERE id=$1 AND workspace_id=$2 AND (tenant_id=$3 OR tenant_id IS NULL) FOR SHARE",&[Some(a.session),Some(a.scope.workspace),Some(a.scope.tenant)])?.ok_or(Error::Forbidden)?;
     execution_create::create_in_transaction(&mut c, a.workspace, &prepared, a.task, a.now)?;
+    let updated=c.query("UPDATE workspaces SET session_id=$3,updated_at=$4::timestamptz WHERE id=$1 AND tenant_id=$2",&[Some(a.scope.workspace),Some(a.scope.tenant),Some(a.session),Some(&a.now.isoformat())]).map_err(|_|Error::Unavailable)?;
+    if updated.command != "UPDATE 1" {
+        return Err(Error::Forbidden);
+    }
+
     let model = match prepared.arguments.get("metadata") {
         Some(Value::Object(m)) => text(m, "model")?,
         _ => None,
