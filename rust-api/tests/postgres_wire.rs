@@ -20207,6 +20207,7 @@ fn native_user_profile_checks_owner_tenant_and_live_authority() {
     c.batch("UPDATE users SET status='suspended' WHERE id='profile-user'").unwrap();
     assert_eq!(call("GET",user_profile::PATH,&identity("profile-tenant",false)).status,404);
     exercise_user_api_keys(&db,&config,&opa);
+    exercise_local_password(&db,&config);
     exercise_atomic_password_reset(&db,&config);
     exercise_password_reset_http(&db,&config,&opa);
     exercise_password_reset_issuance(&db,&config);
@@ -20449,4 +20450,33 @@ fn exercise_api_key_authentication(db:&Database,config:&codetether_api::postgres
     assert!(identity.verify().is_ok());
     assert!(matches!(auth.authenticate(&request("ct_short")),Err(AccessError::Unauthenticated)));
     let mut ambiguous=request(raw);ambiguous.headers.push(ambiguous.headers[0].clone());assert!(matches!(auth.authenticate(&ambiguous),Err(AccessError::Unauthenticated)));
+}
+
+
+fn exercise_local_password(db:&Database,config:&codetether_api::postgres::usage::Config){
+    use codetether_api::{postgres::{local_password::verify,execution_claim::Error},json::Value};
+    let cases=[("correct horse battery staple","$2b$12$BDPkX2WV1iGgTkJn6.H8du9.FOgTFHfjKza.sA25K.t53aVEDK7he"),("pässword漢字","$2b$12$SPEW0Ai.Z4PqrShbfoxqZeKHvA94ikvgd1Ar1VJS2tN/CmLMBRZ4a"),("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx","$2b$12$ucIyHP5lBu9UHHWcTzpx7eKoxaJQc7S3J/2uoulBgIkmyptcUUlIG")];
+    let mut c=db.connect();c.batch("INSERT INTO users(id,email,password_hash,status) VALUES('password-user','password@example.test','unused','active')").unwrap();
+    for (password,hash) in cases {
+        c.query("UPDATE users SET password_hash=$1,last_login_at=NULL WHERE id='password-user'",&[Some(hash)]).unwrap();
+        let user=verify(config,"PASSWORD@EXAMPLE.TEST",password,||true).unwrap();assert_eq!(user.len(),6);assert_eq!(user["id"],Value::String("password-user".into()));assert!(!user.contains_key("password_hash"));
+        assert_eq!(c.query("SELECT last_login_at IS NOT NULL FROM users WHERE id='password-user'",&[]).unwrap().rows[0][0].as_deref(),Some("t"));
+        assert_eq!(verify(config,"password@example.test","incorrect password",||true),Err(Error::Invalid));
+    }
+    let (password,hash)=cases[0];
+    c.query("UPDATE users SET password_hash=$1,last_login_at=NULL WHERE id='password-user'",&[Some(hash)]).unwrap();
+    let mut calls=0;assert_eq!(verify(config,"password@example.test",password,||{calls+=1;calls<3}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT last_login_at IS NULL FROM users WHERE id='password-user'",&[]).unwrap().rows[0][0].as_deref(),Some("t"));
+    assert_eq!(verify(config,"missing@example.test",password,||true),Err(Error::Invalid));
+    for status in ["suspended","pending_verification"]{
+        c.query("UPDATE users SET status=$1 WHERE id='password-user'",&[Some(status)]).unwrap();assert_eq!(verify(config,"password@example.test",password,||true),Err(Error::Invalid));
+    }
+    c.query("UPDATE users SET status='active',password_hash=$1 WHERE id='password-user'",&[Some(&hash.replacen("$2b$","$2a$",1))]).unwrap();assert!(verify(config,"password@example.test",password,||true).is_ok());
+    c.batch("UPDATE users SET password_hash='unsupported-hash' WHERE id='password-user'").unwrap();assert_eq!(verify(config,"password@example.test",password,||true),Err(Error::Invalid));
+    assert_eq!(verify(config,"password@example.test",&"x".repeat(73),||true),Err(Error::Invalid));
+    assert_eq!(verify(config,"password@example.test","has\0nul",||true),Err(Error::Invalid));
+    c.query("UPDATE users SET password_hash=$1 WHERE id='password-user'",&[Some(hash)]).unwrap();
+    c.batch("CREATE FUNCTION reject_login() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected login commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_login AFTER UPDATE ON users DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_login()").unwrap();
+    assert_eq!(verify(config,"password@example.test",password,||true),Err(Error::OutcomeUnknown));
+    c.batch("DROP TRIGGER reject_login ON users; DROP FUNCTION reject_login()").unwrap();
 }

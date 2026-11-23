@@ -7203,3 +7203,24 @@ closed. API keys cannot impersonate SPIFFE workers or enter worker streams.
 The Python verification helper remains temporarily because Python endpoints and
 Keycloak middleware still import it. It can be removed with those remaining
 callers; native authentication does not invoke it.
+
+## Local password verification
+
+`postgres::local_password::verify` authenticates a local email/password against
+an active durable user, returns the six public fields used by the login response,
+and atomically records `last_login_at`. It serializes against concurrent password
+resets with a user-row lock and rechecks authorization before commit. Missing,
+ambiguous, suspended, unverified, malformed-hash and wrong-password cases all
+reject credentials. Missing accounts still execute a synthetic bcrypt check.
+Callers must apply public admission limits before invoking this operation.
+
+The existing PostgreSQL `pgcrypto` service performs bcrypt. Its documented
+[Blowfish variant](https://www.postgresql.org/docs/16/pgcrypto.html#PGCRYPTO-PASSWORD-HASHING-FUNCS)
+is `2a`; the adapter uses that prefix to verify `2a` and Python-generated `2b`
+hashes with passwords limited to 72 UTF-8 bytes and no NUL. Tests use actual
+Python bcrypt fixtures for ASCII, Unicode and a 72-byte password, plus failure,
+authorization rollback and commit-failure cases. Stored password hashes remain
+unchanged. No Rust dependency or Python runtime call is introduced.
+
+Public login wiring and self-issued token handling remain to be migrated; this
+repository operation alone does not enable local-password login in the server.
