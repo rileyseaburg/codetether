@@ -6915,3 +6915,26 @@ Completed rows are excluded. Without a proxy, the previous controller-only
 behavior remains. The native `/health/ready` endpoint retains its
 incomplete-cutover 503 gate, so this does not claim the application migration is
 complete or bypass missing runtime services.
+
+## Retired Python tenant signup and current-tenant lookup
+
+The duplicate Python implementations of `POST /v1/tenants/signup` and
+`GET /v1/tenants/me` have been removed from `a2a_server/tenant_api.py`, together
+with the signup-only request/response models and slug helper. These endpoints
+must be routed to the Rust application. Python is no longer a fallback for
+signup; the remaining Python tenant administration endpoints are still awaiting
+their own cutover.
+
+The Rust signup path requires the configured signup services and an
+`Idempotency-Key` header. The web registration form already supplies a stable
+key for retries of unchanged input. Its integration test covers Keycloak/Vault,
+DNS, instance creation, retries after uncertain writes, and background
+reconciliation. Current-tenant lookup uses the verified identity and returns the
+stored instance URL, namespace, provisioning status and observation timestamp.
+
+The retained behavior intentionally does not include Python's destructive
+best-effort rollback on a signup exception or its premature `completed` result.
+The native operation journal retains uncertain work for reconciliation and
+public readiness checks determine completion when configured. This removal
+does not mark the whole Python runtime, tenant administration, or migration
+complete.
