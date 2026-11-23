@@ -105,6 +105,26 @@ a rejection that commits first therefore prevents a stale success publication.
 Transport failures and inconsistent remote snapshots do not fail the task.
 Corrected failures become eligible for the existing failure reporter.
 
+## Agent provenance verifier
+
+`provenance::verify` implements the local Agent Provenance Framework checks
+needed by GitHub review admission. Trusted session origin and taints are supplied
+separately from the presented envelope. It checks origin continuity, taint
+retention and blocked actions, delegated operation subsets, budget limits, spawn
+depth/fanout, and required provenance dimensions. Budgets use exact nonnegative
+decimal comparisons, including exponent notation, without floating-point rounding.
+Default sensitive actions and taint policies match the Python verifier and may
+be supplied explicitly through `Policy`.
+
+The Rust verifier also rejects root escalation, malformed capability structures,
+changed taint sensitivity, and changed inherited operation constraints. It does
+not interpret a changed constraint as narrower; inherited constraints must remain
+identical. Runtime/output checks establish claim presence only, not cryptographic
+attestation. Absent provenance retains the legacy partial/allowed result; callers
+requiring full provenance must check both `allowed()` and `complete()`.
+The GitHub review handoff and general policy integration still need to call this
+verifier before the Python implementation can be removed.
+
 ## Worker release contract
 
 The Rust API accepts `POST /v1/worker/tasks/release` with `task_id`,
