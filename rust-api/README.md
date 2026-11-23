@@ -4290,11 +4290,30 @@ These adapters remain until the enclosing Temporal orchestration is migrated.
 The Python review-owner periodic reconciler and settled-CI retry loop have been
 removed, including their startup hook. Configure `review_owners` or
 `review_repositories` in the Rust publication worker for periodic review
-progression, missed-event reconciliation, and CI retries. Legacy Python signed
-PR event adapters remain while their enclosing webhook and Temporal workflows
-are migrated; they no longer launch a second periodic review loop.
+progression, missed-event reconciliation, and CI retries. PR review deliveries must now target the Rust API; the retired Python PR
+webhook branch returns HTTP 410 instead of starting a legacy workflow.
 
 A recovery record that fails validation no longer aborts processing of later
 repairs in the same PR. The scheduler services those repairs, then reports the
 first deferred error and skips new repair admission for that tick. Revoked
 service identity or review-workspace access still stops the entire scan.
+
+
+The Python `ForgejoHeadReviewWorkflow`, review capture/chunk execution activities,
+state publisher, and evidence implementation have now been removed. The Python
+Temporal worker no longer registers the head-review workflow. Rust owns the
+review snapshot, bounded chunk execution, result validation, publication,
+timeouts, cancellation and retry progression.
+
+Route PR webhook deliveries to the Rust `/v1/webhooks/forgejo` endpoint configured
+with `CODETETHER_FORGEJO_WEBHOOK_FILE`. Configure the matching
+`review_repositories` (or explicit `review_owners`) in
+`CODETETHER_FORGEJO_PUBLICATION_FILE` to run the review scheduler. The old Python
+endpoint returns HTTP 410 for PR events. Its other webhook types are still part
+of the remaining migration.
+
+Legacy workflow callers retain a read-only current-head review lookup and task
+snapshot activity. The lookup requires an existing Rust-created owner with a
+tenant, workspace, and matching head/workflow identity; a missing owner is
+retryable and does not create a Python workflow. `FORGEJO_SINGLE_REVIEW_REPOS`
+still selects this lookup for legacy callers, but does not start review workers.

@@ -8,7 +8,6 @@ import logging
 from temporalio.worker import Worker
 
 from a2a_server.forgejo_review_owner import activities as review_activities
-from a2a_server.forgejo_review_owner.workflow import HeadReviewWorkflow
 
 from .activities import (
     cancel_task,
@@ -36,7 +35,7 @@ async def run_worker() -> None:
     worker = Worker(
         client,
         task_queue=settings.task_queue,
-        workflows=[ForgejoAgentWorkflow, HeadReviewWorkflow],
+        workflows=[ForgejoAgentWorkflow],
         activities=[
             dispatch_stage,
             dispatch_review,
@@ -45,11 +44,6 @@ async def run_worker() -> None:
             cancel_task,
             finalize_workflow,
             apply_triage,
-            review_activities.prepare,
-            review_activities.dispatch,
-            review_activities.chunk_state,
-            review_activities.complete,
-            review_activities.cancel,
             review_activities.snapshot,
         ],
     )

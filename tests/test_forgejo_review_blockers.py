@@ -157,12 +157,6 @@ async def test_evidence_failure_does_not_copy_exception_secret():
     assert '"unavailable": true' in text
 
 
-def test_empty_diff_is_not_reported_as_oversized():
-    from a2a_server.forgejo_review_owner.evidence import split_diff
-
-    with pytest.raises(ValueError, match='^review_diff_empty$'):
-        split_diff(b'')
-
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('progress', ['new_head_review', 'validation_review', 'needs_input', None])

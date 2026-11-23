@@ -15,17 +15,14 @@ from httpx import ASGITransport, AsyncClient
 
 from a2a_server import forgejo_inbox
 from a2a_server import forgejo_webhooks as fw
-from a2a_server.forgejo_review_owner import hooks
 from a2a_server.git_service import validate_git_url
 
 
 @pytest.mark.asyncio
-async def test_signed_pr_sync_uses_single_owner_even_for_bot_push(
+async def test_legacy_pr_sync_directs_delivery_to_rust(
     app, monkeypatch
 ):
     monkeypatch.setenv('FORGEJO_SINGLE_REVIEW_REPOS', 'owner/repo')
-    start = AsyncMock(return_value='owner-task')
-    monkeypatch.setattr(hooks, 'ensure_review', start)
     payload = {
         'action': 'synchronized',
         'repository': {'full_name': 'owner/repo'},
@@ -33,20 +30,16 @@ async def test_signed_pr_sync_uses_single_owner_even_for_bot_push(
         'sender': {'login': 'codetether-bot'},
     }
     response = await _post(app, payload, event='pull_request_sync')
-    assert response.status_code == 200
-    assert response.json()['review_task_id'] == 'owner-task'
-    start.assert_awaited_once_with('owner/repo', 7)
+    assert response.status_code == 410
+    assert 'Rust API' in response.json()['detail']
 
 
 @pytest.mark.asyncio
 async def test_bad_signature_cannot_start_single_owner(app, monkeypatch):
-    start = AsyncMock()
-    monkeypatch.setattr(hooks, 'ensure_review', start)
     response = await _post(
         app, {'action': 'opened'}, signature='bad', event='pull_request'
     )
     assert response.status_code == 401
-    start.assert_not_awaited()
 
 
 def _payload(
