@@ -38,3 +38,5 @@ pub mod check_redaction;
 pub mod check_output;
 
 pub mod check_plan;
+
+pub mod commit_status;

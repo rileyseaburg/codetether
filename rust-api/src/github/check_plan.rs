@@ -50,7 +50,7 @@ fn timestamp(task: &Object, meta: &Object, key: &str, now: &Timestamp) -> Result
         .into())
 }
 pub fn build(task: &Object, meta: &Object, phase: Phase, now: &Timestamp) -> Result<Plan, Error> {
-    let repo = text(meta, "github_repo").ok_or(Error::Invalid)?;
+    let repo = text(meta, "repo").ok_or(Error::Invalid)?;
     checkout::repository(repo).map_err(|_| Error::Invalid)?;
     let id = text(task, "id").ok_or(Error::Invalid)?;
     if id.len() > 255 || id.chars().any(char::is_control) {
@@ -152,10 +152,10 @@ mod tests {
     #[test]
     fn trusted_routing_state_and_normalized_times() {
         let task = object(
-            r#"{"id":"task-1","status":"timeout","completed_at":"2026-11-23T04:05:06+02:00","metadata":{"github_repo":"attacker/repo"}}"#,
+            r#"{"id":"task-1","status":"timeout","completed_at":"2026-11-23T04:05:06+02:00","metadata":{"repo":"attacker/repo"}}"#,
         );
         let meta = object(
-            r#"{"github_repo":"owner/repo","pr_number":42,"issue_number":12,"head_sha":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","workflow_stage":"review","github_issue_url":"https://user:secret@attacker.test"}"#,
+            r#"{"repo":"owner/repo","pr_number":42,"issue_number":12,"head_sha":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA","workflow_stage":"review","github_issue_url":"https://user:secret@attacker.test"}"#,
         );
         let now = Timestamp::from_epoch_seconds(0.0).unwrap();
         let plan = build(&task, &meta, Phase::Completed, &now).unwrap();
@@ -174,12 +174,12 @@ mod tests {
     fn invalid_proofs_and_times_are_rejected() {
         let task = object(r#"{"id":"task-1","status":"completed"}"#);
         let meta = object(
-            r#"{"github_repo":"owner/repo","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+            r#"{"repo":"owner/repo","head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
         );
         let now = Timestamp::from_epoch_seconds(0.0).unwrap();
         for (key, value) in [
             ("head_sha", "bad"),
-            ("github_repo", "../repo"),
+            ("repo", "../repo"),
             ("completed_at", "tomorrow"),
             ("pr_number", "-1"),
         ] {

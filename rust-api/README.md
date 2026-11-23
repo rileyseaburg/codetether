@@ -391,6 +391,14 @@ repository/PR/issue links, and UTC timestamps. It connects the output renderer
 to the transport without reading task-embedded routing metadata. The transport
 accepts these lifecycle fields and rejects malformed timestamps or links outside
 the configured repository. Durable scheduling and publication hooks remain pending.
+`github::commit_status` supplies the separate
+[commit-status transport](https://docs.github.com/en/rest/commits/statuses#create-a-commit-status).
+It maps lifecycle outcomes to pending/success/failure/error, bounds and redacts
+single-line descriptions, and validates repository links. A successful receipt
+must match the exact commit URL and submitted fields. Rejections remain distinct
+from uncertain responses; the transport does not retry or automatically fall
+back from Checks. Publisher mode selection and durable write reservation still
+need to connect both transports to workflow execution.
 
 ## Agent provenance verifier
 

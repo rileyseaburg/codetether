@@ -106,20 +106,10 @@ impl Client {
         if check.completed_at.is_some() && !matches!(check.state, State::Completed(_)) {
             return Err(Error::Invalid);
         }
-        if check.details_url.is_some_and(|url| {
-            let root = format!("https://github.com/{}", self.repository);
-            url != root
-                && !["/pull/", "/issues/"].iter().any(|path| {
-                    url.strip_prefix(&format!("{root}{path}"))
-                        .is_some_and(|number| {
-                            !number.is_empty()
-                                && number.bytes().all(|b| b.is_ascii_digit())
-                                && number
-                                    .parse::<u64>()
-                                    .is_ok_and(|n| n > 0 && n <= i64::MAX as u64)
-                        })
-                })
-        }) {
+        if check
+            .details_url
+            .is_some_and(|url| !details_url(&self.repository, url))
+        {
             return Err(Error::Invalid);
         }
         let path = existing.map_or_else(
@@ -207,6 +197,20 @@ impl Client {
         }
         Ok(Receipt { id })
     }
+}
+pub(super) fn details_url(repository: &str, url: &str) -> bool {
+    let root = format!("https://github.com/{repository}");
+    url == root
+        || ["/pull/", "/issues/"].iter().any(|path| {
+            url.strip_prefix(&format!("{root}{path}"))
+                .is_some_and(|number| {
+                    !number.is_empty()
+                        && number.bytes().all(|b| b.is_ascii_digit())
+                        && number
+                            .parse::<u64>()
+                            .is_ok_and(|n| n > 0 && n <= i64::MAX as u64)
+                })
+        })
 }
 fn bounded(s: &str, max: usize, empty: bool) -> bool {
     s.len() <= max && !s.contains('\0') && (empty || !s.trim().is_empty())
