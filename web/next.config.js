@@ -1,5 +1,12 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+    allowedDevOrigins: process.env.NODE_ENV === 'development' && process.env.CODETETHER_DEV_ORIGIN
+        ? [new URL(process.env.CODETETHER_DEV_ORIGIN).hostname]
+        : [],
+    // Each local UI instance needs its own compiler cache and Next.js lock.
+    distDir: process.env.NODE_ENV === 'development'
+        ? (process.env.CODETETHER_DEV_DIST_DIR || '.next')
+        : '.next',
     output: 'standalone',
     turbopack: {
         root: __dirname,
@@ -25,6 +32,15 @@ const nextConfig = {
         const cognitionApi = process.env.COGNITION_API_BACKEND
         const a2aApi = process.env.A2A_API_BACKEND
         const rewrites = []
+
+        // Browser traffic stays on the HTTPS UI origin; only the Next.js
+        // server connects to the local HTTP API selected by make dev.
+        if (process.env.NODE_ENV === 'development' && process.env.CODETETHER_DEV_API_URL) {
+            rewrites.push({
+                source: '/api/dev-backend/:path*',
+                destination: `${process.env.CODETETHER_DEV_API_URL}/:path*`,
+            })
+        }
 
         if (cognitionApi) {
             rewrites.push(

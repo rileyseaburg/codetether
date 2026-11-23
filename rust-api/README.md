@@ -2,7 +2,7 @@
 
 This is CodeTether's standard-library-only Rust control plane. It has no third-party crate dependencies. The separate `codetether-agent/` repository remains the worker runtime.
 
-**The application has not cut over.** Normal executable startup applies migrations and serves the implemented APIs on loopback using issuer-bound Keycloak verification. Workload authentication and background-service startup remain incomplete. Root `make dev` still starts the Python API and web UI.
+**The application has not cut over.** Normal executable startup applies migrations and serves the implemented APIs on loopback using issuer-bound Keycloak verification. Workload authentication and background-service startup remain incomplete. Root `make dev` now starts the Rust API and web UI; missing APIs still return migration errors. Legacy `run-all` and `dev-with-worker` have not yet cut over.
 
 ## Worker release contract
 
@@ -174,6 +174,8 @@ curl -i http://127.0.0.1:8003/health/ready
 ```
 
 Liveness returns 200. Readiness and `/health` remain 503 while application cutover is incomplete. The A2A entry points are also still unconnected. Non-loopback listeners are rejected.
+
+Run `make dev` from the repository root to prepare local PostgreSQL, build the Rust API offline, and launch the UI. The root `.env` supplies configuration. `make dev-no-worker` uses an already configured database. The API binds an available loopback port and the UI proxies browser API traffic to it; the launcher prints the UI’s HTTPS LAN URL when Next.js is ready. If either process exits, the other is stopped. There is no Python watcher or automatic SDK generation on this path. Restart after editing Rust. OPA and trusted Keycloak keys must be provisioned separately.
 
 Normal startup requires these exported settings before it applies migrations:
 
