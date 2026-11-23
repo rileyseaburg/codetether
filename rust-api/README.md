@@ -2008,3 +2008,13 @@ the worker and expose the conversion ID through `conversion_halted`;
 `conversions_delivered` reports acknowledged deliveries. Forwarding can be disabled
 independently of inbox processing. Conversion-triggered event-rule delivery still
 needs to be connected before removing the remaining Python conversion hooks.
+
+`rule_dispatch::dispatch_event_once` adds durable source/event/rule identity for
+trusted event producers (migration 060). The source must be authenticated by
+the caller; payload fields do not establish identity or tenant ownership. A
+receipt commits atomically with task creation, rule-run records, and audit data.
+Disabled, filtered, cooldown, and quota skips are also consumed once. Repeated
+deliveries do not publish another task, even with zero rule cooldown. A failed
+commit rolls back both the receipt and effects. The receipt path checks the
+rule's workspace against the live authorized binding before recording a skip.
+Conversion event discovery and invocation of this entry point remain to be wired.

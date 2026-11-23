@@ -5326,6 +5326,7 @@ fn exercise_rule_dispatch(db:&Database,workspace:&codetether_api::conversations:
     let payload=probe.query("SELECT trigger_payload->>'check_status',trigger_payload->'check_result'->>'stuck_tasks' FROM agent_rule_runs WHERE id='health-rule-task-run'",&[]).unwrap().rows;
     assert_eq!(payload,vec![vec![Some("failed".into()),Some("2".into())]]);
     assert_eq!(probe.query("SELECT trigger_count::text FROM agent_rules WHERE id='native-rule-event'",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+    exercise_rule_event_receipts(db,workspace,read_only,now);
     exercise_cron_rules(db,workspace,now);
 }
 
@@ -10327,4 +10328,35 @@ fn exercise_conversion_forward(db:&Database,config:&codetether_api::postgres::us
     assert_eq!(conn.query("SELECT state FROM conversion_deliveries WHERE conversion_id='automatic-two'",&[]).unwrap().rows[0][0].as_deref(),Some("unknown"));
     assert_eq!(batch(config,now,&mut sender,||Ok(())).unwrap().delivered,0);assert_eq!(sender.0,1);
     conn.batch("DELETE FROM conversion_deliveries WHERE conversion_id IN ('automatic-one','automatic-two'); DELETE FROM conversion_events WHERE id IN ('automatic-one','automatic-two')").unwrap();
+}
+
+fn exercise_rule_event_receipts(db:&Database,workspace:&codetether_api::conversations::access::WorkspaceBinding,read_only:&codetether_api::conversations::access::WorkspaceBinding,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{execution::AgentTask,json::{self,Value},postgres::{usage::Config,rule_dispatch::{dispatch_event_once,Request,Trigger},execution_claim::Error},routing};
+    let config=Config{password:db.password(),endpoint:db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    let mut conn=db.connect();
+    conn.batch(r#"INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action,cooldown_seconds) VALUES ('receipt-rule','t1','Conversion receipt','event','{"event_type":"conversion.subscription","filter":{"value_dollars":29}}','{"codebase_id":"create-workspace","prompt":"Inspect conversion"}',0)"#).unwrap();
+    let data=json::parse(r#"{"value_dollars":29,"user_id":"test"}"#).unwrap();
+    let publisher=|_:&AgentTask|Ok::<(),()>(());
+    let run=|source:&str,event:&str,task:&str,data:&Value|dispatch_event_once(&config,&routing::Config::default(),Request{workspace,rule_id:"receipt-rule",run_id:&format!("{task}-run"),task_id:task,now,trigger:Trigger::Event{tenant:"t1",kind:"conversion.subscription",data}},&publisher,source,event);
+    conn.batch("CREATE FUNCTION reject_event_receipt() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'receipt commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_event_receipt AFTER INSERT ON rule_event_receipts DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_event_receipt();").unwrap();
+    assert!(matches!(run("conversion","rollback","receipt-rollback",&data),Err(Error::OutcomeUnknown)));
+    assert!(conn.query("SELECT id FROM tasks WHERE id='receipt-rollback'",&[]).unwrap().rows.is_empty());
+    assert!(conn.query("SELECT event_id FROM rule_event_receipts WHERE rule_id='receipt-rule'",&[]).unwrap().rows.is_empty());
+    conn.batch("DROP TRIGGER reject_event_receipt ON rule_event_receipts; DROP FUNCTION reject_event_receipt();").unwrap();
+    let count=std::thread::scope(|scope|{
+        let a=scope.spawn(||run("conversion","one","receipt-a",&data).unwrap().is_some());
+        let b=scope.spawn(||run("conversion","one","receipt-b",&data).unwrap().is_some());
+        usize::from(a.join().unwrap())+usize::from(b.join().unwrap())
+    });assert_eq!(count,1);
+    assert!(run("conversion","one","receipt-duplicate",&data).unwrap().is_none());
+    assert!(run("another-source","one","receipt-other-source",&data).unwrap().is_some());
+    assert!(run("conversion","filtered","receipt-filtered",&Value::Null).unwrap().is_none());
+    assert!(run("conversion","filtered","receipt-filtered-retry",&data).unwrap().is_none());
+    assert!(matches!(dispatch_event_once(&config,&routing::Config::default(),Request{workspace:read_only,rule_id:"receipt-rule",run_id:"receipt-denied-run",task_id:"receipt-denied",now,trigger:Trigger::Event{tenant:"t1",kind:"conversion.subscription",data:&data}},&publisher,"conversion","denied"),Err(Error::Forbidden)));
+    assert_eq!(conn.query("SELECT count(*)::text FROM tasks WHERE metadata->>'rule_id'='receipt-rule'",&[]).unwrap().rows[0][0].as_deref(),Some("2"));
+    assert_eq!(conn.query("SELECT count(*)::text FROM rule_event_receipts WHERE rule_id='receipt-rule'",&[]).unwrap().rows[0][0].as_deref(),Some("3"));
+    conn.batch(r#"UPDATE agent_rules SET enabled=false,action='{"codebase_id":"other-workspace","prompt":"Not here"}' WHERE id='receipt-rule'"#).unwrap();
+    assert!(matches!(run("conversion","wrong-workspace","receipt-wrong-workspace",&data),Err(Error::Forbidden)));
+    assert!(conn.query("SELECT event_id FROM rule_event_receipts WHERE event_id='wrong-workspace'",&[]).unwrap().rows.is_empty());
+    conn.batch("DELETE FROM autonomous_decisions WHERE task_id IN (SELECT id FROM tasks WHERE metadata->>'rule_id'='receipt-rule'); DELETE FROM tasks WHERE metadata->>'rule_id'='receipt-rule'; DELETE FROM agent_rule_runs WHERE rule_id='receipt-rule'; DELETE FROM rule_event_receipts WHERE rule_id='receipt-rule'; DELETE FROM agent_rules WHERE id='receipt-rule'").unwrap();
 }

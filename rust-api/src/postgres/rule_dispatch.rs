@@ -42,6 +42,43 @@ pub fn dispatch<P: Publisher>(
     request: Request<'_>,
     publisher: &P,
 ) -> Result<Option<Created<P::Error>>, Error> {
+    dispatch_inner(config, routing, request, publisher, None)
+}
+/// Stable source/event identity for authenticated internal event producers.
+/// Receipt, rule run, task, and audit commit atomically; repeats publish nothing.
+pub fn dispatch_event_once<P: Publisher>(
+    config: &Config,
+    routing: &routing::Config,
+    request: Request<'_>,
+    publisher: &P,
+    source: &str,
+    event_id: &str,
+) -> Result<Option<Created<P::Error>>, Error> {
+    if !matches!(request.trigger, Trigger::Event { .. })
+        || source.is_empty()
+        || source.len() > 128
+        || event_id.is_empty()
+        || event_id.len() > 255
+        || source.chars().any(char::is_control)
+        || event_id.chars().any(char::is_control)
+    {
+        return Err(Error::Invalid);
+    }
+    dispatch_inner(
+        config,
+        routing,
+        request,
+        publisher,
+        Some((source, event_id)),
+    )
+}
+fn dispatch_inner<P: Publisher>(
+    config: &Config,
+    routing: &routing::Config,
+    request: Request<'_>,
+    publisher: &P,
+    receipt: Option<(&str, &str)>,
+) -> Result<Option<Created<P::Error>>, Error> {
     let Request {
         workspace,
         rule_id,
@@ -68,17 +105,37 @@ pub fn dispatch<P: Publisher>(
     {
         return Err(Error::Forbidden);
     }
-    let mut connection = config.connect()
-    .map_err(|_| Error::Unavailable)?;
+    let mut connection = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     let row = one(
         &mut connection,
-        "SELECT to_jsonb(r) FROM agent_rules r WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
-        &[Some(rule_id), Some(tenant)],
+        "SELECT to_jsonb(r) FROM agent_rules r WHERE id=$1 AND tenant_id=$2 AND ($3::text IS NULL OR action->>'codebase_id'=$3) FOR UPDATE",
+        &[Some(rule_id), Some(tenant), receipt.map(|_| workspace.id())],
     )?
     .ok_or(Error::Forbidden)?;
+    one(&mut connection,
+        "SELECT jsonb_build_object('id',id) FROM workspaces WHERE id=$1 AND tenant_id=$2 AND path=$3 FOR SHARE",
+        &[Some(workspace.id()),Some(tenant),Some(workspace.path())])?.ok_or(Error::Forbidden)?;
+    if let Some((source, event_id)) = receipt {
+        let inserted = one(
+            &mut connection,
+            "WITH added AS (INSERT INTO rule_event_receipts(source,event_id,rule_id,tenant_id,planned_run_id,planned_task_id,processed_at) VALUES ($1,$2,$3,$4,$5,$6,$7::timestamptz) ON CONFLICT DO NOTHING RETURNING event_id) SELECT to_jsonb(added) FROM added",
+            &[
+                Some(source),
+                Some(event_id),
+                Some(rule_id),
+                Some(tenant),
+                Some(run_id),
+                Some(task_id),
+                Some(&now.isoformat()),
+            ],
+        )?;
+        if inserted.is_none() {
+            return Ok(None);
+        }
+    }
     if row.get("enabled") != Some(&Value::Bool(true)) {
-        return Ok(None);
+        return skip(&mut connection, receipt.is_some());
     }
     let Some(Value::Object(rule_config)) = row.get("trigger_config") else {
         return Err(Error::Invalid);
@@ -90,17 +147,16 @@ pub fn dispatch<P: Publisher>(
     if action_object.get("codebase_id") != Some(&Value::String(workspace.id().into())) {
         return Err(Error::Forbidden);
     }
-    one(&mut connection,
-        "SELECT jsonb_build_object('id',id) FROM workspaces WHERE id=$1 AND tenant_id=$2 AND path=$3 FOR SHARE",
-        &[Some(workspace.id()),Some(tenant),Some(workspace.path())])?.ok_or(Error::Forbidden)?;
     let payload = match trigger {
         Trigger::Cron => {
             if text(&row, "trigger_type")? != Some("cron") {
-                return Ok(None);
+                return skip(&mut connection, receipt.is_some());
             }
             if let Some(value) = row.get("next_run_at").filter(|v| **v != Value::Null) {
                 let due = Timestamp::from_value(value).map_err(|_| Error::Invalid)?;
-                if now.elapsed_utc_micros(&due) < 0 { return Ok(None); }
+                if now.elapsed_utc_micros(&due) < 0 {
+                    return skip(&mut connection, receipt.is_some());
+                }
             }
             let next = crate::cron::configuration::next_run(rule_config, now)
                 .map_err(|_| Error::Invalid)?;
@@ -109,17 +165,20 @@ pub fn dispatch<P: Publisher>(
             one(&mut connection,
                 "WITH updated AS (UPDATE agent_rules SET next_run_at=$2::timestamptz,updated_at=$3::timestamptz WHERE id=$1 RETURNING id) SELECT to_jsonb(updated) FROM updated",
                 &[Some(rule_id),Some(&next.isoformat()),Some(&now.isoformat())])?.ok_or(Error::Unavailable)?;
-            Value::Object(Object::from([("trigger".into(), Value::String("cron".into()))]))
+            Value::Object(Object::from([(
+                "trigger".into(),
+                Value::String("cron".into()),
+            )]))
         }
         Trigger::Event { kind, data, .. } => {
             if text(&row, "trigger_type")? != Some("event") {
-                return Ok(None);
+                return skip(&mut connection, receipt.is_some());
             }
             if kind.is_empty() || kind.len() > 256 || json::encode(data).len() > 256 * 1024 {
                 return Err(Error::Invalid);
             }
             if !rule_condition::event(rule_config, kind, data).map_err(|_| Error::Invalid)? {
-                return Ok(None);
+                return skip(&mut connection, receipt.is_some());
             }
             Value::Object(Object::from([
                 ("trigger".into(), Value::String("event".into())),
@@ -131,7 +190,7 @@ pub fn dispatch<P: Publisher>(
             if text(&row, "trigger_type")? != Some("threshold")
                 || rule_config.get("health_check_id") != Some(&Value::String(check_id.into()))
             {
-                return Ok(None);
+                return skip(&mut connection, receipt.is_some());
             }
             let health=one(&mut connection,
                 "SELECT jsonb_build_object('status',last_status,'result',last_result,'consecutive',consecutive_failures) FROM health_checks WHERE id=$1 AND tenant_id=$2 AND last_checked_at IS NOT NULL FOR SHARE",
@@ -145,7 +204,7 @@ pub fn dispatch<P: Publisher>(
             if !rule_condition::health(rule_config, status, result, consecutive)
                 .map_err(|_| Error::Invalid)?
             {
-                return Ok(None);
+                return skip(&mut connection, receipt.is_some());
             }
             Value::Object(Object::from([
                 ("trigger".into(), Value::String("threshold".into())),
@@ -184,7 +243,7 @@ pub fn dispatch<P: Publisher>(
         )?
         .ok_or(Error::Unavailable)?;
         if allowed.get("allowed") != Some(&Value::Bool(true)) {
-            return Ok(None);
+            return skip(&mut connection, receipt.is_some());
         }
     }
     let name = text(&row, "name")?.ok_or(Error::Invalid)?;
@@ -259,6 +318,12 @@ pub fn dispatch<P: Publisher>(
         publication: publisher.publish(&task),
         task,
     }))
+}
+fn skip<E>(connection: &mut Session, receipt: bool) -> Result<Option<Created<E>>, Error> {
+    if receipt {
+        command(connection, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+    }
+    Ok(None)
 }
 #[allow(clippy::too_many_arguments)]
 fn record_run(
