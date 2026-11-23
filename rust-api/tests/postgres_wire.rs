@@ -14844,3 +14844,64 @@ fn forgejo_recovery_context_uses_scoped_live_evidence() {
     c.batch("UPDATE tasks SET result='invalid' WHERE id='recovery-chunk'").unwrap();
     assert!(matches!(load().unwrap(),State::NeedsInput{blocker,..} if blocker=="review_execution_or_ack_failed"));
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; atomic recovery admission"]
+fn forgejo_recovery_admission_is_atomic_and_replayable() {
+    use codetether_api::{postgres::{forgejo_recovery_admission::{self as admission,Options,Outcome,Subject},forgejo_review_snapshot::Scope,usage,execution_claim::Error},forgejo::client::Client,json::Value,timestamp::Timestamp};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('admission-tenant','admission');
+        INSERT INTO users(id,email,password_hash,tenant_id,status,tasks_limit,concurrency_limit) VALUES('admission-user','admission@example.test','unused','admission-tenant','active',100,10);
+        INSERT INTO workspaces(id,tenant_id,name,path) VALUES('admission-workspace','admission-tenant','W','/w');
+        INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,result,metadata) VALUES
+        ('admission-owner','admission-tenant','admission-workspace','Review','P','completed','Fix parser','{"source":"forgejo-review-owner","review_owner":true,"repo":"org/repo","pr_number":9,"pr_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","branch_name":"repair","review_attempt":1,"review_verdict":"CHANGES_REQUESTED"}'),
+        ('admission-source','admission-tenant','admission-workspace','Source','P','completed',NULL,'{"source":"forgejo-webhook","repo":"org/repo","forgejo_published_pr":{"number":9},"issue_number":3,"forgejo_agent_task_id":7}');"#).unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client=Client::new(listener.local_addr().unwrap(),"synthetic","org/repo",7).unwrap();
+    let server=std::thread::spawn(move||{
+        for i in 0..3 {
+            let (socket,_)=listener.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();
+            assert_eq!(request.method,"GET");
+            let body=if i==1 {
+                assert_eq!(request.target,"/api/v1/repos/org/repo/agent/tasks/7");
+                r#"{"id":7,"issue_index":3,"operation":"fix","status":"completed","branch":"repair"}"#
+            }else{
+                assert_eq!(request.target,"/api/v1/repos/org/repo/pulls/9");
+                r#"{"number":9,"state":"open","head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ref":"repair","repo":{"full_name":"org/repo"}},"base":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"title":"Repair","body":"","html_url":"https://forgejo.example/org/repo/pulls/9"}"#
+            };
+            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let writer=client.observe_recovery_writer(9,"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",3,||Ok(())).unwrap();
+    server.join().unwrap();
+    let scope=Scope{tenant:"admission-tenant",owner:"admission-owner",repository:"org/repo",number:9,head:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"};
+    let options=Options{user:"admission-user",model:"provider:model",api_base:"https://forgejo.example"};
+    let now=Timestamp::now_naive_utc().unwrap();
+    assert!(matches!(admission::admit(&config,&scope,&options,&writer,&now,|subject|{
+        if let Subject::Task(task)=subject {
+            if let Some(Value::Object(meta))=task.get("metadata") {
+                if meta.get("workflow_stage")==Some(&Value::String("review_recovery".into())) {return Err(Error::Forbidden)}
+            }
+        }
+        Ok(())
+    }),Err(Error::Forbidden)));
+    for table in ["task_runs","forgejo_review_admissions"] {
+        assert_eq!(c.query(&format!("SELECT count(*)::text FROM {table}"),&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    }
+    assert_eq!(c.query("SELECT metadata->>'recovery_task_id' FROM tasks WHERE id='admission-owner'",&[]).unwrap().rows,vec![vec![None]]);
+    let Outcome::Admitted(first)=admission::admit(&config,&scope,&options,&writer,&now,|_|Ok(())).unwrap() else {panic!()};
+    assert!(first.created);
+    let Outcome::Admitted(replay)=admission::admit(&config,&scope,&options,&writer,&now,|_|Ok(())).unwrap() else {panic!()};
+    assert!(!replay.created);assert_eq!(first.run_id,replay.run_id);
+    assert_eq!(c.query("SELECT t.status,r.status,r.task_timeout_seconds::text FROM tasks t JOIN task_runs r ON r.task_id=t.id",&[]).unwrap().rows,vec![vec![Some("pending".into()),Some("queued".into()),Some("3600".into())]]);
+    let changed=Options{model:"other:model",..options};
+    assert!(matches!(admission::admit(&config,&scope,&changed,&writer,&now,|_|Ok(())),Err(Error::Conflict)));
+    c.batch("UPDATE tasks SET prompt='tampered' WHERE metadata->>'workflow_stage'='review_recovery'").unwrap();
+    assert!(matches!(admission::admit(&config,&scope,&options,&writer,&now,|_|Ok(())),Err(Error::Conflict)));
+}

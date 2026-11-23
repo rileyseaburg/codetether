@@ -4178,3 +4178,22 @@ admission records, and live child results and checks their chunk hashes. Cached
 validated-output metadata is not sufficient. Missing or invalid blocked evidence
 returns an infrastructure diagnostic. This context loader still requires wiring
 into atomic recovery task/run creation and dispatch.
+
+Native recovery admission now combines issue ownership, tenant/user admission
+locks, managed-source and live-evidence checks, workspace authorization, budget
+and quota checks, and persistent-workspace worker capability checks. It commits
+the build task, queued one-hour run, deduplication record, and owner recovery
+checkpoint in one transaction. An authorization failure before commit rolls
+back all four.
+
+Replaying the same owner attempt returns its existing task/run. The journal
+freezes the model, service user, native request, API origin, prompt, workspace,
+and routing metadata; conflicting replays are rejected. Infrastructure and
+writer-binding failures record a needs-input diagnostic without creating a
+coding task. The persisted legacy state name `dispatched` means admission here;
+the returned result does not claim that a worker was notified.
+
+The admission control callback must revalidate the current writer/PR observation,
+source authorization and pause controls, including while ownership is held.
+Runtime integration, post-commit notification, and recovery outcome verification
+remain to be connected before removing the Python recovery path.

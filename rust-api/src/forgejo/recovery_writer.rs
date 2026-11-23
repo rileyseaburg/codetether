@@ -16,6 +16,15 @@ pub struct ObservedWriter {
     issue: u64,
 }
 impl ObservedWriter {
+    pub fn native_task(&self) -> u64 {
+        self.request
+            .get("id")
+            .and_then(number)
+            .expect("validated native task")
+    }
+    pub fn repository(&self) -> &str {
+        &self.repository
+    }
     pub fn pull_request(&self) -> &PullRequest {
         &self.pr
     }
