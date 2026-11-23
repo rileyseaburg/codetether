@@ -12,6 +12,7 @@ use crate::{
 };
 use std::collections::BTreeSet;
 pub const PATH: &str = "/v1/proactive/decisions";
+pub const MARKETING_PATH: &str = "/v1/proactive/marketing/decisions";
 struct Filter {
     source: Option<String>,
     kind: Option<String>,
@@ -20,7 +21,7 @@ struct Filter {
     offset: u32,
 }
 impl Filter {
-    fn parse(target: &str) -> Result<Self, ()> {
+    fn parse(target: &str, marketing: bool) -> Result<Self, ()> {
         let mut result = Self {
             source: None,
             kind: None,
@@ -55,7 +56,7 @@ impl Filter {
                         return Err(());
                     }
                 }
-                "source" | "decision_type" | "outcome" if value.len() <= 256 => {
+                "source" | "decision_type" | "outcome" if !marketing && value.len() <= 256 => {
                     if !value.is_empty() {
                         *match key.as_str() {
                             "source" => &mut result.source,
@@ -75,6 +76,7 @@ pub fn handle(
     identity: &impl IdentityVerifier,
     services: Services<'_>,
 ) -> Response {
+    let marketing = request.path() == MARKETING_PATH;
     let user = match identity.verify() {
         Ok(user) => user,
         Err(error) => return access_failure(error),
@@ -87,7 +89,11 @@ pub fn handle(
     };
     let input = match build_input(
         &user,
-        "decisions:read",
+        if marketing {
+            "proactive:read"
+        } else {
+            "decisions:read"
+        },
         &Object::from([
             ("tenant_id".into(), Value::String(tenant.clone())),
             ("type".into(), Value::String("autonomous_decision".into())),
@@ -107,18 +113,17 @@ pub fn handle(
         response.headers.push(("Allow".into(), "GET".into()));
         return response;
     }
-    let filter = match Filter::parse(&request.target) {
+    let filter = match Filter::parse(&request.target, marketing) {
         Ok(filter) if request.body.is_empty() => filter,
         _ => return failure(422, "invalid_decision_filter"),
     };
     let result = (|| {
         let config = services.database;
-        let mut connection = config.connect()
-        .map_err(|_| Error::Unavailable)?;
+        let mut connection = config.connect().map_err(|_| Error::Unavailable)?;
         command(&mut connection, "BEGIN", Transaction::InTransaction)?;
         let data = rows(
             &mut connection,
-            "SELECT to_jsonb(d) FROM autonomous_decisions d WHERE tenant_id=$1 AND ($2::text IS NULL OR source=$2) AND ($3::text IS NULL OR decision_type=$3) AND ($4::text IS NULL OR outcome=$4) ORDER BY created_at DESC,id LIMIT $5::integer OFFSET $6::integer",
+            "SELECT to_jsonb(d) FROM autonomous_decisions d WHERE tenant_id=$1 AND ($2::text IS NULL OR source=$2) AND ($3::text IS NULL OR decision_type=$3) AND ($4::text IS NULL OR outcome=$4) AND (NOT $7::boolean OR source IN ('marketing_automation','marketing_orchestrator','marketing_loop')) ORDER BY created_at DESC,id LIMIT $5::integer OFFSET $6::integer",
             &[
                 Some(tenant),
                 filter.source.as_deref(),
@@ -126,6 +131,7 @@ pub fn handle(
                 filter.outcome.as_deref(),
                 Some(&filter.limit.to_string()),
                 Some(&filter.offset.to_string()),
+                Some(if marketing { "true" } else { "false" }),
             ],
         )?;
         command(&mut connection, "ROLLBACK", Transaction::Idle)?;

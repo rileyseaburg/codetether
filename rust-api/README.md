@@ -1372,3 +1372,12 @@ Creating a loop requires an accessible workspace (`workspace_id` or the legacy
 The existing PostgreSQL HTTP integration suite covers these operations, ownership
 checks, stable pagination, payload limits, and rollback on commit failures.
 Python's remaining proactive module contains only status and marketing routes.
+
+`GET /v1/proactive/marketing/decisions` now shares the native decision-history
+handler with a fixed marketing-source filter and `proactive:read` authorization.
+Only the verified tenant's `marketing_automation`, `marketing_orchestrator`, and
+`marketing_loop` records are returned, with bounded limit/offset pagination and
+stable ordering. Migration 047 fixes the audit source constraint, which previously
+rejected those producer names. The duplicate Python route is removed. General
+proactive status still needs its live service-health fields migrated before its
+Python implementation can be retired.

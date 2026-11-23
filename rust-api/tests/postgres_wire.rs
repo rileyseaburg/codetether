@@ -4965,6 +4965,16 @@ fn exercise_decision_history(db:&Database,address:std::net::SocketAddr) {
     for query in ["limit=0","limit=201","offset=-1","limit=1&limit=2","tenant_id=t2","source=%00"] {
         assert_eq!(client.get_json(&format!("{path}?{query}")).unwrap().status,422);
     }
+    probe.batch("INSERT INTO autonomous_decisions(id,tenant_id,source,decision_type,outcome,created_at) VALUES ('marketing-a','t1','marketing_automation','test','success','2099-01-01'),('marketing-b','t1','marketing_orchestrator','test','pending','2099-01-01'),('marketing-c','t1','marketing_loop','test','success','2099-01-01'),('marketing-foreign','t2','marketing_loop','test','success','2099-01-02');").unwrap();
+    let marketing="/v1/proactive/marketing/decisions";
+    assert_eq!(ids(marketing),vec!["marketing-a","marketing-b","marketing-c"]);
+    assert_eq!(ids(&format!("{marketing}?limit=1&offset=1")),vec!["marketing-b"]);
+    assert_eq!(anonymous.get_json(marketing).unwrap().status,401);
+    assert_eq!(client.post_json(marketing,b"{}").unwrap().status,405);
+    for query in ["tenant_id=t2","source=perpetual_loop","source=","outcome=success","limit=0","offset=-1","limit=1&limit=2"] {
+        assert_eq!(client.get_json(&format!("{marketing}?{query}")).unwrap().status,422);
+    }
+    probe.batch("DELETE FROM autonomous_decisions WHERE id IN ('marketing-a','marketing-b','marketing-c','marketing-foreign');").unwrap();
     probe.batch("UPDATE autonomous_decisions SET decision_data=jsonb_build_object('payload',repeat('x',600000)) WHERE id IN ('audit-query-b','audit-query-c');").unwrap();
     assert_eq!(client.get_json(base).unwrap().status,413);
     assert_eq!(client.get_json(&format!("{base}&limit=1")).unwrap().status,200);

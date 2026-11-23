@@ -6,7 +6,7 @@ Provides status and marketing integration endpoints during the migration.
 """
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from fastapi import APIRouter, HTTPException, Query
 
@@ -131,27 +131,6 @@ async def get_marketing_status():
         }
     except Exception:
         return {'running': False, 'enabled': False, 'last_report': None}
-
-
-@router.get('/marketing/decisions')
-async def list_marketing_decisions(
-    limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
-):
-    """List marketing automation decisions from the audit trail."""
-    pool = await db.get_pool()
-    if not pool:
-        raise HTTPException(503, 'Database not available')
-
-    async with pool.acquire() as conn:
-        rows = await conn.fetch(
-            """SELECT * FROM autonomous_decisions
-               WHERE source IN ('marketing_automation', 'marketing_orchestrator', 'marketing_loop')
-               ORDER BY created_at DESC LIMIT $1 OFFSET $2""",
-            limit, offset,
-        )
-
-    return [dict(r) for r in rows]
 
 
 # ============================================================================

@@ -120,7 +120,7 @@ impl<A: Authenticate> Runtime<A> {
         let rules = super::rule_http::route(path).is_some();
         let health_config = super::health_http::route(path).is_some();
         let proactive_status = path == super::proactive_status::PATH;
-        let decisions = path == super::decision_http::PATH;
+        let decisions = path == super::decision_http::PATH || path == super::decision_http::MARKETING_PATH;
         let loop_control = super::loop_http::route(path).is_some();
         let tenant = path == "/v1/tenants/me";
         let workspaces = super::workspace_http::recognizes(path);
