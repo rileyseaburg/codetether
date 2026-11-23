@@ -2333,6 +2333,7 @@ fn exercise_conversation_runtime(
     exercise_admin_email(db, &runtime);
     exercise_admin_metrics(db, &runtime);
     exercise_admin_health(&runtime);
+    exercise_admin_dashboard(db,&runtime,now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -11065,4 +11066,57 @@ fn exercise_admin_health<A>(runtime:&codetether_api::postgres::conversation_runt
  let mut missing=runtime.database.clone();missing.endpoint=Endpoint::Unix("/nonexistent/codetether-test-health".into());
  let data=snapshot(&Identity("admin"),Services{database:&missing,opa:&runtime.opa,roles:&runtime.roles},&config).unwrap();
  assert_eq!(data.get("database"),Some(&Value::String("down".into())));
+}
+
+fn exercise_admin_dashboard<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+ use codetether_api::{json::{self,Object,Value},http::{Request,client::LocalClient},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{admin_dashboard::{handle,DASHBOARD,INSTANCES},admin_health::Config,loop_http::Services}};
+ struct Identity(&'static str);
+ impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{
+  let Value::Object(mut o)=json::parse(r#"{"user_id":"dashboard-admin","tenant_id":"t1","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap()else{panic!()};
+  o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)
+ }}
+ let services=||Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles};
+ let request=|path:&str|Request{method:"GET".into(),target:path.into(),headers:vec![],trailers:vec![],body:vec![]};
+ let response=handle(&request(DASHBOARD),&Identity("admin"),services(),now,&Config::default());assert_eq!(response.status,200);
+ let Value::Object(data)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};
+ for key in ["generated_at","users","tenants","subscriptions","alerts","recent_signups","recent_tasks","k8s_cluster","system_health"]{assert!(data.contains_key(key),"{key}");}
+ assert_eq!(data.get("k8s_cluster"),Some(&Value::Null));
+ assert_eq!(handle(&request(DASHBOARD),&Identity("viewer"),services(),now,&Config::default()).status,403);
+ let response=handle(&request(INSTANCES),&Identity("admin"),services(),now,&Config::default());assert_eq!(response.status,200);assert!(String::from_utf8(response.body).unwrap().contains(r#""available":false"#));
+ let mut c=db.connect();
+ c.batch("INSERT INTO tenants(id,realm_name,k8s_namespace) VALUES ('dashboard-tenant','dashboard-tenant','dashboard-test');
+ INSERT INTO users(id,email,password_hash,tenant_id) VALUES ('dashboard-u1','dash1@example.invalid','SECRET','dashboard-tenant'),('dashboard-u2','dash2@example.invalid','SECRET','dashboard-tenant')").unwrap();
+ let namespaces:Vec<String>=c.query("SELECT k8s_namespace FROM tenants WHERE k8s_namespace IS NOT NULL ORDER BY id",&[]).unwrap().rows.into_iter().map(|r|r[0].clone().unwrap()).collect();
+ let count=namespaces.len();
+ for path in [DASHBOARD,INSTANCES]{
+  let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+  let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap();
+  let names=namespaces.clone();
+  let server=std::thread::spawn(move||{
+   let mut responses=Vec::new();
+   for ns in names{
+    responses.push((format!("/api/v1/namespaces/{ns}"),format!(r#"{{"metadata":{{"name":"{ns}"}}}}"#)));
+    responses.push((format!("/api/v1/namespaces/{ns}/pods?limit=500"),format!(r#"{{"kind":"PodList","metadata":{{"resourceVersion":"5"}},"items":[{{"metadata":{{"namespace":"{ns}","uid":"pod-a"}},"status":{{"conditions":[{{"type":"Ready","status":"True"}}]}}}},{{"metadata":{{"namespace":"{ns}","uid":"pod-b"}},"status":{{"phase":"Pending"}}}}]}}"#)));
+   }
+   if path==DASHBOARD{responses.push(("/version".into(),r#"{"gitVersion":"v1.36.0"}"#.into()));}
+   for (expected,body) in responses{
+    let (mut socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let mut bytes=Vec::new();while !bytes.ends_with(b"\r\n\r\n"){let mut b=[0];socket.read_exact(&mut b).unwrap();bytes.push(b[0]);}
+    assert!(String::from_utf8(bytes).unwrap().starts_with(&format!("GET {expected} HTTP/1.1")));
+    write!(socket,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+   }
+  });
+  let config=Config{kubernetes:Some(client),..Config::default()};
+  let response=handle(&request(path),&Identity("admin"),services(),now,&config);assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));server.join().unwrap();
+  let Value::Object(data)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};
+  let (summary,items)=if path==DASHBOARD{
+   let Some(Value::Object(cluster))=data.get("k8s_cluster")else{panic!()};
+   assert_eq!(cluster.get("total_namespaces"),Some(&Value::from(count as u64)));
+   (cluster,cluster.get("instances").unwrap())
+  }else{let Some(Value::Object(summary))=data.get("summary")else{panic!()};assert_eq!(summary.get("total"),Some(&Value::from(count as u64)));(summary,data.get("instances").unwrap())};
+  assert_eq!(summary.get("total_pods"),Some(&Value::from((count*2) as u64)));assert_eq!(summary.get("healthy_pods"),Some(&Value::from(count as u64)));
+  let Value::Array(items)=items else{panic!()};assert_eq!(items.len(),count);
+  let owned:Vec<_>=items.iter().filter(|v|matches!(v,Value::Object(o) if o.get("tenant_id")==Some(&Value::String("dashboard-tenant".into())))).collect();assert_eq!(owned.len(),1);
+ }
+ c.batch("DELETE FROM users WHERE id IN ('dashboard-u1','dashboard-u2'); DELETE FROM tenants WHERE id='dashboard-tenant'").unwrap();
 }

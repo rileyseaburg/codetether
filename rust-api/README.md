@@ -2500,3 +2500,34 @@ The protocol tests exercise healthy and malformed responses through real local
 sockets. PostgreSQL/OPA integration checks access denial, database failure,
 and the response contract. The standalone Python health route is removed;
 its internal helper remains until the complete dashboard is migrated.
+
+### Native admin dashboard and instance inventory
+
+Rust serves `GET /v1/admin/dashboard` and `GET /v1/admin/instances` with
+global OPA `admin:access`. The dashboard combines the native metrics snapshot,
+service probes, and Kubernetes instance inventory. With no Kubernetes gateway,
+the dashboard returns `k8s_cluster: null` and the instance endpoint returns
+`available: false`.
+
+The inventory uses the configured `CODETETHER_KUBE_GATEWAY_ADDR` /
+`CODETETHER_KUBE_GATEWAY_TOKEN` to read namespaces and paginated Pod lists.
+It checks namespace identity, follows escaped continuation tokens, and requires
+a consistent resource version. Duplicate Pod IDs, malformed pages, expired
+snapshots, or failed requests produce an `unknown` instance rather than a
+partial healthy count. Inventory collection has a 15-second scheduling budget;
+remaining instances are reported as unknown when it expires. An in-flight
+request retains its gateway timeout. Each namespace is bounded to 100 pages
+and 10,000 Pods.
+
+A Pod counts as healthy only with `Ready=True` and no deletion timestamp,
+following the [Kubernetes readiness contract](https://kubernetes.io/docs/concepts/workloads/pods/pod-condition/).
+Empty container-status arrays no longer imply readiness. Pagination follows
+[Kubernetes API list semantics](https://kubernetes.io/docs/reference/using-api/api-concepts/).
+Each tenant contributes one inventory row, with its earliest user's email,
+so multiple users do not duplicate instance and Pod totals.
+
+The Python dashboard, instance-list route, their internal read helpers and
+response models are removed. Instance mutation and policy/user-management
+routes remain under migration. Local HTTP protocol and PostgreSQL/OPA tests
+cover pagination consistency, readiness, complete dashboard fields, disabled
+integrations, access denial, and duplicate-user inventory counts.

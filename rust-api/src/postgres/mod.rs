@@ -668,3 +668,6 @@ pub mod admin_email;
 pub mod admin_metrics;
 
 pub mod admin_health;
+
+pub mod admin_instances;
+pub mod admin_dashboard;
