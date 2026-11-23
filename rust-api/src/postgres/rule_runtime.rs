@@ -29,16 +29,11 @@ impl IdentityVerifier for Verified {
     }
 }
 impl<A> Runtime<A> {
-    /// Control-plane operation, not a public event-ingestion endpoint. The
-    /// caller must authenticate the event source independently of its payload.
-    /// Each page reauthorizes the operator and workspace; there is no cached
-    /// grant across continuation calls.
-    pub fn evaluate_rule_page(
+    pub(super) fn authorize_rule_workspace(
         &self,
         identity: &impl IdentityVerifier,
         workspace: &str,
-        page: Page<'_>,
-    ) -> Result<Report, Error> {
+    ) -> Result<access::WorkspaceBinding, Error> {
         let user = identity.verify().map_err(|_| Error::Forbidden)?;
         let tenant = match user.get("tenant_id") {
             Some(Value::String(s)) if !s.is_empty() => s,
@@ -62,7 +57,7 @@ impl<A> Runtime<A> {
             config.timeout,
         )
         .map_err(|_| Error::Unavailable)?;
-        let binding = access::authorize_workspace(
+        access::authorize_workspace(
             workspace,
             &Verified(user),
             &database,
@@ -72,7 +67,21 @@ impl<A> Runtime<A> {
         .map_err(|error| match error {
             access::Error::Unavailable => Error::Unavailable,
             _ => Error::Forbidden,
-        })?;
+        })
+    }
+
+    /// Control-plane operation, not a public event-ingestion endpoint. The
+    /// caller must authenticate the event source independently of its payload.
+    /// Each page reauthorizes the operator and workspace; there is no cached
+    /// grant across continuation calls.
+    pub fn evaluate_rule_page(
+        &self,
+        identity: &impl IdentityVerifier,
+        workspace: &str,
+        page: Page<'_>,
+    ) -> Result<Report, Error> {
+        let binding = self.authorize_rule_workspace(identity, workspace)?;
+        let config = &self.database;
         let notified = Cell::new(0_u64);
         let notification_failed = Cell::new(0_u64);
         let publish = |task: &crate::execution::AgentTask| {

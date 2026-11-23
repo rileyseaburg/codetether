@@ -15,6 +15,27 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
+## Owned cron worker (2026-11-23)
+
+The shared runtime can start one periodic cron worker per explicitly authorized
+workspace. Startup verifies automation/task permissions and workspace access;
+each bounded page re-verifies the live identity, its original tenant, current
+OPA authorization, and durable workspace ownership. Continuations drain across
+ticks before scanning again from the start. Newly due earlier IDs are picked up
+on the next traversal.
+
+The worker reports committed dispatches, invalid-rule and publication counts,
+its current cursor, and uncertain attempt IDs. It halts on authorization or
+infrastructure errors and uncertain commits; callers must inspect and reconcile
+uncertain IDs before restarting. Status is in memory, while scheduled deadlines,
+tasks, runs, and audit records remain in PostgreSQL. Shutdown interrupts interval
+waits and joins the owned thread. This worker is available to runtime startup;
+the standalone executable still needs its authenticated application wiring.
+
+The isolated PostgreSQL test covers bounded page draining, duplicate starts,
+invalid options, denied workspace/startup access, live revocation on an empty
+queue, deferred commit failure with retained IDs, and interruptible shutdown.
+
 ## Native cron evaluation and dispatch (2026-11-23)
 
 The dependency-free cron::schedule module parses five-field deterministic
@@ -52,8 +73,8 @@ dispatch, with the next occurrence calculated after trusted server time.
 The isolated PostgreSQL fixture covers HTTP validation, schedule rollback,
 re-enable behavior, concurrent cron dispatch, deferred commit failure,
 cooldown advancement, malformed-rule isolation, and tenant-scoped discovery.
-An owned periodic cron poller, rule creation, and standalone runtime cutover
-remain unfinished.
+The owned periodic cron poller is described above. Rule creation and standalone
+runtime cutover remain unfinished.
 
 ## Rule editing and deletion (2026-11-23)
 
@@ -96,8 +117,8 @@ parameters are rejected. Foreign and missing IDs both return 404.
 
 PostgreSQL HTTP coverage checks authentication, scoped detail/list/history
 reads, mismatched parent/child tenants, filtering, pagination, input rejection,
-and aggregate response limits. Rule creation and the owned cron polling loop
-remain pending; updates and deletion are covered by the mutation routes above.
+and aggregate response limits. Rule creation remains pending; updates and
+deletion are covered by the mutation routes above.
 The running Python routes remain until standalone application cutover.
 
 ## Owned health/rule scheduler (2026-11-23)
@@ -1540,6 +1561,6 @@ between direct UTC and named UTC evaluation. The 17 cron/timezone tests and
 strict all-target Clippy pass.
 
 This replaces the earlier timezone-reader limitation. Rule updates and durable
-cron dispatch now use these methods. Rule creation, an owned periodic cron
-poller, the API entry point, and the development command still require work
-before the Python services can be retired.
+cron dispatch and the owned cron worker now use these methods. Rule creation,
+the API entry point, and the development command still require work before the
+Python services can be retired.

@@ -2175,6 +2175,7 @@ fn exercise_conversation_runtime(
     exercise_runtime_rules(db,&runtime,&loop_identity,now);
     exercise_health_rules(db,&runtime,&loop_identity,now);
     exercise_health_scheduler(db,&mut runtime,&loop_identity);
+    exercise_cron_worker(db,&mut runtime,&loop_identity);
     published.lock().unwrap().clear();
     let worker_connections = runtime.workers.clone();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -5328,4 +5329,79 @@ fn exercise_cron_rules(db:&Database,workspace:&codetether_api::conversations::ac
     assert_eq!(probe.query("SELECT count(*)::text FROM agent_rule_runs WHERE rule_id IN ('cron-test-a-invalid','cron-test-c-foreign')",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst),2);
     probe.batch("DELETE FROM autonomous_decisions WHERE task_id IN (SELECT id FROM tasks WHERE metadata->>'rule_id' LIKE 'cron-test-%'); DELETE FROM agent_rules WHERE id LIKE 'cron-test-%'; DELETE FROM tasks WHERE metadata->>'rule_id' LIKE 'cron-test-%';").unwrap();
+}
+
+fn exercise_cron_worker<A>(db:&Database,runtime:&mut codetether_api::postgres::conversation_runtime::Runtime<A>,identity:&impl codetether_api::policy::access::IdentityVerifier) {
+    use codetether_api::{json::{Object,Value},policy::access::IdentityVerifier,postgres::{cron_worker::{Options,Status},execution_claim::Error},protocol::rpc::tasks::AccessError};
+    use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+    struct Live { claims:Object, revoked:AtomicBool }
+    impl IdentityVerifier for Live {
+        fn verify(&self)->Result<Object,AccessError>{
+            let mut claims=self.claims.clone();
+            if self.revoked.load(Ordering::SeqCst) { claims.insert("roles".into(),Value::Array(vec![Value::String("viewer".into())])); }
+            Ok(claims)
+        }
+    }
+    let mut claims=identity.verify().unwrap();
+    claims.insert("tenant_id".into(),Value::String("cron-worker".into()));
+    let live=Arc::new(Live{claims,revoked:AtomicBool::new(false)});
+    let workspace="cron-worker-space";
+    let options=||Options{interval:Duration::from_millis(20),page_size:1};
+    let wait=|runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,check:&dyn Fn(&Status)->bool| {
+        let deadline=std::time::Instant::now()+Duration::from_secs(10);
+        loop {
+            let status=runtime.loops.cron_status(workspace).unwrap().unwrap();
+            if check(&status) { return status; }
+            assert!(std::time::Instant::now()<deadline,"cron status: {status:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let mut probe=db.connect();
+    probe.batch(r#"INSERT INTO tenants(id,realm_name) VALUES ('cron-worker','cron-worker');
+        INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('cron-worker-space','Cron','/cron-worker','cron-worker');
+        INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action,cooldown_seconds)
+        SELECT 'cron-worker-'||n,'cron-worker','Rule','cron','{"cron_expression":"0 0 1 1 *"}'::jsonb,'{"codebase_id":"cron-worker-space","prompt":"Run"}'::jsonb,0 FROM generate_series(1,3) n;"#).unwrap();
+    assert!(matches!(runtime.start_cron_worker(live.clone(),workspace,Options{page_size:0,..options()}),Err(Error::Invalid)));
+    live.revoked.store(true,Ordering::SeqCst);
+    assert!(matches!(runtime.start_cron_worker(live.clone(),workspace,options()),Err(Error::Forbidden)));
+    live.revoked.store(false,Ordering::SeqCst);
+    assert!(matches!(runtime.start_cron_worker(live.clone(),"w2",options()),Err(Error::Forbidden)));
+    runtime.start_cron_worker(live.clone(),workspace,options()).unwrap();
+    assert!(matches!(runtime.start_cron_worker(live.clone(),workspace,options()),Err(Error::Conflict)));
+    let status=wait(runtime,&|s|s.dispatched==3 || s.halted.is_some());
+    assert!(status.halted.is_none(),"{status:?}");
+    let status=runtime.loops.stop_cron(workspace).unwrap().unwrap();
+    assert_eq!(status.dispatched,3);
+    assert!(status.ticks>=3);
+    assert_eq!(status.publication_failed,3);
+    assert!(status.cursor.is_none());
+    assert_eq!(probe.query("SELECT count(*)::text FROM agent_rule_runs WHERE tenant_id='cron-worker'",&[]).unwrap().rows,vec![vec![Some("3".into())]]);
+    // Live authorization is rechecked even when no rules are due.
+    runtime.start_cron_worker(live.clone(),workspace,options()).unwrap();
+    wait(runtime,&|s|s.ticks>=1);
+    live.revoked.store(true,Ordering::SeqCst);
+    let status=wait(runtime,&|s|s.halted.is_some());
+    assert_eq!(status.halted,Some(Error::Forbidden));
+    assert_eq!(status.dispatched,0);
+    runtime.loops.stop_cron(workspace).unwrap();
+    live.revoked.store(false,Ordering::SeqCst);
+    // A failed deferred commit retains the exact rule/task/run IDs and stops.
+    probe.batch("UPDATE agent_rules SET next_run_at=NULL WHERE tenant_id='cron-worker'; CREATE FUNCTION reject_cron_worker() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='cron-worker-1' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_cron_worker AFTER UPDATE ON agent_rules DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_cron_worker();").unwrap();
+    runtime.start_cron_worker(live.clone(),workspace,options()).unwrap();
+    let status=wait(runtime,&|s|s.halted.is_some());
+    assert_eq!(status.halted,Some(Error::OutcomeUnknown));
+    assert_eq!(status.dispatched,0);
+    let attempt=status.uncertain.unwrap();
+    assert_eq!(attempt.rule_id,"cron-worker-1");
+    assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE id=$1",&[Some(&attempt.task_id)]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(probe.query("SELECT count(*)::text FROM agent_rule_runs WHERE id=$1",&[Some(&attempt.run_id)]).unwrap().rows,vec![vec![Some("0".into())]]);
+    runtime.loops.stop_cron(workspace).unwrap();
+    probe.batch("DROP TRIGGER reject_cron_worker ON agent_rules; DROP FUNCTION reject_cron_worker(); UPDATE agent_rules SET next_run_at=NOW()+interval '1 year' WHERE tenant_id='cron-worker';").unwrap();
+    runtime.start_cron_worker(live,workspace,Options{interval:Duration::from_secs(3600),..options()}).unwrap();
+    wait(runtime,&|s|s.ticks>=1);
+    let start=std::time::Instant::now();
+    runtime.loops.shutdown().unwrap();
+    assert!(start.elapsed()<Duration::from_secs(2));
+    assert!(runtime.loops.cron_status(workspace).unwrap().is_none());
+    probe.batch("DELETE FROM autonomous_decisions WHERE tenant_id='cron-worker'; DELETE FROM agent_rules WHERE tenant_id='cron-worker'; DELETE FROM tasks WHERE tenant_id='cron-worker'; DELETE FROM workspaces WHERE tenant_id='cron-worker'; DELETE FROM tenants WHERE id='cron-worker';").unwrap();
 }
