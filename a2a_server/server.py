@@ -17,7 +17,6 @@ import uvicorn
 from .monitor_api import (
     agent_router,
 )
-from .worker_sse import worker_sse_router
 from .forgejo_webhooks import forgejo_webhook_router
 from .tenant_middleware import TenantContextMiddleware
 from .policy_middleware import PolicyAuthorizationMiddleware
@@ -159,8 +158,7 @@ class A2AServer:
 
         # Voice session routes are served by the native Rust API.
 
-        # Include worker SSE routes for push-based task distribution
-        self.app.include_router(worker_sse_router)
+        # Worker streaming and discovery are hosted by the native Rust API.
 
         # Include tenant management routes
 

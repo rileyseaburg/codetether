@@ -939,7 +939,7 @@ class AgentBridge:
         self._on_task_update.append(callback)
 
     async def _notify_task_update(self, task: AgentTask):
-        """Notify registered callbacks of task update and broadcast to SSE workers."""
+        """Notify registered callbacks of task updates."""
         # Notify registered callbacks
         for callback in self._on_task_update:
             try:
@@ -950,31 +950,6 @@ class AgentBridge:
             except Exception as e:
                 logger.error(f'Error in task update callback: {e}')
 
-        # Broadcast to SSE workers if task is pending (new task available)
-        # Skip broadcast for Knative tasks - they're routed via CloudEvents
-        if task.status == AgentTaskStatus.PENDING:
-            is_knative_task = (
-                task.metadata.get('knative', False) if task.metadata else False
-            )
-            logger.info(
-                f'Task {task.id} notify_task_update: metadata={task.metadata}, is_knative={is_knative_task}'
-            )
-            if is_knative_task:
-                logger.info(
-                    f'Skipping SSE broadcast for Knative task {task.id}'
-                )
-            else:
-                try:
-                    from .worker_sse import get_worker_registry
-
-                    registry = get_worker_registry()
-                    if registry:
-                        await registry.broadcast_task_available(task.id)
-                        logger.debug(f'Broadcast task {task.id} to SSE workers')
-                except Exception as e:
-                    logger.debug(
-                        f'Could not broadcast task to SSE workers: {e}'
-                    )
 
 
 # Global bridge instance

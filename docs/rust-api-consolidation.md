@@ -3079,3 +3079,23 @@ PostgreSQL; strict Clippy for the integration target also passed. Updated
 worker documentation that incorrectly described these routes as inactive in
 the executable. This is API-side evidence with a stubbed OPA response, not a
 live SPIRE deployment or execution test of the separate worker binary.
+
+## Remove the Python worker SSE runtime
+
+Removed the Python SSE router, its process-local worker registry and visibility
+helper, the server mount, and notification hooks in the bridge and persistent
+queue producer. Native persistent discovery reads eligible committed tasks
+from PostgreSQL on connection and every 15 seconds. It does not depend on a
+Python process-local notification registry. Existing tasks and runs are retained.
+
+The old connected-worker and codebase-advertisement URLs are retired. Native
+worker discovery, worker registration and durable workspace registration are
+the supported interfaces; the worker SSE feature guide lists their paths.
+Implementation-specific Python tests were removed while retaining task-run
+routing, database failure and worker-auth tests for remaining Python callers.
+
+Validation: remaining Python worker/bridge tests, native stream replay,
+connected-worker ownership, routing and synchronization suites. The signed
+SVID executable test passed in the immediately preceding commit and exercises
+unchanged native discovery through completion. This does not complete the
+remaining Python webhook/Temporal migration or live worker deployment checks.

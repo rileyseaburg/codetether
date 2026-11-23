@@ -322,36 +322,8 @@ async def dispatch_fire_and_forget(
             task_id,
         )
 
-    # Notify SSE workers
-    try:
-        from .worker_sse import notify_workers_of_new_task
-
-        task_data = {
-            'id': task_id,
-            'title': title,
-            'prompt': description,
-            'agent_type': agent_type,
-            'model': model,
-            'priority': priority,
-            'metadata': metadata or {},
-            'dispatch_mode': 'fire_and_forget',
-            'task_timeout_seconds': task_timeout_seconds,
-        }
-        routed_metadata = metadata or {}
-        for key in (
-            'target_agent_name',
-            'target_worker_id',
-            'required_capabilities',
-        ):
-            if routed_metadata.get(key):
-                task_data[key] = routed_metadata[key]
-        notified = await notify_workers_of_new_task(task_data)
-        logger.info(
-            f'FF task {task_id} dispatched (run={run_id}), '
-            f'notified {len(notified)} SSE workers'
-        )
-    except Exception as e:
-        logger.warning(f'SSE notify failed for {task_id}: {e}')
+    # Native persistent workers discover this committed run from PostgreSQL.
+    logger.info('FF task %s queued for native discovery (run=%s)', task_id, run_id)
 
     return {
         'task_id': task_id,

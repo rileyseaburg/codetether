@@ -39,66 +39,6 @@ def get_agent_bridge():
             _agent_bridge = AgentBridge()
             logger.info('Agent bridge initialized')
 
-            # Set up SSE worker notification hook for task updates
-            try:
-                from .worker_sse import notify_workers_of_new_task
-
-                async def _on_task_update(task):
-                    """Notify SSE-connected workers when a task is created/updated."""
-                    # Only notify for pending tasks (new tasks that need workers)
-                    if (
-                        hasattr(task, 'status')
-                        and task.status.value == 'pending'
-                    ):
-                        # Skip SSE notification for Knative tasks - they're routed via CloudEvents
-                        is_knative_task = (
-                            task.metadata.get('knative', False)
-                            if hasattr(task, 'metadata') and task.metadata
-                            else False
-                        )
-                        if is_knative_task:
-                            logger.info(
-                                f'Task {task.id} is Knative task, skipping SSE notification'
-                            )
-                            return
-
-                        task_data = {
-                            'id': task.id,
-                            'title': task.title,
-                            'description': task.prompt,
-                            'workspace_id': getattr(task, 'codebase_id', None),
-                            'agent_type': task.agent_type,
-                            'model': task.model,
-                            'priority': task.priority,
-                            'status': task.status.value,
-                            'created_at': task.created_at.isoformat()
-                            if task.created_at
-                            else None,
-                        }
-                        try:
-                            notified = await notify_workers_of_new_task(
-                                task_data
-                            )
-                            if notified:
-                                logger.debug(
-                                    f'Task {task.id} notified {len(notified)} SSE workers'
-                                )
-                        except Exception as e:
-                            logger.warning(
-                                f'Failed to notify SSE workers of task {task.id}: {e}'
-                            )
-
-                _agent_bridge.on_task_update(_on_task_update)
-                logger.info(
-                    'SSE worker notification hook installed on agent bridge'
-                )
-            except ImportError:
-                logger.debug(
-                    'worker_sse not available, SSE notifications disabled'
-                )
-            except Exception as e:
-                logger.warning(f'Failed to set up SSE worker hook: {e}')
-
         except Exception as e:
             logger.warning(f'Failed to initialize agent bridge: {e}')
             _agent_bridge = None
