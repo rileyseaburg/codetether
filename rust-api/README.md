@@ -1449,3 +1449,15 @@ run history through the existing foreign key; failed commits roll back both.
 Commit uncertainty includes the job ID for reconciliation. Disabled and Knative
 configurations remain unavailable through these native mutations pending
 cluster integration; the Python mutation handlers are retained for that gap.
+
+`postgres::cronjob_dispatch` now composes scheduled/manual task dispatch in one
+transaction under a fresh workspace write grant. It locks the owned cronjob,
+rechecks enabled/due state for scheduled calls, validates template workspace
+scope, replaces forged identity metadata, and commits the task, dispatch run,
+run count and next occurrence together. Worker publication occurs only after
+commit. The run's legacy `completed` state records successful dispatch, not task
+completion. Manual calls may dispatch a disabled job, matching the prior behavior.
+Duplicate run identifiers cannot leave an extra task behind. Uncertain commits
+require reconciliation using the caller-allocated run/task IDs. This is the
+internal dispatch core; HTTP triggers, scheduler lifecycle, and their current
+identity/policy checks still need wiring before retiring Python execution.

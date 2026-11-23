@@ -5222,6 +5222,7 @@ fn exercise_runtime_health<A>(db:&Database,runtime:&mut codetether_api::postgres
 }
 
 fn exercise_rule_dispatch(db:&Database,workspace:&codetether_api::conversations::access::WorkspaceBinding,read_only:&codetether_api::conversations::access::WorkspaceBinding,now:&codetether_api::timestamp::Timestamp){
+    exercise_cronjob_dispatch(db,workspace,read_only,now);
     use codetether_api::{execution::AgentTask,json::{self},postgres::{usage::Config,rule_dispatch::{dispatch,Request,Trigger},execution_claim::Error},routing};
     let config=Config{password: db.password(), endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
     let mut probe=db.connect();
@@ -9255,4 +9256,38 @@ fn exercise_cronjob_create<A: codetether_api::postgres::conversation_runtime::Au
     assert_eq!(conn.query("SELECT count(*)::text FROM cronjob_runs WHERE id='mutation-history'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     conn.batch("DELETE FROM cronjobs WHERE id='44444444-4444-4444-8444-444444444444';").unwrap();
 
+}
+
+fn exercise_cronjob_dispatch(db:&Database,workspace:&codetether_api::conversations::access::WorkspaceBinding,read_only:&codetether_api::conversations::access::WorkspaceBinding,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{execution::AgentTask,postgres::{usage::Config,cronjob_dispatch::{dispatch,Request,Trigger},execution_claim::Error},routing};
+    let config=Config{password:db.password(),endpoint:db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    let mut conn=db.connect();
+    let job="55555555-5555-4555-8555-555555555555";
+    conn.query("INSERT INTO cronjobs(id,tenant_id,name,cron_expression,next_run_at,task_template) VALUES ($1,'t1','Dispatch test','* * * * *','2000-01-01',jsonb_build_object('codebase_id',$2::text,'prompt','Run scheduled inspection','metadata',jsonb_build_object('tenant_id','forged','user_id','forged','cronjob_id','forged')))",&[Some(job),Some(workspace.id())]).unwrap();
+    let calls=std::cell::Cell::new(0);
+    let publish=|task:&AgentTask| {
+        let mut probe=db.connect();
+        let row=probe.query("SELECT t.status,t.metadata->>'tenant_id',t.metadata->>'cronjob_id',t.metadata->>'user_id',r.status FROM tasks t JOIN cronjob_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(task.id())]).unwrap().rows;
+        assert_eq!(row,vec![vec![Some("pending".into()),Some("t1".into()),Some(job.into()),None,Some("completed".into())]]);
+        calls.set(calls.get()+1);Err::<(),()>(())
+    };
+    let run=|workspace,task,run_id,trigger|dispatch(&config,&routing::Config::default(),Request{workspace,job_id:job,run_id,task_id:task,now,trigger},&publish);
+    assert!(matches!(run(read_only,"cron-native-readonly","cron-native-r0",Trigger::Manual),Err(Error::Forbidden)));
+    let first=run(workspace,"cron-native-first","cron-native-r1",Trigger::Scheduled).unwrap().unwrap();
+    assert!(first.publication.is_err());
+    assert!(run(workspace,"cron-native-skipped","cron-native-r2",Trigger::Scheduled).unwrap().is_none());
+    conn.query("UPDATE cronjobs SET enabled=false,next_run_at='2000-01-01' WHERE id=$1",&[Some(job)]).unwrap();
+    assert!(run(workspace,"cron-native-disabled","cron-native-r2",Trigger::Scheduled).unwrap().is_none());
+    assert!(run(workspace,"cron-native-manual","cron-native-r2",Trigger::Manual).unwrap().is_some());
+    assert_eq!(calls.get(),2);
+    assert!(run(workspace,"cron-native-duplicate","cron-native-r2",Trigger::Manual).is_err());
+    assert_eq!(conn.query("SELECT count(*)::text FROM tasks WHERE id='cron-native-duplicate'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    conn.batch("CREATE FUNCTION reject_cron_dispatch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name='Dispatch test' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_cron_dispatch AFTER UPDATE ON cronjobs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_cron_dispatch();").unwrap();
+    assert!(matches!(run(workspace,"cron-native-rollback","cron-native-r3",Trigger::Manual),Err(Error::OutcomeUnknown)));
+    assert_eq!(calls.get(),2);
+    assert_eq!(conn.query("SELECT count(*)::text FROM tasks WHERE id='cron-native-rollback'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    conn.batch("DROP TRIGGER reject_cron_dispatch ON cronjobs; DROP FUNCTION reject_cron_dispatch();").unwrap();
+    assert_eq!(conn.query("SELECT run_count::text FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap().rows,vec![vec![Some("2".into())]]);
+    conn.query("DELETE FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap();
+    conn.batch("DELETE FROM tasks WHERE id LIKE 'cron-native-%';").unwrap();
 }

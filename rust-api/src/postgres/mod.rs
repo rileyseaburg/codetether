@@ -578,3 +578,5 @@ pub mod cronjob_read;
 pub mod cronjob_create;
 
 pub mod cronjob_mutation;
+
+pub mod cronjob_dispatch;
