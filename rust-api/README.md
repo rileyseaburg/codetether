@@ -19,7 +19,7 @@ There are no retries or redirect following. Transport errors, unexpected status
 codes, and malformed success responses return `OutcomeUnknown`; callers must
 retain the durable publication attempt and reconcile it before another POST.
 Explicit rejection responses return their status without retaining remote error
-bodies. The durable completion publisher and its startup wiring remain to be
+bodies. The workflow completion publisher and its startup wiring remain to be
 implemented, so this transport alone does not retire the Python final-comment
 handlers.
 
@@ -33,9 +33,16 @@ send permit.
 
 The permit records a sent comment ID, explicit rejection, or unknown outcome.
 Identical result recording is idempotent; conflicting results are rejected.
-Reservations never expire into automatic retries. This storage primitive still
-needs the runtime publisher and remote reconciliation path before final-comment
-handlers can be removed.
+Reservations never expire into automatic retries. `Runtime::publish_github_comment` now connects this fence to the transport.
+It pins the authenticated subject and tenant, checks workspace policy and token
+expiry during reservation, and rechecks both immediately before the POST. The
+network request runs outside database transactions. It records the confirmed
+comment ID, rejection, or unknown delivery outcome before returning. Existing
+reservations never cause another POST, and failed result recording returns an
+unknown outcome instead of claiming success.
+
+Workflow message generation, remote reconciliation, and startup wiring remain
+before final-comment handlers can be removed.
 
 ## Worker release contract
 

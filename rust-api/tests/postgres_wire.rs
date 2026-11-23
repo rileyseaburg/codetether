@@ -16338,6 +16338,7 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
             ("GET /repos/owner/repo/git/ref/heads/main",r#"{"ref":"refs/heads/main","object":{"type":"commit","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#.into(),200),
             ("GET /repos/owner/repo/issues/42",r#"{"number":42,"title":"Fix parser","body":"Preserve behavior","state":"open"}"#.into(),200),
             ("GET /repos/owner/repo/pulls?head=owner%3Acodetether%2Fissue-42&state=open&per_page=1","[]".into(),200),
+            ("POST /repos/owner/repo/issues/42/comments",r#"{"id":17,"body":"Accepted work","issue_url":"https://api.github.com/repos/owner/repo/issues/42","html_url":"https://github.com/owner/repo/issues/42#issuecomment-17"}"#.into(),201),
         ];
         for (index,(target,body,status)) in replies.into_iter().enumerate() {
             let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -16346,13 +16347,27 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
             if let Some(n)=line.strip_prefix("Content-Length: "){length=n.trim().parse::<usize>().unwrap();}headers.push_str(&line);}
             let mut bytes=vec![0;length];reader.read_exact(&mut bytes).unwrap();
             if index==0 {assert_eq!(bytes,br#"{"repositories":["repo"]}"#);}else{assert!(headers.contains("Authorization: Bearer synthetic-installation-token\r\n"));}
+            if index==5 {assert_eq!(bytes,br#"{"body":"Accepted work"}"#);}
             write!(stream,"HTTP/1.1 {status} Response\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
         }
     });
     let token=codetether_api::github::installation_token::exchange(address,"synthetic.app.jwt",7,"owner/repo",||Ok(()),||Ok(now.clone())).unwrap();
     let outcome=runtime.process_github_task(&binding,address,&token,&credential).unwrap();
     let codetether_api::postgres::github_process::Outcome::Admitted(admitted)=outcome else{panic!("expected admission")};
+    use codetether_api::postgres::github_publish::{Gateway,Message,Outcome as Publication};
+    let gateway=Gateway{address,token:&token};
+    let message=Message{operation:"acceptance:fixture",number:42,body:"Accepted work"};
+    assert!(matches!(runtime.publish_github_comment(&foreign,&gateway,&message,&credential),Err(Error::Forbidden)));
+    let published=runtime.publish_github_comment(&binding,&gateway,&message,&credential).unwrap();
+    assert!(matches!(published,Publication::Sent(ref receipt) if receipt.id==17));
+    assert_eq!(c.query("SELECT state,comment_id::text FROM github_comment_publications WHERE operation='acceptance:fixture'",&[]).unwrap().rows,vec![vec![Some("sent".into()),Some("17".into())]]);
     server.join().unwrap();
+    assert_eq!(runtime.publish_github_comment(&binding,&gateway,&message,&credential).unwrap(),Publication::Existing("sent".into()));
+    let changed_message=Message{body:"Changed",..message};
+    assert!(matches!(runtime.publish_github_comment(&binding,&gateway,&changed_message,&credential),Err(Error::Conflict)));
+    let lost_message=Message{operation:"lost:fixture",..message};
+    assert!(matches!(runtime.publish_github_comment(&binding,&gateway,&lost_message,&credential),Err(Error::OutcomeUnknown)));
+    assert_eq!(runtime.publish_github_comment(&binding,&gateway,&lost_message,&credential).unwrap(),Publication::Existing("unknown".into()));
     assert_eq!(runtime.process_github_task(&binding,address,&token,&credential).unwrap(),codetether_api::postgres::github_process::Outcome::Idle);
 
     assert!(runtime.pending_github_tasks(&binding,&credential,10).unwrap().is_empty());
@@ -16360,6 +16375,7 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
     let replay=runtime.admit_github_task(&binding,&digest,&checkout,&credential,&now).unwrap();
     assert!(!replay.created);assert_eq!(replay.task,admitted.task);
     credential.headers[0].value=b"Bearer revoked".to_vec();
+    assert!(matches!(runtime.publish_github_comment(&binding,&gateway,&message,&credential),Err(Error::Forbidden)));
     assert!(matches!(runtime.pending_github_tasks(&binding,&credential,10),Err(Error::Forbidden)));
     assert!(matches!(runtime.admit_github_task(&binding,&digest,&checkout,&credential,&now),Err(Error::Forbidden)));
     c.query("DELETE FROM task_runs WHERE id=$1",&[Some(&admitted.run)]).unwrap();
