@@ -2135,3 +2135,33 @@ Validation: five JWT tests passed, including independent signature vectors
 strict all-target Clippy, and 329 regular tests (16 integration tests excluded).
 The real PostgreSQL SCRAM/migration regression passed with the shared hash
 implementation (7.12 seconds). Scoped whitespace checks passed.
+
+## Issuer-bound Keycloak access-token verification (2026-11-23)
+
+`TrustedIssuer` now combines native RS256 verification with exact issuer
+binding, the existing audience/authorized-party policy, expiration/not-before
+checks, required subject, and Keycloak bearer access-token purpose. It rejects
+ID, refresh, DPoP and confirmation-bound tokens on this bearer-only path.
+A token signed by the same key for another issuer still fails the issuer check.
+Only this verification path can construct `VerifiedAccessToken`; its
+application-specific claims still require schema validation and tenant
+resolution before authorization.
+
+A trusted JWKS snapshot can be supplied explicitly or loaded from a bounded
+absolute local file. The configuration binds that snapshot to one issuer and
+an explicit validity deadline. Expired snapshots fail closed, and loading a
+missing or invalid replacement does not silently fall back to another file.
+The caller owns the provenance and filesystem access controls of the trusted
+file. This primitive performs no token-directed key fetching or automatic
+network refresh.
+
+Signed fixtures test issuer separation, audience/azp behavior, expiry and
+not-before boundaries, wrong key with the same key ID, wrong token purposes,
+confirmation claims, missing/empty subjects, duplicate key IDs, file bounds,
+and snapshot expiry. Live Keycloak login, automatic trusted-key refresh,
+HTTP authentication and database tenant mapping remain unfinished.
+
+Validation: all 11 tests across JWT signatures, Keycloak claims policy, and
+combined verification passed. Strict all-target Clippy and scoped whitespace
+checks passed. The new tests use independent synthetic signatures and do not
+contact a live identity provider.

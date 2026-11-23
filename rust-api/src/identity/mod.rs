@@ -2,4 +2,5 @@
 //! issuer keys and enforce claims policy before establishing an identity.
 pub mod jwt;
 pub mod keycloak;
+pub mod keycloak_verify;
 mod rsa;

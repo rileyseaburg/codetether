@@ -116,9 +116,13 @@ Production user/workload credential verification, TLS transport, and the permitt
 
 The native JWT primitives now verify RS256 signatures against explicitly supplied
 issuer-trusted RSA keys, in addition to parsing and claims-policy checks.
-Signature verification alone does not authenticate an API request: trusted key
-retrieval, issuer/audience/expiry enforcement, and user/workload identity mapping
-still need to be connected to the application runtime.
+`identity::keycloak_verify::TrustedIssuer` combines signature verification with
+an exact issuer binding, audience and expiry policy, a bearer access-token type
+check, and a required subject. It accepts an explicitly trusted JWKS snapshot
+or bounded local file, with a deadline after which that snapshot is rejected.
+Automatic trusted-key refresh and user/workload identity mapping still need to
+be connected to the application runtime. This primitive does not authorize a
+tenant or authenticate an HTTP request by itself.
 
 The executable must construct the application runtime, route HTTP/SSE traffic, own background services, and expose dependency-based readiness. Remaining Python endpoints, integrations, and services still need implementation and wiring; HTTP/database health probes are among those gaps. Development commands and UI/worker callers need end-to-end verification against the Rust executable before their Python paths are removed.
 

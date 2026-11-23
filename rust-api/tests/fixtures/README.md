@@ -338,3 +338,12 @@ no longer active acceptance tests. The clean A2A 1.0 cutover removes the old
 root request/response codecs and snake-case task RPC projection. Current wire
 behavior is covered by `protocol::v1` codec/dispatcher tests and Redis/HTTP
 integration tests. Broker message storage encoding remains independently tested.
+
+`keycloak-verification.json` contains independently signed synthetic access-token
+cases generated with Node's built-in OpenSSL-backed RSA/SHA-256 implementation.
+The private keys were discarded. Cases keep a valid signature while changing
+issuer, audience, expiry, not-before, subject, token type, or confirmation claims.
+A second public key with the same key ID tests signature rejection without
+confounding key lookup. Test timestamps are explicit and deliberately unrelated
+to the machine clock. These fixtures exercise the combined verifier; they do
+not establish live Keycloak login, refresh, or tenant authorization.
