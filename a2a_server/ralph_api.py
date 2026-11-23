@@ -868,19 +868,6 @@ async def recover_stuck_runs():
 # ============================================================================
 
 
-@ralph_router.on_event('startup')
-async def ralph_startup():
-    """Run recovery on server startup."""
-    # Schedule recovery to run after a short delay to let the server fully start
-    asyncio.create_task(_delayed_recovery())
-
-
-async def _delayed_recovery():
-    """Run recovery after a short delay."""
-    await asyncio.sleep(5)  # Wait for database connection to be ready
-    await recover_stuck_runs()
-
-
 @ralph_router.post('/runs', response_model=RalphRun)
 async def create_ralph_run(
     request: RalphRunCreate,

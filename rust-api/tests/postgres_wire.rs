@@ -7076,6 +7076,7 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
 
 fn configure_application(command: &mut Command, directory: &std::path::Path) {
     command.env_remove("SPIFFE_BUNDLE_FILE");
+    command.env_remove("CODETETHER_RALPH_WORKSPACES");
     command.env_remove("CODETETHER_BILLING_WORKER_ENABLED").env_remove("CODETETHER_BILLING_SCALING_ENABLED");
     command.env_remove("CODETETHER_CRONJOB_WORKSPACES").env_remove("CODETETHER_CRON_RECONCILE_ENABLED");
     command.env_remove("CODETETHER_CRON_WORKSPACES").env_remove("CODETETHER_SERVICE_TOKEN_FILE");
@@ -7134,7 +7135,12 @@ fn executable_funnel_snapshots_use_live_identity() { exercise_executable_service
 #[ignore = "requires Docker, PostgreSQL and OPA"]
 fn executable_billing_uses_live_identity() { exercise_executable_service("billing"); }
 
+#[test]
+#[ignore = "requires Docker, PostgreSQL and OPA; executable Ralph startup"]
+fn executable_ralph_uses_live_signed_service_identity() { exercise_executable_service("ralph"); }
+
 fn exercise_executable_service(mode: &str) {
+    let ralph=mode=="ralph";
     let billing=mode=="billing";
     let funnel=mode=="funnel";
     let reconcile=mode=="reconcile";
@@ -7178,6 +7184,9 @@ fn exercise_executable_service(mode: &str) {
     let token=|name:&str| { let Value::String(token)=&tokens[name] else {panic!()}; token.as_str() };
     if loops {
         setup.batch("INSERT INTO perpetual_loops(id,tenant_id,workspace_id,persona_slug,max_iterations_per_day) VALUES ('startup-loop','cron-tenant','cron-space','test',1);").unwrap();
+    }
+    if ralph {
+        setup.batch(r#"UPDATE tenants SET billing_model='subscription' WHERE id='cron-tenant'; INSERT INTO ralph_runs(id,tenant_id,workspace_id,prd) VALUES ('ralph-startup','cron-tenant','cron-space','{"project":"Startup","userStories":[{"id":"one","title":"First"}]}');"#).unwrap();
     }
     if cronjobs || reconcile {
         setup.batch(r#"UPDATE tenants SET billing_model='subscription' WHERE id='cron-tenant';
@@ -7230,6 +7239,9 @@ fn exercise_executable_service(mode: &str) {
         .env("CODETETHER_SERVICE_TOKEN_FILE",&token_path).stderr(Stdio::piped());
     if loops {
         command.env_remove("CODETETHER_CRON_WORKSPACES").env("CODETETHER_LOOP_WORKSPACES","cron-space");
+    }
+    if ralph {
+        command.env_remove("CODETETHER_CRON_WORKSPACES").env("CODETETHER_RALPH_WORKSPACES","cron-space");
     }
     if cronjobs {
         command.env_remove("CODETETHER_CRON_WORKSPACES").env("CODETETHER_CRONJOB_WORKSPACES","cron-space").env("CRON_DRIVER","app");
@@ -7331,7 +7343,7 @@ fn exercise_executable_service(mode: &str) {
     let reader=std::thread::spawn(move || {for line in std::io::BufReader::new(logs).lines() {if send.send(line.unwrap()).is_err(){break;}}});
     assert!(receive.recv_timeout(Duration::from_secs(10)).unwrap().starts_with("Database migrations complete:"));
     let started=receive.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert!(started.starts_with(if billing {"Started authorized billing inbox worker"} else if funnel {"Started authorized funnel snapshot poller"} else if reconcile {"Started authorized cron reconciliation poller"} else if health {"Started authorized health and rule poller"} else if recovery {"Started authorized tenant recovery poller"} else if loops {"Started 1 authorized loop"} else {"Started 1 authorized cron"}),"{started}");
+    assert!(started.starts_with(if ralph {"Started 1 authorized Ralph"} else if billing {"Started authorized billing inbox worker"} else if funnel {"Started authorized funnel snapshot poller"} else if reconcile {"Started authorized cron reconciliation poller"} else if health {"Started authorized health and rule poller"} else if recovery {"Started authorized tenant recovery poller"} else if loops {"Started 1 authorized loop"} else {"Started 1 authorized cron"}),"{started}");
     assert!(receive.recv_timeout(Duration::from_secs(10)).unwrap().starts_with("Rust API listening"));
     let deadline=Instant::now()+Duration::from_secs(10);
     loop {
@@ -7360,14 +7372,20 @@ fn exercise_executable_service(mode: &str) {
         assert_eq!(setup.query("SELECT count(*)::text FROM cronjob_runs WHERE tenant_id='cron-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
         setup.batch("UPDATE cronjobs SET next_run_at='2000-01-01' WHERE tenant_id='cron-tenant';").unwrap();
     }
+    if ralph {
+        setup.batch("UPDATE tasks SET status='completed',result='STORY_COMPLETE' WHERE metadata->>'ralph_run_id'='ralph-startup'").unwrap();
+        let deadline=Instant::now()+Duration::from_secs(10);
+        while setup.query("SELECT status FROM ralph_runs WHERE id='ralph-startup'",&[]).unwrap().rows[0][0].as_deref()!=Some("completed") { assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(20)); }
+    }
     rotate("expired");
+    if ralph { setup.batch(r#"INSERT INTO ralph_runs(id,tenant_id,workspace_id,prd) VALUES ('ralph-blocked','cron-tenant','cron-space','{"userStories":[{"id":"blocked"}]}');"#).unwrap(); }
     if loops {
         setup.batch("INSERT INTO perpetual_loops(id,tenant_id,workspace_id,persona_slug,max_iterations_per_day) VALUES ('blocked-loop','cron-tenant','cron-space','test',1);").unwrap();
     }
     if recovery {
         setup.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('blocked-recovery','cron-tenant','Blocked','Blocked','running'); INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('blocked-recovery-run','blocked-recovery','cron-tenant','running','2000-01-01',60);").unwrap();
     }
-    assert_eq!(receive.recv_timeout(Duration::from_secs(40)).unwrap(),if billing {"Billing inbox worker halted: Forbidden"} else if funnel {"Funnel snapshot worker halted: Forbidden"} else if reconcile {"Cron reconciliation worker halted: Forbidden"} else if health {"Health background worker halted: Forbidden"} else if recovery {"Recovery background worker halted: authorization unavailable or denied"} else if loops {"Loop background worker halted: Forbidden"} else if cronjobs {"Cronjob background worker halted: Forbidden"} else {"Cron background worker halted: Forbidden"});
+    assert_eq!(receive.recv_timeout(Duration::from_secs(40)).unwrap(),if ralph {"Ralph background worker halted: Forbidden"} else if billing {"Billing inbox worker halted: Forbidden"} else if funnel {"Funnel snapshot worker halted: Forbidden"} else if reconcile {"Cron reconciliation worker halted: Forbidden"} else if health {"Health background worker halted: Forbidden"} else if recovery {"Recovery background worker halted: authorization unavailable or denied"} else if loops {"Loop background worker halted: Forbidden"} else if cronjobs {"Cronjob background worker halted: Forbidden"} else {"Cron background worker halted: Forbidden"});
     assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some(if reconcile || funnel || billing {"0"} else if health || recovery {"2"} else {"1"}));
     if recovery {
         assert_eq!(setup.query("SELECT status FROM tasks WHERE id='blocked-recovery'",&[]).unwrap().rows[0][0].as_deref(),Some("running"));
@@ -7387,7 +7405,7 @@ fn exercise_executable_service(mode: &str) {
     let output=command.output().unwrap();
     assert!(!output.status.success());
     let error=String::from_utf8_lossy(&output.stderr);
-    assert!(error.contains(if billing {"background billing startup failed"} else if funnel {"background snapshot startup failed"} else if reconcile {"background cron reconciliation startup failed"} else if health {"background health startup failed"} else if recovery {"background recovery startup failed"} else if loops {"background loop startup failed"} else if cronjobs {"background cronjob startup failed"} else {"background cron startup failed"}));
+    assert!(error.contains(if ralph {"background Ralph startup failed"} else if billing {"background billing startup failed"} else if funnel {"background snapshot startup failed"} else if reconcile {"background cron reconciliation startup failed"} else if health {"background health startup failed"} else if recovery {"background recovery startup failed"} else if loops {"background loop startup failed"} else if cronjobs {"background cronjob startup failed"} else {"background cron startup failed"}));
     assert!(!error.contains("Rust API listening"));
     assert!(!error.contains(token("viewer")));
     if funnel {
@@ -7410,6 +7428,17 @@ fn exercise_executable_service(mode: &str) {
         }
         let output=command.env("CODETETHER_STRIPE_GATEWAY_ADDR","192.0.2.1:8080").output().unwrap();
         assert!(!output.status.success());assert!(String::from_utf8_lossy(&output.stderr).contains("CODETETHER_STRIPE_GATEWAY_ADDR must be loopback"));
+    }
+    if ralph {
+        rotate("valid");
+        for scope in ["", "cron-space,cron-space", "cron-space,"] {
+            let output=command.env("CODETETHER_RALPH_WORKSPACES",scope).output().unwrap();
+            assert!(!output.status.success());
+            assert!(!String::from_utf8_lossy(&output.stderr).contains("Rust API listening"));
+        }
+        let output=command.env("CODETETHER_RALPH_WORKSPACES","cron-space").env("CODETETHER_SERVICE_TOKEN_FILE","relative-token").output().unwrap();
+        assert!(!output.status.success());
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("Rust API listening"));
     }
     if reconcile || funnel || billing {assert_eq!(writes.load(std::sync::atomic::Ordering::SeqCst),if billing {2} else {1});}
     drop(gateway);

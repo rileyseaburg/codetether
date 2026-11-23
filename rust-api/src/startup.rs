@@ -59,6 +59,7 @@ pub struct Application {
     roles: RoleConfig,
     opa: Opa,
     cronjobs: Option<(std::path::PathBuf, Vec<String>)>,
+    ralph: Option<(std::path::PathBuf, Vec<String>)>,
     cron: Option<(std::path::PathBuf, Vec<String>)>,
     loops: Option<(std::path::PathBuf, Vec<String>)>,
     recovery: Option<std::path::PathBuf>,
@@ -137,6 +138,7 @@ impl Application {
             .map_err(|_| "invalid OPA_ADDR")?;
         let opa = Opa::new(address).map_err(|_| "OPA_ADDR must be a local address")?;
         let cronjob_scope = optional("CODETETHER_CRONJOB_WORKSPACES")?;
+        let ralph_scope = optional("CODETETHER_RALPH_WORKSPACES")?;
         let cron_scope = optional("CODETETHER_CRON_WORKSPACES")?;
         let health_scope = optional("CODETETHER_HEALTH_WORKSPACES")?;
         let loop_scope = optional("CODETETHER_LOOP_WORKSPACES")?;
@@ -288,6 +290,7 @@ impl Application {
             }
             workspace_configuration(cronjob_scope, token.clone())?
         } else { None };
+        let ralph = if ralph_scope.is_some() { workspace_configuration(ralph_scope, token.clone())? } else { None };
         let loops = if loop_scope.is_some() {
             workspace_configuration(loop_scope, token.clone())?
         } else {
@@ -309,7 +312,7 @@ impl Application {
             _ => return Err("CODETETHER_RECOVERY_ENABLED must be true or false".into()),
         };
         let cron = if cron_scope.is_some()
-            || (health_scope.is_none() && recovery.is_none() && loops.is_none() && cronjobs.is_none() && reconciliation.is_none() && funnel.is_none() && billing.is_none())
+            || (health_scope.is_none() && recovery.is_none() && loops.is_none() && cronjobs.is_none() && ralph.is_none() && reconciliation.is_none() && funnel.is_none() && billing.is_none())
         {
             workspace_configuration(cron_scope, token.clone())?
         } else {
@@ -369,6 +372,7 @@ impl Application {
             opa,
             cron,
             cronjobs,
+            ralph,
             loops,
             recovery,
             health,
@@ -514,6 +518,31 @@ impl Application {
             }
             eprintln!(
                 "Started {} authorized cronjob workspace pollers",
+                workspaces.len()
+            );
+        }
+        if let Some((path, workspaces)) = self.ralph {
+            let identity = Arc::new(
+                codetether_api::postgres::keycloak_service::ServiceIdentity::new(
+                    runtime.authentication.users.clone(),
+                    path,
+                )
+                .map_err(|_| "background service credential verification failed")?,
+            );
+            for workspace in &workspaces {
+                runtime
+                    .start_ralph_worker(
+                        identity.clone(),
+                        workspace,
+                        codetether_api::postgres::ralph_worker::Options {
+                            interval: std::time::Duration::from_secs(2),
+                            page_size: 100,
+                        },
+                    )
+                    .map_err(|_| "background Ralph startup failed")?;
+            }
+            eprintln!(
+                "Started {} authorized Ralph workspace pollers",
                 workspaces.len()
             );
         }

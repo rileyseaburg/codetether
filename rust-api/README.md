@@ -5399,9 +5399,9 @@ work and before commit. Only confirmed commits publish worker notifications.
 Concurrent ticks and restart reconciliation reuse recorded tasks; a missing or
 unbound active attempt fails closed rather than dispatching a duplicate.
 
-These are internal execution components, not yet a started background service.
-Native run creation, cancellation, scheduling ownership and recovery startup
-still need wiring before the remaining Python execution loop can be removed.
+Native run creation and cancellation still need wiring before the remaining
+Python execution loop can be removed. Startup can now run the managed worker
+for explicitly configured workspaces, as described below.
 
 The runtime can now own a Ralph poller through `start_ralph_worker(identity,
 workspace, options)`. There is one poller per workspace in a runtime; duplicate
@@ -5415,5 +5415,30 @@ Invalid/conflicting run records are counted and skipped; identity, ownership,
 storage or uncertain-commit failures halt the worker. Restarting reconciles the
 stored child IDs before dispatch. Every page and commit rechecks live authority;
 budget admission runs before the transaction. Committed tasks use the shared
-worker notifier and event publisher. Binary startup/configuration and the
-creation/control endpoints still need wiring before Python execution retirement.
+worker notifier and event publisher. The creation/control endpoints still need
+wiring before full Python execution retirement.
+
+### Ralph startup recovery
+
+Configure the native server to recover and advance existing Ralph runs:
+
+```sh
+export CODETETHER_RALPH_WORKSPACES=workspace-id
+export CODETETHER_SERVICE_TOKEN_FILE=/run/secrets/codetether-service-token
+```
+
+The workspace setting accepts up to 64 unique comma-separated IDs. The token
+file path must be absolute. Startup verifies the service credential and its
+Ralph, task, automation, and workspace permissions before opening the listener.
+The token file is reread by the live identity verifier, so atomic token rotation
+is supported and expiry or revocation stops dispatch. Each workspace gets a
+managed poller with a two-second interval and a 100-run page limit. Pending and
+running rows are recovered from PostgreSQL; no Python startup hook is used.
+Without this workspace setting, no Ralph poller starts. Invalid scope or token
+configuration fails startup rather than silently disabling recovery.
+
+Run the executable startup/expiry/permissions check with:
+
+```sh
+cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test postgres_wire executable_ralph_uses_live_signed_service_identity -- --ignored --exact
+```
