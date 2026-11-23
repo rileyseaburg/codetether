@@ -137,6 +137,7 @@ impl<A: Authenticate> Runtime<A> {
         let workflow_monitor = path == super::workflow_monitor::PATH;
         let token_summary = path == super::token_summary::PATH;
         let token_limit = path == super::token_limit::PATH;
+        let token_config = path == super::token_config::PATH;
         let token_recent = path == super::token_recent::PATH;
         let finops_anomalies = path == super::finops_anomalies::PATH;
         let budget_check = path == super::finops_guard::PATH;
@@ -184,6 +185,7 @@ impl<A: Authenticate> Runtime<A> {
             && !workflow_monitor
             && !token_summary
             && !token_limit
+            && !token_config
             && !token_recent
             && !finops_anomalies
             && !budget_check
@@ -218,6 +220,11 @@ impl<A: Authenticate> Runtime<A> {
         }
         if token_limit {
             return Some(super::token_limit::handle(request, &identity, super::loop_http::Services {
+                database: &self.database, opa: &self.opa, roles: &self.roles,
+            }));
+        }
+        if token_config {
+            return Some(super::token_config::handle(request, &identity, super::loop_http::Services {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
             }));
         }

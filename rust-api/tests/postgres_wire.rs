@@ -8186,6 +8186,28 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
     let values = connection.query("SELECT monthly_spend_limit_cents::text,monthly_spend_alert_cents::text FROM tenants WHERE id='t1'", &[]).unwrap();
     assert_eq!(values.rows[0], vec![None,None]);
     connection.batch("UPDATE tenants SET monthly_spend_limit_cents=NULL,monthly_spend_alert_cents=NULL WHERE id='t2'").unwrap();
+    let configure = |body: &str| {
+        let mut r = request("/v1/token-billing/config/billing-model");
+        r.method = "PUT".into();
+        r.body = body.as_bytes().to_vec();
+        runtime.handle(&r, now).unwrap()
+    };
+    for model in ["prepaid", "metered", "subscription"] {
+        let response = configure(&format!(r#"{{"billing_model":"{model}","monthly_limit_cents":500,"monthly_alert_cents":300,"markup_percent":12.34}}"#));
+        assert_eq!(response.status, 200, "{}", String::from_utf8_lossy(&response.body));
+        let Value::Object(result) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else { panic!() };
+        assert_eq!(result["billing_model"], Value::String(model.into()));
+        let values = connection.query("SELECT billing_model,monthly_spend_limit_cents::text,monthly_spend_alert_cents::text,token_markup_percent::text FROM tenants WHERE id='t1'", &[]).unwrap();
+        assert_eq!(values.rows[0], vec![Some(model.into()),Some("500".into()),Some("300".into()),Some("12.34".into())]);
+    }
+    for body in ["{}", r#"{"billing_model":"unknown"}"#, r#"{"billing_model":"prepaid","markup_percent":100.01}"#, r#"{"billing_model":"prepaid","markup_percent":-1}"#, r#"{"billing_model":"prepaid","markup_percent":null}"#, r#"{"billing_model":"prepaid","monthly_limit_cents":2147483648}"#, r#"{"billing_model":"prepaid","tenant_id":"t2"}"#] {
+        assert_eq!(configure(body).status, 422);
+    }
+    assert_eq!(configure(r#"{"billing_model":"subscription"}"#).status, 200);
+    let values = connection.query("SELECT monthly_spend_limit_cents::text,monthly_spend_alert_cents::text,token_markup_percent::text FROM tenants WHERE id='t1'", &[]).unwrap();
+    assert_eq!(values.rows[0], vec![None,None,Some("0.00".into())]);
+    let values = connection.query("SELECT monthly_spend_limit_cents::text,monthly_spend_alert_cents::text,token_markup_percent::text FROM tenants WHERE id='t2'", &[]).unwrap();
+    assert_eq!(values.rows[0], vec![None,None,Some("0.00".into())]);
     let breakdown = read("/v1/finops/cost-breakdown");
     assert_eq!(breakdown.len(), 1);
     let Value::Object(row) = &breakdown[0] else {

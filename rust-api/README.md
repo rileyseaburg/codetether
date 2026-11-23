@@ -1170,3 +1170,11 @@ omitted or null fields clear the corresponding setting, matching the original
 PUT behavior. Zero remains an explicit zero-dollar limit in the response.
 Invalid input returns 422 and database errors return 503. The Python route and
 request model are removed.
+
+`PUT /v1/token-billing/config/billing-model` is native and requires
+`billing:write`. It atomically configures the verified tenant's `subscription`,
+`prepaid`, or `metered` model, optional integer-cent monthly limit and alert,
+and markup from 0 through 100 percent. Omitted limits clear the settings and
+omitted markup resets to zero. Markup is stored with the existing PostgreSQL
+numeric precision. Invalid requests return 422; database failures return 503.
+The Python route, request model, and service method are removed.

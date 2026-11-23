@@ -45,13 +45,6 @@ class AddCreditsResponse(BaseModel):
     new_balance_dollars: float
 
 
-class SetBillingModelRequest(BaseModel):
-    billing_model: str = Field(..., description="One of: subscription, prepaid, metered")
-    monthly_limit_cents: Optional[int] = Field(None, ge=0, description='Monthly spending limit in cents')
-    monthly_alert_cents: Optional[int] = Field(None, ge=0, description='Alert threshold in cents')
-    markup_percent: float = Field(default=0, ge=0, le=100, description='Markup percentage (0-100)')
-
-
 class ModelPricingResponse(BaseModel):
     id: int
     provider: str
@@ -120,34 +113,6 @@ async def add_credits(
         raise HTTPException(status_code=500, detail='Failed to add credits')
 
     return AddCreditsResponse(new_balance_dollars=new_balance / MICRO_CENTS_PER_DOLLAR)
-
-
-@router.put('/config/billing-model')
-async def set_billing_model(
-    request: SetBillingModelRequest,
-    user: UserSession = Depends(require_auth),
-    billing: TokenBillingService = Depends(get_token_billing_service),
-):
-    """Configure the billing model for the tenant."""
-    tenant_id = getattr(user, 'tenant_id', None)
-    if not tenant_id:
-        raise HTTPException(status_code=400, detail='No tenant associated')
-
-    if request.billing_model not in ('subscription', 'prepaid', 'metered'):
-        raise HTTPException(status_code=400, detail='Invalid billing model')
-
-    success = await billing.set_billing_model(
-        tenant_id=tenant_id,
-        billing_model=request.billing_model,
-        monthly_limit_cents=request.monthly_limit_cents,
-        monthly_alert_cents=request.monthly_alert_cents,
-        markup_percent=request.markup_percent,
-    )
-
-    if not success:
-        raise HTTPException(status_code=500, detail='Failed to update billing model')
-
-    return {'status': 'ok', 'billing_model': request.billing_model}
 
 
 # ========================================

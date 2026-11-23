@@ -490,50 +490,6 @@ class TokenBillingService:
     # Tenant Configuration
     # =========================================================================
 
-    async def set_billing_model(
-        self,
-        tenant_id: str,
-        billing_model: str,
-        monthly_limit_cents: Optional[int] = None,
-        monthly_alert_cents: Optional[int] = None,
-        markup_percent: float = 0,
-    ) -> bool:
-        """Configure billing model for a tenant."""
-        if billing_model not in ('subscription', 'prepaid', 'metered'):
-            logger.error(f'Invalid billing model: {billing_model}')
-            return False
-
-        pool = await get_pool()
-        if not pool:
-            return False
-
-        try:
-            async with pool.acquire() as conn:
-                await conn.execute(
-                    """
-                    UPDATE tenants SET
-                        billing_model = $2,
-                        monthly_spend_limit_cents = $3,
-                        monthly_spend_alert_cents = $4,
-                        token_markup_percent = $5
-                    WHERE id = $1
-                    """,
-                    tenant_id,
-                    billing_model,
-                    monthly_limit_cents,
-                    monthly_alert_cents,
-                    markup_percent,
-                )
-            logger.info(
-                f'Set billing model for tenant {tenant_id}: '
-                f'model={billing_model}, limit=${(monthly_limit_cents or 0) / 100:.0f}'
-            )
-            return True
-
-        except Exception as e:
-            logger.error(f'Failed to set billing model: {e}')
-            return False
-
 
 # Singleton instance
 _token_billing: Optional[TokenBillingService] = None
