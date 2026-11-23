@@ -198,3 +198,5 @@ mod tests {
         assert!(matches!(result, Err(Error::Entropy)));
     }
 }
+
+pub mod storage;

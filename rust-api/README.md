@@ -6317,3 +6317,28 @@ journal, and tenant creation. The authorization callback must authorize that
 plan as part of the full intent. Parsing a plan does not establish payment or
 entitlement. A retry cannot change the plan. Migration 128 adds `free` to older
 native operation intents, matching the behavior they originally used.
+
+### Durable signup attempts
+
+`tenant_signup::storage` retains a complete attempt in one Vault KV v2 record:
+validated input, generated operation/user/tenant IDs, slug, and both credentials.
+`reference` computes `signup-attempts/<operation-id>?version=1` under the configured
+mount before any network request. The intake layer must durably retain that
+reference before calling `save`. Save uses CAS 0 and never replaces an existing
+attempt. The bundle has an internal versioned schema; it is not a new network
+protocol.
+
+After a lost write receipt, `load` reads only the retained version and reconstructs
+the same attempt. It validates identifiers, the slug's relationship to the tenant,
+the input, and the record's binding to its Vault path. Missing/deleted records
+return no attempt; malformed or mismatched records fail. No retry generates fresh
+IDs or falls back to a newer version. Callers must authorize access to the exact
+reference; the reference alone grants no signup authority. Credential-bearing
+bundles stay in Vault and are not included in the provisioning journal.
+
+The storage round-trip and lost-response recovery tests are in
+`tests/tenant_signup_storage.rs`; the existing isolated live Vault test also covers
+complete signup bundles, duplicate creation, path substitution, permission
+revocation, and deletion. HTTP intake still needs to retain the reference and
+connect the recovered bundle to the provisioning service before Python signup
+can be removed.

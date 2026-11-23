@@ -248,4 +248,43 @@ fn real_vault_preserves_versions_rejects_stale_writes_and_deletes_only_selected_
         store.read(&second, || true).unwrap().unwrap().data(),
         &secret("second")
     );
+    use codetether_api::tenant_signup::{Input, storage};
+    let attempt = Input::parse(br#"{"org_name":"Signup Example","admin_email":"owner@example.test","admin_password":"synthetic-password","plan":"enterprise"}"#).unwrap().new_attempt().unwrap();
+    let expected = storage::reference(&store, &attempt).unwrap();
+    let saved = storage::save(&store, &attempt, || true).unwrap();
+    assert_eq!(saved, expected);
+    assert!(matches!(
+        storage::save(&store, &attempt, || true),
+        Err(storage::Error::Vault(Error::Rejected(400)))
+    ));
+    let recovered = storage::load(&store, &saved, || true).unwrap().unwrap();
+    assert_eq!(recovered.operation_id, attempt.operation_id);
+    assert_eq!(recovered.user_id, attempt.user_id);
+    assert_eq!(recovered.tenant_id, attempt.tenant_id);
+    assert_eq!(recovered.input.password(), attempt.input.password());
+    assert_eq!(recovered.api_secret(), attempt.api_secret());
+    assert_eq!(recovered.input.plan, attempt.input.plan);
+    let contents = store.read(&saved, || true).unwrap().unwrap();
+    let wrong = store
+        .write(
+            "signup-attempts/another-operation",
+            contents.data(),
+            0,
+            || true,
+        )
+        .unwrap();
+    assert!(matches!(
+        storage::load(&store, &wrong, || true),
+        Err(storage::Error::Invalid)
+    ));
+    let mut checks = 0;
+    assert!(matches!(
+        storage::load(&store, &saved, || {
+            checks += 1;
+            checks == 1
+        }),
+        Err(storage::Error::Vault(Error::Forbidden))
+    ));
+    store.delete(&saved, || true).unwrap();
+    assert!(storage::load(&store, &saved, || true).unwrap().is_none());
 }
