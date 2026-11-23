@@ -1237,12 +1237,6 @@ async def monitor_list_workers(
     )
 
 
-@monitor_router.get('/models')
-async def monitor_list_models():
-    """Proxy to /v1/agent/models for backward compatibility."""
-    return await list_models()
-
-
 @monitor_router.get('/stats')
 async def get_stats():
     """Get monitoring statistics."""
@@ -1859,89 +1853,6 @@ def _require_ingest_auth(request: Request) -> None:
     token = auth.removeprefix('Bearer ').strip()
     if not token or token not in tokens:
         raise HTTPException(status_code=403, detail='Invalid token')
-
-
-@agent_router_alias.get('/models')
-async def list_models():
-    """List available AI models from SSE-connected codetether-agent workers only."""
-    models_by_id = {}  # id -> (model_dict, has_pricing)
-
-    # Only use SSE-connected workers (codetether-agent)
-    connected_worker_ids: set = set()
-    try:
-        from .worker_sse import get_worker_registry
-
-        sse_registry = get_worker_registry()
-        sse_workers = await sse_registry.list_workers()
-        connected_worker_ids = {
-            str(w.get('worker_id', ''))
-            for w in sse_workers
-            if w.get('worker_id')
-        }
-    except Exception:
-        pass
-
-    if not connected_worker_ids:
-        return {'models': [], 'default': None}
-
-    all_workers = await list_workers()
-    workers = [
-        w
-        for w in all_workers
-        if str(w.get('worker_id', '')) in connected_worker_ids
-    ]
-
-    for worker in workers:
-        worker_models = worker.get('models', [])
-        for m in worker_models:
-            mid = m.get('id')
-            if not mid:
-                continue
-            # Copy to avoid mutating the stored model dict in-place
-            model = dict(m)
-            if 'provider' in model:
-                provider_base = model['provider']
-                via_suffix = f' (via {worker.get("name", "worker")})'
-                if via_suffix not in provider_base:
-                    model['provider'] = provider_base + via_suffix
-            has_pricing = model.get('input_cost_per_million') is not None
-            existing = models_by_id.get(mid)
-            # Keep this version if: no existing, or this one has pricing and existing doesn't
-            if existing is None or (has_pricing and not existing[1]):
-                models_by_id[mid] = (model, has_pricing)
-
-    all_models = [entry[0] for entry in models_by_id.values()]
-
-    if all_models:
-        # Sort models: Gemini 3 Flash first, then by provider
-        all_models.sort(
-            key=lambda x: (
-                0 if 'gemini-3-flash' in x['id'].lower() else 1,
-                x.get('provider', ''),
-                x.get('name', ''),
-            )
-        )
-
-        # Default to the platform's configured agent model. Keep this in sync
-        # with github_app.settings.DEFAULT_MODEL_REF: a divergent hardcoded
-        # default silently routes work to the wrong provider whenever
-        # GITHUB_APP_MODEL_REF is unset.
-        from .github_app.settings import DEFAULT_MODEL_REF
-
-        default_model = DEFAULT_MODEL_REF
-        found_default = False
-        for m in all_models:
-            if m['id'] == default_model:
-                found_default = True
-                break
-
-        if not found_default and all_models:
-            default_model = all_models[0]['id']
-
-        return {'models': all_models, 'default': default_model}
-
-    # Return empty list if no workers registered
-    return {'models': [], 'default': None}
 
 
 @agent_router_alias.get('/providers')

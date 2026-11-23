@@ -8229,3 +8229,20 @@ The replaced Python status/inspection routes and unused `db_health_check`
 helper are removed. The real-PostgreSQL/OPA suite verifies scoped counts,
 revocation, invalid methods/queries, explicit 410 responses, and that requesting
 the retired deduplication endpoint leaves workspace records untouched.
+
+### REST model discovery
+
+`GET /v1/agent/models` and its `/v1/monitor/models` alias now use the
+same PostgreSQL worker-advertisement catalog as the MCP `list_models` tool.
+Both require authenticated `workers:read` access and recheck authorization before
+returning the tenant-scoped result. Responses are not cached.
+
+The response includes `models`, `total`, `providers`, `by_provider`, and `default`.
+Each model includes its ID, name, provider, and advertising worker names. Duplicate
+IDs are merged; the most recently seen worker supplies the model description.
+The default is the first model in provider/name order, or null for an empty
+catalog. There is no hardcoded preference for a particular provider. This is a
+catalog of registered advertisements, not a claim that a worker is currently
+connected. Pricing and other arbitrary advertisement fields are not returned.
+Query parameters and request bodies are rejected. The duplicate Python model
+routes have been removed; provider credential management remains separate.

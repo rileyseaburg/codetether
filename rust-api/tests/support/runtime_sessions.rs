@@ -197,5 +197,50 @@ pub(super) fn exercise(db: &Database, config: &Config, opa: &Opa) {
         assert_eq!(status_call(path, "GET", true).status, 403);
     }
     assert_eq!(c.query("SELECT count(*)::text FROM workspaces WHERE id IN ('runtime-workspace','runtime-foreign')", &[]).unwrap().rows[0][0].as_deref(), Some("2"));
+    c.batch(r#"INSERT INTO workers(worker_id,name,tenant_id,models) VALUES
+        ('rest-model-own','Own worker','runtime-tenant','[{"id":"test/model","name":"Test model","provider":"Test"}]'),
+        ('rest-model-foreign','Secret worker','runtime-other','[{"id":"secret/model"}]')"#).unwrap();
+    let models = |path: &str, method: &str, revoke| {
+        codetether_api::postgres::mcp_models::handle(
+            &Request {
+                method: method.into(),
+                target: path.into(),
+                headers: vec![],
+                trailers: vec![],
+                body: vec![],
+            },
+            &Identity {
+                tenant: "runtime-tenant",
+                revoke,
+                calls: Cell::new(0),
+            },
+            Services {
+                database: config,
+                opa,
+                roles: &roles,
+            },
+        )
+    };
+    for path in ["/v1/agent/models", "/v1/monitor/models"] {
+        let response = models(path, "GET", false);
+        assert_eq!(response.status, 200);
+        let body = decode(&response);
+        assert_eq!(body["default"], Value::String("test/model".into()));
+        assert_eq!(body["total"], Value::from(1u64));
+        let encoded = json::encode(&Value::Object(body));
+        assert!(encoded.contains("Own worker"));
+        assert!(!encoded.contains("secret/model"));
+        assert_eq!(models(path, "GET", true).status, 403);
+        assert_eq!(models(path, "POST", false).status, 405);
+        assert_eq!(
+            models(&format!("{path}?tenant_id=runtime-other"), "GET", false).status,
+            422
+        );
+    }
+    c.batch("DELETE FROM workers WHERE worker_id IN ('rest-model-own','rest-model-foreign')")
+        .unwrap();
+    let empty = models("/v1/agent/models", "GET", false);
+    assert_eq!(empty.status, 200);
+    assert_eq!(decode(&empty)["default"], Value::Null);
     c.batch("DELETE FROM workspaces WHERE id IN ('runtime-workspace','runtime-foreign'); DELETE FROM tenants WHERE id IN ('runtime-tenant','runtime-other')").unwrap();
 }

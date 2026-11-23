@@ -981,7 +981,7 @@ mod prd_completion;
 
 mod mcp_ralph;
 
-mod mcp_models;
+pub mod mcp_models;
 
 mod mcp_workspaces;
 

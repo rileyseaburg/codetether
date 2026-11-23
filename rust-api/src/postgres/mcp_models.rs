@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 pub fn definition() -> Value {
     json::parse(r#"{"name":"list_models","description":"List models advertised by your tenant's registered workers, optionally filtering by provider or model name.","inputSchema":{"type":"object","properties":{"provider":{"type":"string","maxLength":256},"search":{"type":"string","maxLength":256}},"additionalProperties":false}}"#).expect("static schema")
 }
-pub fn invoke(
+fn read(
     args: &Object,
     identity: &impl IdentityVerifier,
     services: Services<'_>,
@@ -70,6 +70,15 @@ pub fn invoke(
     if encoded.len() > 900000 {
         return Err(HandlerError::Unavailable);
     }
+    Ok(body)
+}
+pub fn invoke(
+    args: &Object,
+    identity: &impl IdentityVerifier,
+    services: Services<'_>,
+) -> Result<Object, HandlerError> {
+    let body = read(args, identity, services)?;
+    let encoded = json::encode(&Value::Object(body.clone()));
     Ok(Object::from([
         ("resultType".into(), Value::String("complete".into())),
         ("isError".into(), Value::Bool(false)),
@@ -177,4 +186,43 @@ fn catalog(rows: &[Object], provider_filter: &str, search: &str) -> Result<Objec
         ("providers".into(), Value::Array(providers)),
         ("by_provider".into(), Value::Object(by_provider)),
     ]))
+}
+
+/// REST and MCP use the same tenant-scoped worker advertisements.
+pub fn recognizes(path: &str) -> bool {
+    matches!(path, "/v1/agent/models" | "/v1/monitor/models")
+}
+pub fn handle(
+    request: &crate::http::Request,
+    identity: &impl IdentityVerifier,
+    services: Services<'_>,
+) -> crate::http::Response {
+    use super::execution_rest::{failure, no_store};
+    use crate::http::Response;
+    if !recognizes(request.path()) {
+        return failure(404, "not_found");
+    }
+    if request.method != "GET" {
+        return failure(405, "method_not_allowed");
+    }
+    if request.target != request.path() || !request.body.is_empty() {
+        return failure(422, "invalid_model_catalog_request");
+    }
+    match read(&Object::new(), identity, services) {
+        Ok(mut body) => {
+            // Stable catalog order, without a provider-specific model preference.
+            let default = match body.get("models") {
+                Some(Value::Array(models)) => match models.first() {
+                    Some(Value::Object(model)) => model.get("id").cloned().unwrap_or(Value::Null),
+                    _ => Value::Null,
+                },
+                _ => Value::Null,
+            };
+            body.insert("default".into(), default);
+            no_store(Response::json(200, &Value::Object(body)))
+        }
+        Err(HandlerError::Unauthorized) => failure(401, "authentication_required"),
+        Err(HandlerError::Forbidden) => failure(403, "model_catalog_forbidden"),
+        Err(_) => failure(503, "model_catalog_unavailable"),
+    }
 }
