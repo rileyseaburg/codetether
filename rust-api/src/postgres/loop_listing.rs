@@ -70,7 +70,15 @@ impl Filter {
 pub(super) fn handle(request: &Request, config: &Config, tenant: &str, route: Route) -> Response {
     if request.method != "GET" {
         let mut response = failure(405, "method_not_allowed");
-        response.headers.push(("Allow".into(), "GET".into()));
+        response.headers.push((
+            "Allow".into(),
+            if matches!(route, Route::Collection) {
+                "GET, POST"
+            } else {
+                "GET"
+            }
+            .into(),
+        ));
         return response;
     }
     let history = matches!(route, Route::Iterations(_));

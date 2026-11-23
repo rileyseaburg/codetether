@@ -36,7 +36,7 @@ pub fn route(path: &str) -> Option<Route> {
     }
     crate::conversations::worker_sync_http::segment(rest).map(Route::Detail)
 }
-fn patch(body: &[u8]) -> Result<[Option<String>; 5], ()> {
+pub(super) fn patch(body: &[u8]) -> Result<[Option<String>; 5], ()> {
     if body.len() > 256 * 1024 {
         return Err(());
     }
@@ -106,10 +106,10 @@ pub fn handle(
     else {
         return Some(failure(403, "tenant_required"));
     };
-    let permission = if request.method == "GET" {
-        "proactive:read"
-    } else {
-        "proactive:write"
+    let permission = match request.method.as_str() {
+        "GET" => "proactive:read",
+        "DELETE" => "proactive:delete",
+        _ => "proactive:write",
     };
     let input = match build_input(
         &user,
@@ -129,6 +129,17 @@ pub fn handle(
         Ok(false) => return Some(failure(403, "forbidden")),
         Err(_) => return Some(failure(503, "policy_unavailable")),
     }
+    if matches!(route, Route::Collection) && request.method == "POST" {
+        return Some(super::loop_mutation::create(request, &user, services, now));
+    }
+    if matches!(route, Route::Detail(_)) && request.method == "DELETE" {
+        return Some(super::loop_mutation::delete(
+            request,
+            services.database,
+            tenant,
+            &id,
+        ));
+    }
     if !matches!(route, Route::Detail(_)) {
         return Some(super::loop_listing::handle(
             request,
@@ -139,7 +150,9 @@ pub fn handle(
     }
     if !matches!(request.method.as_str(), "GET" | "PUT") {
         let mut response = failure(405, "method_not_allowed");
-        response.headers.push(("Allow".into(), "GET, PUT".into()));
+        response
+            .headers
+            .push(("Allow".into(), "GET, PUT, DELETE".into()));
         return Some(response);
     }
     if request.target.contains('?') || (request.method == "GET" && !request.body.is_empty()) {

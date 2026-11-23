@@ -4460,7 +4460,7 @@ fn exercise_loop_http(db: &Database, address: std::net::SocketAddr) {
     probe.batch("UPDATE perpetual_loops SET persona_slug='control-test',created_at='2020-01-01',status='stopped' WHERE id IN ('control-loop','control-foreign'); INSERT INTO perpetual_loops(id,tenant_id,persona_slug,status,created_at) VALUES ('control-second','t1','control-test','stopped','2020-01-01'); INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,input_state,output_state) VALUES ('control-iteration-one','control-loop',1,'{}','{}'),('control-iteration-two','control-loop',2,'[]','[]'),('control-private','control-foreign',1,'{}','{}');").unwrap();
     let collection="/v1/proactive/loops";
     assert_eq!(anonymous.get_json(collection).unwrap().status,401);
-    assert_eq!(client.post_json(collection,b"{}").unwrap().status,405);
+    assert_eq!(client.post_json(collection,b"{}").unwrap().status,422);
     let page=client.get_json("/v1/proactive/loops?persona_slug=control%2Dtest&status=stopped&limit=1").unwrap();
     assert_eq!(page.status,200);
     let text=String::from_utf8(page.body).unwrap();
@@ -4490,5 +4490,58 @@ fn exercise_loop_http(db: &Database, address: std::net::SocketAddr) {
     probe.batch("INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,output_state) SELECT 'control-large-'||n,'control-loop',n,jsonb_build_object('payload',repeat('x',600000)) FROM generate_series(3,4) n;").unwrap();
     assert_eq!(client.get_json(&format!("{history}?limit=2")).unwrap().status,413);
     assert_eq!(client.get_json(&format!("{history}?limit=1")).unwrap().status,200);
+    exercise_loop_crud(db,address);
 
+}
+
+fn exercise_loop_crud(db: &Database,address:std::net::SocketAddr) {
+    use codetether_api::{http::client::{LocalClient,read_response},json::{self,Value}};
+    use std::io::{Write,BufReader};
+    let client=LocalClient::new(address,Duration::from_secs(5)).unwrap().with_bearer("synthetic-test-credential").unwrap();
+    let mut probe=db.connect();
+    probe.batch("INSERT INTO worker_profiles(slug,name,tenant_id,is_builtin) VALUES ('create-loop-profile','Create','t1',false),('create-loop-foreign','Foreign','t2',false),('create-loop-shared','Shared',NULL,true);").unwrap();
+    let path="/v1/proactive/loops";
+    for body in [r#"{"persona_slug":"create-loop-profile"}"#,r#"{"persona_slug":"create-loop-profile","workspace_id":"w1","tenant_id":"t2"}"#,r#"{"persona_slug":"create-loop-profile","workspace_id":"w1","codebase_id":"w2"}"#,r#"{"persona_slug":"create-loop-profile","workspace_id":"w1","state":null}"#] {
+        assert_eq!(client.post_json(path,body.as_bytes()).unwrap().status,422);
+    }
+    for body in [r#"{"persona_slug":"create-loop-profile","workspace_id":"w2"}"#,r#"{"persona_slug":"create-loop-foreign","workspace_id":"w1"}"#,r#"{"persona_slug":"absent-profile","workspace_id":"w1"}"#] {
+        assert_eq!(client.post_json(path,body.as_bytes()).unwrap().status,403);
+    }
+    let body=br#"{"persona_slug":"create-loop-profile","codebase_id":"w1"}"#;
+    probe.batch("CREATE FUNCTION reject_loop_create() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.persona_slug='create-loop-profile' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_loop_create AFTER INSERT ON perpetual_loops DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_loop_create();").unwrap();
+    let failed=client.post_json(path,body).unwrap();
+    assert_eq!(failed.status,503);
+    let Value::Object(failed)=json::parse(std::str::from_utf8(&failed.body).unwrap()).unwrap() else {panic!("unknown result");};
+    assert!(matches!(&failed["loop_id"],Value::String(_)));
+    assert_eq!(probe.query("SELECT count(*)::text FROM perpetual_loops WHERE persona_slug='create-loop-profile'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    probe.batch("DROP TRIGGER reject_loop_create ON perpetual_loops; DROP FUNCTION reject_loop_create();").unwrap();
+    let created=client.post_json(path,body).unwrap();
+    assert_eq!(created.status,201);
+    let Value::Object(created)=json::parse(std::str::from_utf8(&created.body).unwrap()).unwrap() else {panic!("created");};
+    let Value::String(id)=&created["id"] else {panic!("id");};
+    assert_eq!(created["tenant_id"],Value::String("t1".into()));
+    assert_eq!(created["codebase_id"],Value::String("w1".into()));
+    assert_eq!(created["iteration_interval_seconds"],300_i64.into());
+    assert!(matches!(&created["user_id"],Value::String(_)));
+    let delete=|path:&str| {
+        let mut socket=std::net::TcpStream::connect(address).unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(socket,"DELETE {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer synthetic-test-credential\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        read_response(&mut BufReader::new(socket)).unwrap()
+    };
+    let detail=format!("{path}/{id}");
+    probe.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('crud-preserved-task','t1','Task','Prompt','completed');").unwrap();
+    probe.query("INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,task_id) VALUES ('crud-iteration',$1,1,'crud-preserved-task')",&[Some(id)]).unwrap();
+    probe.batch("CREATE FUNCTION reject_loop_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.persona_slug='create-loop-profile' THEN RAISE EXCEPTION 'test'; END IF; RETURN OLD; END $$; CREATE CONSTRAINT TRIGGER reject_loop_delete AFTER DELETE ON perpetual_loops DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_loop_delete();").unwrap();
+    assert_eq!(delete(&detail).status,503);
+    assert_eq!(probe.query("SELECT count(*)::text FROM perpetual_loop_iterations WHERE id='crud-iteration'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    probe.batch("DROP TRIGGER reject_loop_delete ON perpetual_loops; DROP FUNCTION reject_loop_delete();").unwrap();
+    assert_eq!(delete(&detail).status,204);
+    assert_eq!(client.get_json(&detail).unwrap().status,404);
+    assert_eq!(delete(&detail).status,404);
+    assert_eq!(probe.query("SELECT count(*)::text FROM perpetual_loop_iterations WHERE id='crud-iteration'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(probe.query("SELECT status FROM tasks WHERE id='crud-preserved-task'",&[]).unwrap().rows,vec![vec![Some("completed".into())]]);
+    assert_eq!(delete("/v1/proactive/loops/control-foreign").status,404);
+    let shared=client.post_json(path,br#"{"persona_slug":"create-loop-shared","workspace_id":"w1"}"#).unwrap();
+    assert_eq!(shared.status,201);
 }

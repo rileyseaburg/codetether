@@ -341,3 +341,5 @@ mod decision_audit;
 pub mod loop_http;
 
 mod loop_listing;
+
+mod loop_mutation;

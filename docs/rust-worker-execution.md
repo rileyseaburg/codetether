@@ -358,7 +358,7 @@ changes with dispatch; a committed pause prevents subsequent dispatches but
 does not cancel tasks already running. An uncertain commit returns the loop
 ID for a subsequent read.
 
-Loop creation and deletion still require native implementations. These detail/control routes are wired
+Loop creation and deletion are described below. These detail/control routes are wired
 into the shared runtime; standalone authenticated startup remains unfinished.
 
 ### Loop listing and history
@@ -374,3 +374,27 @@ Listings share the detail response projection and hide internal reset
 timestamps. History normalizes non-object state snapshots to empty objects,
 matching the existing response model. Responses larger than one MiB return
 413 so callers can request a smaller page; they are never silently truncated.
+
+### Loop creation and deletion
+
+POST /v1/proactive/loops creates a running loop with verified tenant and user
+ownership. It requires proactive:write, tasks:write, and workspace write access.
+The request must name an authorized workspace through workspace_id or the
+existing codebase_id field; conflicting aliases are rejected. Workspace
+ownership and persona visibility are checked again under database locks before
+insertion. Owned tenant profiles and shared built-in profiles are accepted.
+The default interval, daily iteration cap, and daily cost ceiling remain
+300 seconds, 100 iterations, and 500 cents.
+
+Creation accepts the same bounded settings and object state as updates,
+plus persona_slug. Tenant/user IDs, initial status, and unknown fields cannot
+be supplied by the caller. A confirmed creation returns 201 and Location.
+An uncertain commit returns its generated loop ID for reconciliation.
+
+DELETE /v1/proactive/loops/{id} requires proactive:delete and deletes only a
+loop in the verified tenant. Iteration history is removed by the foreign-key
+cascade; dispatched tasks and audit records remain. Missing and foreign loops
+both return 404. A confirmed deletion returns 204. Neither creation nor deletion
+starts or stops the workspace's polling service itself; runtime startup owns
+that service. These routes complete the shared runtime's loop CRUD surface,
+while standalone authenticated startup and Python retirement remain unfinished.
