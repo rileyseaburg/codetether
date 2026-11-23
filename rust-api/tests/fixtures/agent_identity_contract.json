@@ -1,0 +1,54 @@
+{
+  "request": {
+    "provisioning_id": "hire-42",
+    "persona_id": "Engineering Manager",
+    "display_name": "Engineering Manager",
+    "realm_name": "quantum-forge",
+    "realm_roles": [
+      "line-manager",
+      "line-manager"
+    ],
+    "groups": [
+      "Engineering"
+    ]
+  },
+  "catalog": {
+    "roles": {
+      "line-manager": {
+        "permissions": [
+          "task:read"
+        ],
+        "description": "\u00c9quipe \ud83d\ude00"
+      }
+    },
+    "z": [
+      -0.0,
+      1e-07,
+      123456789012345678901234567890
+    ],
+    "a": {
+      "z": true,
+      "a": "\u007f"
+    }
+  },
+  "receipt": {
+    "provisioning_id": "hire-42",
+    "persona_id": "Engineering Manager",
+    "spiffe_id": "spiffe://codetether.run/ns/a2a-server/sa/ct-agent-engineering-manager-559cb45fb8",
+    "keycloak_subject": "keycloak-subject",
+    "username": "ct-engineering-manager-559cb45fb8",
+    "display_name": "Engineering Manager",
+    "email": "ct-engineering-manager-559cb45fb8@agents.invalid",
+    "keycloak_realm": "quantum-forge",
+    "realm_roles": [
+      "line-manager"
+    ],
+    "groups": [
+      "engineering"
+    ],
+    "opa_policy_binding_id": "spiffe-keycloak:sha256:61ddbfb7b7128d1cf7dd68e1bbbc9906f949c9fe38fd6dc9c9649c2588072645",
+    "opa_policy_revision": "sha256:066892fe9afb7ffabe96ab2aeb95f7ae0ae5fcaa63c9f68787cbe764a6c3bf52",
+    "provenance_id": "ctprov_559cb45fb88220446a107efc42562a3e"
+  },
+  "service_account": "ct-agent-engineering-manager-559cb45fb8"
+}

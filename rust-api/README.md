@@ -2749,3 +2749,29 @@ service methods are removed. Workload-identity administration still has a
 separate Python router awaiting migration. Integration tests cover the default
 role synchronization step, pre-write durable records, verified assignment,
 snapshot commit, cached replay, key conflicts, and uncertain-write blocking.
+
+### Agent-identity provisioning contracts
+
+The native `agent_identity` module now validates provisioning requests, derives
+workload names, and builds identity receipts. Roles and groups are explicit,
+normalized, and deduplicated. Roles must exist in the supplied raw OPA catalog;
+`admin` and `a2a-admin` are prohibited. A persona name never grants authority.
+Callers must load the policy catalog once and use that same value for validation
+and receipt generation, so the recorded revision describes the approved roles.
+
+Workload names retain the Python algorithm: a normalized persona prefix plus
+ten hexadecimal characters from the provisioning ID's SHA-256 digest. The
+Kubernetes service-account name, Keycloak client ID, Forgejo username, email,
+SPIFFE ID, policy binding hash, and provenance ID remain stable. Namespace and
+trust-domain inputs are validated before constructing a SPIFFE path.
+
+The policy revision preserves Python's sorted compact JSON and ASCII escaping,
+including Unicode surrogate pairs and legacy numeric formatting. A checked-in
+Python-standard-library fixture verifies the names and complete receipt,
+including Unicode, negative zero, exponent notation, and a large integer.
+Malformed requests and non-finite numeric policy values fail validation.
+
+This module performs no network or database operations. The workload-identity
+HTTP route and its Kubernetes, Keycloak, PostgreSQL, and Forgejo orchestration
+still run in Python until the native service integrations are implemented and
+verified. No Python provisioning modules have been removed for this slice.

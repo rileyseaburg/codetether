@@ -53,3 +53,5 @@ pub mod keycloak_admin;
 pub mod keycloak_users;
 
 pub mod keycloak_role_assignment;
+
+pub mod agent_identity;
