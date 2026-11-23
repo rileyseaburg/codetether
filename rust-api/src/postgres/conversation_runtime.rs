@@ -191,6 +191,7 @@ impl<A: Authenticate> Runtime<A> {
         let finish = super::execution_finish_http::recognizes(path);
         let renew = super::execution_renew_http::recognizes(path);
         let worker_run = super::worker_run::route(path).is_some();
+        let silent_runs = path == super::silent_runs::PATH;
         let task_progress = super::task_progress::route(path).is_some();
         let task_output = super::task_output_http::route(path).is_some();
         let worker_input = super::worker_input::route(path).is_some();
@@ -281,6 +282,7 @@ impl<A: Authenticate> Runtime<A> {
             && !finish
             && !renew
             && !worker_run
+            && !silent_runs
             && !task_progress
             && !task_output
             && !worker_input
@@ -640,6 +642,9 @@ impl<A: Authenticate> Runtime<A> {
         }
         if pending || super::worker_pending::is_agent_poll(request) {
             return Some(super::worker_pending::handle(request, &identity, &self.database, now));
+        }
+        if silent_runs {
+            return Some(super::silent_runs::handle(request, &identity, super::loop_http::Services { database: &self.database, opa: &self.opa, roles: &self.roles }, now));
         }
         if task_progress {
             return super::task_progress::handle(request, &identity, super::loop_http::Services { database: &self.database, opa: &self.opa, roles: &self.roles });

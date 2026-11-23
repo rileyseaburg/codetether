@@ -3264,6 +3264,25 @@ fn exercise_conversation_runtime(
         assert_eq!(client.get_json(&format!("{prefix}/http-claim-foreign/progress")).unwrap().status,404);
     }
     heartbeat_probe.query("DELETE FROM task_runs WHERE id='foreign-http-run'", &[]).unwrap();
+    heartbeat_probe.batch("INSERT INTO task_runs(id,task_id,tenant_id,status,last_heartbeat_at) VALUES ('zz-silent-a','http-claim','t1','running','2000-01-01'),('zz-silent-b','http-claim','t1','running','2000-01-01'),('zz-silent-c','http-claim','t1','queued','2000-01-01'),('zz-silent-d','http-claim','t1','running',NULL),('zz-silent-e','http-claim','t1','running',NOW()),('zz-silent-f','http-claim-foreign','t2','running','2000-01-01'),('zz-silent-g','http-claim-foreign','t1','running','2000-01-01')").unwrap();
+    let silent_path="/v1/worker/tasks/silent";
+    assert_eq!(anonymous.get_json(silent_path).unwrap().status,401);
+    assert_eq!(client.post_json(silent_path,b"{}").unwrap().status,405);
+    for query in ["limit=0","silence_seconds=-1","tenant_id=t2","after=%00","limit=1&limit=2"] {
+        assert_eq!(client.get_json(&format!("{silent_path}?{query}")).unwrap().status,422);
+    }
+    let first=client.get_json(&format!("{silent_path}?after=zz-silent-&limit=1")).unwrap();
+    assert_eq!(first.status,200,"{}",String::from_utf8_lossy(&first.body));
+    let first=String::from_utf8(first.body).unwrap();
+    assert!(first.contains("zz-silent-a") && first.contains("\"has_more\":true"));
+    assert!(!first.contains("zz-silent-b"));
+    let second=client.get_json(&format!("{silent_path}?after=zz-silent-a&limit=1")).unwrap();
+    assert_eq!(second.status,200);
+    let second=String::from_utf8(second.body).unwrap();
+    assert!(second.contains("zz-silent-b") && second.contains("\"has_more\":false"));
+    for excluded in ["zz-silent-c","zz-silent-d","zz-silent-e","zz-silent-f","zz-silent-g"] {assert!(!second.contains(excluded));}
+    heartbeat_probe.batch("DELETE FROM task_runs WHERE id LIKE 'zz-silent-%'").unwrap();
+
     let completion = format!(r#"{{"run_id":"{run_id}","status":"completed","result":"finished over HTTP","tenant_id":"t2"}}"#);
     let output_path = "/v1/agent/tasks/http-claim/output";
     let output = format!(r#"{{"run_id":"{run_id}","output":"live progress","event":{{"type":"tool_call"}}}}"#);

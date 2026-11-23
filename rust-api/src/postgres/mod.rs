@@ -820,3 +820,5 @@ pub mod task_job_runtime;
 mod task_job_scheduler;
 
 pub mod task_progress;
+
+pub mod silent_runs;

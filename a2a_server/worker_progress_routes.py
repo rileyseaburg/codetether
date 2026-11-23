@@ -202,52 +202,6 @@ async def post_task_heartbeat(
     }
 
 
-@worker_progress_router.get('/tasks/silent')
-async def list_silent_runs(
-    request: Request,
-    silence_seconds: int = Query(
-        300, description='Seconds since last heartbeat to consider silent'
-    ),
-):
-    """List running task runs whose heartbeat is older than the threshold."""
-    verify_auth(request)
-
-    from . import database as db
-
-    pool = await db.get_pool()
-    if not pool:
-        raise HTTPException(status_code=503, detail='Database not available')
-
-    try:
-        async with pool.acquire() as conn:
-            rows = await conn.fetch(
-                'SELECT * FROM find_silent_task_runs($1)',
-                silence_seconds,
-            )
-    except Exception as e:
-        logger.debug(f'Silent runs query failed: {e}')
-        raise HTTPException(
-            status_code=500, detail='Failed to query silent runs'
-        )
-
-    return {
-        'silent_runs': [
-            {
-                'run_id': r['run_id'],
-                'task_id': r['task_id'],
-                'last_heartbeat_at': r['last_heartbeat_at'].isoformat()
-                if r['last_heartbeat_at']
-                else None,
-                'progress': r['task_progress'],
-                'worker_id': r['lease_owner'],
-            }
-            for r in rows
-        ],
-        'count': len(rows),
-        'silence_threshold_seconds': silence_seconds,
-    }
-
-
 @worker_progress_router.post('/tasks/heartbeat/extended')
 async def post_extended_heartbeat(
     request: Request,

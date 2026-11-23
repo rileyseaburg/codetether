@@ -41,6 +41,16 @@ checkpoints. Responses are not cacheable and are capped at 1 MiB. Missing tasks
 or runs return 404; database failures return 503. The Python progress-read route
 has been removed.
 
+`GET /v1/worker/tasks/silent` lists tenant-owned running executions whose
+non-null heartbeat is older than `silence_seconds` (default 300; 1–604800).
+It requires `tasks:read` for the collection and each task. Pages use ascending
+run-ID order, `limit` (1–100, default 100), and an exclusive `after` cursor.
+Responses retain `silent_runs`, `count`, and `silence_threshold_seconds`, and
+add `has_more` and `next_cursor`. Pass the returned cursor as `after` to continue.
+This is a live monitoring view; heartbeat updates can change later pages.
+Responses are capped at 1 MiB and are not cached. The Python silent-run route
+has been removed.
+
 ## Durable task output
 
 `POST /v1/agent/tasks/{id}/output` commits output to the existing
