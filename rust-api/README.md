@@ -3519,3 +3519,12 @@ and adopted counts; discovery transport/adoption failures remain visible. The
 scanner still rejects missing sessions, missing Services, and orphaned
 workspaces. Those cases require reconciliation before the Python collector can
 be fully removed.
+
+Terminated-session cleanup uses the same durable Rust worker. A session marked
+`worker_status=terminated` with a recorded `knative_service_name` need not wait
+for the idle timeout, including when inventory finds a recently created Service.
+Admission, recovery selection, and every execution eligibility check still
+require the owning tenant and exclude unfinished tasks, interactive operations,
+and provisioning. Reactivating a session restores the ordinary idle requirement.
+Both resource-absence checks must succeed before the session's Service reference
+is cleared. Missing-session and missing-workspace orphan cleanup remains pending.

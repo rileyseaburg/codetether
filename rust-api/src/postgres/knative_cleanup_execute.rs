@@ -20,7 +20,7 @@ pub enum Outcome {
     Completed,
 }
 pub(super) fn eligible(c: &mut Session, s: Scope<'_>, cutoff: &Timestamp) -> Result<bool, Error> {
-    Ok(one(c,"SELECT jsonb_build_object('eligible',true) FROM sessions WHERE id=$1 AND workspace_id=$2 AND (tenant_id=$3 OR tenant_id IS NULL) AND COALESCE(last_activity_at,updated_at,created_at)<$4::timestamptz AND NOT EXISTS(SELECT 1 FROM tasks WHERE workspace_id=$2 AND tenant_id=$3 AND status IN ('pending','queued','assigned','running')) AND NOT EXISTS(SELECT 1 FROM interactive_session_operations WHERE workspace_id=$2 AND tenant_id=$3 AND status<>'completed') AND NOT EXISTS(SELECT 1 FROM agent_trigger_operations WHERE workspace_id=$2 AND tenant_id=$3 AND status<>'completed')",&[Some(s.session),Some(s.workspace),Some(s.tenant),Some(&cutoff.isoformat())])?.is_some())
+    Ok(one(c,"SELECT jsonb_build_object('eligible',true) FROM sessions WHERE id=$1 AND workspace_id=$2 AND (tenant_id=$3 OR tenant_id IS NULL) AND ((worker_status='terminated' AND knative_service_name IS NOT NULL) OR COALESCE(last_activity_at,updated_at,created_at)<$4::timestamptz) AND NOT EXISTS(SELECT 1 FROM tasks WHERE workspace_id=$2 AND tenant_id=$3 AND status IN ('pending','queued','assigned','running')) AND NOT EXISTS(SELECT 1 FROM interactive_session_operations WHERE workspace_id=$2 AND tenant_id=$3 AND status<>'completed') AND NOT EXISTS(SELECT 1 FROM agent_trigger_operations WHERE workspace_id=$2 AND tenant_id=$3 AND status<>'completed')",&[Some(s.session),Some(s.workspace),Some(s.tenant),Some(&cutoff.isoformat())])?.is_some())
 }
 /// Config/gateway and cutoff come from trusted operator configuration. This is
 /// not exposed as a public endpoint. Interactive-session admission must still be

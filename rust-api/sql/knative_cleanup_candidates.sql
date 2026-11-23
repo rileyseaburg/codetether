@@ -28,7 +28,8 @@ SELECT jsonb_build_object('workspace_id',p.workspace_id,'session_id',p.session_i
 FROM candidates p
 JOIN workspaces w ON w.id=p.workspace_id AND w.tenant_id=$1
 JOIN sessions s ON s.id=p.session_id AND s.workspace_id=w.id AND (s.tenant_id=$1 OR s.tenant_id IS NULL)
-WHERE COALESCE(s.last_activity_at,s.updated_at,s.created_at)<$4::timestamptz
+WHERE ((s.worker_status='terminated' AND s.knative_service_name IS NOT NULL)
+ OR COALESCE(s.last_activity_at,s.updated_at,s.created_at)<$4::timestamptz)
  AND NOT EXISTS(SELECT 1 FROM tasks t WHERE t.workspace_id=w.id AND t.tenant_id=$1 AND t.status IN ('pending','queued','assigned','running'))
  AND NOT EXISTS(SELECT 1 FROM interactive_session_operations i WHERE i.workspace_id=w.id AND i.tenant_id=$1 AND i.status<>'completed')
  AND NOT EXISTS(SELECT 1 FROM agent_trigger_operations a WHERE a.workspace_id=w.id AND a.tenant_id=$1 AND a.status<>'completed')

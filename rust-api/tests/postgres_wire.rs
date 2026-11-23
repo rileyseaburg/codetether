@@ -12925,6 +12925,9 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
  assert!(matches!(gc::admit(&runtime.database,plan(),||true),Err(Error::Conflict)));
  c.batch("UPDATE interactive_session_operations SET status='uncertain' WHERE id='gc-interactive'").unwrap();
  assert!(matches!(gc::admit(&runtime.database,plan(),||true),Err(Error::Conflict)));
+ // Termination bypasses age, but never unfinished interactive work.
+ c.batch("UPDATE sessions SET worker_status='terminated',knative_service_name='codetether-session-gc-session',last_activity_at='2999-01-01' WHERE id='gc-session'").unwrap();
+ assert!(matches!(gc::admit(&runtime.database,plan(),||true),Err(Error::Conflict)));
  c.batch("UPDATE interactive_session_operations SET status='completed' WHERE id='gc-interactive'").unwrap();
  {
   use std::io::{BufReader,Write};
@@ -12934,7 +12937,7 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
    for index in 0..4 {
     let (group,kind,name,uid)=if index==2 {("eventing.knative.dev","Trigger","trigger-session-gc-session","trigger-uid")}else{("serving.knative.dev","Service","codetether-session-gc-session","service-uid")};
     let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();let req=http::read_request(&mut BufReader::new(&stream)).unwrap();assert_eq!(req.method,"GET");
-    let mut body=format!(r#"{{"apiVersion":"{group}/v1","kind":"{kind}","metadata":{{"name":"{name}","namespace":"workers","uid":"{uid}","resourceVersion":"42","generation":1,"creationTimestamp":"2000-01-01T00:00:00Z","labels":{{"codetether.run/session":"gc-session","codetether.run/tenant":"t1","codetether.run/codebase":"gc-workspace"}}}}}}"#);
+    let mut body=format!(r#"{{"apiVersion":"{group}/v1","kind":"{kind}","metadata":{{"name":"{name}","namespace":"workers","uid":"{uid}","resourceVersion":"42","generation":1,"creationTimestamp":"2999-01-01T00:00:00Z","labels":{{"codetether.run/session":"gc-session","codetether.run/tenant":"t1","codetether.run/codebase":"gc-workspace"}}}}}}"#);
     if index==0||index==3 {assert!(req.target.contains("?limit=128"));body=format!(r#"{{"apiVersion":"serving.knative.dev/v1","kind":"ServiceList","metadata":{{"resourceVersion":"42"}},"items":[{body}]}}"#);}else{assert!(req.target.ends_with(name));}
     write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
    }
@@ -12959,6 +12962,8 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
  c.batch("UPDATE knative_cleanup_operations SET uncertain=false WHERE workspace_id='gc-workspace'").unwrap();
  for (a,b) in [(Phase::TriggerDeleting,Phase::TriggerAbsent),(Phase::TriggerAbsent,Phase::ServiceDeleting),(Phase::ServiceDeleting,Phase::Completed)]{gc::advance(&runtime.database,scope(),a,b).unwrap();}
  c.batch("BEGIN").unwrap();trigger::admit(&mut c,trigger_plan()).unwrap();c.batch("COMMIT").unwrap();
+ // Restore idle eligibility for the independent deletion/recovery scenarios.
+ c.batch("UPDATE sessions SET worker_status='ready',last_activity_at='2000-01-01' WHERE id='gc-session'").unwrap();
  // Exercise durable Trigger-before-Service deletion and read-only recovery.
  c.batch("DELETE FROM agent_trigger_operations WHERE task_id='gc-task'; DELETE FROM knative_cleanup_operations WHERE workspace_id='gc-workspace'").unwrap();
  gc::admit(&runtime.database,plan(),||true).unwrap();
@@ -13014,6 +13019,8 @@ fn exercise_knative_cleanup_cycle<A>(db:&Database,runtime:&mut codetether_api::p
  c.query("INSERT INTO agent_trigger_operations(tenant_id,user_id,workspace_id,operation_key,task_id,session_id,intent,plan,status,phase,result,receipts) VALUES('t1','cycle-user','cycle-workspace','cycle-source','cycle-task','cycle-session','{}',$1::jsonb,'completed','published','{}','{\"provisioned\":{\"service_uid\":\"service-uid\",\"trigger_uid\":\"trigger-uid\"}}')",&[Some(&plan)]).unwrap();
  let options=|tenant|Options{tenant,namespace:"workers",idle_before:now,limit:1};
  assert_eq!(run(&runtime.database,&gateway,options("t2"),||true).unwrap().considered,0);
+ // A recent terminated session is selected, but active work still excludes it.
+ c.batch("UPDATE sessions SET worker_status='terminated',knative_service_name='codetether-session-cycle-session',last_activity_at='2999-01-01' WHERE id='cycle-session'").unwrap();
  c.batch("INSERT INTO interactive_session_operations(id,tenant_id,workspace_id,session_id) VALUES('cycle-interactive','t1','cycle-workspace','cycle-session')").unwrap();
  assert_eq!(run(&runtime.database,&gateway,options("t1"),||true).unwrap().considered,0);
  c.batch("DELETE FROM interactive_session_operations WHERE id='cycle-interactive'").unwrap();
@@ -13029,6 +13036,11 @@ fn exercise_knative_cleanup_cycle<A>(db:&Database,runtime:&mut codetether_api::p
  let other=LocalClient::new("127.0.0.1:1".parse().unwrap(),Duration::from_secs(1)).unwrap();
  assert_eq!(run(&runtime.database,&other,options("t1"),||true).unwrap().considered,0);
  assert!(matches!(codetether_api::postgres::knative_cleanup_execute::execute(&runtime.database,&other,codetether_api::postgres::knative_cleanup::Scope{tenant:"t1",workspace:"cycle-workspace",session:"cycle-session",key:"gc-cycle-task"},now,||true),Err(codetether_api::postgres::execution_claim::Error::Conflict)));
+ // A session reactivated between stages must regain the normal idle requirement.
+ c.batch("UPDATE sessions SET worker_status='ready' WHERE id='cycle-session'").unwrap();
+ assert_eq!(run(&runtime.database,&gateway,options("t1"),||true).unwrap().considered,0);
+ assert!(matches!(codetether_api::postgres::knative_cleanup_execute::execute(&runtime.database,&gateway,codetether_api::postgres::knative_cleanup::Scope{tenant:"t1",workspace:"cycle-workspace",session:"cycle-session",key:"gc-cycle-task"},now,||true),Err(codetether_api::postgres::execution_claim::Error::Conflict)));
+ c.batch("UPDATE sessions SET worker_status='terminated' WHERE id='cycle-session'").unwrap();
  // Recovery must use the durable cleanup record even without provisioning history.
  c.batch("DELETE FROM agent_trigger_operations WHERE task_id='cycle-task'").unwrap();
  let second=run(&runtime.database,&gateway,options("t1"),||true).unwrap();assert_eq!(second.admitted,0);assert_eq!(second.completed,1);

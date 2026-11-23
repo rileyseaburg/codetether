@@ -49,11 +49,16 @@ pub fn run(
             let mut c = config.connect().map_err(|_| Error::Unavailable)?;
             command(&mut c, "BEGIN", Transaction::InTransaction)?;
             let recorded=one(&mut c,"SELECT jsonb_build_object('recorded',true) FROM knative_cleanup_operations WHERE tenant_id=$1 AND workspace_id=$2 AND session_id=$3 AND (phase<>'completed' OR (namespace=$4 AND kube_address=$5 AND service_uid=$6)) LIMIT 1",&[Some(tenant),Some(&worker.workspace),Some(&worker.session),Some(namespace),Some(&gateway.address().to_string()),Some(&worker.observation.uid)])?.is_some();
+            let terminated = one(
+                &mut c,
+                "SELECT jsonb_build_object('terminated',true) FROM sessions s JOIN workspaces w ON w.id=s.workspace_id WHERE s.id=$1 AND w.id=$2 AND w.tenant_id=$3 AND (s.tenant_id=$3 OR s.tenant_id IS NULL) AND s.worker_status='terminated' AND s.knative_service_name IS NOT NULL",
+                &[Some(&worker.session), Some(&worker.workspace), Some(tenant)],
+            )?.is_some();
             command(&mut c, "ROLLBACK", Transaction::Idle)?;
             drop(c);
             let created = Timestamp::from_value(&Value::String(worker.created_at))
                 .map_err(|_| Error::Invalid)?;
-            if recorded || created.elapsed_utc_micros(cutoff) >= 0 {
+            if recorded || (!terminated && created.elapsed_utc_micros(cutoff) >= 0) {
                 report.skipped += 1;
                 continue;
             }
