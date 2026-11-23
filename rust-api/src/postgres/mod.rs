@@ -750,3 +750,5 @@ pub mod stuck_recovery;
 
 pub mod reaper_worker;
 pub mod reaper_health;
+
+pub mod forgejo_terminal;

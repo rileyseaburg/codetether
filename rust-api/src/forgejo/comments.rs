@@ -33,6 +33,9 @@ impl TerminalComment {
         let body = format!("{message}\n\n{marker}");
         Ok(Self { marker, body })
     }
+    pub(crate) fn is_for_task(&self, task: &str) -> bool {
+        self.marker == format!("<!-- codetether-forgejo-terminal:{task} -->")
+    }
     pub fn body(&self) -> &str {
         &self.body
     }

@@ -13359,3 +13359,56 @@ fn exercise_stuck_recovery<A:codetether_api::postgres::conversation_runtime::Aut
  runtime.loops.stop_reaper("recovery-tenant").unwrap();assert!(runtime.loops.reaper_health("recovery-tenant").unwrap().is_none());
  c.batch("DELETE FROM task_runs WHERE tenant_id='recovery-tenant'; DELETE FROM tasks WHERE tenant_id='recovery-tenant'; DELETE FROM workers WHERE tenant_id='recovery-tenant'; DELETE FROM tenants WHERE id='recovery-tenant'").unwrap();
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; durable terminal comments"]
+fn forgejo_terminal_delivery_recovers_without_reposting() {
+    use codetether_api::{forgejo::comments::TerminalComment, postgres::{forgejo_terminal::{self, Destination},forgejo_transcript::Binding,execution_claim::Error,usage},json::{self,Value,Object}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut setup=db.connect();
+    setup.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('terminal-tenant','terminal');
+        INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES
+        ('terminal-task','terminal-tenant','T','P','failed','{"source":"forgejo-webhook","repo":"owner/repo","forgejo_agent_task_id":7,"issue_number":9}');"#).unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address=listener.local_addr().unwrap();
+    let d=Destination{binding:Binding{tenant:"terminal-tenant",task:"terminal-task",repository:"owner/repo",remote_task:7},address,issue:9};
+    let comment=TerminalComment::new("terminal-task","Task failed").unwrap();
+    let body=comment.body().to_owned();
+    let server=std::thread::spawn(move || {
+        // First attempt: POST response lost/ambiguous. Second: absent, no POST.
+        // Third: observed remote comment, then terminating empty page.
+        for (method,status,payload) in [
+            ("GET",200,Value::Array(vec![])),
+            ("POST",500,Value::Object(Object::new())),
+            ("GET",200,Value::Array(vec![])),
+            ("GET",200,Value::Array(vec![Value::Object(Object::from([("id".into(),91_u64.into()),("body".into(),Value::String(body))]))])),
+            ("GET",200,Value::Array(vec![])),
+        ] {
+            let (socket,_)=listener.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();
+            assert_eq!(request.method,method);
+            let payload=json::encode(&payload);
+            write!(reader.get_mut(),"HTTP/1.1 {status} Response\r\nContent-Length: {}\r\n\r\n{payload}",payload.len()).unwrap();
+        }
+    });
+    // Denied authorization persists nothing and performs no network I/O.
+    assert!(matches!(forgejo_terminal::deliver(&config,&d,"synthetic",&comment,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    assert_eq!(setup.query("SELECT count(*)::text FROM forgejo_terminal_deliveries",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert!(matches!(forgejo_terminal::deliver(&config,&d,"synthetic",&comment,|_|Ok(())),Err(Error::OutcomeUnknown)));
+    assert_eq!(setup.query("SELECT state FROM forgejo_terminal_deliveries",&[]).unwrap().rows,vec![vec![Some("posting".into())]]);
+    // Changed content cannot reuse the same delivery identity.
+    let changed=TerminalComment::new("terminal-task","Changed").unwrap();
+    assert!(matches!(forgejo_terminal::deliver(&config,&d,"synthetic",&changed,|_|Ok(())),Err(Error::Conflict)));
+    assert!(matches!(forgejo_terminal::deliver(&config,&d,"synthetic",&comment,|_|Ok(())),Err(Error::OutcomeUnknown)));
+    assert_eq!(forgejo_terminal::deliver(&config,&d,"synthetic",&comment,|_|Ok(())).unwrap(),91);
+    server.join().unwrap();
+    // Confirmed receipt replays without a listener or another remote request.
+    assert_eq!(forgejo_terminal::deliver(&config,&d,"synthetic",&comment,|_|Ok(())).unwrap(),91);
+    assert_eq!(setup.query("SELECT state,comment_id::text FROM forgejo_terminal_deliveries",&[]).unwrap().rows,vec![vec![Some("delivered".into()),Some("91".into())]]);
+    setup.batch("UPDATE tasks SET metadata=metadata || '{\"temporal_orchestrated\":true}'::jsonb WHERE id='terminal-task'").unwrap();
+    assert!(matches!(forgejo_terminal::deliver(&config,&d,"synthetic",&comment,|_|Ok(())),Err(Error::Forbidden)));
+}

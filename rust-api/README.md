@@ -3572,3 +3572,15 @@ persist delivery intent and serialize attempts before posting: scanning alone
 cannot guarantee duplicate-free delivery across concurrent writers or an
 uncertain prior POST. Review/fix handoffs and terminal-comment runtime wiring
 remain migration work.
+
+`postgres::forgejo_terminal::deliver` now wraps the comment transport with a
+PostgreSQL delivery record (migration 081). It locks and verifies the terminal
+task, repository, remote task, issue, tenant, and standalone workflow ownership.
+The caller must verify its service identity and authorize `tasks:write` through
+the supplied callback. Destination, gateway, and body are immutable for each
+tenant/task delivery. Intent commits before remote I/O; only that first invocation
+may POST. A repeated invocation can recover a visible marker or replay a confirmed
+receipt, but an absent marker after an uncertain attempt remains uncertain.
+Authorization is checked again before every remote request and receipt write.
+Worker configuration and final-comment rendering still need to be connected to
+this delivery service; it does not activate automatic comments by itself.
