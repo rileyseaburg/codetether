@@ -168,6 +168,7 @@ fn category(name: &str) -> &'static str {
         "get_agent_card"
             | "get_agent"
             | "register_agent"
+            | "unregister_agent"
             | "refresh_agent_heartbeat"
             | "discover_agents"
     ) {

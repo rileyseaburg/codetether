@@ -48,6 +48,7 @@ pub fn invoke<A>(
             | "get_tool_schema"
             | "get_agent_card"
             | "register_agent"
+            | "unregister_agent"
             | "get_agent"
             | "refresh_agent_heartbeat"
             | "discover_agents"
@@ -131,7 +132,7 @@ pub fn invoke<A>(
         }
         if matches!(
             name.as_str(),
-            "register_agent" | "get_agent" | "refresh_agent_heartbeat"
+            "register_agent" | "unregister_agent" | "get_agent" | "refresh_agent_heartbeat"
         ) {
             return super::mcp_registry::invoke(
                 name,

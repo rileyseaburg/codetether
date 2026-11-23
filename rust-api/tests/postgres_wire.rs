@@ -7646,13 +7646,14 @@ fn configure_application(command: &mut Command, directory: &std::path::Path) {
     command.env_remove("CODETETHER_BILLING_WORKER_ENABLED").env_remove("CODETETHER_BILLING_SCALING_ENABLED");
     command.env_remove("CODETETHER_CRONJOB_WORKSPACES").env_remove("CODETETHER_CRON_RECONCILE_ENABLED");
     command.env_remove("CODETETHER_CRON_WORKSPACES").env_remove("CODETETHER_SERVICE_TOKEN_FILE");
-    command.env_remove("CODETETHER_HEALTH_WORKSPACES");
+    command.env_remove("CODETETHER_HEALTH_WORKSPACES").env_remove("CODETETHER_EVENT_WORKSPACES");
     command.env_remove("CODETETHER_RECOVERY_ENABLED").env_remove("CODETETHER_LOOP_WORKSPACES");
     use codetether_api::json::{self,Value};
     let Value::Object(fixture)=json::parse(include_str!("fixtures/keycloak-http.json")).unwrap() else {panic!();};
     let keys=directory.join("application-jwks.json");
     fs::write(&keys,json::encode(&fixture["jwks"])).unwrap();
-    command.env("KEYCLOAK_ISSUER","https://keycloak.example/realms/test")
+    command.env("MCP_SERVER_URL","https://mcp.example")
+        .env("KEYCLOAK_ISSUER","https://keycloak.example/realms/test")
         .env("KEYCLOAK_REALM","test").env("KEYCLOAK_AUDIENCE","test-api")
         .env("CODETETHER_JWKS_FILE",keys).env("CODETETHER_JWKS_VALID_UNTIL","4102444800")
         .env("CODETETHER_POLICY_DATA_FILE",PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../policies/data.json"))
@@ -7971,7 +7972,9 @@ fn exercise_executable_service(mode: &str) {
         };
         let mcp_create=|arguments:&str,bearer:&str|mcp_call("ralph_create_run",arguments,bearer);
         let public=client.get_json("/.well-known/agent-card.json").unwrap();assert_eq!(public.status,200);
-        let card=mcp_call("get_agent_card","{}",token("valid"));assert_eq!(card.status,200);
+        assert_eq!(mcp_call("get_agent_card","{}",token("no_mcp_audience")).status,401);
+        assert_eq!(mcp_call("get_agent_card","{}",token("no_mcp_scope")).status,403);
+        let card=mcp_call("get_agent_card","{}",token("valid"));assert_eq!(card.status,200,"{}",String::from_utf8_lossy(&card.body));
         let Value::Object(card)=json::parse(std::str::from_utf8(&card.body).unwrap()).unwrap() else{panic!()};
         let Value::Object(result)=&card["result"] else{panic!()};let Value::Object(body)=&result["structuredContent"] else{panic!()};
         assert_eq!(body["agent_card"],json::parse(std::str::from_utf8(&public.body).unwrap()).unwrap());
@@ -8000,7 +8003,33 @@ fn exercise_executable_service(mode: &str) {
             assert_eq!(foreign.get("registry-agent").unwrap().unwrap().fields["last_seen"],old.isoformat());
             let absent=mcp_call("refresh_agent_heartbeat",r#"{"agent_name":"absent"}"#,token("valid"));assert_eq!(absent.status,200);assert!(String::from_utf8(absent.body).unwrap().contains("\"isError\":true"));assert!(owned.get("absent").unwrap().is_none());
             assert_eq!(mcp_call("get_agent",get,"invalid-credential").status,401);
+            let mut removed_events=redis.client().subscribe(&format!("{}:agent.unregistered",owned.event_channel())).unwrap();
+            assert_eq!(mcp_call("unregister_agent",get,token("viewer")).status,403);
+            assert_eq!(mcp_call("unregister_agent",get,"invalid-credential").status,401);
+            assert_eq!(mcp_call("unregister_agent",r#"{"agent_name":"registry-agent","tenant_id":"foreign-tenant"}"#,token("valid")).status,400);
+            assert_eq!(owned.get("registry-agent").unwrap().unwrap().fields["status"],"active");
+            let removed=mcp_call("unregister_agent",get,token("valid"));
+            assert_eq!(removed.status,200);
+            assert!(String::from_utf8(removed.body).unwrap().contains("\"success\":true"));
+            let event=removed_events.receive(Duration::from_secs(1)).unwrap().unwrap();
+            let Value::Object(event)=json::parse(std::str::from_utf8(&event).unwrap()).unwrap() else {panic!()};
+            assert_eq!(event["type"],Value::String("agent.unregistered".into()));
+            let Value::Object(data)=&event["data"] else {panic!()};
+            assert_eq!(data["agent_name"],Value::String("registry-agent".into()));
+            assert_eq!(owned.get("registry-agent").unwrap().unwrap().fields["status"],"inactive");
+            assert!(owned.candidates(None).unwrap().is_empty());
+            assert!(owned.candidates(Some("reviewer")).unwrap().is_empty());
+            assert!(owned.get_card("registry-agent").unwrap().is_some());
+            assert_eq!(foreign.get("registry-agent").unwrap().unwrap().fields["status"],"active");
+            assert_eq!(Registry::new(redis.client()).get("registry-agent").unwrap().unwrap().fields["status"],"active");
+            assert_eq!(mcp_call("refresh_agent_heartbeat",get,token("valid")).status,200);
+            assert_eq!(owned.get("registry-agent").unwrap().unwrap().fields["status"],"inactive");
+            assert_eq!(mcp_call("unregister_agent",get,token("valid")).status,200);
+            assert_eq!(mcp_call("register_agent",&args,token("valid")).status,200);
             redis.stop();
+            let uncertain=mcp_call("unregister_agent",get,token("valid"));
+            assert_eq!(uncertain.status,200);
+            assert!(String::from_utf8(uncertain.body).unwrap().contains("agent_registry_write_unconfirmed"));
             let uncertain=mcp_call("refresh_agent_heartbeat",get,token("valid"));assert_eq!(uncertain.status,200);let uncertain=String::from_utf8(uncertain.body).unwrap();assert!(uncertain.contains("agent_registry_write_unconfirmed"));assert!(uncertain.contains("registry-agent"));
             assert_eq!(mcp_call("discover_agents","{}",token("valid")).status,503);
             redis.restart();

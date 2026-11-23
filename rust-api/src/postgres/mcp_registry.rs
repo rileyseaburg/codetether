@@ -13,6 +13,7 @@ use crate::{
 pub fn definitions() -> Vec<Value> {
     let Value::Array(v) = json::parse(r#"[
  {"name":"register_agent","description":"Register a complete A2A agent card in your tenant. Registration does not verify identity or endpoint reachability.","inputSchema":{"type":"object","properties":{"card":{"type":"object","description":"Complete A2A card, including supportedInterfaces and explicit protocol versions."},"role":{"type":"string","minLength":1,"maxLength":512},"instance_id":{"type":"string","minLength":1,"maxLength":512},"models_supported":{"type":"array","maxItems":256,"items":{"type":"string","minLength":1,"maxLength":512}}},"required":["card"],"additionalProperties":false}},
+ {"name":"unregister_agent","description":"Mark an agent inactive in your tenant and remove it from discovery. Retains the stored card. Does not stop the agent process or revoke its credentials.","inputSchema":{"type":"object","properties":{"agent_name":{"type":"string","minLength":1,"maxLength":512}},"required":["agent_name"],"additionalProperties":false}},
  {"name":"get_agent","description":"Get an agent card by its exact registered name in your tenant.","inputSchema":{"type":"object","properties":{"agent_name":{"type":"string","minLength":1,"maxLength":512}},"required":["agent_name"],"additionalProperties":false}},
  {"name":"refresh_agent_heartbeat","description":"Refresh an existing agent registration in your tenant without reactivating an inactive agent.","inputSchema":{"type":"object","properties":{"agent_name":{"type":"string","minLength":1,"maxLength":512}},"required":["agent_name"],"additionalProperties":false}}
  ]"#).expect("static registry schemas") else { unreachable!() };
@@ -86,11 +87,27 @@ pub fn invoke(
                 ]),
             )
         }
-        "get_agent" | "refresh_agent_heartbeat" => {
+        "get_agent" | "refresh_agent_heartbeat" | "unregister_agent" => {
             if args.len() != 1 {
                 return Err(HandlerError::InvalidParams);
             }
             let agent = optional(args, "agent_name")?.ok_or(HandlerError::InvalidParams)?;
+            if name == "unregister_agent" {
+                return match registry.unregister(agent, now) {
+                    Ok(()) => output(
+                        false,
+                        Object::from([
+                            ("success".into(), Value::Bool(true)),
+                            ("agent_name".into(), Value::String(agent.into())),
+                            (
+                                "message".into(),
+                                Value::String("Agent marked inactive in your tenant".into()),
+                            ),
+                        ]),
+                    ),
+                    Err(error) => write_error(error, agent),
+                };
+            }
             if name == "get_agent" {
                 match registry.get_card(agent).map_err(|e| match e {
                     Error::InvalidRecord => HandlerError::InvalidParams,

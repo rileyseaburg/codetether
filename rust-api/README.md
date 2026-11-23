@@ -5683,7 +5683,8 @@ it. Existing global records therefore require an explicit ownership-aware
 migration before becoming tenant-visible. The native MCP registration and discovery handlers described below use this
 verified tenant scope.
 
-MCP `register_agent`, `get_agent`, and `refresh_agent_heartbeat` now use the
+MCP `register_agent`, `unregister_agent`, `get_agent`, and
+`refresh_agent_heartbeat` use the
 native tenant-scoped Redis registry. Configure exactly one of
 `CODETETHER_REGISTRY_REDIS_ADDR` (a loopback `host:port`) or
 `CODETETHER_REGISTRY_REDIS_SOCKET` (Unix socket path). Optional
@@ -5705,10 +5706,29 @@ check.
 Lookup takes `agent_name`, requires `agent:read`, and returns the same summary
 and full-card format as `get_agent_card`. Registration and heartbeat require
 `agent:write`. Both the policy input and storage namespace use the verified
-tenant. Missing agents return tool errors; heartbeats never create records or
+tenant. Lookup and heartbeat return tool errors for missing agents; heartbeats never create records or
 reactivate inactive registrations. Write failures return
 `agent_registry_write_unconfirmed` with the agent name for reconciliation,
 without retrying. The three Python adapters are removed.
+
+`unregister_agent` takes only `agent_name` and requires `agent:write`.
+It marks the caller's tenant registration inactive, removes its general and
+role discovery entries, retains its card, and publishes `agent.unregistered`
+on that tenant's registry channels. It does not stop a process or revoke
+credentials. Repeating the operation leaves the registration inactive but
+publishes another event; unregistering an unknown name creates an inactive
+record, matching the existing broker behavior. A later heartbeat cannot
+reactivate it; explicitly register the card again to restore discovery.
+Legacy Python broker lifecycle callers still need migration before their
+implementation can be removed.
+
+With `CODETETHER_API_ADDR` and `CODETETHER_API_TOKEN` configured, use the
+native MCP client from the repository root:
+
+```bash
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline --example mcp_tools -- \
+  call unregister_agent '{"agent_name":"reviewer:workstation"}'
+```
 
 MCP `discover_agents` now combines the caller's scoped Redis registrations,
 connected-worker snapshot, and durable worker rows. It requires both `agent:read`
