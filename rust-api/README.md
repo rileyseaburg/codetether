@@ -7830,3 +7830,30 @@ legacy Python authorization-server, registration and token endpoints still need
 to be retired, and Keycloak resource-audience/client-registration integration
 remains migration work. Clients must obtain tokens accepted by the configured
 native verifier; discovery itself grants no authority.
+
+## MCP OAuth resource audience
+
+`postgres::mcp_auth` now binds Keycloak credentials presented to `/mcp` to the
+configured resource. It first runs the normal credential verifier and checks the
+resulting identity, then requires the exact `KEYCLOAK_ISSUER` and an `aud` string
+or string-array member equal to `MCP_SERVER_URL` plus `/mcp`. A client-ID match in
+`azp`, a generic API audience, the server origin alone, another resource, or a
+trailing-slash variation does not satisfy this check. No signature or expiry
+validation is replaced by this additional claims check.
+
+Both normal verifier configuration and the resource-specific audience must be
+satisfied. Configure Keycloak to issue the MCP resource audience and configure
+`KEYCLOAK_AUDIENCE` accordingly (or include another audience already
+accepted by the normal verifier). Missing resource configuration rejects
+Keycloak MCP authentication as unavailable. API keys, local first-party tokens
+and SPIFFE workloads retain their own verification and OPA paths; they are not
+being advertised as OAuth grants. Resource binding does not replace per-tool
+permissions or tenant checks.
+
+This implements the resource-specific access-token requirement in the
+[MCP authorization security considerations](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/basic/authorization/security-considerations.mdx).
+The PostgreSQL integration suite uses independently signed fixtures to check
+valid audiences, client-only and azp-only tokens, wrong resource/origin/trailing
+slash, malformed audiences, foreign issuers and tampered signatures. Private
+fixture keys are not retained. Remaining legacy Python OAuth issuance and
+provider/client-registration configuration still require migration.

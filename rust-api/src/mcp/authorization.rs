@@ -24,6 +24,24 @@ impl Config {
             std::env::var("KEYCLOAK_ISSUER").map_err(|_| ConfigurationError)?,
         )
     }
+    /// Extra claims checks only; callers must verify the signature and standard
+    /// claims first. `azp` is not a substitute for a resource audience.
+    pub fn accepts_claims(&self, claims: &Object) -> bool {
+        if claims.get("iss") != Some(&Value::String(self.issuer.clone())) {
+            return false;
+        }
+        let resource = format!("{}/mcp", self.origin);
+        match claims.get("aud") {
+            Some(Value::String(audience)) => audience == &resource,
+            Some(Value::Array(audiences)) => {
+                !audiences.is_empty()
+                    && audiences.len() <= 64
+                    && audiences.iter().all(|v| matches!(v, Value::String(_)))
+                    && audiences.contains(&Value::String(resource))
+            }
+            _ => false,
+        }
+    }
     pub fn respond(&self, request: &Request) -> Response {
         if request.method != "GET" {
             return error(405, "method_not_allowed");

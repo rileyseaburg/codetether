@@ -63,6 +63,7 @@ pub mod auth_refresh;
 pub mod auth_enrollment;
 pub mod auth_oidc;
 pub mod auth_status;
+pub mod mcp_auth;
 pub mod retired_password_login;
 use std::{
     io::{Read, Write},

@@ -193,7 +193,8 @@ impl<A: Authenticate> Runtime<A> {
             struct Identity<'a, A>(&'a A, &'a Request);
             impl<A: Authenticate> IdentityVerifier for Identity<'_, A> {
                 fn verify(&self) -> Result<Object, AccessError> {
-                    self.0.authenticate(self.1)?.verify()
+                    let resource = crate::mcp::authorization::Config::from_env().ok();
+                    super::mcp_auth::authenticate(self.0, self.1, resource.as_ref())?.verify()
                 }
             }
             let identity = Identity(&self.authentication, request);
