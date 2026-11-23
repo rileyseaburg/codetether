@@ -1195,3 +1195,12 @@ nonnegative and fit the existing six-decimal PostgreSQL price columns
 (maximum 999999.999999). Invalid requests return 422; database failures return
 503. The Python pricing-write route, request model, and service method are
 removed.
+
+`POST /v1/token-billing/credits` is native and requires `billing:write`.
+This is a manual credit grant, not a payment collection endpoint. It accepts
+integer `amount_cents` from 100 through 2147483647, adds to the verified tenant's
+balance atomically, and updates `tokens_as_of`. Dollar responses use decimal
+arithmetic. Invalid input returns 422; database errors, including balance
+overflow, return 503 without partially updating the account. Repeated successful
+requests grant credits again, as in the original API. The Python route, models,
+service method, and superseded mocked test are removed.

@@ -255,18 +255,6 @@ class TestTokenBillingService:
         assert check.allowed is False
         assert check.billing_model == 'unknown'
 
-    @pytest.mark.asyncio
-    @patch('a2a_server.token_billing.get_pool')
-    async def test_add_credits(self, mock_get_pool, service):
-        """Adding credits updates balance."""
-        mock_conn = AsyncMock()
-        mock_conn.fetchval = AsyncMock(return_value=120_000_000)  # $12.00
-
-        mock_get_pool.return_value = _mock_pool(mock_conn)
-
-        new_balance = await service.add_credits('tenant-1', amount_cents=2000)
-        assert new_balance == 120_000_000
-
 
 # ── Cost calculation math verification ───────────────────────────
 

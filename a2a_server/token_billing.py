@@ -269,45 +269,6 @@ class TokenBillingService:
     # Credit Management
     # =========================================================================
 
-    async def add_credits(
-        self,
-        tenant_id: str,
-        amount_cents: int,
-        reason: str = 'manual',
-    ) -> Optional[int]:
-        """
-        Add credits to a tenant's token balance.
-
-        Args:
-            tenant_id: Tenant to credit
-            amount_cents: Amount in cents (e.g., 2000 = $20.00)
-            reason: Reason for credit (audit trail)
-
-        Returns:
-            New balance in micro-cents, or None on error
-        """
-        pool = await get_pool()
-        if not pool:
-            return None
-
-        try:
-            async with pool.acquire() as conn:
-                new_balance = await conn.fetchval(
-                    'SELECT add_tenant_credits($1, $2, $3)',
-                    tenant_id,
-                    amount_cents,
-                    reason,
-                )
-
-            logger.info(
-                f'Added ${amount_cents / 100:.2f} credits to tenant {tenant_id}, '
-                f'new balance: ${(new_balance or 0) / MICRO_CENTS_PER_DOLLAR:.2f}'
-            )
-            return new_balance
-
-        except Exception as e:
-            logger.error(f'Failed to add credits: {e}')
-            return None
 
     # =========================================================================
     # Usage Queries

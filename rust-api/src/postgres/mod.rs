@@ -556,3 +556,5 @@ pub mod token_config;
 pub mod token_pricing;
 
 pub mod token_pricing_write;
+
+pub mod token_credits;

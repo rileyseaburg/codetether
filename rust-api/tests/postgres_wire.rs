@@ -8248,6 +8248,28 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
     let mut denied = request("/v1/token-billing/pricing"); denied.method="PUT".into(); denied.body=br#"{"provider":"pricing-test","model":"a","input_cost_per_m":1,"output_cost_per_m":2}"#.to_vec(); denied.headers.clear();
     assert_eq!(runtime.handle(&denied,now).unwrap().status,401);
     connection.batch("DELETE FROM model_pricing WHERE provider='pricing-test'").unwrap();
+    connection.batch("UPDATE tenants SET token_balance_micro_cents=1234500,tokens_as_of=NULL WHERE id='t1'").unwrap();
+    let add_credit = |body: &str| {
+        let mut r = request("/v1/token-billing/credits"); r.method="POST".into(); r.body=body.as_bytes().to_vec();
+        runtime.handle(&r,now).unwrap()
+    };
+    for (body, expected) in [(r#"{"amount_cents":100}"#,2.2345),(r#"{"amount_cents":2000}"#,22.2345)] {
+        let response=add_credit(body); assert_eq!(response.status,200);
+        let Value::Object(result)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else {panic!()};
+        assert_eq!(json::encode(&result["new_balance_dollars"]).parse::<f64>().unwrap(),expected);
+    }
+    for body in ["{}",r#"{"amount_cents":99}"#,r#"{"amount_cents":-100}"#,r#"{"amount_cents":100.5}"#,r#"{"amount_cents":2147483648}"#,r#"{"amount_cents":100,"tenant_id":"t2"}"#] {
+        assert_eq!(add_credit(body).status,422);
+    }
+    let row=connection.query("SELECT token_balance_micro_cents::text,(tokens_as_of IS NOT NULL)::text FROM tenants WHERE id='t1'",&[]).unwrap();
+    assert_eq!(row.rows[0],vec![Some("22234500".into()),Some("true".into())]);
+    let row=connection.query("SELECT token_balance_micro_cents::text FROM tenants WHERE id='t2'",&[]).unwrap();
+    assert_eq!(row.rows[0],vec![Some("0".into())]);
+    connection.batch("UPDATE tenants SET token_balance_micro_cents=9223372036854775807,tokens_as_of=NULL WHERE id='t1'").unwrap();
+    assert_eq!(add_credit(r#"{"amount_cents":100}"#).status,503);
+    let row=connection.query("SELECT token_balance_micro_cents::text,tokens_as_of::text FROM tenants WHERE id='t1'",&[]).unwrap();
+    assert_eq!(row.rows[0],vec![Some("9223372036854775807".into()),None]);
+    connection.batch("UPDATE tenants SET token_balance_micro_cents=0 WHERE id='t1'").unwrap();
     let breakdown = read("/v1/finops/cost-breakdown");
     assert_eq!(breakdown.len(), 1);
     let Value::Object(row) = &breakdown[0] else {
