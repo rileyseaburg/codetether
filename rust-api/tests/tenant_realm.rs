@@ -356,9 +356,91 @@ fn real_keycloak_import_creates_clients_admin_mapping_and_api_audience() {
         .unwrap()
         .with_bearer(&token)
         .unwrap();
+    // Bootstrap only the disposable fixture with its local admin login. All
+    // provisioning below uses a native client-credentials token and scoped roles.
+    use codetether_api::identity::keycloak_service_account::{self as service_account, Account};
+    let account_body=br#"{"clientId":"native-provisioner","secret":"synthetic-provisioner-client-secret","enabled":true,"protocol":"openid-connect","publicClient":false,"standardFlowEnabled":false,"directAccessGrantsEnabled":false,"serviceAccountsEnabled":true,"fullScopeAllowed":false}"#;
+    assert_eq!(
+        client
+            .post_json("/admin/realms/master/clients", account_body)
+            .unwrap()
+            .status,
+        201
+    );
+    let admin_get = |path: &str| {
+        let r = client.get_json(path).unwrap();
+        assert_eq!(r.status, 200);
+        json::parse(std::str::from_utf8(&r.body).unwrap()).unwrap()
+    };
+    let accounts = admin_get("/admin/realms/master/clients?clientId=native-provisioner");
+    let Value::String(account_id) = &obj(&array(&accounts)[0])["id"] else {
+        panic!()
+    };
+    let service_user = admin_get(&format!(
+        "/admin/realms/master/clients/{account_id}/service-account-user"
+    ));
+    let Value::String(service_id) = &obj(&service_user)["id"] else {
+        panic!()
+    };
+    let admin_role = admin_get("/admin/realms/master/roles/admin");
+    let mapping = json::encode(&Value::Array(vec![admin_role]));
+    assert_eq!(
+        client
+            .post_json(
+                &format!("/admin/realms/master/users/{service_id}/role-mappings/realm"),
+                mapping.as_bytes()
+            )
+            .unwrap()
+            .status,
+        204
+    );
+    assert_eq!(
+        client
+            .post_json(
+                &format!("/admin/realms/master/clients/{account_id}/scope-mappings/realm"),
+                mapping.as_bytes()
+            )
+            .unwrap()
+            .status,
+        204
+    );
+    let gateway = LocalClient::new(address.parse().unwrap(), Duration::from_secs(10)).unwrap();
+    let admin_token = service_account::exchange(
+        &gateway,
+        Account {
+            realm: "master",
+            client_id: "native-provisioner",
+            secret: "synthetic-provisioner-client-secret",
+        },
+        || true,
+    )
+    .unwrap();
+    let client = admin_token.client(&gateway).unwrap();
     let plan = Import::new(input()).unwrap();
-    plan.send(&client, || true).unwrap();
-    let observed = plan.inspect(&client, || true).unwrap().unwrap();
+    plan.send(&client, || admin_token.is_valid()).unwrap();
+    // The token minted before realm creation cannot contain the new realm's
+    // management roles. A recovery call obtains a fresh service credential.
+    let admin_token = service_account::exchange(
+        &gateway,
+        Account {
+            realm: "master",
+            client_id: "native-provisioner",
+            secret: "synthetic-provisioner-client-secret",
+        },
+        || true,
+    )
+    .unwrap();
+    let client = admin_token.client(&gateway).unwrap();
+    let mut inspection_checks = 0;
+    let observation = plan.inspect(&client, || {
+        inspection_checks += 1;
+        true
+    });
+    assert!(
+        observation.is_ok(),
+        "inspection failed after {inspection_checks} authorization checks: {observation:?}"
+    );
+    let observed = observation.unwrap().unwrap();
     assert_eq!(observed.realm, "acme.example.com");
     assert!(observed.password_present);
     assert_eq!(plan.send(&client, || true), Err(Error::Conflict));
@@ -395,26 +477,19 @@ fn real_keycloak_import_creates_clients_admin_mapping_and_api_audience() {
             .iter()
             .any(|r| obj(r).get("name") == Some(&s("admin")))
     );
-    let output = Command::new("curl")
-        .args([
-            "--silent",
-            "--fail",
-            "--max-time",
-            "10",
-            "--data",
-            "client_id=acme-api&grant_type=client_credentials",
-            "--data-urlencode",
-            &format!("client_secret={}", input().api_secret),
-            &format!("{base}/realms/acme.example.com/protocol/openid-connect/token"),
-        ])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let value = json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
-    let Value::String(token) = &obj(&value)["access_token"] else {
-        panic!()
-    };
-    let jwt = codetether_api::identity::jwt::UnverifiedToken::parse_svid(token).unwrap();
+    let api_token = service_account::exchange(
+        &gateway,
+        Account {
+            realm: "acme.example.com",
+            client_id: "acme-api",
+            secret: input().api_secret,
+        },
+        || true,
+    )
+    .unwrap();
+    let jwt =
+        codetether_api::identity::jwt::UnverifiedToken::parse_svid(api_token.bearer().unwrap())
+            .unwrap();
     let aud = &jwt.unverified_claims()["aud"];
     assert!(aud == &s("acme-api") || matches!(aud,Value::Array(a) if a.contains(&s("acme-api"))));
     // The observer rejects changed client policy, even in the owned realm.

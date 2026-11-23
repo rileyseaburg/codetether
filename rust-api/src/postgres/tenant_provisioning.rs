@@ -248,3 +248,28 @@ pub fn run(
     // Recheck current identity/state before returning a stored result.
     admission(config, &intent, &mut authorize).map(|(_, row)| row)
 }
+
+/// Acquire a service-account credential and keep expiry coupled to every
+/// authorization check in the durable workflow. No admin password grant.
+pub fn run_service_account(
+    config: &Config,
+    import: &Import,
+    request: Request<'_>,
+    gateway: &LocalClient,
+    account: crate::identity::keycloak_service_account::Account<'_>,
+    mut authorize: impl FnMut() -> bool,
+) -> Result<Object, Error> {
+    use crate::identity::keycloak_service_account::{self, Error as TokenError};
+    let token =
+        keycloak_service_account::exchange(gateway, account, &mut authorize).map_err(|error| {
+            match error {
+                TokenError::Invalid => Error::Invalid,
+                TokenError::Forbidden => Error::Forbidden,
+                _ => Error::Unavailable,
+            }
+        })?;
+    let client = token.client(gateway).map_err(|_| Error::Unavailable)?;
+    run(config, import, request, &client, || {
+        token.is_valid() && authorize()
+    })
+}

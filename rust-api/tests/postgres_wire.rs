@@ -19365,18 +19365,21 @@ fn exercise_tenant_provisioning_workflow(db:&Database,config:&codetether_api::po
     use codetether_api::{http::{self,client::LocalClient},identity::tenant_realm::{Import,Input},postgres::{tenant_provisioning::{self,Request},execution_claim::Error},json::Value};
     use std::{io::BufReader,net::TcpListener};
     let mut c=db.connect();
-    c.batch("INSERT INTO users(id,email,password_hash,status) SELECT id,id||'@example.test','unused','active' FROM unnest(ARRAY['tp-success','tp-db-failure','tp-unknown','tp-rejected','tp-ready','tp-nocommit']) AS id").unwrap();
+    c.batch("INSERT INTO users(id,email,password_hash,status) SELECT id,id||'@example.test','unused','active' FROM unnest(ARRAY['tp-success','tp-db-failure','tp-unknown','tp-rejected','tp-ready','tp-nocommit','tp-service']) AS id").unwrap();
     let make_import=|id:&str|Import::new(Input{slug:id,domain:"example.test",tenant_id:id,operation_id:"provision-one",admin_id:id,email:"owner@example.test",password:"credential-that-must-never-appear",first_name:"Owner",last_name:"Test",email_verified:true,api_secret:"secret-that-must-never-appear-in-journal",web_redirects:&["https://app.example.test/callback"],web_origins:&["https://app.example.test"],mobile_redirects:&["codetether://callback/app"]}).unwrap();
     let request=|id|Request{user:id,display_name:"Workspace",password_version:"vault:user-password#version1",api_secret_version:"vault:api-secret#version1"};
     let listener=TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
     let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(3)).unwrap().with_bearer("synthetic-admin-token").unwrap();
     let server=std::thread::spawn(move|| {
-        for (method,path,status) in [("POST","/admin/realms",201),("POST","/admin/realms",201),("POST","/admin/realms",0),("GET","/admin/realms/tp-unknown.example.test",404),("POST","/admin/realms",403),("POST","/admin/realms",201)] {
+        for (method,path,status) in [("POST","/admin/realms",201),("POST","/admin/realms",201),("POST","/admin/realms",0),("GET","/admin/realms/tp-unknown.example.test",404),("POST","/admin/realms",403),("POST","/admin/realms",201),("POST","/realms/master/protocol/openid-connect/token",200),("POST","/admin/realms",201)] {
             let deadline=Instant::now()+Duration::from_secs(20);
             let mut stream=loop{match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline,"missing {method} {path}");std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
             stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             let req=http::read_request(&mut BufReader::new(&mut stream)).unwrap();assert_eq!(req.method,method);assert_eq!(req.target,path);
-            if status!=0{write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();}
+            if status!=0{
+                let body=if path=="/realms/master/protocol/openid-connect/token" {assert_eq!(req.body,b"grant_type=client_credentials&client_id=provisioner&client_secret=synthetic-secret");r#"{"access_token":"native-service-token","token_type":"Bearer","expires_in":300}"#}else{""};
+                write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            }
         }
         std::thread::sleep(Duration::from_millis(50));assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
     });
@@ -19406,6 +19409,8 @@ fn exercise_tenant_provisioning_workflow(db:&Database,config:&codetether_api::po
     let mut checks=0;assert_eq!(tenant_provisioning::run(config,&make_import("tp-ready"),request("tp-ready"),&client,||{checks+=1;checks<3}),Err(Error::Forbidden));
     assert_eq!(c.query("SELECT phase FROM tenant_provisioning_operations WHERE user_id='tp-ready'",&[]).unwrap().rows[0][0].as_deref(),Some("ready"));
     assert_eq!(run("tp-ready").unwrap()["phase"],Value::String("completed".into()));
+    let result=tenant_provisioning::run_service_account(config,&make_import("tp-service"),request("tp-service"),&client,codetether_api::identity::keycloak_service_account::Account{realm:"master",client_id:"provisioner",secret:"synthetic-secret"},||true).unwrap();
+    assert_eq!(result["phase"],Value::String("completed".into()));
     server.join().unwrap();
     c.batch("DELETE FROM tenant_provisioning_operations WHERE user_id LIKE 'tp-%'; DELETE FROM users WHERE id LIKE 'tp-%'; DELETE FROM tenants WHERE id LIKE 'tp-%'").unwrap();
 }

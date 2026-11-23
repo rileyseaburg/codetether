@@ -82,6 +82,10 @@ impl LocalClient {
     pub fn put_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         self.request("PUT", path, body, &[])
     }
+    /// Explicit OAuth form exchange. No redirects, retries or ambient credentials.
+    pub(crate) fn post_oauth_form(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
+        self.request_typed("POST", path, body, &[], "application/x-www-form-urlencoded")
+    }
     /// Form-encoded API request with a caller-owned stable operation key.
     /// The caller must retain the key and exact body across uncertain outcomes.
     pub fn post_idempotent_form(&self, path: &str, body: &[u8], key: &str) -> Result<ClientResponse, Error> {

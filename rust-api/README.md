@@ -6188,3 +6188,33 @@ cargo test --manifest-path rust-api/Cargo.toml --locked --offline \
   --test postgres_wire tenant_provisioning_journals_imports_and_recovers_database_failures \
   -- --ignored --exact
 ```
+
+`identity::keycloak_service_account::exchange` obtains a provisioning credential
+using Keycloak's [client credentials grant](https://www.keycloak.org/docs/latest/server_admin/#_service_accounts).
+It posts a percent-encoded form to the configured realm's token endpoint through
+the loopback TLS gateway. The operator supplies the client ID and secret, and
+must configure the service account's required admin roles and role scopes.
+There is no admin username/password grant, ambient credential lookup, refresh
+fallback, or automatic retry in this production adapter.
+
+Authorization is checked before issuance and before releasing the returned
+token. Token type, header safety, and integer lifetime are validated; a monotonic
+deadline starts before the exchange, with a 30-second safety margin. Tokens and
+account inputs are not printable/serializable. `Token::client` produces an
+explicit bearer client; callers retaining that client must still check
+`Token::is_valid` before every request. Refresh tokens are not retained.
+
+`tenant_provisioning::run_service_account` connects this exchange to the durable
+provisioning coordinator. It gets a fresh token per workflow invocation and
+couples token validity to the authorization callback throughout import,
+inspection, and database admission. Secret-store configuration and signup-route
+startup wiring remain unfinished. The local Keycloak test bootstraps only its
+isolated fixture using an admin login, then uses the native service-account
+exchange for realm creation, recovery inspection, and the tenant API token.
+
+In the tested Keycloak 26.1.4 instance, the token minted before realm creation
+did not expose the newly created realm's full management representation.
+Obtaining a fresh service-account token before recovery resolved this without
+weakening inspection or broadening the client's role scopes. The coordinator
+wrapper obtains a fresh token for each invocation for this reason as well as
+normal token expiry.

@@ -12,3 +12,5 @@ pub mod stripe;
 pub mod tenant_realm;
 
 pub mod tenant_realm_inspect;
+
+pub mod keycloak_service_account;
