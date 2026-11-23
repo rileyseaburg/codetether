@@ -2476,3 +2476,20 @@ fixed-deadline enforcement. The executable PostgreSQL test verifies key removal
 returns 401, broken/missing bundles return 503, and restoring the bundle succeeds
 without restart. The Keycloak HTTP regression, six startup/host tests, strict
 all-target Clippy, and scoped whitespace checks also passed.
+
+### GitHub webhook envelope migration
+
+`rust-api/src/github/webhook.rs` now validates the GitHub App webhook envelope
+without third-party crates. It verifies HMAC-SHA256 over the original body before
+UTF-8/JSON parsing, rejects duplicate signature/event headers and security fields
+in trailers, and bounds payload and secret sizes. Tests include GitHub's published
+signature vector, Unicode bodies, tampering, ambiguous headers, malformed JSON,
+and size limits. The digest covers the body only: changing unsigned delivery/event
+headers cannot create a different deduplication key. The event header is a hint,
+not an authenticated authorization claim.
+
+Protocol reference: [GitHub webhook validation](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries).
+The native HTTP route is **not enabled** by this change. Installation/repository
+binding, durable admission, installation token acquisition, mention dispatch, and
+result comments remain migration work. Keep the existing Python integration until
+those replacements are usable; envelope validation alone is not delivery acceptance.
