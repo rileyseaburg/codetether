@@ -5998,7 +5998,6 @@ async def auth_status():
         'keycloak_url': auth.keycloak_url,
         'realm': auth.realm,
         'active_sessions': len(auth._sessions),
-        'agent_sessions': len(auth._agent_sessions),
     }
 
 

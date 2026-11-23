@@ -3,7 +3,6 @@
 Provides OAuth2/OIDC authentication with Keycloak for:
 - User authentication and session management
 - Cross-device session persistence
-- User-scoped agent and codebase management
 """
 
 import hashlib
@@ -60,7 +59,6 @@ if not KEYCLOAK_CLIENT_SECRET:
 JWT_ALGORITHM = 'RS256'
 
 HTTP_OK = 200
-MAX_SESSION_MESSAGES = 100
 
 # Security schemes
 security = HTTPBearer(auto_error=False)
@@ -115,58 +113,6 @@ class UserSession:
         return datetime.utcnow() < self.expires_at
 
 
-@dataclass
-class UserCodebaseAssociation:
-    """Tracks which codebases belong to which user."""
-
-    user_id: str
-    codebase_id: str
-    codebase_name: str
-    codebase_path: str
-    role: str = 'owner'  # owner, collaborator, viewer
-    created_at: datetime = field(default_factory=datetime.utcnow)
-    last_accessed: datetime = field(default_factory=datetime.utcnow)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            'user_id': self.user_id,
-            'codebase_id': self.codebase_id,
-            'codebase_name': self.codebase_name,
-            'codebase_path': self.codebase_path,
-            'role': self.role,
-            'created_at': self.created_at.isoformat(),
-            'last_accessed': self.last_accessed.isoformat(),
-        }
-
-
-@dataclass
-class UserAgentSession:
-    """Tracks agent sessions per user across devices."""
-
-    user_id: str
-    session_id: str
-    codebase_id: str
-    agent_type: str
-    agent_session_id: str | None = None
-    created_at: datetime = field(default_factory=datetime.utcnow)
-    last_activity: datetime = field(default_factory=datetime.utcnow)
-    device_id: str | None = None
-    messages: list[dict[str, Any]] = field(default_factory=list)
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            'user_id': self.user_id,
-            'session_id': self.session_id,
-            'codebase_id': self.codebase_id,
-            'agent_type': self.agent_type,
-            'agent_session_id': self.agent_session_id,
-            'created_at': self.created_at.isoformat(),
-            'last_activity': self.last_activity.isoformat(),
-            'device_id': self.device_id,
-            'message_count': len(self.messages),
-        }
-
-
 class KeycloakAuthService:
     """Manages Keycloak authentication and user sessions."""
 
@@ -194,8 +140,6 @@ class KeycloakAuthService:
 
         # In-memory fallback when Redis is unavailable
         self._sessions: dict[str, UserSession] = {}
-        self._user_codebases: dict[str, list[UserCodebaseAssociation]] = {}
-        self._agent_sessions: dict[str, UserAgentSession] = {}
 
         # Redis connection (lazy-initialized)
         self._redis: Any | None = None
@@ -621,158 +565,6 @@ class KeycloakAuthService:
                 logger.warning(f'Keycloak logout failed: {e}')
 
         logger.info(f'Session logged out: {session_id}')
-
-    # User-Codebase Association Management
-
-    def associate_codebase(
-        self,
-        user_id: str,
-        codebase_id: str,
-        codebase_name: str,
-        codebase_path: str,
-        role: str = 'owner',
-    ) -> UserCodebaseAssociation:
-        """Associate a codebase with a user."""
-        association = UserCodebaseAssociation(
-            user_id=user_id,
-            codebase_id=codebase_id,
-            codebase_name=codebase_name,
-            codebase_path=codebase_path,
-            role=role,
-        )
-
-        if user_id not in self._user_codebases:
-            self._user_codebases[user_id] = []
-
-        # Check if already associated
-        for existing in self._user_codebases[user_id]:
-            if existing.codebase_id == codebase_id:
-                existing.last_accessed = datetime.utcnow()
-                return existing
-
-        self._user_codebases[user_id].append(association)
-        logger.info(f'Codebase {codebase_name} associated with user {user_id}')
-        return association
-
-    def get_user_codebases(self, user_id: str) -> list[UserCodebaseAssociation]:
-        """Get all codebases for a user."""
-        return self._user_codebases.get(user_id, [])
-
-    def can_access_codebase(self, user_id: str, codebase_id: str) -> bool:
-        """Check if user can access a codebase."""
-        associations = self._user_codebases.get(user_id, [])
-        for assoc in associations:
-            if assoc.codebase_id == codebase_id:
-                assoc.last_accessed = datetime.utcnow()
-                return True
-        return False
-
-    def remove_codebase_association(
-        self, user_id: str, codebase_id: str
-    ) -> bool:
-        """Remove a codebase association."""
-        if user_id in self._user_codebases:
-            original_len = len(self._user_codebases[user_id])
-            self._user_codebases[user_id] = [
-                a
-                for a in self._user_codebases[user_id]
-                if a.codebase_id != codebase_id
-            ]
-            return len(self._user_codebases[user_id]) < original_len
-        return False
-
-    # Agent Session Management
-
-    def create_agent_session(
-        self,
-        user_id: str,
-        codebase_id: str,
-        agent_type: str,
-        device_id: str | None = None,
-    ) -> UserAgentSession:
-        """Create a new agent session for a user."""
-        session = UserAgentSession(
-            user_id=user_id,
-            session_id=str(uuid.uuid4()),
-            codebase_id=codebase_id,
-            agent_type=agent_type,
-            device_id=device_id,
-        )
-
-        self._agent_sessions[session.session_id] = session
-        logger.info(
-            f'Agent session created: {session.session_id} for user {user_id}'
-        )
-        return session
-
-    def get_agent_session(self, session_id: str) -> UserAgentSession | None:
-        """Get an agent session by ID."""
-        return self._agent_sessions.get(session_id)
-
-    def get_user_agent_sessions(self, user_id: str) -> list[UserAgentSession]:
-        """Get all agent sessions for a user."""
-        return [
-            s for s in self._agent_sessions.values() if s.user_id == user_id
-        ]
-
-    def get_codebase_sessions(self, codebase_id: str) -> list[UserAgentSession]:
-        """Get all agent sessions for a codebase."""
-        return [
-            s
-            for s in self._agent_sessions.values()
-            if s.codebase_id == codebase_id
-        ]
-
-    def update_agent_session(
-        self,
-        session_id: str,
-        agent_session_id: str | None = None,
-        message: dict[str, Any] | None = None,
-    ):
-        """Update an agent session."""
-        session = self._agent_sessions.get(session_id)
-        if session:
-            session.last_activity = datetime.utcnow()
-            if agent_session_id:
-                session.agent_session_id = agent_session_id
-            if message:
-                session.messages.append(
-                    {**message, 'timestamp': datetime.utcnow().isoformat()}
-                )
-                # Keep only last 100 messages in memory
-                if len(session.messages) > MAX_SESSION_MESSAGES:
-                    session.messages = session.messages[-MAX_SESSION_MESSAGES:]
-
-    def close_agent_session(self, session_id: str):
-        """Close an agent session."""
-        self._agent_sessions.pop(session_id, None)
-        logger.info(f'Agent session closed: {session_id}')
-
-    # Session Sync Across Devices
-
-    def get_active_sessions_for_user(self, user_id: str) -> list[UserSession]:
-        """Get all active sessions for a user across devices."""
-        return [
-            s
-            for s in self._sessions.values()
-            if s.user_id == user_id and s.is_valid()
-        ]
-
-    def sync_session_state(self, user_id: str) -> dict[str, Any]:
-        """Get synchronized state for a user across all sessions."""
-        user_sessions = self.get_active_sessions_for_user(user_id)
-        agent_sessions = self.get_user_agent_sessions(user_id)
-        codebases = self.get_user_codebases(user_id)
-
-        return {
-            'user_id': user_id,
-            'active_devices': len(user_sessions),
-            'sessions': [s.to_dict() for s in user_sessions],
-            'agent_sessions': [s.to_dict() for s in agent_sessions],
-            'codebases': [c.to_dict() for c in codebases],
-            'synced_at': datetime.utcnow().isoformat(),
-        }
-
 
 # Global auth service instance
 keycloak_auth = KeycloakAuthService()

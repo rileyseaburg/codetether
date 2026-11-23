@@ -183,6 +183,42 @@ impl SessionStore {
     pub fn delete(&self, id: &str, now: &Timestamp) -> Result<Option<Session>, Error> {
         self.mutate(id, None, now)
     }
+    /// Delete the exact owner/tenant record observed before authorization.
+    /// A concurrent refresh or replacement wins; callers must reconcile a
+    /// conflict rather than retrying against a potentially different owner.
+    /// Returns the removed secrets only for subsequent provider revocation.
+    pub fn delete_owned(
+        &self,
+        id: &str,
+        user: &str,
+        tenant: &str,
+        now: &Timestamp,
+        authorize: impl FnOnce() -> bool,
+    ) -> Result<Option<Session>, Error> {
+        if user.is_empty() || tenant.is_empty() {
+            return Err(Error::InvalidRecord);
+        }
+        let Some(raw) = self.raw(&Self::key(id)?)? else {
+            return Ok(None);
+        };
+        let old = Self::decode(&raw, now)?;
+        if old.id() != id {
+            return Err(Error::InvalidRecord);
+        }
+        if old.fields.get("user_id") != Some(&crate::json::Value::String(user.into()))
+            || old.fields.get("tenant_id") != Some(&crate::json::Value::String(tenant.into()))
+        {
+            return Ok(None);
+        }
+        if !authorize() {
+            return Err(Error::Conflict);
+        }
+        match self.commit(id, Some(&raw), Some(&old), None)? {
+            Reply::Integer(1) => Ok(Some(old)),
+            Reply::Integer(0 | -1) => Err(Error::Conflict),
+            _ => Err(Error::InvalidRecord),
+        }
+    }
     fn mutate(
         &self,
         id: &str,

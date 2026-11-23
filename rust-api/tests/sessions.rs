@@ -251,3 +251,34 @@ fn owner_listing_excludes_other_tenants_expired_sessions_and_secrets() {
     server.client().command(&[b"SET",b"kc:session:corrupt",b"bad-record"]).unwrap();
     assert!(store.for_owner("user","tenant",&now()).is_err());
 }
+
+#[test]
+fn owner_checked_revocation_rejects_concurrent_replacement() {
+    let server=support::Redis::start(None);
+    let store=SessionStore::new(server.client());
+    let owned=|token:&str| {
+        let Value::Object(mut value)=session("owned",token).public_value()else{unreachable!()};
+        value.insert("access_token".into(),Value::String(token.into()));
+        value.insert("refresh_token".into(),Value::String("provider-refresh".into()));
+        value.insert("tenant_id".into(),Value::String("tenant".into()));
+        Session::from_stored(Value::Object(value),&now()).unwrap()
+    };
+    store.store(&owned("old"),&now()).unwrap();
+    assert!(store.delete_owned("owned","foreign-user","tenant",&now(),||panic!("must not authorize foreign owner")).unwrap().is_none());
+    assert!(store.delete_owned("owned","user","foreign-tenant",&now(),||panic!("must not authorize foreign tenant")).unwrap().is_none());
+    assert!(matches!(store.delete_owned("owned","user","tenant",&now(),||false),Err(Error::Conflict)));
+    assert!(store.by_token("old",&now()).unwrap().is_some());
+    let result=store.delete_owned("owned","user","tenant",&now(),|| {
+        store.store(&owned("new"),&now()).unwrap();
+        true
+    });
+    assert!(matches!(result,Err(Error::Conflict)));
+    assert!(store.by_token("new",&now()).unwrap().is_some());
+    assert!(store.by_token("old",&now()).unwrap().is_none());
+    // Expired access sessions may still carry a refresh token needing revocation.
+    let expired=time("2026-11-22T14:00:00");
+    let removed=store.delete_owned("owned","user","tenant",&expired,||true).unwrap().unwrap();
+    assert_eq!(removed.refresh_token(),Some("provider-refresh"));
+    assert!(store.by_token("new",&now()).unwrap().is_none());
+    assert!(store.delete_owned("owned","user","tenant",&now(),||true).unwrap().is_none());
+}

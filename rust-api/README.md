@@ -7419,3 +7419,15 @@ not an atomic snapshot across Redis and PostgreSQL; concurrent updates can appea
 on the next sync. All responses disable caching. Python login/refresh/logout and
 session invalidation still remain migration work; this change does not claim to
 replace those writes or register NextAuth sessions automatically.
+
+The superseded Python workspace/agent-session dataclasses, process-local caches,
+association helpers, and in-memory sync implementation have now been deleted.
+Python auth status no longer reports a process-local agent-session count.
+
+`SessionStore::delete_owned` provides the local step needed for native logout:
+it checks user and tenant, rechecks authorization immediately before the write,
+and conditionally deletes the exact record observed. Concurrent refresh or
+replacement returns a conflict without deleting the newer record. Expired access
+sessions can still be removed, with their refresh token returned privately for
+provider revocation. This primitive does not itself revoke a Keycloak token;
+the HTTP logout migration must still perform and report that provider step.
