@@ -73,6 +73,20 @@ pub fn handle<A: Authenticate>(
         runtime.reconcile_github_incident(binding, gateway, key, body, request)
     })
 }
+/// The host owns the session and signer; this adapter never reads a private
+/// key or accepts installation credentials from the incident payload.
+pub fn handle_session<A: Authenticate>(
+    runtime: &Runtime<A>,
+    binding: &Binding<'_>,
+    session: &mut crate::github::session::Session<'_>,
+    request: &Request,
+    sign: impl FnMut(&[u8]) -> Result<Vec<u8>, crate::github::installation_token::Error>,
+) -> Response {
+    dispatch(request, |key, body| {
+        runtime.reconcile_github_incident_session(session, binding, key, body, request, sign)
+    })
+}
+
 fn dispatch(
     request: &Request,
     run: impl FnOnce(&str, &Object) -> Result<Report, Error>,

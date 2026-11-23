@@ -33,6 +33,39 @@ pub struct Report {
     pub outcome: Outcome,
 }
 impl<A: Authenticate> Runtime<A> {
+    pub fn reconcile_github_incident_session(
+        &self,
+        session: &mut crate::github::session::Session<'_>,
+        binding: &Binding<'_>,
+        request_id: &str,
+        request: &Object,
+        credential: &Request,
+        sign: impl FnMut(&[u8]) -> Result<Vec<u8>, crate::github::installation_token::Error>,
+    ) -> Result<Report, Error> {
+        let incident =
+            crate::github::incident::Incident::parse(request).map_err(|_| Error::Invalid)?;
+        if request_id.is_empty()
+            || request_id.len() > 255
+            || request_id.chars().any(char::is_control)
+            || crate::json::encode(&crate::json::Value::Object(request.clone())).len() > 256 * 1024
+        {
+            return Err(Error::Invalid);
+        }
+        if incident.repository() != binding.repository
+            || incident.installation() != binding.installation
+        {
+            return Err(Error::Forbidden);
+        }
+        self.with_github_session(session, binding, credential, sign, |gateway| {
+            self.reconcile_github_incident(binding, gateway, request_id, request, credential)
+                .map_err(|cause| super::github_workflow::Failure {
+                    phase: "incident",
+                    cause,
+                })
+        })
+        .map_err(|failure| failure.cause)
+    }
+
     pub fn reconcile_github_incident(
         &self,
         binding: &Binding<'_>,

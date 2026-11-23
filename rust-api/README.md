@@ -555,8 +555,15 @@ to the runtime, which checks tenant and workspace authorization. Confirmed
 responses retain `drafted`, `created_issue` and `updated_existing_issue` actions;
 duplicate publications return HTTP 202 with `already_recorded` and their stored
 publication state, without another write. All responses disable caching.
-The adapter is not yet registered by the production listener: its host still
-needs to provide the trusted repository binding and refreshed installation token.
+`github_incident_http::handle_session` accepts a host-owned installation-token
+session and signing callback. It shares the workflow's repository binding,
+live identity and workspace checks before token refresh. Invalid request
+content and mismatched bindings cannot reach the signer. Failed refresh does
+not admit an incident or fall back to stale credentials. Session and HTTP
+errors retain their existing status mappings.
+The adapter is not yet registered by the production listener: selecting and
+configuring the production signing backend remains necessary. No private-key
+implementation or third-party crypto dependency has been introduced.
 
 ## Agent provenance verifier
 

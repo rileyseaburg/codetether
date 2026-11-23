@@ -27,6 +27,19 @@ impl<A: Authenticate> Runtime<A> {
             phase: "configuration",
             cause,
         })?;
+        self.with_github_session(session, binding, credential, sign, |gateway| {
+            self.tick_github_workflow(binding, gateway, credential, options)
+        })
+    }
+
+    pub(super) fn with_github_session<T>(
+        &self,
+        session: &mut Session<'_>,
+        binding: &Binding<'_>,
+        credential: &Request,
+        sign: impl FnMut(&[u8]) -> Result<Vec<u8>, TokenError>,
+        run: impl FnOnce(&Gateway<'_>) -> Result<T, Failure>,
+    ) -> Result<T, Failure> {
         if session.installation() != binding.installation
             || session.repository() != binding.repository
         {
@@ -88,6 +101,6 @@ impl<A: Authenticate> Runtime<A> {
                 TokenError::Unavailable | TokenError::Expired => Error::Unavailable,
             },
         })?;
-        self.tick_github_workflow(binding, &Gateway { address, token }, credential, options)
+        run(&Gateway { address, token })
     }
 }

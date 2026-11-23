@@ -17304,6 +17304,20 @@ fn exercise_github_session_authorization<A:codetether_api::postgres::conversatio
     }
     let error=runtime.tick_github_session(&mut session,binding,credential,options,|_|Err(codetether_api::github::installation_token::Error::Unavailable)).unwrap_err();
     assert_eq!(error.phase,"token_refresh");assert_eq!(error.cause,Error::Unavailable);
+    let Value::Object(incident)=json::parse(r#"{"repo":"owner/repo","installation_id":7,"fingerprint":"abc","namespace":"prod","message":"Pod failed"}"#).unwrap() else{panic!()};
+    for wrong in [Binding{installation:8,..*binding},Binding{repository:"other/repo",..*binding},Binding{tenant:"t2",..*binding},Binding{workspace:"w2",..*binding}] {
+        assert!(matches!(runtime.reconcile_github_incident_session(&mut session,&wrong,"incident-session",&incident,credential,|_|panic!("unauthorized incident signing")),Err(Error::Forbidden)));
+    }
+    assert!(matches!(runtime.reconcile_github_incident_session(&mut session,binding,"",&incident,credential,|_|panic!("invalid incident signing")),Err(Error::Invalid)));
+    assert!(matches!(runtime.reconcile_github_incident_session(&mut session,binding,"incident-session",&incident,credential,|_|Err(codetether_api::github::installation_token::Error::Unavailable)),Err(Error::Unavailable)));
+    let mut request=codetether_api::http::Request{method:"POST".into(),target:codetether_api::postgres::github_incident_http::PATH.into(),headers:credential.headers.clone(),trailers:vec![],body:json::encode(&Value::Object(incident)).into_bytes()};
+    request.headers.push(codetether_api::http::Header{name:"Content-Type".into(),value:b"application/json".to_vec()});
+    assert_eq!(codetether_api::postgres::github_incident_http::handle_session(runtime,binding,&mut session,&request,|_|panic!("missing key reached signer")).status,400);
+    request.headers.push(codetether_api::http::Header{name:"Idempotency-Key".into(),value:b"incident-session".to_vec()});
+    assert_eq!(codetether_api::postgres::github_incident_http::handle_session(runtime,binding,&mut session,&request,|_|Err(codetether_api::github::installation_token::Error::Unavailable)).status,503);
+    for header in &mut request.headers {if header.name.eq_ignore_ascii_case("authorization"){header.value=b"Bearer revoked".to_vec();}}
+    assert_eq!(codetether_api::postgres::github_incident_http::handle_session(runtime,binding,&mut session,&request,|_|panic!("revoked credential reached signer")).status,403);
+    assert_eq!(runtime.database.connect().unwrap().query("SELECT count(*)::text FROM github_incident_reports WHERE request_id='incident-session'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
 }
 
