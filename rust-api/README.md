@@ -7025,3 +7025,28 @@ caller can select the account independently of the reset token.
 Integration tests exercise this boundary with real PostgreSQL and OPA, including
 disabled configuration, foreign origins, preflight, content types, policy
 unavailability, successful reset, replay and shared rate limiting.
+
+## Durable reset-token issuance
+
+Migration 135 adds a dedicated password-reset delivery queue.
+`postgres::password_reset_issue::issue` rotates the matched user's reset token
+and queues its email in one transaction, with live authorization checks before
+and after writes. The token uses 32 random bytes from the existing PostgreSQL
+`pgcrypto` extension and expires in one hour. The caller receives neither the
+token nor a result indicating whether the email matched an account.
+
+Queued records contain the stored recipient, expiry and token digest; they do
+not contain another copy of the raw reset token. Issuing a replacement marks
+older queued deliveries for that user as superseded. Sending and sent records
+remain available for receipt reconciliation. The delivery worker must compare
+the digest and expiry with the current user record before sending, so replaced
+or already-consumed credentials are not delivered as current links.
+
+Concurrent requests serialize on the user row. Authorization revocation or
+queue insertion failure rolls back both token rotation and queue changes.
+Commit uncertainty is reported without retry. Issuance does not change account
+status or activate suspended users.
+
+The queue is not yet drained by a reset-email worker, and this issuance operation
+is not yet exposed by the public request-reset endpoint. The Python request
+handler remains until delivery and runtime wiring are complete.

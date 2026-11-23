@@ -20200,6 +20200,7 @@ fn native_user_profile_checks_owner_tenant_and_live_authority() {
     assert_eq!(call("GET",user_profile::PATH,&identity("profile-tenant",false)).status,404);
     exercise_atomic_password_reset(&db,&config);
     exercise_password_reset_http(&db,&config,&opa);
+    exercise_password_reset_issuance(&db,&config);
 }
 
 fn exercise_atomic_password_reset(db:&Database,config:&codetether_api::postgres::usage::Config) {
@@ -20257,4 +20258,37 @@ fn exercise_password_reset_http(db:&Database,config:&codetether_api::postgres::u
     assert_eq!(call(&make()).status,400);
     c.batch("UPDATE signup_admission SET requests=10").unwrap();let limited=call(&make());assert_eq!(limited.status,429);assert!(limited.headers.iter().any(|(k,v)|k=="Retry-After"&&v=="60"));
     fs::remove_dir_all(dir).unwrap();
+}
+
+fn exercise_password_reset_issuance(db:&Database,config:&codetether_api::postgres::usage::Config) {
+    use codetether_api::postgres::{password_reset_issue::issue,password_reset,execution_claim::Error};
+    let mut c=db.connect();
+    assert_eq!(issue(config,"missing@example.test",||true),Ok(()));
+    assert_eq!(issue(config,"reset@example.test",||false),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT count(*) FROM password_reset_deliveries",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    issue(config,"RESET@EXAMPLE.TEST",||true).unwrap();
+    let first=c.query("SELECT password_reset_token FROM users WHERE id='reset-user'",&[]).unwrap().rows[0][0].clone().unwrap();
+    assert_eq!(first.len(),64);
+    assert!(first.bytes().all(|b|b.is_ascii_hexdigit()));
+    let queued=c.query("SELECT d.recipient,d.phase,d.token_sha256=encode(digest(u.password_reset_token,'sha256'),'hex'),d.expires_at=u.password_reset_expires,d.expires_at>clock_timestamp()+interval '59 minutes',strpos(row_to_json(d)::text,u.password_reset_token)=0,u.status FROM password_reset_deliveries d JOIN users u ON u.id=d.user_id",&[]).unwrap();
+    assert_eq!(queued.rows[0],vec![Some("reset@example.test".into()),Some("queued".into()),Some("t".into()),Some("t".into()),Some("t".into()),Some("t".into()),Some("suspended".into())]);
+    let mut calls=0;
+    assert_eq!(issue(config,"reset@example.test",||{calls+=1;calls<3}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT password_reset_token FROM users WHERE id='reset-user'",&[]).unwrap().rows[0][0].as_deref(),Some(first.as_str()));
+    c.batch("CREATE FUNCTION reject_reset_delivery() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected queue failure'; END $$; CREATE CONSTRAINT TRIGGER reject_reset_delivery AFTER INSERT ON password_reset_deliveries DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_reset_delivery()").unwrap();
+    assert_eq!(issue(config,"reset@example.test",||true),Err(Error::OutcomeUnknown));
+    assert_eq!(c.query("SELECT password_reset_token FROM users WHERE id='reset-user'",&[]).unwrap().rows[0][0].as_deref(),Some(first.as_str()));
+    c.batch("DROP TRIGGER reject_reset_delivery ON password_reset_deliveries; DROP FUNCTION reject_reset_delivery()").unwrap();
+    std::thread::scope(|threads|{
+        let a=threads.spawn(||issue(config,"reset@example.test",||true));
+        let b=threads.spawn(||issue(config,"reset@example.test",||true));
+        a.join().unwrap().unwrap();b.join().unwrap().unwrap();
+    });
+    let counts=c.query("SELECT count(*),count(*) FILTER(WHERE phase='queued'),count(*) FILTER(WHERE phase='superseded') FROM password_reset_deliveries",&[]).unwrap();
+    assert_eq!(counts.rows[0],vec![Some("3".into()),Some("1".into()),Some("2".into())]);
+    assert_eq!(password_reset::confirm(config,&first,"a new password",||true),Err(Error::Invalid));
+    let current=c.query("SELECT password_reset_token FROM users WHERE id='reset-user'",&[]).unwrap().rows[0][0].clone().unwrap();
+    assert_ne!(current,first);
+    password_reset::confirm(config,&current,"a new password",||true).unwrap();
+    assert_eq!(c.query("SELECT count(*) FROM password_reset_deliveries d JOIN users u ON u.id=d.user_id WHERE d.phase='queued' AND d.token_sha256=encode(digest(u.password_reset_token,'sha256'),'hex')",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
 }
