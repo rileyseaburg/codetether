@@ -2824,3 +2824,25 @@ each one. Tests cover successful creation, replay, conflict reconciliation,
 uncertain responses, ambiguous results, missing clients, ownership/settings
 mismatches, and revoked authorization. Service-account profile updates, group
 convergence, and the complete provisioning endpoint still await native wiring.
+
+### Native Keycloak service-account profile
+
+`agent_identity::keycloak_account::ensure` composes the owned-client step with
+Keycloak's [service-account-user endpoint](https://www.keycloak.org/docs-api/latest/rest-api/).
+It obtains the subject through that client's dedicated endpoint, checks any
+returned `serviceAccountClientId`, and updates only `email`, `emailVerified`,
+`firstName`, and `enabled`. It does not copy upstream credentials, roles,
+groups, or arbitrary attributes into the update body.
+
+An already-correct profile requires no PUT. Otherwise, a fresh service-account
+read must show the same subject and all requested profile values, including
+after an uncertain write response. The client is then looked up again to verify
+that its UUID and SPIFFE ownership still match. Every request rechecks caller
+authorization; no write is automatically retried. Callers remain responsible
+for recording the operation durably before invoking this step.
+
+Tests cover profile updates, no-op replay, uncertain-write verification,
+subject/client replacement, conflicting service-account linkage, incomplete
+updates, revoked access, and omission of credentials from write payloads.
+The Python provisioning flow remains until group projection, durable binding,
+Forgejo receipt publication, and the native HTTP orchestration are complete.

@@ -54,6 +54,10 @@ impl LocalClient {
     pub fn post_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         self.request("POST", path, body, &[])
     }
+    /// Explicit JSON replacement/update; no automatic retry.
+    pub fn put_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
+        self.request("PUT", path, body, &[])
+    }
     /// Form-encoded API request with a caller-owned stable operation key.
     /// The caller must retain the key and exact body across uncertain outcomes.
     pub fn post_idempotent_form(&self, path: &str, body: &[u8], key: &str) -> Result<ClientResponse, Error> {

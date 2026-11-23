@@ -12,7 +12,7 @@ pub enum Error {
     Conflict,
     Unavailable,
 }
-fn encode(s: &str) -> String {
+pub(super) fn encode(s: &str) -> String {
     s.bytes()
         .map(|b| {
             if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) {
@@ -64,7 +64,7 @@ fn inspect(value: Value, w: &Workload) -> Result<String, Error> {
     }
     Ok(id.into())
 }
-fn lookup(client: &LocalClient, path: &str, w: &Workload) -> Result<Option<String>, Error> {
+pub(super) fn lookup(client: &LocalClient, path: &str, w: &Workload) -> Result<Option<String>, Error> {
     let response = client.get_json(path).map_err(|_| Error::Unavailable)?;
     if response.status != 200 || response.body.len() > 1024 * 1024 {
         return Err(Error::Unavailable);
