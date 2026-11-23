@@ -2846,3 +2846,26 @@ subject/client replacement, conflicting service-account linkage, incomplete
 updates, revoked access, and omission of credentials from write payloads.
 The Python provisioning flow remains until group projection, durable binding,
 Forgejo receipt publication, and the native HTTP orchestration are complete.
+
+### Native Keycloak group membership
+
+`agent_identity::keycloak_groups::ensure` projects the requested groups onto an
+owned workload subject using [Keycloak's group APIs](https://www.keycloak.org/docs-api/latest/rest-api/).
+It scans top-level groups and user memberships with explicit 200-row pages,
+a 10,000-row bound, duplicate detection, and a 30-second work budget plus the
+current request timeout. Requested names resolve to exact top-level paths;
+a nested group with the same display name does not satisfy the request.
+
+Missing top-level groups are created and then looked up again, including after
+conflicts or uncertain responses. The routine reads current memberships twice
+before changing them, removes memberships outside the requested set, and adds
+missing memberships. Every write is followed by a complete membership read
+that must match the expected IDs and paths. It does not delete group objects
+or retry writes automatically. Authorization is rechecked before every request.
+
+Tests cover group creation, conflict reconciliation, no-op membership, nested
+name collisions, concurrent changes, failed removals/additions, uncertain writes,
+revoked authorization, pagination, and repeated IDs. Subject ownership and
+durable operation records are responsibilities of the enclosing provisioner;
+this helper alone does not expose an HTTP endpoint. The Python identity
+provisioning flow remains until native orchestration is completed and verified.

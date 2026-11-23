@@ -373,3 +373,5 @@ pub mod kubernetes;
 pub mod keycloak_client;
 
 pub mod keycloak_account;
+
+pub mod keycloak_groups;
