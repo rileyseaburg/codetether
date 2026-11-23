@@ -4560,3 +4560,19 @@ rolls back evidence, task/run changes and cleanup checkpoints. These journal
 operations are covered by the Docker PostgreSQL integration test. Runtime
 orchestration still needs to connect Pod reads, remote proof, these commits
 and conditional TTL patches before scheduler cutover.
+
+`Runtime::reconcile_task_job` now orchestrates authenticated terminal cleanup.
+It binds the caller, task, workspace and repository using the same permission
+checks as launch, recovers a matching launch receipt, and reads the complete
+owned Pod snapshot. Completed coding work invokes the remote branch audit.
+Task status and metadata are checked against the snapshot during evidence
+collection; evidence and eligibility commit before any TTL patch is sent.
+
+The runtime checks the saved task again around the conditional patch and
+commits the cleanup checkpoint after a matching response. If the response was
+lost, a later observation of the requested TTL confirms cleanup without another
+PATCH. Untracked or absent Jobs and active Jobs return explicit outcomes.
+The integration test covers failed evidence persistence preventing all patches,
+lost-response recovery, remote coding audits and tenant revocation preventing
+network access. Controller scheduling, failure notifications and handling of
+absent/legacy Jobs remain to be connected before deleting the Python controller.

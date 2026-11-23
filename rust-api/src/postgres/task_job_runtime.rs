@@ -78,6 +78,47 @@ fn mapped<T>(result: Result<T, RemoteError>, denied: Option<Error>) -> Result<T,
     })
 }
 impl<A: Authenticate> Runtime<A> {
+    fn authorize_job(
+        &self,
+        scope: &Scope<'_>,
+        target: &Target<'_>,
+        credential: &Request,
+        subject: &str,
+        task: &Object,
+    ) -> Result<(), Error> {
+        let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
+        if text(&user, "user_id")? != Some(subject)
+            || text(task, "tenant_id")? != Some(scope.tenant)
+            || text(task, "workspace_id")? != Some(scope.workspace)
+        {
+            return Err(Error::Forbidden);
+        }
+        let metadata = object(task, "metadata")?;
+        if text(metadata, "source")? != Some("forgejo-webhook")
+            || text(metadata, "repo")? != Some(target.repository)
+        {
+            return Err(Error::Conflict);
+        }
+        let mut resource = task.clone();
+        resource.insert("type".into(), Value::String("task".into()));
+        let input = build_input(&user, "tasks:write", &resource, &self.roles)
+            .map_err(|_| Error::Forbidden)?;
+        match self.opa.evaluate(Rule::Access, &input) {
+            Ok(true) => (),
+            Ok(false) => return Err(Error::Forbidden),
+            Err(_) => return Err(Error::Unavailable),
+        }
+        let identity = self
+            .authentication
+            .authenticate(credential)
+            .map_err(|_| Error::Forbidden)?;
+        let binding = self.authorize_rule_workspace(&identity, scope.workspace)?;
+        if !binding.may_write() || binding.tenant_id() != scope.tenant {
+            return Err(Error::Forbidden);
+        }
+        Ok(())
+    }
+
     pub fn launch_task_job(
         &self,
         scope: &Scope<'_>,
@@ -88,39 +129,8 @@ impl<A: Authenticate> Runtime<A> {
     ) -> Result<Outcome, Error> {
         let initial = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
         let subject = text(&initial, "user_id")?.ok_or(Error::Forbidden)?;
-        let authorize = |task: &Object| -> Result<(), Error> {
-            let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
-            if text(&user, "user_id")? != Some(subject)
-                || text(task, "tenant_id")? != Some(scope.tenant)
-                || text(task, "workspace_id")? != Some(scope.workspace)
-            {
-                return Err(Error::Forbidden);
-            }
-            let metadata = object(task, "metadata")?;
-            if text(metadata, "source")? != Some("forgejo-webhook")
-                || text(metadata, "repo")? != Some(target.repository)
-            {
-                return Err(Error::Conflict);
-            }
-            let mut resource = task.clone();
-            resource.insert("type".into(), Value::String("task".into()));
-            let input = build_input(&user, "tasks:write", &resource, &self.roles)
-                .map_err(|_| Error::Forbidden)?;
-            match self.opa.evaluate(Rule::Access, &input) {
-                Ok(true) => (),
-                Ok(false) => return Err(Error::Forbidden),
-                Err(_) => return Err(Error::Unavailable),
-            }
-            let identity = self
-                .authentication
-                .authenticate(credential)
-                .map_err(|_| Error::Forbidden)?;
-            let binding = self.authorize_rule_workspace(&identity, scope.workspace)?;
-            if !binding.may_write() || binding.tenant_id() != scope.tenant {
-                return Err(Error::Forbidden);
-            }
-            Ok(())
-        };
+        let authorize =
+            |task: &Object| self.authorize_job(scope, target, credential, subject, task);
         let read = || {
             let mut c = self.database.connect().map_err(|_| Error::Unavailable)?;
             command(&mut c, "BEGIN", Transaction::InTransaction)?;
@@ -310,6 +320,163 @@ impl<A: Authenticate> Runtime<A> {
             uid: text(object(&job, "metadata")?, "uid")?
                 .ok_or(Error::Invalid)?
                 .into(),
+        })
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum TerminalOutcome {
+    Untracked,
+    Absent,
+    Active,
+    Observed {
+        failure: Option<String>,
+        cleanup: bool,
+    },
+}
+impl<A: Authenticate> Runtime<A> {
+    pub fn reconcile_task_job(
+        &self,
+        scope: &Scope<'_>,
+        target: &Target<'_>,
+        ttl: u32,
+        kube_token: &str,
+        forgejo_token: &str,
+        credential: &Request,
+    ) -> Result<TerminalOutcome, Error> {
+        let initial = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
+        let subject = text(&initial, "user_id")?.ok_or(Error::Forbidden)?;
+        let authorize =
+            |task: &Object| self.authorize_job(scope, target, credential, subject, task);
+        let read = || {
+            let mut c = self.database.connect().map_err(|_| Error::Unavailable)?;
+            command(&mut c, "BEGIN", Transaction::InTransaction)?;
+            let task = one(
+                &mut c,
+                "SELECT to_jsonb(t) FROM tasks t WHERE id=$1 AND tenant_id=$2",
+                &[Some(scope.task), Some(scope.tenant)],
+            )?
+            .ok_or(Error::Forbidden)?;
+            command(&mut c, "ROLLBACK", Transaction::Idle)?;
+            authorize(&task)?;
+            Ok::<_, Error>(task)
+        };
+        let mut journal = Journal::open(&self.database, scope, authorize)?;
+        if journal.read(authorize)?.is_none() {
+            return Ok(TerminalOutcome::Untracked);
+        }
+        let client =
+            Client::new(scope.gateway, kube_token, scope.namespace).map_err(|_| Error::Invalid)?;
+        let remote = Remote {
+            name: scope.name,
+            task: scope.task,
+            workspace: scope.workspace,
+        };
+        let mut denied = None;
+        let found = client.lookup(&remote, || match read() {
+            Ok(_) => true,
+            Err(e) => {
+                denied = Some(e);
+                false
+            }
+        });
+        let Some(job) = mapped(found, denied)? else {
+            return Ok(TerminalOutcome::Absent);
+        };
+        journal.confirm(&job, authorize)?;
+        let terminal=match job.get("status") {
+            Some(Value::Object(status))=>match status.get("conditions") {
+                Some(Value::Array(conditions))=>conditions.iter().any(|c|matches!(c,Value::Object(c) if matches!(text(c,"type"),Ok(Some("Complete"|"Failed")))&&text(c,"status")==Ok(Some("True")))),
+                _=>false,
+            },
+            _=>false,
+        };
+        if !terminal {
+            return Ok(TerminalOutcome::Active);
+        }
+        let mut denied = None;
+        let pods = client.pods(&remote, &job, || match read() {
+            Ok(_) => true,
+            Err(e) => {
+                denied = Some(e);
+                false
+            }
+        });
+        let pods = mapped(pods, denied)?;
+        let task = read()?;
+        let unchanged = || {
+            let current = read()?;
+            if current.get("metadata") != task.get("metadata")
+                || current.get("status") != task.get("status")
+            {
+                return Err(Error::Conflict);
+            }
+            Ok(())
+        };
+        let metadata = object(&task, "metadata")?;
+        let mut first = true;
+        let observation = journal
+            .record_terminal(
+                &job,
+                &pods,
+                |audit| {
+                    let forgejo = Forgejo::new(target.forgejo, forgejo_token, target.repository, 1)
+                        .map_err(|_| task_jobs::Error::Invalid)?;
+                    let branch =
+                        text(metadata, "branch_name").map_err(|_| task_jobs::Error::Invalid)?;
+                    forgejo
+                        .job_audit_remote(audit, branch, || {
+                            unchanged().map_err(|_| publisher::Error::Unavailable)
+                        })
+                        .map_err(|_| task_jobs::Error::Invalid)
+                },
+                |current| {
+                    authorize(current)?;
+                    if first {
+                        first = false;
+                        if current.get("metadata") != task.get("metadata")
+                            || current.get("status") != task.get("status")
+                        {
+                            return Err(Error::Conflict);
+                        }
+                    }
+                    Ok(())
+                },
+            )?
+            .ok_or(Error::Conflict)?;
+        if observation.cleanup {
+            let saved = read()?;
+            let mut denied = None;
+            let patched = if object(&job, "spec")?.get("ttlSecondsAfterFinished")
+                == Some(&Value::from(u64::from(ttl)))
+            {
+                job
+            } else {
+                let result = client.schedule_cleanup(&remote, &job, ttl, || {
+                    let result = (|| {
+                        let current = read()?;
+                        if current.get("metadata") != saved.get("metadata")
+                            || current.get("status") != saved.get("status")
+                        {
+                            return Err(Error::Conflict);
+                        }
+                        Ok(())
+                    })();
+                    match result {
+                        Ok(()) => true,
+                        Err(e) => {
+                            denied = Some(e);
+                            false
+                        }
+                    }
+                });
+                mapped(result, denied)?
+            };
+            journal.confirm_cleanup(&patched, ttl, authorize)?;
+        }
+        Ok(TerminalOutcome::Observed {
+            failure: observation.failure,
+            cleanup: observation.cleanup,
         })
     }
 }

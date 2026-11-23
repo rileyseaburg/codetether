@@ -15571,6 +15571,7 @@ fn exercise_task_job_runtime<A:codetether_api::postgres::conversation_runtime::A
     let requests=Arc::new(AtomicUsize::new(0));let calls=requests.clone();
     let deployed:Arc<Mutex<Option<Object>>>=Arc::new(Mutex::new(None));let remote_job=deployed.clone();
     let remote_name=name.clone();
+    let patches=Arc::new(AtomicUsize::new(0));let patch_count=patches.clone();
     let server=std::thread::spawn(move||{
         let deadline=std::time::Instant::now()+Duration::from_secs(90);
         while !stopped.load(Ordering::SeqCst){
@@ -15578,7 +15579,19 @@ fn exercise_task_job_runtime<A:codetether_api::postgres::conversation_runtime::A
             let socket=match listener.accept(){Ok((s,_))=>s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{std::thread::sleep(Duration::from_millis(2));continue},Err(e)=>panic!("{e}")};
             socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();calls.fetch_add(1,Ordering::SeqCst);
-            let (status,body)=if request.method=="POST"{
+            let (status,body)=if request.method=="PATCH"{
+                assert_eq!(request.target,format!("/apis/batch/v1/namespaces/jobs/jobs/{remote_name}"));
+                let Value::Object(patch)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else{panic!()};
+                let mut lock=remote_job.lock().unwrap();let job=lock.as_mut().unwrap();
+                let Some(Value::Object(meta))=patch.get("metadata") else{panic!()};
+                assert_eq!(meta.get("uid"),Some(&Value::String("runtime-uid".into())));
+                let Some(Value::Object(mut spec))=job.remove("spec") else{panic!()};
+                let Some(Value::Object(delta))=patch.get("spec") else{panic!()};
+                spec.insert("ttlSecondsAfterFinished".into(),delta.get("ttlSecondsAfterFinished").unwrap().clone());job.insert("spec".into(),Value::Object(spec));
+                patch_count.fetch_add(1,Ordering::SeqCst);
+                if lose_response.load(Ordering::SeqCst){continue;}
+                (200,json::encode(&Value::Object(job.clone())))
+            }else if request.method=="POST"{
                 assert_eq!(request.target,"/apis/batch/v1/namespaces/jobs/jobs");
                 let Value::Object(mut job)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else{panic!()};
                 let encoded=json::encode(&Value::Object(job.clone()));
@@ -15596,6 +15609,10 @@ fn exercise_task_job_runtime<A:codetether_api::postgres::conversation_runtime::A
             }else if request.target=="/api/v1/namespaces/jobs/configmaps/template"{
                 let template=r#"{"apiVersion":"batch/v1","kind":"Job","metadata":{},"spec":{"template":{"spec":{"containers":[{"name":"worker","command":["supervisor"],"env":[{"name":"CODETETHER_SVID_PATH","value":"/svid/token"}]}],"volumes":[{"name":"home","emptyDir":{}}],"initContainers":[{"name":"spiffe-helper","restartPolicy":"Always"}]}}}}"#;
                 (200,json::encode(&Value::Object(Object::from([("apiVersion".into(),Value::String("v1".into())),("kind".into(),Value::String("ConfigMap".into())),("metadata".into(),json::parse(r#"{"name":"template","namespace":"jobs"}"#).unwrap()),("data".into(),Value::Object(Object::from([("job.json".into(),Value::String(template.into()))])))]))))
+            }else if request.target.starts_with("/api/v1/namespaces/jobs/pods?"){
+                (200,format!(r#"{{"apiVersion":"v1","kind":"PodList","metadata":{{"resourceVersion":"1"}},"items":[{{"apiVersion":"v1","kind":"Pod","metadata":{{"name":"worker-pod","namespace":"jobs","uid":"pod-uid","resourceVersion":"1","ownerReferences":[{{"apiVersion":"batch/v1","kind":"Job","name":"{remote_name}","uid":"runtime-uid","controller":true}}]}},"status":{{"containerStatuses":[{{"name":"worker","state":{{"terminated":{{"exitCode":0,"message":"{{\"workspace_clean\":true,\"stash_empty\":true,\"audit_diagnostic\":\"audit_local_refs_only\",\"local_branch_heads\":{{\"refs/heads/main\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}}}}"}}}}}}]}}}}]}}"#))
+            }else if request.target=="/api/v1/repos/org/job/branches/main"{
+                (200,r#"{"name":"main","commit":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#.into())
             }else if request.target=="/api/v1/repos/org/job"{
                 (200,r#"{"full_name":"org/job","default_branch":"main","clone_url":"https://forgejo.example/org/job.git"}"#.into())
             }else{
@@ -15633,6 +15650,25 @@ fn exercise_task_job_runtime<A:codetether_api::postgres::conversation_runtime::A
     *deployed.lock().unwrap()=None;lost.store(false,Ordering::SeqCst);
     assert_eq!(runtime.launch_task_job(&scope,&target,"synthetic","synthetic",&credential).unwrap(),Outcome::Confirmed{created:true,uid:"runtime-uid".into()});
     assert_eq!(posts.load(Ordering::SeqCst),2);
+    use codetether_api::postgres::task_job_runtime::TerminalOutcome;
+    assert_eq!(runtime.reconcile_task_job(&scope,&target,900,"synthetic","synthetic",&credential).unwrap(),TerminalOutcome::Active);
+    deployed.lock().unwrap().as_mut().unwrap().insert("status".into(),json::parse(r#"{"conditions":[{"type":"Complete","status":"True"}]}"#).unwrap());
+    c.batch("UPDATE tasks SET status='completed' WHERE id='runtime-job'").unwrap();
+    c.batch(r#"CREATE FUNCTION reject_job_evidence() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='runtime-job' AND NEW.metadata->>'job_terminal_observed'='true' THEN RAISE EXCEPTION 'synthetic evidence failure'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_job_evidence BEFORE UPDATE ON tasks FOR EACH ROW EXECUTE FUNCTION reject_job_evidence();"#).unwrap();
+    assert!(matches!(runtime.reconcile_task_job(&scope,&target,900,"synthetic","synthetic",&credential),Err(Error::Unavailable)));
+    assert_eq!(patches.load(Ordering::SeqCst),0);
+    c.batch("DROP TRIGGER reject_job_evidence ON tasks; DROP FUNCTION reject_job_evidence()").unwrap();
+    lost.store(true,Ordering::SeqCst);
+    assert!(matches!(runtime.reconcile_task_job(&scope,&target,900,"synthetic","synthetic",&credential),Err(Error::OutcomeUnknown)));
+    assert_eq!(patches.load(Ordering::SeqCst),1);
+    assert_eq!(c.query("SELECT metadata->>'job_cleanup_eligible',metadata->>'job_cleanup_scheduled' FROM tasks WHERE id='runtime-job'",&[]).unwrap().rows,vec![vec![Some("true".into()),None]]);
+    assert_eq!(runtime.reconcile_task_job(&scope,&target,900,"synthetic","synthetic",&credential).unwrap(),TerminalOutcome::Observed{failure:None,cleanup:true});
+    assert_eq!(patches.load(Ordering::SeqCst),1,"recover a lost patch response through observation");
+    assert_eq!(c.query("SELECT metadata->>'job_cleanup_scheduled' FROM tasks WHERE id='runtime-job'",&[]).unwrap().rows,vec![vec![Some("true".into())]]);
+    let before=requests.load(Ordering::SeqCst);
+    c.batch("UPDATE tasks SET tenant_id='t2' WHERE id='runtime-job'").unwrap();
+    assert!(matches!(runtime.reconcile_task_job(&scope,&target,900,"synthetic","synthetic",&credential),Err(Error::Forbidden)));
+    assert_eq!(requests.load(Ordering::SeqCst),before);
     stop.store(true,Ordering::SeqCst);server.join().unwrap();
     c.batch("DELETE FROM task_job_launches WHERE task_id='runtime-job'; DELETE FROM tasks WHERE id='runtime-job'").unwrap();
     if added{c.batch("DELETE FROM users WHERE id='test'").unwrap();}
