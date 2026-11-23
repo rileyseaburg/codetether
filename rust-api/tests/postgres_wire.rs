@@ -9675,6 +9675,36 @@ fn exercise_conversion_stats<A:codetether_api::postgres::conversation_runtime::A
     let stored=conn.query("SELECT id,value_dollars::text,funnel_forwarded::text,google_forwarded::text FROM conversion_events WHERE id LIKE 'record-%' ORDER BY id",&[]).unwrap();
     assert_eq!(stored.rows.len(),3);
     for (row,value) in stored.rows.iter().zip(["5.00","1.23","0.00"]){assert_eq!(row[1].as_deref(),Some(value));assert_eq!(row[2].as_deref(),Some("false"));assert_eq!(row[3].as_deref(),Some("false"));}
+    use codetether_api::postgres::conversion_delivery::{self,Target,Outcome,Sender};
+    struct Probe<'a>{db:&'a Database,calls:usize,outcome:Outcome}
+    impl Sender for Probe<'_>{fn send(&mut self,target:Target,body:&Value)->Outcome{
+        self.calls+=1;
+        let mut c=self.db.connect();
+        assert!(!c.query("SELECT conversion_id FROM conversion_deliveries WHERE state='sending'",&[]).unwrap().rows.is_empty());
+        let Value::Object(body)=body else{panic!()};
+        if target==Target::Google {assert_eq!(body["action"],Value::String("track".into()));assert_eq!(body["orderId"],Value::String("same-order".into()));}
+        self.outcome
+    }}
+    let mut sender=Probe{db,calls:0,outcome:Outcome::Delivered};
+    assert_eq!(conversion_delivery::deliver(&runtime.database,"record-exact",Target::Funnel,now,&mut sender),Ok(Outcome::Skipped));
+    assert_eq!(sender.calls,0);
+    assert_eq!(conversion_delivery::deliver(&runtime.database,"record-exact",Target::Google,now,&mut sender),Ok(Outcome::Delivered));
+    assert_eq!(conversion_delivery::deliver(&runtime.database,"record-exact",Target::Google,now,&mut sender),Ok(Outcome::Delivered));
+    assert_eq!(sender.calls,1);
+    sender.outcome=Outcome::Unknown;
+    assert_eq!(conversion_delivery::deliver(&runtime.database,"record-zero",Target::Google,now,&mut sender),Ok(Outcome::Unknown));
+    assert_eq!(conversion_delivery::deliver(&runtime.database,"record-zero",Target::Google,now,&mut sender),Ok(Outcome::AlreadyAttempted));
+    assert_eq!(sender.calls,2);
+    conn.batch("CREATE FUNCTION reject_delivery_finish() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test finish failure'; END $$; CREATE CONSTRAINT TRIGGER reject_delivery_finish AFTER UPDATE ON conversion_deliveries DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_delivery_finish();").unwrap();
+    sender.outcome=Outcome::Delivered;
+    assert_eq!(conversion_delivery::deliver(&runtime.database,"record-default",Target::Google,now,&mut sender),Err(Error::OutcomeUnknown));
+    assert_eq!(conversion_delivery::deliver(&runtime.database,"record-default",Target::Google,now,&mut sender),Ok(Outcome::AlreadyAttempted));
+    assert_eq!(sender.calls,3);
+    let uncertain=conn.query("SELECT state FROM conversion_deliveries WHERE conversion_id='record-default'",&[]).unwrap();
+    assert_eq!(uncertain.rows[0][0].as_deref(),Some("sending"));
+    let flags=conn.query("SELECT google_forwarded::text FROM conversion_events WHERE id='record-default'",&[]).unwrap();
+    assert_eq!(flags.rows[0][0].as_deref(),Some("false"));
+    conn.batch("DROP TRIGGER reject_delivery_finish ON conversion_deliveries; DROP FUNCTION reject_delivery_finish();").unwrap();
     conn.batch("CREATE FUNCTION reject_conversion_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_conversion_commit AFTER INSERT ON conversion_events DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_conversion_commit();").unwrap();
     assert_eq!(conversion_record::record(&runtime.database,"record-uncertain",&event,now),Err(Error::OutcomeUnknown));
     assert!(conn.query("SELECT id FROM conversion_events WHERE id='record-uncertain'",&[]).unwrap().rows.is_empty());

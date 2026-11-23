@@ -1667,3 +1667,20 @@ inspection by ID before retrying or forwarding. Order IDs are not unique. This
 primitive is not a public ingestion endpoint; the existing global table has no
 tenant isolation. Python tracking hooks and forwarding remain until their native
 callers and transport are connected and verified.
+
+`postgres::conversion_delivery` forwards stored conversions through an explicitly
+configured loopback `LocalClient`. It translates signup/subscription names and
+variant maps to the existing FunnelBrain contract, puts Google's `action: track`
+in the request body, and uses the stable conversion ID as the fallback order ID.
+Unsupported event/target combinations and Google events without email are skipped.
+A 200 response alone is insufficient: acknowledgement must confirm success, and
+Google must confirm one uploaded conversion. Malformed responses, upstream errors,
+and partial results are uncertain, not successful deliveries.
+
+Migration 051 adds per-event, per-target delivery state. The sender commits a
+`sending` marker before network I/O; confirmed success updates the forwarding flag
+and delivery record atomically. Repeated calls do not resend delivered, rejected,
+uncertain, or interrupted attempts. Operators must reconcile interrupted/uncertain
+attempts before any retry: these web endpoints do not provide transactional
+exactly-once delivery. This internal primitive is not yet a scheduled worker or a
+public route, and no production marketing gateway is configured by this change.
