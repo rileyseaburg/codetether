@@ -1072,3 +1072,6 @@ pub mod monitor_import;
 pub mod monitor_registry;
 
 pub mod monitor_intervention;
+
+pub mod monitor_events;
+pub mod monitor_stream;

@@ -2544,6 +2544,7 @@ fn exercise_conversation_runtime(
     exercise_ralph_stream(db,&runtime,now);
     exercise_workspace_stream(db,&runtime,now);
     exercise_monitor_reads(db,&runtime,now);
+    exercise_monitor_stream(db,&runtime,now);
     exercise_local_workspace_stream(db,&runtime,now);
     {
         let mut database=db.connect();
@@ -21269,4 +21270,59 @@ fn monitor_intervention_and_log_commit_together() {
     assert_eq!(c.query("SELECT content FROM monitor_messages WHERE tenant_id='monitor-input-a' ORDER BY cursor",&[]).unwrap().rows,vec![vec![Some("Intervention to Own name: Hello".into())],vec![Some("Intervention to Unknown: No disclosure".into())]]);
     assert_eq!(c.query("SELECT count(*)::text FROM monitor_interventions WHERE tenant_id='monitor-input-a'",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
     assert_eq!(c.query("SELECT count(*)::text FROM monitor_messages WHERE tenant_id='monitor-input-b'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated monitor events"]
+fn monitor_events_are_transactional_and_tenant_scoped() {
+    use codetether_api::{json::Value,postgres::{usage,monitor_events as events,execution_claim::Error}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name) VALUES ('event-owner','event-owner'),('event-other','event-other'); INSERT INTO monitor_messages(id,type,agent_name,content) VALUES ('unowned-event','text','Legacy','unowned')").unwrap();
+    assert_eq!(events::read(&config,"event-owner",None,|_|Ok(())).unwrap().unwrap().head,0);
+    c.batch("INSERT INTO monitor_messages(id,tenant_id,type,agent_name,content) VALUES ('owned-event','event-owner','text','Agent','original-payload'); INSERT INTO monitor_agents(tenant_id,id,name) VALUES ('event-owner','agent','Agent'); UPDATE monitor_agents SET status='idle' WHERE tenant_id='event-owner'; INSERT INTO monitor_messages(id,tenant_id,type,agent_name,content) VALUES ('foreign-event','event-other','text','Other','hidden-payload')").unwrap();
+    let head=events::read(&config,"event-owner",None,|_|Ok(())).unwrap().unwrap();assert!(head.event.is_none());assert!(head.head>0);
+    c.batch("BEGIN; INSERT INTO monitor_messages(id,tenant_id,type,agent_name,content) VALUES ('rolled-event','event-owner','text','Agent','rolled-back'); ROLLBACK; UPDATE monitor_messages SET content='updated' WHERE id='owned-event'").unwrap();
+    assert_eq!(events::read(&config,"event-owner",None,|_|Ok(())).unwrap().unwrap().head,head.head);
+    let mut cursor=0;let mut found=Vec::new();
+    while let Some(event)=events::read(&config,"event-owner",Some(cursor),|_|Ok(())).unwrap().unwrap().event {
+        let Value::Number(id)=&event["cursor"]else{panic!()};cursor=id.as_str().parse().unwrap();found.push(event);
+    }
+    assert_eq!(found.len(),3);assert_eq!(found[0]["event_name"],Value::String("message".into()));
+    let Value::Object(message)=&found[0]["payload"]else{panic!()};assert_eq!(message["content"],Value::String("original-payload".into()));assert!(!message.contains_key("tenant_id"));
+    let Value::Object(agent)=&found[2]["payload"]else{panic!()};assert_eq!(agent["status"],Value::String("idle".into()));
+    let mut checks=0;assert!(matches!(events::read(&config,"event-owner",Some(0),|_|{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert!(matches!(events::read(&config,"event-owner",Some(head.head+100),|_|Ok(())),Err(Error::Invalid)));
+    assert!(events::read(&config,"missing",Some(0),|_|panic!("missing owner")).unwrap().is_none());
+}
+
+fn exercise_monitor_stream<A:codetether_api::postgres::conversation_runtime::Authenticate+Send+Sync+'static>(db:&Database,runtime:&std::sync::Arc<codetether_api::postgres::conversation_runtime::Runtime<A>>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{http::{Request,Header,Outgoing},postgres::{monitor_events,monitor_intervention,monitor_registry}};
+    let mut c=db.connect();
+    let req=||Request{method:"GET".into(),target:"/v1/monitor/stream".into(),headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}],body:vec![],trailers:vec![]};
+    let head=monitor_events::read(&runtime.database,"t1",None,|_|Ok(())).unwrap().unwrap().head;
+    let Outgoing::Events(stream)=runtime.respond_shared(req(),now)else{panic!("monitor stream not opened")};
+    monitor_registry::register(&runtime.database,"t1","monitor-stream-agent","Stream agent",now,|_|Ok(())).unwrap();
+    monitor_intervention::record(&runtime.database,"t1","monitor-stream-agent","live-monitor-message",now,|_|Ok(())).unwrap().unwrap();
+    monitor_intervention::record(&runtime.database,"t2","monitor-stream-agent","foreign-monitor-message",now,|_|Ok(())).unwrap().unwrap();
+    let body=receive_native_resume_stream(stream.with_deadline(std::time::SystemTime::now()+Duration::from_millis(1400)).unwrap());
+    assert!(body.contains("connected"));assert!(body.contains("event: agent_status"));assert_eq!(body.matches("live-monitor-message").count(),1);assert!(!body.contains("foreign-monitor-message"));assert!(body.contains(&format!("id: {head}\n")));
+    let mut replay=req();replay.headers.push(Header{name:"last-event-id".into(),value:head.to_string().into_bytes()});
+    let Outgoing::Events(stream)=runtime.respond_shared(replay,now)else{panic!()};
+    let body=receive_native_resume_stream(stream.with_deadline(std::time::SystemTime::now()+Duration::from_millis(1400)).unwrap());assert_eq!(body.matches("live-monitor-message").count(),1);
+    for value in ["-1","wat","9223372036854775807"]{let mut bad=req();bad.headers.push(Header{name:"last-event-id".into(),value:value.as_bytes().to_vec()});let Outgoing::Buffered(r)=runtime.respond_shared(bad,now)else{panic!()};assert_eq!(r.status,422);}
+    let mut bad=req();bad.method="POST".into();let Outgoing::Buffered(r)=runtime.respond_shared(bad,now)else{panic!()};assert_eq!(r.status,405);
+    let mut bad=req();bad.headers.clear();let Outgoing::Buffered(r)=runtime.respond_shared(bad,now)else{panic!()};assert_eq!(r.status,401);
+    let mut bad=req();bad.headers.extend([Header{name:"last-event-id".into(),value:b"0".to_vec()},Header{name:"last-event-id".into(),value:b"0".to_vec()}]);let Outgoing::Buffered(r)=runtime.respond_shared(bad,now)else{panic!()};assert_eq!(r.status,422);
+    let mut bad=req();bad.target.push_str("?tenant=t2");let Outgoing::Buffered(r)=runtime.respond_shared(bad,now)else{panic!()};assert_eq!(r.status,422);
+    use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+    use codetether_api::{postgres::conversation_runtime::{Authenticate,Runtime},protocol::rpc::tasks::AccessError};
+    struct Revocable<A:Authenticate>(Arc<Runtime<A>>,Arc<AtomicBool>);
+    impl<A:Authenticate> Authenticate for Revocable<A>{type Identity=A::Identity;fn authenticate(&self,r:&Request)->Result<Self::Identity,AccessError>{if self.1.load(Ordering::SeqCst){Err(AccessError::Unauthenticated)}else{self.0.authentication.authenticate(r)}}}
+    let revoked=Arc::new(AtomicBool::new(false));
+    let checked=Arc::new(Runtime{signup:None,tenant_billing:None,billing_portal:None,execution_publisher:runtime.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:Revocable(runtime.clone(),revoked.clone()),database:runtime.database.clone(),opa:runtime.opa.clone(),roles:runtime.roles.clone(),workers:runtime.workers.clone(),routing:runtime.routing.clone(),local_bearer:None,local_runtime:None});
+    let Outgoing::Events(stream)=checked.respond_shared(req(),now)else{panic!()};revoked.store(true,Ordering::SeqCst);
+    let body=receive_native_resume_stream(stream);assert!(!body.contains("connected"));assert!(!body.contains("live-monitor-message"));
+    c.batch("DELETE FROM monitor_messages WHERE metadata->>'target_agent'='monitor-stream-agent'; DELETE FROM monitor_interventions WHERE agent_id='monitor-stream-agent'; DELETE FROM monitor_agents WHERE id='monitor-stream-agent'").unwrap();
 }

@@ -77,14 +77,6 @@ class MonitorMessage:
     error: Optional[str] = None
 
 
-class InterventionRequest(BaseModel):
-    """Request model for human intervention."""
-
-    agent_id: str
-    message: str
-    timestamp: str
-
-
 class PersistentMessageStore:
     """SQLite-based persistent storage for monitor messages with fallback to in-memory."""
 
@@ -605,55 +597,6 @@ class PersistentMessageStore:
 
         return cursor.fetchone()[0]
 
-    def save_intervention(self, agent_id: str, message: str, timestamp: str):
-        """Save an intervention to the database."""
-        # Store in-memory intervention
-        intervention = {
-            'agent_id': agent_id,
-            'message': message,
-            'timestamp': timestamp,
-        }
-        self._in_memory_interventions.append(intervention)
-        self._in_memory_stats['interventions'] = (
-            self._in_memory_stats.get('interventions', 0) + 1
-        )
-
-        if not self._use_sqlite:
-            return
-
-        conn = self._get_connection()
-        cursor = conn.cursor()
-
-        cursor.execute(
-            """
-            INSERT INTO interventions (agent_id, message, timestamp)
-            VALUES (?, ?, ?)
-        """,
-            (agent_id, message, timestamp),
-        )
-
-        conn.commit()
-
-    def get_interventions(self, limit: int = 100) -> List[Dict]:
-        """Get recent interventions."""
-        if not self._use_sqlite:
-            return list(self._in_memory_interventions)[-limit:]
-
-        conn = self._get_connection()
-        cursor = conn.cursor()
-
-        cursor.execute(
-            """
-            SELECT agent_id, message, timestamp
-            FROM interventions
-            ORDER BY created_at DESC
-            LIMIT ?
-        """,
-            (limit,),
-        )
-
-        return [dict(row) for row in cursor.fetchall()]
-
     def get_stats(self) -> Dict[str, int]:
         """Get aggregate statistics."""
         # For MinIO (and in-memory fallback), stats are tracked in-memory.
@@ -881,29 +824,6 @@ class MonitoringService:
             self.active_agents[agent_id]['status'] = status
             self.active_agents[agent_id]['last_seen'] = datetime.now()
 
-    async def handle_intervention(self, agent_id: str, message: str):
-        """Handle human intervention for an agent."""
-        timestamp = datetime.now().isoformat()
-
-        intervention = {
-            'agent_id': agent_id,
-            'message': message,
-            'timestamp': timestamp,
-        }
-
-        # Save to persistent storage
-        self.store.save_intervention(agent_id, message, timestamp)
-
-        # Log the intervention as a message
-        agent_name = self.active_agents.get(agent_id, {}).get('name', 'Unknown')
-        await self.log_message(
-            agent_name='Human Operator',
-            content=f'Intervention to {agent_name}: {message}',
-            message_type='human',
-            metadata={'intervention': True, 'target_agent': agent_id},
-        )
-
-        return intervention
 
     def get_messages(
         self,
@@ -1095,19 +1015,6 @@ async def get_message_count(type: Optional[str] = None):
 async def get_stats():
     """Get monitoring statistics."""
     return monitoring_service.get_stats()
-
-
-@monitor_router.post('/intervene')
-async def send_intervention(intervention: InterventionRequest):
-    """Send a human intervention to an agent."""
-    try:
-        result = await monitoring_service.handle_intervention(
-            agent_id=intervention.agent_id, message=intervention.message
-        )
-        return {'success': True, 'intervention': result}
-    except Exception as e:
-        logger.error(f'Error handling intervention: {e}')
-        raise HTTPException(status_code=500, detail=str(e))
 
 
 @monitor_router.get('/export/json')

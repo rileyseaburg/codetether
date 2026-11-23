@@ -9364,5 +9364,33 @@ is resolved only within the caller's tenant; unknown IDs retain the legacy
 This endpoint records a human intervention, as the old handler did; it does not
 deliver or execute agent input. No new agent protocol is introduced. A failed
 commit acknowledgement has an uncertain outcome and the HTTP layer does not
-automatically retry. The remaining Python handler is retained until native
-monitor streaming can publish these durable records to its subscribers.
+automatically retry. The superseded Python intervention handler and its unused
+storage helpers have been removed now that native monitoring streams deliver
+the committed records.
+
+### Durable monitoring stream
+
+`GET /v1/monitor/stream` now runs in the native shared HTTP runtime. Migration
+142 adds `monitor_events` and transactional capture of new owned messages and
+agent registration/status changes. The triggers lock the tenant before
+allocating the event cursor, so a stream cannot skip a later commit from the
+same tenant. Unowned legacy messages produce no event. Existing history is not
+backfilled automatically; imports performed after this migration produce events.
+
+A fresh connection starts at the current tenant event position. Its connection
+message includes that position as an SSE ID; subsequent message and
+`agent_status` frames carry durable IDs. Reconnect with `Last-Event-ID` to replay
+later events. Payloads retain the former monitor format. Invalid, duplicate,
+negative, or future cursors are rejected, as are query parameters and bodies.
+
+The stream checks `monitor:read` and the same user/tenant binding before reads
+and again before every frame or heartbeat is written. Reads fetch one event at
+a time, idle polls wait one second, and connections expire after 15 minutes.
+Payload errors or loss of authority close the connection rather than skip data.
+The event history is retained; no pruning or retention job is introduced here.
+
+The native intervention endpoint now publishes through this log atomically,
+allowing removal of the Python intervention route/model and unused store/service
+methods. The older Python general stream still serves its remaining Python A2A
+producers until those producers move to the native log. Full application cutover
+and migration of historical intervention-table records remain outstanding.
