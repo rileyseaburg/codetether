@@ -384,7 +384,11 @@ then updates only the confirmed native check ID. Each phase has a deterministic
 operation key. Replays verify identity and non-timestamp payload fields and
 return the recorded outcome without another write, so a regenerated fallback
 timestamp does not cause duplicate publication. Snapshot equality is rechecked
-throughout a new publication attempt. Rich-check batch scheduling remains pending.
+throughout a new publication attempt.
+`Runtime::process_github_checks` scans bounded batches with a persistent cursor,
+excluding recorded phases, unresolved writes, and unsuccessful creations. It
+reuses task-level publication checks and reports each task's outcome. Check and
+status scans use distinct operation prefixes in the shared cursor table.
 `github::check_redaction` supplies bounded text and recursive metadata filters
 for that renderer. It removes URL user information and sensitive query values,
 common GitHub tokens, credential assignments, private-key blocks, and sensitive
@@ -441,8 +445,13 @@ per call across those admissions, using a persisted scan cursor to rotate
 candidates fairly. Existing publication attempts are excluded regardless of
 outcome; scans do not grant sending permission. Each selected task goes through
 the task-level checks and returns its own publication result, so one failed
-task does not discard the other results. Publisher-mode selection and periodic
-workflow invocation remain pending.
+task does not discard the other results.
+The workflow options select `Checks`, `Statuses`, or `Off`. The parser retains
+`GITHUB_APP_STATUS_PUBLISHER` aliases and the Checks default without implicitly
+reading process environment. `tick_github_workflow` invokes the selected bounded
+publisher after its task stages and includes publication errors in its report.
+The service host still needs to configure and schedule workflow cycles; automatic
+permission-based fallback from Checks to commit statuses remains pending.
 
 ## Agent provenance verifier
 

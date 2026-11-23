@@ -16352,7 +16352,7 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
         }
     });
     let token=codetether_api::github::installation_token::exchange(address,"synthetic.app.jwt",7,"owner/repo",||Ok(()),||Ok(now.clone())).unwrap();
-    let options=codetether_api::postgres::github_workflow::Options{app_slug:"codetether".into(),batch_size:1,auto_merge:false};
+    let options=codetether_api::postgres::github_workflow::Options{app_slug:"codetether".into(),batch_size:1,auto_merge:false,publisher:codetether_api::github::publisher_mode::Mode::Off};
     let cycle_gateway=codetether_api::postgres::github_publish::Gateway{address,token:&token};
     let invalid=codetether_api::postgres::github_workflow::Options{batch_size:0,..options.clone()};
     let error=runtime.tick_github_workflow(&binding,&cycle_gateway,&credential,&invalid).unwrap_err();
@@ -16367,6 +16367,7 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
     assert_eq!(report.failed_task,codetether_api::postgres::github_failure::Outcome::Idle);
     assert_eq!(report.completed_task,codetether_api::postgres::github_success_runtime::Outcome::Idle);
     assert_eq!(report.review,codetether_api::postgres::github_review_runtime::Outcome::Idle);
+    assert!(matches!(report.publications,Ok(codetether_api::postgres::github_workflow::Publications::Off)));
     let codetether_api::postgres::github_process::Outcome::Admitted(admitted)=report.inbox else{panic!("expected admission")};
     use codetether_api::postgres::github_publish::{Gateway,Message,Outcome as Publication};
     let gateway=Gateway{address,token:&token};
@@ -16694,6 +16695,7 @@ fn exercise_github_success<A:codetether_api::postgres::conversation_runtime::Aut
     assert!(matches!(github_review_completed::next(&runtime.database,&changed,|_|Ok(())),Err(Error::Conflict)));
     assert!(matches!(github_review_completed::next(&runtime.database,binding,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
     exercise_github_task_check(runtime,binding,token,credential,&completed);
+    exercise_github_check_batch(runtime,binding,token,credential);
     exercise_github_completed_review(runtime,binding,token,credential,&completed);
     exercise_github_task_status(runtime,binding,token,credential,&completed);
     exercise_github_merge_review(runtime,binding,&completed);
@@ -17489,7 +17491,8 @@ fn exercise_github_task_status<A:codetether_api::postgres::conversation_runtime:
         }
     });
     let gateway=Gateway{address,token};
-    let outcomes=runtime.process_github_statuses(binding,&gateway,credential,32).unwrap();
+    let options=codetether_api::postgres::github_workflow::Options{app_slug:"codetether".into(),batch_size:32,auto_merge:false,publisher:codetether_api::github::publisher_mode::Mode::Statuses};
+    let codetether_api::postgres::github_workflow::Publications::Statuses(outcomes)=runtime.publish_github_progress(binding,&gateway,credential,&options).unwrap() else{panic!("statuses mode")};
     assert_eq!(outcomes.len(),expected_count);
     assert!(outcomes.iter().all(|p|matches!(p.result,Ok(Outcome::Sent(_)))));
     assert!(outcomes.iter().any(|p|p.task==completed.task));
@@ -17681,5 +17684,61 @@ fn exercise_github_task_check<A:codetether_api::postgres::conversation_runtime::
     c.query("UPDATE tasks SET result='Final verdict: APPROVED' WHERE id=$1",&[Some(&completed.task)]).unwrap();
     let rows=c.query("SELECT state,check_id::text FROM github_check_publications WHERE external_id=$1 ORDER BY created_at",&[Some(&completed.task)]).unwrap().rows;
     assert_eq!(rows,vec![vec![Some("sent".into()),Some("921".into())];3]);
+    monitor.set_nonblocking(true).unwrap();assert!(monitor.accept().is_err());
+}
+
+fn exercise_github_check_batch<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,binding:&codetether_api::postgres::github_inbox::Binding<'_>,
+    token:&codetether_api::github::installation_token::Token,credential:&codetether_api::http::Request,
+) {
+    use codetether_api::{github::publisher_mode::Mode,json::{self,Value},postgres::{github_check_scheduler::pending,github_check_publish::Outcome,github_publish::Gateway,github_workflow::{Options,Publications},execution_claim::Error}};
+    use std::io::BufRead;
+    assert!(matches!(pending(&runtime.database,binding,0,|_|Ok(())),Err(Error::Invalid)));
+    assert!(matches!(pending(&runtime.database,binding,33,|_|Ok(())),Err(Error::Invalid)));
+    assert!(matches!(pending(&runtime.database,binding,32,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    let first=pending(&runtime.database,binding,1,|_|Ok(())).unwrap();
+    let second=pending(&runtime.database,binding,1,|_|Ok(())).unwrap();
+    assert_eq!(first.len(),1);assert_eq!(second.len(),1);assert_ne!(first,second);
+    let mut c=runtime.database.connect().unwrap();
+    c.query("INSERT INTO github_check_publications(tenant_id,installation_id,repository,operation,workspace_id,worker,model,external_id,app_slug,commit_sha,payload,attempt,state) VALUES($1,$2::bigint,$3,'batch-blocked',$4,$5,$6,$7,'codetether',repeat('a',40),'{}','batch-blocked','unknown')",&[Some(binding.tenant),Some(&binding.installation.to_string()),Some(binding.repository),Some(binding.workspace),Some(binding.worker),Some(binding.model),Some(&first[0])]).unwrap();
+    assert!(!pending(&runtime.database,binding,32,|_|Ok(())).unwrap().contains(&first[0]));
+    c.batch("UPDATE github_check_publications SET state='rejected',rejection_status=403 WHERE operation='batch-blocked'").unwrap();
+    assert!(!pending(&runtime.database,binding,32,|_|Ok(())).unwrap().contains(&first[0]));
+    c.batch("DELETE FROM github_check_publications WHERE operation='batch-blocked'").unwrap();
+    let candidates=pending(&runtime.database,binding,32,|_|Ok(())).unwrap();let count=candidates.len();
+    let expected=candidates.clone();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();let monitor=listener.try_clone().unwrap();
+    let server=std::thread::spawn(move||{
+        listener.set_nonblocking(true).unwrap();
+        for index in 0..count {
+            let deadline=std::time::Instant::now()+Duration::from_secs(15);
+            let mut stream=loop {match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock && std::time::Instant::now()<deadline=>std::thread::sleep(Duration::from_millis(5)),Err(e)=>panic!("missing batch check: {e}")}};
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();
+            assert_eq!(line,"POST /repos/owner/repo/check-runs HTTP/1.1\r\n");
+            let mut length=0;loop{line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}
+                if let Some(n)=line.strip_prefix("Content-Length: "){length=n.trim().parse::<usize>().unwrap();}}
+            let mut bytes=vec![0;length];reader.read_exact(&mut bytes).unwrap();
+            let Value::Object(mut payload)=json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap() else{panic!()};
+            assert!(expected.iter().any(|t|payload.get("external_id")==Some(&Value::String(t.clone()))));
+            let id=1001+index as u64;
+            payload.insert("id".into(),Value::from(id));
+            payload.insert("url".into(),Value::String(format!("https://api.github.com/repos/owner/repo/check-runs/{id}")));
+            payload.insert("app".into(),Value::Object([("slug".into(),Value::String("codetether".into()))].into()));
+            if !payload.contains_key("conclusion") {payload.insert("conclusion".into(),Value::Null);}
+            let body=json::encode(&Value::Object(payload));
+            write!(stream,"HTTP/1.1 201 Created\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let gateway=Gateway{address,token};let options=Options{app_slug:"codetether".into(),batch_size:32,auto_merge:false,publisher:Mode::Off};
+    assert!(matches!(runtime.publish_github_progress(binding,&gateway,credential,&options).unwrap(),Publications::Off));
+    let options=Options{publisher:Mode::Checks,..options};
+    let Publications::Checks(outcomes)=runtime.publish_github_progress(binding,&gateway,credential,&options).unwrap() else{panic!("checks mode")};
+    assert_eq!(outcomes.len(),count);
+    assert!(outcomes.iter().all(|p|matches!(p.result,Ok(Outcome::Sent(_)))));
+    assert!(outcomes.iter().all(|p|candidates.contains(&p.task)));
+    server.join().unwrap();
+    let Publications::Checks(outcomes)=runtime.publish_github_progress(binding,&gateway,credential,&options).unwrap() else{panic!("checks mode")};
+    assert!(outcomes.is_empty());
     monitor.set_nonblocking(true).unwrap();assert!(monitor.accept().is_err());
 }

@@ -10,12 +10,14 @@ use super::{
     github_publish::Gateway,
     github_review_recovery, github_review_runtime, github_success_runtime,
 };
-use crate::http::Request;
+use super::{github_check_scheduler, github_status_scheduler};
+use crate::{github::publisher_mode::Mode, http::Request};
 #[derive(Clone, Debug)]
 pub struct Options {
     pub app_slug: String,
     pub batch_size: u32,
     pub auto_merge: bool,
+    pub publisher: Mode,
 }
 impl Options {
     pub fn validate(&self) -> Result<(), Error> {
@@ -38,6 +40,12 @@ pub struct Failure {
     pub cause: Error,
 }
 #[derive(Debug)]
+pub enum Publications {
+    Off,
+    Checks(Vec<github_check_scheduler::Processed>),
+    Statuses(Vec<github_status_scheduler::Processed>),
+}
+#[derive(Debug)]
 pub struct Report {
     pub recovered_reviews: Vec<github_review_recovery::Recovery>,
     pub recovered_merges: Vec<github_merge_recovery::Recovery>,
@@ -48,8 +56,34 @@ pub struct Report {
     pub fixes: Vec<github_fix_scheduler::Processed>,
     /// None means automatic merging is explicitly disabled for this cycle.
     pub merges: Option<Vec<github_merge_scheduler::Processed>>,
+    /// Publication failures are reported without undoing completed workflow work.
+    pub publications: Result<Publications, Error>,
 }
 impl<A: Authenticate> Runtime<A> {
+    pub fn publish_github_progress(
+        &self,
+        binding: &Binding<'_>,
+        gateway: &Gateway<'_>,
+        credential: &Request,
+        options: &Options,
+    ) -> Result<Publications, Error> {
+        options.validate()?;
+        match options.publisher {
+            Mode::Off => Ok(Publications::Off),
+            Mode::Checks => self
+                .process_github_checks(
+                    binding,
+                    gateway,
+                    credential,
+                    &options.app_slug,
+                    options.batch_size,
+                )
+                .map(Publications::Checks),
+            Mode::Statuses => self
+                .process_github_statuses(binding, gateway, credential, options.batch_size)
+                .map(Publications::Statuses),
+        }
+    }
     pub fn tick_github_workflow(
         &self,
         binding: &Binding<'_>,
@@ -128,6 +162,7 @@ impl<A: Authenticate> Runtime<A> {
         } else {
             None
         };
+        let publications = self.publish_github_progress(binding, gateway, credential, options);
         Ok(Report {
             recovered_reviews,
             recovered_merges,
@@ -137,6 +172,7 @@ impl<A: Authenticate> Runtime<A> {
             review,
             fixes,
             merges,
+            publications,
         })
     }
 }
@@ -149,6 +185,7 @@ mod tests {
             app_slug: "codetether".into(),
             batch_size: 8,
             auto_merge: false,
+            publisher: Mode::Checks,
         };
         assert!(options.validate().is_ok());
         for batch_size in [0, 33, u32::MAX] {

@@ -904,3 +904,5 @@ pub mod github_checks;
 pub mod github_check_publish;
 
 pub mod github_check_task;
+
+pub mod github_check_scheduler;
