@@ -486,6 +486,15 @@ tasks. These are UTC windows, not a minimum elapsed delay between comments.
 The service host still needs the signing integration described above before
 this replaces the Python background service at startup.
 
+`github::incident` now parses Rudder incident requests and plans GitHub issue
+creation, comments, or drafts. It preserves the default policy (draft new
+incidents; update an existing issue), the standard labels, scope fields, and
+fingerprint marker. Rendering bounds and redacts display text. Search snapshots
+must be complete; an existing issue must be open, in the requested repository,
+and contain the exact fingerprint marker. Ambiguous matches fail explicitly.
+This is planning only: the authenticated Rudder HTTP route, search transport,
+and durable issue publication still need to replace the Python incident broker.
+
 ## Agent provenance verifier
 
 `provenance::verify` implements the local Agent Provenance Framework checks

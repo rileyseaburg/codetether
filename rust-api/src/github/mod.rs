@@ -44,3 +44,5 @@ pub mod commit_status;
 pub mod publisher_mode;
 
 pub mod progress_comment;
+
+pub mod incident;
