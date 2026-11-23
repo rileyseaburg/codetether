@@ -668,42 +668,6 @@ class MCPHTTPServer:
                     status_code=500,
                 )
 
-        # REST API endpoints for task queue (used by monitor UI)
-        @self.app.put('/mcp/v1/tasks/{task_id}')
-        async def update_task_rest(task_id: str, request: Request):
-            """REST endpoint to update task status."""
-            try:
-                body = await request.json()
-                new_status = body.get('status')
-
-                if not hasattr(self.a2a_server, 'task_manager'):
-                    raise HTTPException(
-                        status_code=503, detail='Task manager not available'
-                    )
-
-                from .models import TaskStatus
-
-                task = await self.a2a_server.task_manager.update_task_status(
-                    task_id, TaskStatus(new_status)
-                )
-
-                if not task:
-                    raise HTTPException(
-                        status_code=404, detail=f'Task {task_id} not found'
-                    )
-
-                return {
-                    'success': True,
-                    'task_id': task.id,
-                    'status': task.status.value,
-                    'updated_at': task.updated_at.isoformat(),
-                }
-            except HTTPException:
-                raise
-            except Exception as e:
-                logger.error(f'Error updating task: {e}')
-                raise HTTPException(status_code=500, detail=str(e))
-
     async def _call_tool(
         self, tool_name: str, arguments: Dict[str, Any]
     ) -> Dict[str, Any]:

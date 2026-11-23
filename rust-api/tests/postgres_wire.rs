@@ -2823,6 +2823,15 @@ fn exercise_conversation_runtime(
         assert_eq!(client.get_json("/mcp/v1/tasks?tenant_id=t2").unwrap().status, 422);
         assert_eq!(client.get_json("/mcp/v1/tasks?status=working").unwrap().status, 200);
         assert_eq!(client.post_json("/mcp/v1/tasks/runtime-mcp-task", b"{}").unwrap().status, 405);
+        let retired=client.put_json("/mcp/v1/tasks/runtime-mcp-task",br#"{"status":"completed"}"#).unwrap();
+        assert_eq!(retired.status,410);
+        let retired=String::from_utf8(retired.body).unwrap();
+        assert!(retired.contains("task_status_setter_removed"));
+        for operation in ["/claim", "/complete", "/cancel", "/requeue"] { assert!(retired.contains(operation)); }
+        assert_eq!(anonymous.put_json("/mcp/v1/tasks/runtime-mcp-task",br#"{"status":"completed"}"#).unwrap().status,401);
+        assert_eq!(client.put_json("/mcp/v1/tasks/unknown",b"invalid JSON").unwrap().status,410);
+        assert_eq!(db.connect().query("SELECT status FROM tasks WHERE id='runtime-mcp-task'",&[]).unwrap().rows[0][0].as_deref(),Some("cancelled"));
+
     }
 
     db.connect().batch("INSERT INTO ralph_runs(id,tenant_id,prd,status) VALUES ('mcp-ralph%25?x','t1','{}','pending'),('mcp-ralph-private','t2','{}','failed')").unwrap();

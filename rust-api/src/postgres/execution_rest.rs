@@ -58,6 +58,7 @@ pub fn handle<P: Publisher>(
 ) -> Option<Response> {
     let route = route(request.path())?;
     let cancel = matches!(route, Route::Task { cancel: true, .. });
+    let retired_update = request.method == "PUT" && request.path().starts_with("/mcp/v1/tasks/");
     let user = match identity.verify() {
         Ok(user) => user,
         Err(error) => return Some(access_failure(error)),
@@ -68,7 +69,11 @@ pub fn handle<P: Publisher>(
     if tenant.is_empty() {
         return Some(failure(403, "tenant_required"));
     }
-    let permission = if cancel { "tasks:write" } else { "tasks:read" };
+    let permission = if cancel || retired_update {
+        "tasks:write"
+    } else {
+        "tasks:read"
+    };
     let input = match build_input(
         &user,
         permission,
@@ -82,6 +87,9 @@ pub fn handle<P: Publisher>(
         Ok(true) => (),
         Ok(false) => return Some(failure(403, "forbidden")),
         Err(_) => return Some(failure(503, "policy_unavailable")),
+    }
+    if retired_update {
+        return Some(retired_status_update());
     }
     let method = if cancel { "POST" } else { "GET" };
     if request.method != method {
@@ -211,6 +219,22 @@ pub(super) fn legacy_task(task: &crate::execution::AgentTask, detail: bool) -> V
         }
     }
     Value::Object(result)
+}
+
+/// The former generic setter wrote the unrelated A2A task table. Do not expose
+/// arbitrary state assignment over the durable execution lifecycle.
+fn retired_status_update() -> Response {
+    let body = crate::json::parse(r#"{
+        "detail":"task_status_setter_removed",
+        "message":"Use the execution lifecycle operations. Workers claim with workload identity and complete with a current lease; requeue requires an idempotency key.",
+        "operations":{
+            "claim":"POST /v1/agent/tasks/{task_id}/claim",
+            "complete":"POST /v1/agent/tasks/{task_id}/complete",
+            "cancel_pending":"POST /v1/agent/tasks/{task_id}/cancel",
+            "requeue":"POST /v1/agent/tasks/{task_id}/requeue"
+        }
+    }"#).expect("static migration response");
+    no_store(Response::json(410, &body))
 }
 
 #[cfg(test)]

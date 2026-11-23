@@ -5743,8 +5743,8 @@ These reads accept the native pagination contract: default limit 100, maximum
 200, and offset up to 4,096, with count describing the returned page. Lists
 accept status, codebase_id (or workspace_id), and worker_id; `working` is an
 alias for the running filter. Invalid or duplicate filters are rejected.
-Authorization and dependency errors fail closed. The Python status-update
-alias remains pending migration; the native creation path is described below.
+Authorization and dependency errors fail closed. The native creation path and
+retirement of the mismatched generic status setter are described below.
 
 MCP `create_task` and `POST /mcp/v1/tasks` now use the native task-submission
 transaction, workspace authorization, routing selection, and worker notifications.
@@ -5765,3 +5765,17 @@ and publication failures remain visible as HTTP headers or MCP result fields.
 An uncertain commit returns `creation_outcome_unknown` and its generated task ID;
 MCP retains that failure as an error result so callers can reconcile without
 blindly resubmitting. The existing `/v1/agent/tasks` submission contract is unchanged.
+
+The Python `PUT /mcp/v1/tasks/{task_id}` setter is removed. It updated the
+separate `a2a_tasks` store, whereas the companion reads and creation used
+execution `tasks`. Rust returns HTTP 410 with `task_status_setter_removed`
+and replacement operation paths after identity, tenant, and `tasks:write`
+authorization. This response does not look up or mutate either task store,
+does not assert that a task exists, and has `Cache-Control: no-store`.
+
+There is no arbitrary status assignment in the execution API. Workers use
+`POST /v1/agent/tasks/{task_id}/claim` and `/complete` with workload identity
+and lease validation. Users can cancel pending/assigned work through `/cancel`
+or manually retry running/failed work through `/requeue` with an idempotency
+key. Requeue revokes old leases atomically. Existing terminal results are not
+rewritten by a generic status update.
