@@ -136,7 +136,7 @@ fn string_list(value: Option<&Value>) -> Result<Value, AccessError> {
         _=>Err(AccessError::Unauthenticated),
     }
 }
-fn bearer(request: &Request) -> Result<&str, AccessError> {
+pub(super) fn bearer(request: &Request) -> Result<&str, AccessError> {
     let mut headers = request.header_values("authorization");
     let value = headers.next().ok_or(AccessError::Unauthenticated)?;
     if headers.next().is_some() {

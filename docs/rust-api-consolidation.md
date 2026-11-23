@@ -2392,3 +2392,36 @@ Validation: all 13 SPIFFE, JWT, and Keycloak policy/verification tests passed,
 including independently generated RSA signatures and existing padding-rejection
 cases. Strict all-target Clippy and scoped whitespace checks passed. No live
 SPIRE service or worker authentication route was exercised in this change.
+
+## Executable SPIFFE authentication and durable worker authority (2026-11-23)
+
+The executable now composes Keycloak user authentication with an optional RS256
+SPIFFE provider. Explicit configuration supplies a bounded local bundle file,
+its deadline, trust domain, audience, and optional issuer. Credential parsing
+selects a verifier only; a selected workload credential must pass SPIFFE
+verification and is never retried as a user credential after rejection.
+
+The provider resolves `agent_identity_bindings` on every request, checks that its
+tenant still has the stored Keycloak realm, and builds OPA context from stored
+roles and provenance. It does not trust tenant/role/worker claims or path
+segments. Worker authority additionally requires a unique active registration
+whose `spiffe_id` and tenant match the binding. Missing, inactive, foreign, or
+ambiguous registrations cannot supply a worker identity. Database failure does
+not become an anonymous or legacy-token fallback.
+
+Verified worker stream identity carries the earlier of signed token expiry and
+bundle expiry. Existing stream registration checks apply, but open streams do
+not continuously re-resolve the authority binding; new requests do. This does
+not complete live SPIRE integration: additional algorithms, refreshing bundles,
+transport security, identity provisioning, and remaining worker-protocol coverage
+still require implementation. Existing Python auth is retained until that work
+is verified.
+
+Validation: seven executable PostgreSQL integration tests and the separate
+Keycloak HTTP regression passed. The SPIFFE test exercises a real signed-token
+claim through the executable, rejects foreign tasks and forged worker IDs,
+checks inactive and ambiguous registrations, ignores forged token authority,
+bounds stream identity expiry, and fails closed on stale tenant mapping and
+unavailable bindings. Seventeen scoped identity/startup/host tests, strict
+all-target Clippy, and whitespace checks passed. Issuer keys are synthetic;
+no live SPIRE deployment or browser login is claimed.

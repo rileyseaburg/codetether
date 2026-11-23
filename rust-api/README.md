@@ -51,7 +51,7 @@ Normal startup requires these exported settings before it applies migrations:
 | `CODETETHER_POLICY_DATA_FILE` | Policy role data, normally `policies/data.json` |
 | `OPA_ADDR` | Local OPA address; defaults to `127.0.0.1:8181` |
 
-Provision the key snapshot through a trusted channel. Expired snapshots fail closed; automatic key refresh is not implemented. OPA must be available for policy-protected operations. No worker authentication provider or extra execution lifecycle callbacks are configured yet. Cron, task-health scheduling, tenant recovery, and loop dispatch are available with the explicit service configuration below; other background services are not automatically started. Owned handlers retain their scoped worker notifications.
+Provision the key snapshot through a trusted channel. Expired snapshots fail closed; automatic key refresh is not implemented. OPA must be available for policy-protected operations. RS256 SPIFFE worker authentication is available with an explicit bundle configuration (below); extra execution lifecycle callbacks remain unconfigured. Cron, task-health scheduling, tenant recovery, and loop dispatch are available with the explicit service configuration below; other background services are not automatically started. Owned handlers retain their scoped worker notifications.
 
 To start cron scheduling with the API, set both `CODETETHER_CRON_WORKSPACES`
 (comma-separated workspace IDs, at most 64 unique entries) and
@@ -194,7 +194,7 @@ These are shared runtime capabilities, not routes served by the probe command. P
 
 ## Remaining cutover work
 
-SPIFFE/SPIRE workload verification, TLS transport, and the permitted
+Complete SPIFFE/SPIRE integration, TLS transport, and the permitted
 system-service/tool boundary remain unresolved. Keycloak user login and
 SPIFFE/SPIRE workload identity must both be preserved.
 
@@ -209,9 +209,10 @@ shared HTTP runtime. It resolves the tenant from the verified realm in
 PostgreSQL on every request and validates role/scope fields. Caller-provided
 tenant and worker claims cannot supply that identity. User tokens are denied
 worker-only operations. Automatic trusted-key refresh and workload identity
-mapping remain unfinished. The normal executable now uses this user authenticator.
+provisioning remain unfinished. The normal executable combines this user
+authenticator with the optional SPIFFE provider below.
 
-The executable must still start its remaining background services, add workload authentication, and expose dependency-based readiness. Remaining Python endpoints, integrations, and services still need implementation and wiring; HTTP/database health probes are among those gaps. Development commands and UI/worker callers need end-to-end verification against the Rust executable before their Python paths are removed.
+The executable must still start its remaining background services, finish workload-authentication coverage, and expose dependency-based readiness. Remaining Python endpoints, integrations, and services still need implementation and wiring; HTTP/database health probes are among those gaps. Development commands and UI/worker callers need end-to-end verification against the Rust executable before their Python paths are removed.
 
 See the [consolidation record](../docs/rust-api-consolidation.md), [worker execution contract](../docs/rust-worker-execution.md), and [agent/server protocol boundary](../docs/rust-agent-protocol-boundary.md) for detailed status and remaining integration work.
 
@@ -221,6 +222,21 @@ See the [consolidation record](../docs/rust-api-consolidation.md), [worker execu
 an explicitly trusted, expiring bundle snapshot. It enforces the SPIFFE header
 profile, selects only `use=jwt-svid` keys, and checks trust domain, audience, time,
 and an optional configured issuer. A verified SVID grants no tenant or role by
-itself. This verifier is not yet connected to executable worker authentication.
-Other signing algorithms, bundle refresh, transport security, and application
-identity bindings remain required work before replacing the Python SPIFFE path.
+itself. Enable it in the executable with an absolute `SPIFFE_BUNDLE_FILE`,
+`SPIFFE_BUNDLE_VALID_UNTIL` (UTC epoch seconds), `SPIFFE_TRUST_DOMAIN`, and
+`SPIFFE_AUDIENCE`. Optional `SPIFFE_ISSUER` pins the issuer claim. The bundle
+file is bounded and must contain SPIFFE `use=jwt-svid` keys. It is loaded once
+at startup; expiry fails closed. Keycloak user configuration is still required.
+
+Workloads must have a stored `agent_identity_bindings` entry whose tenant and
+Keycloak realm still match the tenant table. Roles come from that binding.
+Worker operations additionally require exactly one active worker with the same
+`spiffe_id` in that tenant. Token path segments, private claims, and request
+headers never grant a worker ID or tenant. Missing bindings fail closed; there
+is no legacy shared-token or path-derived authority fallback.
+
+Worker stream deadlines cannot outlive either the signed token or bundle
+snapshot. Existing stream registration checks still apply; authority bindings
+are resolved per new request, not continuously reauthorized on an open stream.
+Other signing algorithms, live bundle refresh, transport security, and identity
+provisioning remain required work before replacing the Python SPIFFE path.

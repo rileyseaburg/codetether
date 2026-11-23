@@ -13,6 +13,7 @@ use std::{path::Path, sync::Arc};
 
 pub struct Application {
     issuer: TrustedIssuer,
+    spiffe: Option<codetether_api::identity::spiffe::TrustedBundle>,
     roles: RoleConfig,
     opa: Opa,
     cron: Option<(std::path::PathBuf, Vec<String>)>,
@@ -61,6 +62,42 @@ impl Application {
         let issuer =
             TrustedIssuer::from_file(issuer, realm, audiences, Path::new(&path), valid_until)
                 .map_err(|_| "invalid or unavailable trusted Keycloak key configuration")?;
+        let spiffe = if let Some(path) = optional("SPIFFE_BUNDLE_FILE")? {
+            use std::io::Read;
+            if !Path::new(&path).is_absolute() {
+                return Err("SPIFFE_BUNDLE_FILE must be absolute".into());
+            }
+            let file = std::fs::File::open(&path).map_err(|_| "SPIFFE bundle unavailable")?;
+            if !file
+                .metadata()
+                .map_err(|_| "SPIFFE bundle unavailable")?
+                .is_file()
+            {
+                return Err("SPIFFE bundle must be a regular file".into());
+            }
+            let mut bundle = String::new();
+            file.take(262145)
+                .read_to_string(&mut bundle)
+                .map_err(|_| "SPIFFE bundle unavailable")?;
+            let deadline = required("SPIFFE_BUNDLE_VALID_UNTIL")?
+                .parse::<i64>()
+                .map_err(|_| "invalid SPIFFE_BUNDLE_VALID_UNTIL")?;
+            if deadline <= 0 || deadline as u64 <= now {
+                return Err("trusted SPIFFE bundle has expired".into());
+            }
+            Some(
+                codetether_api::identity::spiffe::TrustedBundle::new(
+                    &required("SPIFFE_TRUST_DOMAIN")?,
+                    &required("SPIFFE_AUDIENCE")?,
+                    optional("SPIFFE_ISSUER")?,
+                    &bundle,
+                    deadline,
+                )
+                .map_err(|_| "invalid SPIFFE bundle configuration")?,
+            )
+        } else {
+            None
+        };
         let roles = RoleConfig::load(
             Path::new(&required("CODETETHER_POLICY_DATA_FILE")?),
             "editor".into(),
@@ -131,6 +168,7 @@ impl Application {
         };
         Ok(Self {
             issuer,
+            spiffe,
             roles,
             opa,
             cron,
@@ -139,9 +177,20 @@ impl Application {
             health,
         })
     }
-    pub fn runtime(self, database: Config) -> Result<Runtime<Arc<KeycloakAuthentication>>, String> {
+    pub fn runtime(
+        self,
+        database: Config,
+    ) -> Result<Runtime<codetether_api::postgres::authentication::Authentication>, String> {
         let mut runtime = Runtime {
-            authentication: Arc::new(KeycloakAuthentication::new(self.issuer, database.clone())),
+            authentication: codetether_api::postgres::authentication::Authentication {
+                users: Arc::new(KeycloakAuthentication::new(self.issuer, database.clone())),
+                workloads: self.spiffe.map(|bundle| {
+                    codetether_api::postgres::spiffe_auth::SpiffeAuthentication::new(
+                        bundle,
+                        database.clone(),
+                    )
+                }),
+            },
             database,
             opa: self.opa,
             roles: self.roles,
@@ -173,7 +222,7 @@ impl Application {
         if let Some(path) = self.recovery {
             let identity = Arc::new(
                 codetether_api::postgres::keycloak_service::ServiceIdentity::new(
-                    runtime.authentication.clone(),
+                    runtime.authentication.users.clone(),
                     path,
                 )
                 .map_err(|_| "background service credential verification failed")?,
@@ -186,7 +235,7 @@ impl Application {
         if let Some((path, workspaces, client)) = self.health {
             let identity = Arc::new(
                 codetether_api::postgres::keycloak_service::ServiceIdentity::new(
-                    runtime.authentication.clone(),
+                    runtime.authentication.users.clone(),
                     path,
                 )
                 .map_err(|_| "background service credential verification failed")?,
@@ -210,7 +259,7 @@ impl Application {
         if let Some((path, workspaces)) = self.cron {
             let identity = Arc::new(
                 codetether_api::postgres::keycloak_service::ServiceIdentity::new(
-                    runtime.authentication.clone(),
+                    runtime.authentication.users.clone(),
                     path,
                 )
                 .map_err(|_| "background service credential verification failed")?,
@@ -235,7 +284,7 @@ impl Application {
         if let Some((path, workspaces)) = self.loops {
             let identity = Arc::new(
                 codetether_api::postgres::keycloak_service::ServiceIdentity::new(
-                    runtime.authentication.clone(),
+                    runtime.authentication.users.clone(),
                     path,
                 )
                 .map_err(|_| "background service credential verification failed")?,

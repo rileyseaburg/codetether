@@ -73,6 +73,7 @@ impl SpiffeId {
 pub struct VerifiedSvid {
     id: SpiffeId,
     claims: Object,
+    valid_until: i64,
 }
 impl VerifiedSvid {
     pub fn id(&self) -> &SpiffeId {
@@ -80,6 +81,10 @@ impl VerifiedSvid {
     }
     pub fn claims(&self) -> &Object {
         &self.claims
+    }
+    /// The earlier of token expiry and the trusted bundle snapshot deadline.
+    pub fn valid_until(&self) -> i64 {
+        self.valid_until
     }
 }
 
@@ -196,7 +201,8 @@ impl TrustedBundle {
             }
             _ => false,
         };
-        if !audience || integer(claims, "exp")? <= now {
+        let expires = integer(claims, "exp")?;
+        if !audience || expires <= now {
             return Err(Error::Claims);
         }
         for field in ["nbf", "iat"] {
@@ -214,6 +220,7 @@ impl TrustedBundle {
         Ok(VerifiedSvid {
             id,
             claims: claims.clone(),
+            valid_until: expires.min(self.valid_until),
         })
     }
 }

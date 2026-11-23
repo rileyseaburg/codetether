@@ -1,0 +1,66 @@
+//! Select the credential verifier without falling back after workload rejection.
+use super::{
+    conversation_runtime::Authenticate,
+    keycloak_auth::{AuthenticatedUser, KeycloakAuthentication, bearer},
+    spiffe_auth::{AuthenticatedWorkload, SpiffeAuthentication},
+};
+use crate::{
+    conversations::worker_sync,
+    http::Request,
+    identity::jwt::UnverifiedToken,
+    json::{Object, Value},
+    policy::access::IdentityVerifier,
+    protocol::rpc::tasks::AccessError,
+};
+use std::sync::Arc;
+
+pub struct Authentication {
+    pub users: Arc<KeycloakAuthentication>,
+    pub workloads: Option<SpiffeAuthentication>,
+}
+pub enum Identity {
+    User(AuthenticatedUser),
+    Workload(AuthenticatedWorkload),
+}
+impl Authenticate for Authentication {
+    type Identity = Identity;
+    fn authenticate(&self, request: &Request) -> Result<Identity, AccessError> {
+        let raw = bearer(request)?;
+        // This only routes a credential; it does not authenticate its claims.
+        let parsed = UnverifiedToken::parse(raw)
+            .or_else(|_| UnverifiedToken::parse_svid(raw))
+            .map_err(|_| AccessError::Unauthenticated)?;
+        let workload = matches!(parsed.unverified_claims().get("sub"),Some(Value::String(subject)) if subject.get(..9).is_some_and(|prefix|prefix.eq_ignore_ascii_case("spiffe://")));
+        if workload {
+            self.workloads
+                .as_ref()
+                .ok_or(AccessError::Unauthenticated)?
+                .authenticate(request)
+                .map(Identity::Workload)
+        } else {
+            self.users.authenticate(request).map(Identity::User)
+        }
+    }
+}
+impl IdentityVerifier for Identity {
+    fn verify(&self) -> Result<Object, AccessError> {
+        match self {
+            Self::User(user) => user.verify(),
+            Self::Workload(workload) => workload.verify(),
+        }
+    }
+}
+impl worker_sync::IdentityVerifier for Identity {
+    fn verify_worker(&self) -> Result<worker_sync::WorkerIdentity, worker_sync::Error> {
+        match self {
+            Self::User(user) => user.verify_worker(),
+            Self::Workload(workload) => workload.verify_worker(),
+        }
+    }
+    fn verify_worker_stream(&self) -> Result<worker_sync::StreamIdentity, worker_sync::Error> {
+        match self {
+            Self::User(user) => user.verify_worker_stream(),
+            Self::Workload(workload) => workload.verify_worker_stream(),
+        }
+    }
+}

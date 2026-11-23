@@ -1,0 +1,20 @@
+{
+  "note": "Synthetic Node/OpenSSL signatures. Private key discarded.",
+  "subject": "spiffe://example.org/tenant/forged-path/worker/forged-name",
+  "bundle": {
+    "keys": [
+      {
+        "kty": "RSA",
+        "n": "ySGtQ9pTzun8_4vpszHexpPykUvn4eOrTwcOOiHPcDyUw8JKL6lfx6ZPz_XXBUVpX5nS5fQne9igp1GnvHrwewG89owX8hCHxROCUTAwakMpsLzCwEvEcYM3Ec68hpXgjhKNhB3eaRVyii7TcjU4cJBZ4DDKfDs4jThdHGKUggdxXCdO6OuB3CmjryKie5jS4W_9l4gggiFa3natsJgHT9eUY52jAclp5DAmzGPaKwOgdx5Dumn5nm4m8dE-JTAPo0ZxFgx8mztdrmX1R77hvyMGF_04EAmjd16_bWuIsa8Sx1kJn4h4hcfgFOTd5LmkUgjm_oERqT8kYBteXZr3cw",
+        "e": "AQAB",
+        "kid": "workload-test",
+        "alg": "RS256",
+        "use": "jwt-svid"
+      }
+    ]
+  },
+  "tokens": {
+    "valid": "eyJhbGciOiJSUzI1NiIsImtpZCI6Indvcmtsb2FkLXRlc3QifQ.eyJzdWIiOiJzcGlmZmU6Ly9leGFtcGxlLm9yZy90ZW5hbnQvZm9yZ2VkLXBhdGgvd29ya2VyL2ZvcmdlZC1uYW1lIiwiYXVkIjoiYTJhLXNlcnZlciIsImV4cCI6NDEwMjQ0NDgwMCwidGVuYW50X2lkIjoiZm9yZWlnbiIsInJvbGVzIjpbImFkbWluIl0sIndvcmtlcl9pZCI6ImZvcmVpZ24td29ya2VyIn0.fdHSh2yhQDu4LJ0hbV0EvN2J_A7R42UQpn2EM5yzp_8Wvc8_iAUZfgJWgbxiOt461ntHLHQBjL1L1CT1X2WDbHfnXJP42xKLekRW8uk3gIC1tnQUn4NijErsM4lIXqruqEpb_E5FL7hYFjY08a-Cn6SwPnyCYVOxUo-3Y3ZREMLVY7mU-27qJifXtgpUKFA0XPEcSX2nylTbdwTVAmNwUqWOBc70d8ZpNkXKRUtp2tgfEe1DbYYI52evw8yOpUwuE4SJIw56wYr-ySnV4yEheLMPYQcEPVmJWkeoFoCj3J_Yfj6kCXYSkElXbWg5PVclxzkP46r-_j7lHFBbhMxqhQ",
+    "expired": "eyJhbGciOiJSUzI1NiIsImtpZCI6Indvcmtsb2FkLXRlc3QifQ.eyJzdWIiOiJzcGlmZmU6Ly9leGFtcGxlLm9yZy90ZW5hbnQvZm9yZ2VkLXBhdGgvd29ya2VyL2ZvcmdlZC1uYW1lIiwiYXVkIjoiYTJhLXNlcnZlciIsImV4cCI6MSwidGVuYW50X2lkIjoiZm9yZWlnbiIsInJvbGVzIjpbImFkbWluIl0sIndvcmtlcl9pZCI6ImZvcmVpZ24td29ya2VyIn0.UKQ4PhDAl1cEG7TRlIUpHsEAFMh3TH72_1TGeRX0IojcrWA7Kmr1TCvLdJuiWxilg5znH29KCY2JCmfB9xJWz1F7NIAZoMiA8_pmmme8HNKSr1yZO5H1UK5tYr5h-61dZVOh5qHpnFzk-JZDqXwKaoj0mRJ0o_f7l_qiKjnoxZNbEuiyVTMY6MAtlk1UqiDBPGeFIqlZr3Mqxlq64RCyuzQOLOAX5j55EM-xAnxzn_LnDk47vlQh9pQWBGBp3IkoaTfp4egpdbytzfhc-SzVtDBpfjJRODaQc96XAxUUZQhdC4ga13fHTfrKxEK-t3vmU-Dw8r9uyR7CkY-vOJRQGQ"
+  }
+}

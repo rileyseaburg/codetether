@@ -6289,6 +6289,7 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
 }
 
 fn configure_application(command: &mut Command, directory: &std::path::Path) {
+    command.env_remove("SPIFFE_BUNDLE_FILE");
     command.env_remove("CODETETHER_CRON_WORKSPACES").env_remove("CODETETHER_SERVICE_TOKEN_FILE");
     command.env_remove("CODETETHER_HEALTH_WORKSPACES");
     command.env_remove("CODETETHER_RECOVERY_ENABLED").env_remove("CODETETHER_LOOP_WORKSPACES");
@@ -6559,4 +6560,79 @@ fn recovery_stops_after_each_uncertain_commit() {
         assert_eq!(orphan.rows[0][0].as_deref(),Some(if matches!(phase,"daily_reset"|"orphan_recovery") {"true"} else {"false"}));
         setup.batch(&format!("DROP TRIGGER reject_phase ON {table}; DROP FUNCTION reject_phase(); DELETE FROM perpetual_loop_iterations; DELETE FROM task_runs; DELETE FROM tasks; DELETE FROM perpetual_loops; DELETE FROM tenants;")).unwrap();
     }
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; signed workload HTTP authentication"]
+fn executable_spiffe_resolves_durable_authority_and_worker_ownership() {
+    use codetether_api::{
+        conversations::worker_sync::IdentityVerifier as WorkerVerifier,
+        http::{Header,Request,client::LocalClient},
+        identity::spiffe::TrustedBundle,
+        json::{self,Value},
+        policy::access::IdentityVerifier,
+        postgres::{conversation_runtime::Authenticate,spiffe_auth::SpiffeAuthentication,usage},
+    };
+    use std::io::BufRead;
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let Value::Object(fixture)=json::parse(include_str!("fixtures/spiffe-http.json")).unwrap() else {panic!()};
+    let Value::String(subject)=&fixture["subject"] else {panic!()};
+    let Value::Object(tokens)=&fixture["tokens"] else {panic!()};
+    let token=|name:&str| {let Value::String(s)=&tokens[name] else {panic!()};s.as_str()};
+    let request=|name:&str|Request {method:"GET".into(),target:"/v1/tenants/me".into(),headers:vec![Header{name:"authorization".into(),value:format!("Bearer {}",token(name)).into_bytes()},Header{name:"x-worker-id".into(),value:b"forged-worker".to_vec()}],trailers:vec![],body:vec![]};
+    let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+    let deadline=(now+300) as i64;
+    let auth=SpiffeAuthentication::new(TrustedBundle::new("example.org","a2a-server",None,&json::encode(&fixture["bundle"]),deadline).unwrap(),config);
+    let mut setup=db.connect();
+    setup.batch("INSERT INTO tenants(id,realm_name) VALUES ('bound-tenant','test'),('foreign','foreign');").unwrap();
+    assert!(auth.authenticate(&request("valid")).is_err());
+    setup.query("INSERT INTO agent_identity_bindings(provisioning_id,persona_id,spiffe_id,keycloak_subject,keycloak_realm,tenant_id,roles,groups,policy_binding_id,policy_revision,provenance_id) VALUES ('provision','persona',$1,'keycloak-sub','test','bound-tenant',ARRAY['viewer'],ARRAY[]::text[],'policy','rev','provenance')",&[Some(subject)]).unwrap();
+    let identity=auth.authenticate(&request("valid")).unwrap();
+    assert!(identity.verify_worker().is_err());
+    setup.query("INSERT INTO workers(worker_id,name,tenant_id,status,spiffe_id) VALUES ('bound-worker','build','bound-tenant','active',$1),('foreign-worker','other','foreign','active',$1)",&[Some(subject)]).unwrap();
+    let identity=auth.authenticate(&request("valid")).unwrap();
+    assert_eq!(identity.verify_worker().unwrap().id,"bound-worker");
+    assert_eq!(identity.verify_worker().unwrap().tenant,"bound-tenant");
+    assert_eq!(identity.verify_worker_stream().unwrap().expires_at.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs(),deadline as u64);
+    let context=identity.verify().unwrap();
+    assert_eq!(context["tenant_id"],Value::String("bound-tenant".into()));
+    assert_eq!(context["roles"],Value::Array(vec![Value::String("viewer".into())]));
+    assert_eq!(context["keycloak_sub"],Value::String("keycloak-sub".into()));
+    setup.query("INSERT INTO workers(worker_id,name,tenant_id,status,spiffe_id) VALUES ('ambiguous','duplicate','bound-tenant','active',$1)",&[Some(subject)]).unwrap();
+    assert!(auth.authenticate(&request("valid")).is_err());
+    setup.query("DELETE FROM workers WHERE worker_id='ambiguous'",&[]).unwrap();
+    assert!(auth.authenticate(&request("expired")).is_err());
+    let mut duplicate=request("valid"); duplicate.headers.push(duplicate.headers[0].clone());
+    assert!(auth.authenticate(&duplicate).is_err());
+    setup.batch("INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('bound-space','Space','/space','bound-tenant','bound-worker'); INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status) VALUES ('bound-task','bound-tenant','bound-space','Task','Prompt','pending'),('foreign-task','foreign',NULL,'Task','Prompt','pending');").unwrap();
+    let mut command=Command::new(env!("CARGO_BIN_EXE_codetether-api"));
+    configure_application(&mut command,&db.dir);
+    let bundle_path=db.dir.join("spiffe-bundle.json"); fs::write(&bundle_path,json::encode(&fixture["bundle"])).unwrap();
+    command.args(["--listen","127.0.0.1:0"]).env("DATABASE_URL",format!("postgresql://postgres@{}/postgres",db.tcp.unwrap()))
+        .env("SPIFFE_BUNDLE_FILE",&bundle_path).env("SPIFFE_BUNDLE_VALID_UNTIL",deadline.to_string())
+        .env("SPIFFE_TRUST_DOMAIN","example.org").env("SPIFFE_AUDIENCE","a2a-server").env_remove("SPIFFE_ISSUER")
+        .stderr(Stdio::piped());
+    struct Process(std::process::Child);
+    impl Drop for Process {fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}}
+    let mut server=Process(command.spawn().unwrap());
+    let mut logs=std::io::BufReader::new(server.0.stderr.take().unwrap());let mut line=String::new();
+    logs.read_line(&mut line).unwrap();assert!(line.starts_with("Database migrations complete:"),"{line}");
+    line.clear();logs.read_line(&mut line).unwrap();
+    let address=line.strip_prefix("Rust API listening on http://").unwrap().split(';').next().unwrap().parse().unwrap();
+    let client=LocalClient::new(address,Duration::from_secs(5)).unwrap().with_bearer(token("valid")).unwrap();
+    assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,200);
+    assert_eq!(client.post_json("/v1/worker/tasks/claim",br#"{"task_id":"bound-task","worker_id":"foreign-worker"}"#).unwrap().status,403);
+    assert_eq!(client.post_json("/v1/worker/tasks/claim",br#"{"task_id":"foreign-task"}"#).unwrap().status,403);
+    let claimed=client.post_json("/v1/worker/tasks/claim",br#"{"task_id":"bound-task"}"#).unwrap();
+    assert_eq!(claimed.status,200,"{}",String::from_utf8_lossy(&claimed.body));
+    assert_eq!(setup.query("SELECT worker_id FROM tasks WHERE id='bound-task'",&[]).unwrap().rows[0][0].as_deref(),Some("bound-worker"));
+    setup.query("UPDATE workers SET status='inactive' WHERE worker_id='bound-worker'",&[]).unwrap();
+    assert_eq!(client.post_json("/v1/worker/tasks/claim",br#"{"task_id":"bound-task"}"#).unwrap().status,403);
+    setup.query("UPDATE tenants SET realm_name='moved' WHERE id='bound-tenant'",&[]).unwrap();
+    assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,403);
+    setup.query("UPDATE tenants SET realm_name='test' WHERE id='bound-tenant'",&[]).unwrap();
+    setup.query("ALTER TABLE agent_identity_bindings RENAME TO unavailable_bindings",&[]).unwrap();
+    assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,503);
 }
