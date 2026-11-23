@@ -5560,3 +5560,12 @@ Uncertain commits remain explicit tool errors containing
 `cancellation_outcome_unknown`; they are not converted into success or hidden by
 a generic transport error. Confirmed cancellations with publication failures
 include `publication_errors`. The Python cancellation adapter is removed.
+
+MCP `prd_chat` and `prd_list_sessions` now invoke the native PRD handlers with
+the verified caller. Chat retains the legacy success fields and accepts the
+native optional history, model, and worker parameters. Workspace chats reuse
+the durable conversation mapping; global chats submit tasks without creating
+workspace history. Uncertain commits remain tool errors with the generated
+`task_id` for reconciliation. Listing requires an explicit `codebase_id` and
+supports limits of 1–200 (default 20); there is no implicit global history.
+The two Python HTTP adapters and tool definitions are removed.

@@ -678,46 +678,6 @@ class MCPHTTPServer:
                     'required': ['project', 'branch_name', 'user_stories'],
                 },
             },
-            # PRD Chat tools
-            {
-                'name': 'prd_chat',
-                'description': 'Chat with AI to generate a PRD (Product Requirements Document). Describe your project and the AI will help create structured user stories. Use conversation_id to continue a conversation.',
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'message': {
-                            'type': 'string',
-                            'description': 'Your message describing the project or answering AI questions',
-                        },
-                        'conversation_id': {
-                            'type': 'string',
-                            'description': 'Conversation ID to continue an existing PRD chat session',
-                        },
-                        'codebase_id': {
-                            'type': 'string',
-                            'description': 'Target codebase ID for the PRD',
-                        },
-                    },
-                    'required': ['message'],
-                },
-            },
-            {
-                'name': 'prd_list_sessions',
-                'description': 'List PRD chat sessions for a codebase. Use to find and continue previous PRD conversations.',
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'codebase_id': {
-                            'type': 'string',
-                            'description': 'Codebase ID to list sessions for',
-                        },
-                        'limit': {
-                            'type': 'integer',
-                            'description': 'Max sessions to return (default: 20)',
-                        },
-                    },
-                },
-            },
             # Model discovery tool
             {
                 'name': 'list_models',
@@ -1224,13 +1184,6 @@ class MCPHTTPServer:
             # Ralph (PRD-driven development) tools
             elif tool_name == 'ralph_create_run':
                 return await self._ralph_create_run(arguments)
-
-            # PRD Chat tools
-            elif tool_name == 'prd_chat':
-                return await self._prd_chat(arguments)
-
-            elif tool_name == 'prd_list_sessions':
-                return await self._prd_list_sessions(arguments)
 
             elif tool_name == 'list_models':
                 return await self._list_models(arguments)
@@ -2550,71 +2503,6 @@ class MCPHTTPServer:
                         }
         except Exception as e:
             return {'error': f'Failed to call Ralph API: {str(e)}'}
-
-    # =========================================================================
-    # PRD Chat tool handlers
-    # =========================================================================
-
-    async def _prd_chat(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """Chat with AI to generate a PRD."""
-        import aiohttp
-
-        message = args.get('message')
-        if not message:
-            return {'error': 'message is required'}
-
-        conversation_id = args.get('conversation_id', 'prd-builder')
-        codebase_id = args.get('codebase_id')
-
-        payload = {
-            'message': message,
-            'conversation_id': conversation_id,
-        }
-        if codebase_id:
-            payload['codebase_id'] = codebase_id
-
-        api_url = 'http://localhost:8001/v1/ralph/chat'
-        try:
-            async with aiohttp.ClientSession() as session:
-                async with session.post(api_url, json=payload) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        return {
-                            'success': True,
-                            'task_id': data.get('task_id'),
-                            'status': data.get('status'),
-                            'conversation_id': conversation_id,
-                            'message': 'PRD chat message submitted. Poll the task for the AI response.',
-                        }
-                    else:
-                        error_text = await resp.text()
-                        return {
-                            'error': f'Failed to send PRD chat: {error_text}'
-                        }
-        except Exception as e:
-            return {'error': f'Failed to call PRD chat API: {str(e)}'}
-
-    async def _prd_list_sessions(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """List PRD chat sessions."""
-        import aiohttp
-
-        codebase_id = args.get('codebase_id', 'global')
-        limit = args.get('limit', 20)
-
-        api_url = f'http://localhost:8001/v1/ralph/chat/sessions/{codebase_id}?limit={limit}'
-        try:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(api_url) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        return data
-                    else:
-                        error_text = await resp.text()
-                        return {
-                            'error': f'Failed to list PRD sessions: {error_text}'
-                        }
-        except Exception as e:
-            return {'error': f'Failed to call PRD sessions API: {str(e)}'}
 
     async def _discover_agents(self) -> Dict[str, Any]:
         """

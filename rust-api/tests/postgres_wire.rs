@@ -2799,7 +2799,7 @@ fn exercise_conversation_runtime(
     db.connect().batch("INSERT INTO ralph_runs(id,tenant_id,prd,status) VALUES ('mcp-ralph%25?x','t1','{}','pending'),('mcp-ralph-private','t2','{}','failed')").unwrap();
     let listed=mcp("tools/list",None,"{}",true,false);assert_eq!(listed.status,200);
     let listed=String::from_utf8(listed.body).unwrap();
-    for name in ["ralph_get_run","ralph_list_runs","ralph_cancel_run","get_task"]{assert!(listed.contains(name));}
+    for name in ["ralph_get_run","ralph_list_runs","ralph_cancel_run","prd_chat","prd_list_sessions","get_task"]{assert!(listed.contains(name));}
     let own=mcp("tools/call",Some("ralph_get_run"),r#"{"run_id":"mcp-ralph%25?x"}"#,true,false);
     assert_eq!(own.status,200);let own=String::from_utf8(own.body).unwrap();assert!(own.contains("mcp-ralph%25?x"));assert!(own.contains("\"isError\":false"));
     let foreign=mcp("tools/call",Some("ralph_get_run"),r#"{"run_id":"mcp-ralph-private"}"#,true,false);
@@ -2833,6 +2833,22 @@ fn exercise_conversation_runtime(
     let foreign=mcp("tools/call",Some("ralph_cancel_run"),r#"{"run_id":"mcp-ralph-private"}"#,true,false);
     assert_eq!(foreign.status,200);assert!(String::from_utf8(foreign.body).unwrap().contains("\"isError\":true"));
     assert_eq!(cancel_db.query("SELECT status FROM ralph_runs WHERE id='mcp-ralph-private'",&[]).unwrap().rows[0][0].as_deref(),Some("failed"));
+
+    let chat_args=r#"{"message":"Design MCP PRD","codebase_id":"mcp-ralph-workspace","conversation_id":"mcp-chat"}"#;
+    assert_eq!(mcp("tools/call",Some("prd_chat"),chat_args,false,false).status,401);
+    assert_eq!(mcp("tools/call",Some("prd_chat"),r#"{"message":"Private","codebase_id":"w2"}"#,true,false).status,403);
+    cancel_db.batch("CREATE FUNCTION fail_mcp_prd() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER fail_mcp_prd AFTER INSERT ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.metadata->>'conversation_id'='mcp-chat') EXECUTE FUNCTION fail_mcp_prd()").unwrap();
+    let failed=mcp("tools/call",Some("prd_chat"),chat_args,true,false);assert_eq!(failed.status,200);
+    let failed=String::from_utf8(failed.body).unwrap();assert!(failed.contains("chat_commit_unknown"),"{failed}");assert!(failed.contains("task_id"));
+    assert_eq!(cancel_db.query("SELECT count(*)::text FROM prd_chat_sessions WHERE conversation_id='mcp-chat'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    cancel_db.batch("DROP TRIGGER fail_mcp_prd ON tasks; DROP FUNCTION fail_mcp_prd()").unwrap();
+    for _ in 0..2 {let sent=mcp("tools/call",Some("prd_chat"),chat_args,true,false);assert_eq!(sent.status,200);let sent=String::from_utf8(sent.body).unwrap();assert!(sent.contains("\"success\":true"),"{sent}");assert!(sent.contains("mcp-chat"));}
+    assert_eq!(cancel_db.query("SELECT count(*)::text FROM prd_chat_sessions WHERE conversation_id='mcp-chat'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+    let sessions=mcp("tools/call",Some("prd_list_sessions"),r#"{"codebase_id":"mcp-ralph-workspace"}"#,true,false);assert_eq!(sessions.status,200);let sessions=String::from_utf8(sessions.body).unwrap();assert!(sessions.contains("Design MCP PRD"));assert!(sessions.contains("\"message_count\":2"));
+    assert_eq!(mcp("tools/call",Some("prd_list_sessions"),r#"{"codebase_id":"w2"}"#,true,false).status,403);
+    assert_eq!(mcp("tools/call",Some("prd_list_sessions"),"{}",true,false).status,400);
+    let global=mcp("tools/call",Some("prd_chat"),r#"{"message":"Global PRD","conversation_id":"mcp-global"}"#,true,false);assert_eq!(global.status,200);assert!(String::from_utf8(global.body).unwrap().contains("\"success\":true"));
+    cancel_db.batch("DELETE FROM tasks WHERE metadata->>'conversation_id' IN ('mcp-chat','mcp-global'); DELETE FROM prd_chat_sessions WHERE workspace_id='mcp-ralph-workspace'; DELETE FROM sessions WHERE workspace_id='mcp-ralph-workspace'").unwrap();
     cancel_db.batch("DELETE FROM ralph_runs WHERE id='mcp-ralph-cancel'; DELETE FROM tasks WHERE id='mcp-ralph-child'; DELETE FROM workers WHERE worker_id='mcp-ralph-worker'; DELETE FROM workspaces WHERE id='mcp-ralph-workspace'").unwrap();
     db.connect().batch("DELETE FROM ralph_runs WHERE id IN ('mcp-ralph%25?x','mcp-ralph-private')").unwrap();
 
