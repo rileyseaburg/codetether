@@ -5,6 +5,8 @@ WITH renewed AS (
             started_at+make_interval(secs=>COALESCE(task_timeout_seconds,600))),
         last_heartbeat_at=GREATEST(last_heartbeat_at, $5::timestamptz),
         updated_at=GREATEST(updated_at, $5::timestamptz),
+        task_progress=CASE WHEN $9::jsonb IS NULL THEN task_progress ELSE COALESCE(task_progress,'{}'::jsonb) || $9::jsonb END,
+        last_error=COALESCE($10::text,last_error),
         checkpoint_seq=COALESCE($7::integer, checkpoint_seq),
         checkpoint=CASE WHEN $7::integer IS NULL THEN checkpoint ELSE $8::jsonb END,
         checkpoint_at=CASE WHEN $7::integer IS NULL THEN checkpoint_at ELSE $5::timestamptz END

@@ -19,6 +19,13 @@ accepts `task_id`, `run_id`, `checkpoint_seq`, an object `checkpoint`, and
 `lease_extension_seconds` (1–3600). Renewal checks the current worker lease and
 requires each checkpoint sequence to increase. Agent progress snapshots share
 a per-run counter; the count of task checkpoints is informational only.
+Heartbeats also persist optional `progress_pct` (0–100),
+`status_message` (4 KiB), object `runner_metadata` (64 KiB encoded), and
+`log_tail` (64 KiB). Progress fields merge into the run's `task_progress`;
+the log tail uses its existing `last_error` column. Identity and heartbeat
+timestamps come from the server. Omitted or null fields preserve stored values.
+Telemetry, checkpoints, and lease renewal commit atomically; stale checkpoints
+or lost ownership reject all three.
 Missing/stale run IDs, stale checkpoint sequences, and mismatched worker/task
 assertions fail without renewing a lease. This implements claim, renewal, and
 release transport; other worker lifecycle and application cutover work remains.

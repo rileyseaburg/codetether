@@ -4119,7 +4119,24 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
     let Value::String(checkpoint_run) = &checkpoint["run_id"] else { panic!("run id"); };
     let saved_progress = codetether_api::json::Object::from([("cursor".into(), Value::from(8_u64))]);
     let save = codetether_api::postgres::execution_renew::Checkpoint { sequence: 4, data: &saved_progress };
-    codetether_api::postgres::execution_renew::renew_with_checkpoint(&config, &a, "claim-checkpoint", checkpoint_run, 600, now, Some(&save)).unwrap();
+    use codetether_api::postgres::execution_renew::{Progress,Update,renew_with_update};
+    let telemetry=Progress::parse(&codetether_api::json::Object::from([
+        ("progress_pct".into(),Value::from(42_u64)),
+        ("status_message".into(),Value::String("Building".into())),
+        ("log_tail".into(),Value::String("compiled".into())),
+    ])).unwrap().unwrap();
+    let update=Update{checkpoint:Some(&save),progress:Some(&telemetry)};
+    renew_with_update(&config,&a,"claim-checkpoint",checkpoint_run,600,now,&update).unwrap();
+    assert_eq!(renew_with_update(&config,&b,"claim-checkpoint",checkpoint_run,600,now,&update),Err(Error::Forbidden));
+    let changed=Progress::parse(&codetether_api::json::Object::from([
+        ("progress_pct".into(),Value::from(99_u64)),
+        ("log_tail".into(),Value::String("must not persist".into())),
+    ])).unwrap().unwrap();
+    assert_eq!(renew_with_update(&config,&a,"claim-checkpoint",checkpoint_run,600,now,&Update{checkpoint:Some(&save),progress:Some(&changed)}),Err(Error::Conflict));
+    assert_eq!(probe.query("SELECT task_progress->>'progress_pct',task_progress->>'status_message',task_progress->>'worker_id',last_error FROM task_runs WHERE id=$1",&[Some(checkpoint_run)]).unwrap().rows,vec![vec![Some("42".into()),Some("Building".into()),Some("claim-a".into()),Some("compiled".into())]]);
+    // A plain heartbeat leaves progress and log tail intact.
+    codetether_api::postgres::execution_renew::renew(&config,&a,"claim-checkpoint",checkpoint_run,600,now).unwrap();
+    assert_eq!(probe.query("SELECT task_progress->>'progress_pct',last_error FROM task_runs WHERE id=$1",&[Some(checkpoint_run)]).unwrap().rows,vec![vec![Some("42".into()),Some("compiled".into())]]);
     assert_eq!(codetether_api::postgres::execution_renew::renew_with_checkpoint(&config, &b, "claim-checkpoint", checkpoint_run, 600, now, Some(&save)), Err(Error::Forbidden));
     probe
         .query(

@@ -126,15 +126,22 @@ pub fn handle(
         }
         _ => return Some(failure(422, "invalid_checkpoint")),
     };
+    let progress = match execution_renew::Progress::parse(&body) {
+        Ok(progress) => progress,
+        Err(_) => return Some(failure(422, "invalid_progress")),
+    };
     Some(
-        match execution_renew::renew_with_checkpoint(
+        match execution_renew::renew_with_update(
             database,
             &worker,
             task,
             run,
             lease,
             now,
-            checkpoint.as_ref(),
+            &execution_renew::Update {
+                checkpoint: checkpoint.as_ref(),
+                progress: progress.as_ref(),
+            },
         ) {
             Ok(receipt) => no_store(Response::json(200, &Value::Object(receipt))),
             Err(Error::Invalid) => failure(422, "invalid_renewal"),
