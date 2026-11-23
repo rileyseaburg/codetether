@@ -6613,3 +6613,22 @@ than inline credentials. This primitive does not yet orchestrate the complete
 instance or attach it to signup. Disposable-PostgreSQL tests cover concurrent
 calls, changed intents/UIDs, admission and receipt commit failures, lost HTTP
 responses, missing resources, and read-only recovery.
+
+`postgres::tenant_instance_provisioning::run` coordinates the complete rendered
+resource set. Migration 133 retains the whole immutable plan, including the
+Gateway controller identity, before admitting individual resource writes. A
+cluster/tenant advisory lock serializes attempts. Changed plans conflict even
+when an earlier attempt created only some resources. The coordinator then runs
+the per-resource journal in namespace, Deployment, Service, and route order.
+It reads rollout and route acceptance after creation, checks that the observed
+UIDs still match the creation receipts, and returns the hostname, namespace,
+resource receipts, and controller states. It does not wait indefinitely or
+report public reachability from those controller states.
+
+The same request resumes a partial attempt without repeating an uncertain write;
+a confirmed missing resource still requires reconciliation. Referenced secrets,
+service accounts, Gateway/TLS infrastructure, and final application health checks
+remain operator/orchestration prerequisites. Ingress returns no route-acceptance
+state. Signup is not yet wired to this coordinator. The disposable-PostgreSQL
+test exercises plan admission failure, partial creation with a lost Service
+response, changed-plan rejection, completion, and a fully read-only replay.

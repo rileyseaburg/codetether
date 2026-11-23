@@ -19451,6 +19451,7 @@ fn tenant_provisioning_journals_imports_and_recovers_database_failures() {
     exercise_signup_http(&db,&config,true,true);
     exercise_tenant_dns(&db,&config);
     exercise_tenant_instance_resources(&db,&config);
+    exercise_tenant_instance_provisioning(&db,&config);
 }
 
 fn exercise_tenant_signup(db:&Database,config:&codetether_api::postgres::usage::Config) {
@@ -19848,4 +19849,61 @@ fn exercise_tenant_instance_resources(db:&Database,database:&codetether_api::pos
     server.join().unwrap();
     assert_eq!(c.query("SELECT count(*) FROM tenant_instance_resources WHERE phase='confirmed'",&[]).unwrap().rows[0][0].as_deref(),Some("3"));
     c.batch("DELETE FROM tenant_instance_resources WHERE tenant_id LIKE 'kr-%'; DELETE FROM tenants WHERE id LIKE 'kr-%'").unwrap();
+}
+
+fn exercise_tenant_instance_provisioning(db:&Database,database:&codetether_api::postgres::usage::Config) {
+    use codetether_api::{http::{self,client::LocalClient},json::{self,Value},instance_scaling::Plan,tenant_instance::{api::{self,readiness::State},Scope,Config,Routing},postgres::{tenant_instance_provisioning::{self as provisioning,Request},execution_claim::Error}};
+    use std::{io::BufReader,net::TcpListener};
+    let Value::Object(pod)=json::parse(r#"{"containers":[{"name":"a2a-server","image":"example/native:test"}]}"#).unwrap() else {panic!()};
+    let scope=||Scope{tenant:"kp-owned",user:"owner",slug:"org"};
+    let config=||Config{pod:&pod,domain:"example.test",port:8000,routing:Routing::Gateway{name:"edge",namespace:"network",section:"https"}};
+    let request=|tier|Request{cluster:"cluster-1",scope:scope(),config:config(),tier,operation:"whole-plan",gateway_controller:Some("example.test/controller")};
+    let resources=api::prepare(scope(),config(),Plan::Pro,"whole-plan").unwrap();
+    let receipt=|index:usize|{
+        let Value::Object(mut root)=resources[index].intent().clone() else {panic!()};
+        let Some(Value::Object(mut meta))=root.get("metadata").cloned() else {panic!()};
+        meta.insert("uid".into(),Value::String(format!("uid-{index}")));meta.insert("resourceVersion".into(),Value::String("123".into()));meta.insert("generation".into(),Value::from(1_u64));root.insert("metadata".into(),Value::Object(meta));
+        if index==1 {root.insert("status".into(),json::parse(r#"{"observedGeneration":1,"replicas":1,"updatedReplicas":1,"readyReplicas":1,"availableReplicas":1,"conditions":[{"type":"Available","status":"True"}]}"#).unwrap());}
+        if index==3 {root.insert("status".into(),json::parse(r#"{"parents":[{"controllerName":"example.test/controller","parentRef":{"name":"edge","namespace":"network","sectionName":"https"},"conditions":[{"type":"Accepted","status":"True","observedGeneration":1},{"type":"ResolvedRefs","status":"True","observedGeneration":1}]}]}"#).unwrap());}
+        json::encode(&Value::Object(root))
+    };
+    let listener=TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
+    let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(3)).unwrap();
+    let collection=|i:usize|resources[i].path().rsplit_once('/').unwrap().0.to_owned();
+    let mut steps:Vec<(&str,String,u16,Option<String>)>=vec![
+        ("POST",collection(0),201,Some(receipt(0))),
+        ("POST",collection(1),201,Some(receipt(1))),
+        ("POST",collection(2),201,None),
+        ("GET",resources[0].path().into(),200,Some(receipt(0))),
+        ("GET",resources[1].path().into(),200,Some(receipt(1))),
+        ("GET",resources[2].path().into(),200,Some(receipt(2))),
+        ("POST",collection(3),201,Some(receipt(3))),
+        ("GET",resources[1].path().into(),200,Some(receipt(1))),
+        ("GET",resources[3].path().into(),200,Some(receipt(3))),
+    ];
+    for i in [0,1,2,3,1,3] { steps.push(("GET",resources[i].path().into(),200,Some(receipt(i)))); }
+    let server=std::thread::spawn(move||{
+        for (method,path,status,response) in steps {
+            let deadline=Instant::now()+Duration::from_secs(20);
+            let mut stream=loop{match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline,"missing {method} {path}");std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let request=http::read_request(&mut BufReader::new(&mut stream)).unwrap();assert_eq!(request.method,method);assert_eq!(request.target,path);
+            if let Some(body)=response {write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();}
+        }
+        std::thread::sleep(Duration::from_millis(20));assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+    });
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name,plan) VALUES('kp-owned','kp-owned.example.test','pro')").unwrap();
+    assert_eq!(provisioning::run(database,&client,request(Plan::Pro),||false),Err(Error::Forbidden));
+    c.batch("CREATE FUNCTION reject_kp_admission() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected plan admission failure'; END $$; CREATE CONSTRAINT TRIGGER reject_kp_admission AFTER INSERT ON tenant_instance_plans DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_kp_admission()").unwrap();
+    assert_eq!(provisioning::run(database,&client,request(Plan::Pro),||true),Err(Error::OutcomeUnknown));
+    c.batch("DROP TRIGGER reject_kp_admission ON tenant_instance_plans; DROP FUNCTION reject_kp_admission()").unwrap();
+    assert_eq!(provisioning::run(database,&client,request(Plan::Pro),||true),Err(Error::OutcomeUnknown));
+    assert_eq!(provisioning::run(database,&client,request(Plan::Enterprise),||true),Err(Error::Conflict));
+    let observed=provisioning::run(database,&client,request(Plan::Pro),||true).unwrap();
+    assert_eq!(observed.namespace,"tenant-kp-owned");assert_eq!(observed.hostname,"org.example.test");assert_eq!(observed.rollout,State::Ready);assert_eq!(observed.route_acceptance,Some(State::Ready));assert_eq!(observed.resources.len(),4);
+    assert_eq!(provisioning::run(database,&client,request(Plan::Pro),||true).unwrap(),observed);
+    server.join().unwrap();
+    assert_eq!(c.query("SELECT count(*) FROM tenant_instance_resources WHERE tenant_id='kp-owned' AND phase='confirmed'",&[]).unwrap().rows[0][0].as_deref(),Some("4"));
+    c.batch("DELETE FROM tenant_instance_resources WHERE tenant_id='kp-owned'; DELETE FROM tenant_instance_plans WHERE tenant_id='kp-owned'; DELETE FROM tenants WHERE id='kp-owned'").unwrap();
 }

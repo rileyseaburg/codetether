@@ -10,7 +10,7 @@ use crate::{
     json::{self, Value},
     tenant_instance::api::{self, Prepared, Receipt},
 };
-fn remote(error: api::Error) -> Error {
+pub(super) fn remote(error: api::Error) -> Error {
     match error {
         api::Error::Invalid => Error::Invalid,
         api::Error::Forbidden => Error::Forbidden,

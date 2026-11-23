@@ -1,0 +1,170 @@
+//! Ordered instance creation with immutable whole-plan admission. No rollback
+//! deletions or unbounded polling; callers can resume using the same request.
+use super::{
+    Transaction,
+    execution_claim::{Error, command, one},
+    tenant_instance_resources, usage,
+};
+use crate::{
+    http::client::LocalClient,
+    instance_scaling::Plan,
+    json::{self, Object, Value},
+    tenant_instance::{
+        self,
+        api::{self, Receipt, readiness::State},
+    },
+};
+
+pub struct Request<'a> {
+    pub cluster: &'a str,
+    pub scope: tenant_instance::Scope<'a>,
+    pub config: tenant_instance::Config<'a>,
+    pub tier: Plan,
+    pub operation: &'a str,
+    /// Required for Gateway routing and absent for Ingress routing.
+    pub gateway_controller: Option<&'a str>,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub struct Observation {
+    pub namespace: String,
+    pub hostname: String,
+    pub resources: Vec<Receipt>,
+    pub rollout: State,
+    /// None for Ingress, whose reachability must be established separately.
+    pub route_acceptance: Option<State>,
+}
+/// Authorize the complete request (including supplied pod spec and cluster).
+/// Namespace precedes Deployment, Service and route. Referenced secrets,
+/// service accounts, Gateway/TLS and other infrastructure must be supplied by
+/// the operator. Missing prerequisites leave rollout pending rather than ready.
+pub fn run(
+    database: &usage::Config,
+    client: &LocalClient,
+    request: Request<'_>,
+    mut authorize: impl FnMut() -> bool,
+) -> Result<Observation, Error> {
+    let Request {
+        cluster,
+        scope,
+        config,
+        tier,
+        operation,
+        gateway_controller,
+    } = request;
+    if cluster.is_empty()
+        || cluster.len() > 255
+        || cluster.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        return Err(Error::Invalid);
+    }
+    match (&config.routing, gateway_controller) {
+        (tenant_instance::Routing::Gateway { .. }, Some(controller))
+            if !controller.is_empty()
+                && controller.len() <= 253
+                && !controller
+                    .chars()
+                    .any(|c| c.is_control() || c.is_whitespace()) => {}
+        (tenant_instance::Routing::Ingress { .. }, None) => {}
+        _ => return Err(Error::Invalid),
+    }
+    let tenant = scope.tenant;
+    let namespace = format!("tenant-{tenant}");
+    let hostname = format!("{}.{}", scope.slug, config.domain);
+    let resources =
+        api::prepare(scope, config, tier, operation).map_err(tenant_instance_resources::remote)?;
+    let mut plan = Object::new();
+    plan.insert(
+        "gateway_controller".into(),
+        gateway_controller
+            .map(|s| Value::String(s.into()))
+            .unwrap_or(Value::Null),
+    );
+    plan.insert(
+        "resources".into(),
+        Value::Array(
+            resources
+                .iter()
+                .map(|r| {
+                    Value::Object(Object::from_iter([
+                        ("path".into(), Value::String(r.path().into())),
+                        ("body".into(), r.intent().clone()),
+                    ]))
+                })
+                .collect(),
+        ),
+    );
+    let intent = json::encode(&Value::Object(plan));
+    let key = json::encode(&Value::Array(vec![
+        Value::String(cluster.into()),
+        Value::String(tenant.into()),
+    ]));
+    if !authorize() {
+        return Err(Error::Forbidden);
+    }
+    let mut c = database.connect().map_err(|_| Error::Unavailable)?;
+    c.query(
+        "SELECT pg_advisory_lock(hashtextextended($1,133))",
+        &[Some(&key)],
+    )
+    .map_err(|_| Error::Unavailable)?;
+    if !authorize() {
+        return Err(Error::Forbidden);
+    }
+    command(&mut c, "BEGIN", Transaction::InTransaction)?;
+    one(
+        &mut c,
+        "SELECT jsonb_build_object('id',id) FROM tenants WHERE id=$1 FOR SHARE",
+        &[Some(tenant)],
+    )?
+    .ok_or(Error::Conflict)?;
+    one(
+        &mut c,
+        "WITH added AS (INSERT INTO tenant_instance_plans(cluster_key,tenant_id,intent) VALUES($1,$2,$3::jsonb) ON CONFLICT DO NOTHING RETURNING tenant_id) SELECT to_jsonb(added) FROM added",
+        &[Some(cluster), Some(tenant), Some(&intent)],
+    )?;
+    one(&mut c,"SELECT jsonb_build_object('tenant_id',tenant_id) FROM tenant_instance_plans WHERE cluster_key=$1 AND tenant_id=$2 AND intent=$3::jsonb FOR UPDATE",&[Some(cluster),Some(tenant),Some(&intent)])?.ok_or(Error::Conflict)?;
+    if !authorize() {
+        return Err(Error::Forbidden);
+    }
+    command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+    let mut receipts = Vec::with_capacity(resources.len());
+    for resource in &resources {
+        receipts.push(tenant_instance_resources::ensure(
+            database,
+            client,
+            cluster,
+            tenant,
+            resource,
+            &mut authorize,
+        )?);
+    }
+    let rollout = resources[1]
+        .rollout(client, &mut authorize)
+        .map_err(tenant_instance_resources::remote)?
+        .ok_or(Error::OutcomeUnknown)?;
+    if rollout.receipt.uid != receipts[1].uid {
+        return Err(Error::Conflict);
+    }
+    let route_acceptance = if let Some(controller) = gateway_controller {
+        let observation = resources[3]
+            .route_acceptance(client, controller, &mut authorize)
+            .map_err(tenant_instance_resources::remote)?
+            .ok_or(Error::OutcomeUnknown)?;
+        if observation.receipt.uid != receipts[3].uid {
+            return Err(Error::Conflict);
+        }
+        Some(observation.state)
+    } else {
+        None
+    };
+    if !authorize() {
+        return Err(Error::Forbidden);
+    }
+    Ok(Observation {
+        namespace,
+        hostname,
+        resources: receipts,
+        rollout: rollout.state,
+        route_acceptance,
+    })
+}

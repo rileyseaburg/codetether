@@ -1003,3 +1003,5 @@ pub mod signup_runtime;
 pub mod tenant_dns;
 
 pub mod tenant_instance_resources;
+
+pub mod tenant_instance_provisioning;
