@@ -69,7 +69,11 @@ fields before hashing and publication. Its `ct-v1` IDs depend on the task, durab
 message ID, event part, type, and redacted payload rather than window position.
 `forgejo::publisher` reconciles these IDs against existing events and stops on
 uncertain writes; retrying relists before appending. This is the publication
-core only: a concrete authenticated HTTP transport and runtime wiring remain.
+core. `forgejo::client::Client` supplies a fixed loopback HTTP transport with
+explicit token authentication, encoded repository paths, bounded responses, and
+validated append receipts. Redirects and visibly partial event lists fail. It
+does not read destinations or credentials from task metadata. Remote HTTPS and
+runtime wiring remain unfinished.
 Remote Forgejo transcript publication is not connected yet, so the Python
 output implementation remains until that replacement is verified.
 

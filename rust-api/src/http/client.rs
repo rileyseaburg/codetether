@@ -11,6 +11,7 @@ pub struct LocalClient {
     address: SocketAddr,
     timeout: Duration,
     bearer: Option<String>,
+    scheme: &'static str,
 }
 pub struct ClientResponse {
     pub status: u16,
@@ -25,6 +26,7 @@ impl LocalClient {
             address,
             timeout,
             bearer: None,
+            scheme: "Bearer",
         })
     }
     /// Explicit service credential, never ambient environment or request headers.
@@ -38,8 +40,15 @@ impl LocalClient {
         {
             return Err(Error::BadRequest);
         }
+        self.scheme = "Bearer";
         self.bearer = Some(token.into());
         Ok(self)
+    }
+    /// Forgejo token authentication, subject to the same header validation.
+    pub fn with_token(self, token: &str) -> Result<Self, Error> {
+        let mut client = self.with_bearer(token)?;
+        client.scheme = "token";
+        Ok(client)
     }
     /// No proxy, DNS, redirects, TLS downgrade, or automatic retries.
     pub fn post_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
@@ -71,7 +80,7 @@ impl LocalClient {
             body.len()
         )?;
         if let Some(token) = &self.bearer {
-            write!(stream, "Authorization: Bearer {token}\r\n")?;
+            write!(stream, "Authorization: {} {token}\r\n", self.scheme)?;
         }
         stream.write_all(b"\r\n")?;
         stream.write_all(body)?;

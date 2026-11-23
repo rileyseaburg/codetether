@@ -1,3 +1,4 @@
 //! Forgejo coding-agent event publication using explicitly configured transport.
 pub mod events;
 pub mod publisher;
+pub mod client;
