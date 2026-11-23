@@ -950,3 +950,5 @@ pub mod prd_sessions;
 
 pub mod prd_input;
 pub mod prd_chat;
+
+mod prd_completion;

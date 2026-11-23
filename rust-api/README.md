@@ -5532,3 +5532,12 @@ follow a confirmed commit. An uncertain commit returns 503 with the generated ta
 ID for reconciliation; retrying a submission is not automatically idempotent.
 Requests are bounded to 256 KiB, 1,000 history entries, and a 512 KiB assembled
 prompt. The Python Ralph API module is removed.
+
+Successful PRD task completion now appends the assistant reply in the same
+transaction as the task and execution-run result. The stored session must still
+belong to the task's workspace and tenant. Failed, cancelled, global chats without
+a session, and empty-result completions do not append a reply. Session and PRD
+link timestamps advance with the reply. Lease fencing rejects a repeated
+completion before another message can be inserted; an insertion or commit failure
+rolls back the task result as well. The former Python completion hook and unused
+Ralph/PRD storage functions are removed.

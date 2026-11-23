@@ -7397,6 +7397,23 @@ fn exercise_executable_service(mode: &str) {
         let chat_session=setup.query("SELECT session_id FROM prd_chat_sessions WHERE conversation_id='test-chat'",&[]).unwrap().rows[0][0].clone().unwrap();
         assert_eq!(setup.query("SELECT count(*)::text FROM session_messages WHERE session_id=$1",&[Some(&chat_session)]).unwrap().rows[0][0].as_deref(),Some("2"));
         assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE metadata->>'session_id'=$1 AND tenant_id='cron-tenant' AND workspace_id='prd-owned' AND prompt LIKE '%User: Earlier%' AND agent_type='general'",&[Some(&chat_session)]).unwrap().rows[0][0].as_deref(),Some("2"));
+
+        let chat_task=setup.query("SELECT id FROM tasks WHERE metadata->>'session_id'=$1 ORDER BY id LIMIT 1",&[Some(&chat_session)]).unwrap().rows[0][0].clone().unwrap();
+        setup.batch("INSERT INTO workers(worker_id,name,tenant_id,status) VALUES('prd-completion-worker','PRD worker','cron-tenant','active')").unwrap();
+        setup.query("UPDATE tasks SET status='running',worker_id='prd-completion-worker' WHERE id=$1",&[Some(&chat_task)]).unwrap();
+        setup.query("INSERT INTO task_runs(id,task_id,tenant_id,status,lease_owner,lease_expires_at,started_at) VALUES('prd-completion-lease',$1,'cron-tenant','running','prd-completion-worker',now()+interval '1 minute',now())",&[Some(&chat_task)]).unwrap();
+        let finish_chat=||codetether_api::postgres::execution_finish::finish(&config,&codetether_api::conversations::worker_sync::WorkerIdentity{id:"prd-completion-worker".into(),tenant:"cron-tenant".into()},&codetether_api::postgres::execution_finish::Completion{task:&chat_task,run:"prd-completion-lease",status:"completed",result:Some("Generated PRD"),error:None},&codetether_api::timestamp::Timestamp::now_naive_utc().unwrap());
+        setup.batch("CREATE FUNCTION fail_prd_reply() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER fail_prd_reply AFTER INSERT ON session_messages DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.role='assistant') EXECUTE FUNCTION fail_prd_reply()").unwrap();
+        assert!(matches!(finish_chat(),Err(codetether_api::postgres::execution_claim::Error::OutcomeUnknown)));
+        assert_eq!(setup.query("SELECT status FROM tasks WHERE id=$1",&[Some(&chat_task)]).unwrap().rows[0][0].as_deref(),Some("running"));
+        assert_eq!(setup.query("SELECT count(*)::text FROM session_messages WHERE session_id=$1",&[Some(&chat_session)]).unwrap().rows[0][0].as_deref(),Some("2"));
+        setup.batch("DROP TRIGGER fail_prd_reply ON session_messages; DROP FUNCTION fail_prd_reply()").unwrap();
+        setup.query("UPDATE sessions SET tenant_id='prd-foreign' WHERE id=$1",&[Some(&chat_session)]).unwrap();
+        assert!(matches!(finish_chat(),Err(codetether_api::postgres::execution_claim::Error::Forbidden)));
+        setup.query("UPDATE sessions SET tenant_id='cron-tenant' WHERE id=$1",&[Some(&chat_session)]).unwrap();
+        finish_chat().unwrap();
+        assert!(matches!(finish_chat(),Err(codetether_api::postgres::execution_claim::Error::Conflict)));
+        assert_eq!(setup.query("SELECT content FROM session_messages WHERE session_id=$1 AND role='assistant'",&[Some(&chat_session)]).unwrap().rows,vec![vec![Some("Generated PRD".into())]]);
         setup.query("UPDATE sessions SET tenant_id='prd-foreign' WHERE id=$1",&[Some(&chat_session)]).unwrap();
         assert_eq!(client.post_json("/v1/ralph/chat",chat).unwrap().status,403);
         let global=client.post_json("/v1/ralph/chat",br#"{"message":"Global PRD"}"#).unwrap();assert_eq!(global.status,200);

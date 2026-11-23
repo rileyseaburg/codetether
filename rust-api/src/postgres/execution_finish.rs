@@ -232,6 +232,7 @@ fn finish_committed(
         if updated.command != "UPDATE 1" || updated.transaction != Transaction::InTransaction {
             return Err(Error::Unavailable);
         }
+        super::prd_completion::record(&mut connection,&task,completion.status,completion.result,&now)?;
         if retry_policy.is_some() {
             receipt.insert("requeued".into(), Value::Bool(false));
         }
