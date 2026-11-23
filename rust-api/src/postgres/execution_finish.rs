@@ -215,6 +215,7 @@ fn finish_committed(
     let created = Timestamp::from_value(row.get("created_at").ok_or(Error::Unavailable)?)
         .map_err(|_| Error::Unavailable)?;
     let task = AgentTask::from_row(&row, &created).map_err(|_| Error::Unavailable)?;
+    super::decision_audit::settle_task(&mut connection, &worker.tenant, completion.task)?;
     command(&mut connection, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok((receipt, task))
 }

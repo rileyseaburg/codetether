@@ -3736,6 +3736,7 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
     use codetether_api::{postgres::execution_renew::renew, timestamp::Timestamp};
     let time = |raw: &str| Timestamp::from_value(&Value::String(raw.into())).unwrap();
     probe.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('deadline-short','t1','Short','Prompt','pending'),('deadline-long','t1','Long','Prompt','pending'),('deadline-null','t1','Null','Prompt','pending'); INSERT INTO task_runs(id,task_id,tenant_id,status,task_timeout_seconds) VALUES ('run-short','deadline-short','t1','queued',60),('run-long','deadline-long','t1','queued',7200),('run-null','deadline-null','t1','queued',NULL);").unwrap();
+    probe.batch("INSERT INTO autonomous_decisions(id,tenant_id,source,decision_type,task_id) VALUES ('timeout-audit','t1','perpetual_loop','dispatch_iteration','deadline-short');").unwrap();
     let short = claim(&config, &a, "deadline-short", 3600, now).unwrap();
     assert_eq!(short["lease_expires_at"], short["execution_deadline"]);
     let before = time("2026-01-03T00:00:59Z");
@@ -3788,6 +3789,7 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
     assert_eq!(sweep(&config, "t1", &boundary, 1, &publish).unwrap(), Report { expired: 1, publication_failed: 1, loop_feedback_failed: 0 });
     assert_eq!(publications.get(), 1);
     assert_eq!(probe.query("SELECT state->>'_failed' FROM perpetual_loops WHERE id='timeout-loop'", &[]).unwrap().rows,vec![vec![Some("true".into())]]);
+    assert_eq!(probe.query("SELECT outcome FROM autonomous_decisions WHERE id='timeout-audit'",&[]).unwrap().rows,vec![vec![Some("failed".into())]]);
 
     assert_eq!(sweep(&config, "t1", &boundary, 10, &publish).unwrap(), Report { expired: 0, publication_failed: 0, loop_feedback_failed: 0 });
     assert_eq!(probe.query("SELECT status,last_error,lease_expires_at::text FROM task_runs WHERE id='run-short'", &[]).unwrap().rows, vec![vec![Some("failed".into()),Some("Execution deadline exceeded".into()),None]]);
@@ -4071,6 +4073,7 @@ fn exercise_transient_release(db: &Database, now: &codetether_api::timestamp::Ti
     let mut probe = db.connect();
     probe.batch("INSERT INTO workers(worker_id,name,tenant_id,status,capabilities) VALUES ('release-worker','Release','t1','active','[]'); INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('release-own','Release','/release','t1','release-worker'); INSERT INTO tasks(id,title,prompt,tenant_id,workspace_id,status,metadata) VALUES ('release-task','Release','Prompt','t1','release-own','pending','{}');").unwrap();
     probe.batch("INSERT INTO sessions(id,workspace_id,tenant_id) VALUES ('release-original','release-own','t1'),('release-new','release-own','t1'); INSERT INTO session_messages(id,session_id,role,content) VALUES ('release-message','release-original','user','Existing transcript'); UPDATE tasks SET metadata='{\"session_id\":\"release-original\"}' WHERE id='release-task';").unwrap();
+    probe.batch("INSERT INTO autonomous_decisions(id,tenant_id,source,decision_type,task_id) VALUES ('release-audit','t1','perpetual_loop','dispatch_iteration','release-task');").unwrap();
     let claim = execution_claim::claim(&config, &worker, "release-task", 60, now).unwrap();
     let Value::String(run) = &claim["run_id"] else { panic!("run") };
     let completion = Completion { task: "release-task", run, status: "failed", result: None, error: Some("provider currently overloaded") };
@@ -4091,6 +4094,7 @@ fn exercise_transient_release(db: &Database, now: &codetether_api::timestamp::Ti
     let released=release_and_publish(&config,&worker,&completion,now,&Policy::from_setting(Some("1")),Some("release-new"),&publish).unwrap();
     assert!(released.publication.is_err());
     assert_eq!(released.receipt["requeued"],Value::Bool(true));
+    assert_eq!(probe.query("SELECT outcome FROM autonomous_decisions WHERE id='release-audit'",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
     assert_eq!(calls.get(),1);
     assert_eq!(probe.query("SELECT metadata->>'session_id',metadata->>'worker_session_id',metadata->>'resume_session_id' FROM tasks WHERE id='release-task'", &[]).unwrap().rows,vec![vec![Some("release-original".into()),Some("release-new".into()),Some("release-new".into())]]);
 
@@ -4105,6 +4109,7 @@ fn exercise_transient_release(db: &Database, now: &codetether_api::timestamp::Ti
     let next=Completion { run:next_run, ..completion };
     let done=release_and_publish(&config,&worker,&next,&available,&Policy::from_setting(Some("1")),Some("release-new"),&publish).unwrap();
     assert_eq!(done.receipt["requeued"],Value::Bool(false));
+    assert_eq!(probe.query("SELECT outcome FROM autonomous_decisions WHERE id='release-audit'",&[]).unwrap().rows,vec![vec![Some("failed".into())]]);
     assert_eq!(probe.query("SELECT status,metadata->>'transient_retry_attempts' FROM tasks WHERE id='release-task'", &[]).unwrap().rows, vec![vec![Some("failed".into()),Some("1".into())]]);
 }
 
@@ -4122,7 +4127,14 @@ fn exercise_loop_feedback(db: &Database, now: &codetether_api::timestamp::Timest
     let snapshot=std::cell::RefCell::new(None);
     let publisher=|task:&AgentTask| { snapshot.replace(Some(task.clone())); Ok::<(),()>(()) };
     probe.batch("CREATE FUNCTION reject_feedback() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='feedback-loop' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_feedback AFTER UPDATE ON perpetual_loops DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_feedback();").unwrap();
+    probe.batch("INSERT INTO autonomous_decisions(id,tenant_id,source,decision_type,task_id,outcome,cost_cents) VALUES ('feedback-audit','t1','perpetual_loop','dispatch_iteration','feedback-task','pending',17),('feedback-foreign','t2','perpetual_loop','dispatch_iteration','feedback-task','pending',17),('feedback-settled','t1','perpetual_loop','dispatch_iteration','feedback-task','skipped',17); CREATE FUNCTION reject_audit_settlement() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='feedback-audit' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_audit_settlement AFTER UPDATE ON autonomous_decisions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_audit_settlement();").unwrap();
+    assert!(matches!(finish_and_publish(&config,&worker,&completion,now,&publisher),Err(execution_claim::Error::OutcomeUnknown)));
+    assert!(snapshot.borrow().is_none());
+    assert_eq!(probe.query("SELECT status FROM tasks WHERE id='feedback-task'",&[]).unwrap().rows,vec![vec![Some("running".into())]]);
+    assert_eq!(probe.query("SELECT outcome FROM autonomous_decisions WHERE id='feedback-audit'",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
+    probe.batch("DROP TRIGGER reject_audit_settlement ON autonomous_decisions; DROP FUNCTION reject_audit_settlement();").unwrap();
     let result=finish_and_publish(&config,&worker,&completion,now,&publisher).unwrap();
+    assert_eq!(probe.query("SELECT outcome,cost_cents::text FROM autonomous_decisions WHERE id IN ('feedback-audit','feedback-foreign','feedback-settled') ORDER BY id",&[]).unwrap().rows,vec![vec![Some("success".into()),Some("17".into())],vec![Some("pending".into()),Some("17".into())],vec![Some("skipped".into()),Some("17".into())]]);
     assert!(result.loop_feedback_failed);
     assert!(result.publication.is_ok());
     assert_eq!(probe.query("SELECT status FROM tasks WHERE id='feedback-task'", &[]).unwrap().rows,vec![vec![Some("completed".into())]]);
@@ -4202,6 +4214,10 @@ fn exercise_loop_dispatch(db: &Database, workspace: &codetether_api::conversatio
     assert!(attempt(workspace).unwrap().is_none());
     assert_eq!(probe.query("SELECT decision_type,outcome,trigger_data->>'spent',trigger_data->>'ceiling',task_id FROM autonomous_decisions WHERE trigger_data->>'loop_id'='dispatch-loop' AND decision_type='budget_exhausted'",&[]).unwrap().rows,vec![vec![Some("budget_exhausted".into()),Some("success".into()),Some("500".into()),Some("500".into()),None]]);
     assert_eq!(probe.query("SELECT count(*)::text FROM autonomous_decisions WHERE trigger_data->>'loop_id'='dispatch-loop'",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+    let mut cancellation_db=codetether_api::postgres::execution::Database::connect(&config.socket,&config.user,&config.database,config.timeout).unwrap();
+    let cancelled=codetether_api::execution::cancel::Write::prepare("loop-task","t1",now).unwrap().commit(&mut cancellation_db,|_:&AgentTask|Ok::<(),()>(())).unwrap();
+    assert!(matches!(cancelled,codetether_api::execution::cancel::Outcome::Cancelled{..}));
+    assert_eq!(probe.query("SELECT outcome FROM autonomous_decisions WHERE task_id='loop-task'",&[]).unwrap().rows,vec![vec![Some("skipped".into())]]);
 }
 
 fn exercise_loop_worker(db: &Database, workspace: codetether_api::conversations::access::WorkspaceBinding, now: &codetether_api::timestamp::Timestamp) {

@@ -318,4 +318,10 @@ Audit writes are required for these changes: an insert or commit failure rolls
 back the state change and prevents publication. Re-polling an unchanged,
 not-due or already budget-paused loop does not append another audit record.
 Unlike the Python best-effort logger, this keeps the audit and committed action
-consistent. Audit outcomes are not yet updated by every terminal execution path.
+consistent. Native completion, release, timeout, and queued-task cancellation settle pending
+audit outcomes in their task transaction: completed becomes success, failed
+becomes failed, and cancelled becomes skipped. Transient retries keep pending
+outcomes until the task becomes terminal. Settlement matches both task and
+tenant, preserves prior terminal outcomes, and leaves cost accounting unchanged.
+An audit-update failure rolls back the associated task transition and suppresses
+publication. Existing historical terminal tasks are not backfilled by this path.

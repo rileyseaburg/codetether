@@ -55,6 +55,9 @@ pub fn sweep<P: Publisher>(
     if tasks.len() > limit as usize {
         return Err(Error::Unavailable);
     }
+    for task in &tasks {
+        super::decision_audit::settle_task(&mut connection, tenant, task.id())?;
+    }
     command(&mut connection, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     drop(connection);
     Ok(Report {

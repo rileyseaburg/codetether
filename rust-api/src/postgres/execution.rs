@@ -108,6 +108,13 @@ impl cancel::Database for Database {
             if selected.len() != 1 {
                 return Err(cancel::Error::InvalidResult);
             }
+            if selected[0].get("outcome") == Some(&Value::String("cancelled".into())) {
+                super::decision_audit::settle_task(
+                    session,
+                    parameters[1].ok_or(cancel::Error::InvalidScope)?,
+                    parameters[0].ok_or(cancel::Error::InvalidScope)?,
+                ).map_err(|_| cancel::Error::Unavailable)?;
+            }
             let committed = session
                 .query("COMMIT", &[])
                 .map_err(|_| cancel::Error::OutcomeUnknown)?;

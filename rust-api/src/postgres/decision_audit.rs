@@ -38,3 +38,12 @@ pub(super) fn record_loop(
         .ok_or(Error::Unavailable)?;
     Ok(())
 }
+
+/// Settle pending audit outcomes from the authoritative terminal task row.
+/// A requeued task stays pending; costs and prior terminal decisions are kept.
+pub(super) fn settle_task(connection: &mut Session, tenant: &str, task: &str) -> Result<(), Error> {
+    one(connection,
+        "WITH changed AS (UPDATE autonomous_decisions a SET outcome=CASE t.status WHEN 'completed' THEN 'success' WHEN 'cancelled' THEN 'skipped' ELSE 'failed' END FROM tasks t WHERE t.id=$2 AND t.tenant_id=$1 AND a.task_id=t.id AND a.tenant_id=t.tenant_id AND a.outcome='pending' AND t.status IN ('completed','failed','cancelled') RETURNING a.id) SELECT jsonb_build_object('updated',count(*)) FROM changed",
+        &[Some(tenant),Some(task)])?.ok_or(Error::Unavailable)?;
+    Ok(())
+}
