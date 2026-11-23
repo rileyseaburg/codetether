@@ -23,6 +23,20 @@ bodies. The durable completion publisher and its startup wiring remain to be
 implemented, so this transport alone does not retire the Python final-comment
 handlers.
 
+`postgres::github_comments` provides the durable publication fence (migration
+107). Reservation locks and authorizes the tenant workspace, stores the exact
+body and routing, and returns a private send permit only after commit. Repeated
+calls return the existing state; changes to the issue, body, workspace, worker,
+or model conflict. A second authorization check before commit rolls back newly
+reserved work if access was revoked. A lost reservation commit never returns a
+send permit.
+
+The permit records a sent comment ID, explicit rejection, or unknown outcome.
+Identical result recording is idempotent; conflicting results are rejected.
+Reservations never expire into automatic retries. This storage primitive still
+needs the runtime publisher and remote reconciliation path before final-comment
+handlers can be removed.
+
 ## Worker release contract
 
 The Rust API accepts `POST /v1/worker/tasks/release` with `task_id`,

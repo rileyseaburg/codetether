@@ -836,3 +836,5 @@ pub mod github_runtime;
 pub mod github_pending;
 pub mod github_process;
 mod github_clone;
+
+pub mod github_comments;
