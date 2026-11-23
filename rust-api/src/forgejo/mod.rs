@@ -30,3 +30,4 @@ pub mod retry_checks;
 pub mod webhook;
 pub mod webhook_config;
 pub mod recovery_plan;
+pub mod recovery_writer;

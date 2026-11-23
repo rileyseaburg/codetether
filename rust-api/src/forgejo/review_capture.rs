@@ -126,7 +126,7 @@ impl Client {
         })
     }
 }
-fn bound(row: Object, number: u64, expected: &str) -> Result<(PullRequest, String), Error> {
+pub(super) fn bound(row: Object, number: u64, expected: &str) -> Result<(PullRequest, String), Error> {
     for key in ["draft", "work_in_progress"] {
         if !matches!(row.get(key), None | Some(Value::Bool(false))) {
             return Err(Error::Unavailable);

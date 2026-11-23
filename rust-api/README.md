@@ -4137,3 +4137,15 @@ from the repair instructions. Credentials and arbitrary API destinations are not
 copied from source metadata. This planner is not yet wired to recovery admission:
 live source lookup, native execution ownership, atomic task/run creation,
 dispatch, and outcome reconciliation still require migration.
+
+Recovery writer observation now uses the existing native Forgejo task endpoint.
+It reads the current PR, reads the configured native task, then reads the PR
+again. The native ID, fix operation, issue number, branch, and task state must
+match; both PR snapshots must be open, ready, from the same repository, and at
+the same expected head and base. Each request rechecks the caller's authorization.
+The resulting observation can feed the recovery planner, which independently
+checks its managed source and tenant binding.
+
+This observation does not acquire native execution ownership and is not a
+dispatch receipt. Recovery admission must still acquire ownership and revalidate
+the observations before committing a coding task.
