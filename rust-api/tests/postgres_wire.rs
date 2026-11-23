@@ -1134,6 +1134,7 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
     let read_binding = access::authorize_history_workspace("create-workspace", &identity, &create_reads, &opa, &RoleConfig::default()).unwrap();
     exercise_task_creation(&db, &create_binding, &read_binding, &now);
     exercise_loop_dispatch(&db, &create_binding, &read_binding, &now);
+    exercise_rule_dispatch(&db, &create_binding, &read_binding, &now);
     exercise_loop_worker(&db, create_binding, &now);
     {
         use codetether_api::{
@@ -4816,4 +4817,80 @@ fn exercise_runtime_health<A>(db:&Database,runtime:&mut codetether_api::postgres
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst),1);
     assert!(runtime.loops.health_status("runtime-health").unwrap().is_none());
     probe.batch("DROP TRIGGER reject_runtime_health ON health_checks; DROP FUNCTION reject_runtime_health(); DELETE FROM health_checks WHERE id IN ('runtime-health-check','runtime-health-foreign'); DELETE FROM tenants WHERE id='runtime-health';").unwrap();
+}
+
+fn exercise_rule_dispatch(db:&Database,workspace:&codetether_api::conversations::access::WorkspaceBinding,read_only:&codetether_api::conversations::access::WorkspaceBinding,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{execution::AgentTask,json::{self},postgres::{usage::Config,rule_dispatch::{dispatch,Request,Trigger},execution_claim::Error},routing};
+    let config=Config{socket:db.dir.join(".s.PGSQL.5432"),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    let mut probe=db.connect();
+    probe.batch(r#"INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action) VALUES
+        ('native-rule-event','t1','event','event','{"event_type":"task.updated","filter":{"status":["failed","cancelled"],"scope":"build"}}','{"codebase_id":"create-workspace","prompt":"Investigate failure","metadata":{"user_id":"forged","tenant_id":"t2","rule_id":"forged"}}'),
+        ('native-rule-foreign','t2','foreign','event','{"event_type":"task.updated"}','{"codebase_id":"create-workspace","prompt":"Foreign"}'),
+        ('native-rule-health','t1','health','threshold','{"health_check_id":"native-rule-check","condition":"status != ''healthy''","consecutive":3}','{"codebase_id":"create-workspace","prompt":"Check health"}');
+        INSERT INTO health_checks(id,tenant_id,name,check_type,last_status,last_checked_at,last_result,consecutive_failures) VALUES
+        ('native-rule-check','t1','check','task_queue','failed',NOW(),'{"stuck_tasks":2}',2),
+        ('native-rule-foreign-check','t2','foreign','task_queue','failed',NOW(),'{}',4);"#).unwrap();
+    let data=json::parse(r#"{"status":"failed","scope":"build"}"#).unwrap();
+    let other=json::parse(r#"{"status":"completed","scope":"build"}"#).unwrap();
+    let calls=std::cell::Cell::new(0);
+    let publish=|task:&AgentTask|{
+        let mut conn=db.connect();
+        assert_eq!(conn.query("SELECT status FROM tasks WHERE id=$1",&[Some(task.id())]).unwrap().rows,vec![vec![Some("pending".into())]]);
+        assert_eq!(conn.query("SELECT outcome FROM autonomous_decisions WHERE task_id=$1 AND source='rule_engine'",&[Some(task.id())]).unwrap().rows,vec![vec![Some("pending".into())]]);
+        calls.set(calls.get()+1);
+        Err::<(),()>(())
+    };
+    let run=|rule,task,trigger|dispatch(&config,&routing::Config::default(),Request{workspace,rule_id:rule,run_id:&format!("{task}-run"),task_id:task,now,trigger},&publish);
+    assert!(matches!(dispatch(&config,&routing::Config::default(),Request{workspace:read_only,rule_id:"native-rule-event",run_id:"read-only-run",task_id:"read-only-task",now,trigger:Trigger::Event{tenant:"t1",kind:"task.updated",data:&data}},&publish),Err(Error::Forbidden)));
+    assert!(matches!(run("native-rule-event","wrong-tenant",Trigger::Event{tenant:"t2",kind:"task.updated",data:&data}),Err(Error::Forbidden)));
+    assert!(matches!(run("native-rule-foreign","foreign-rule",Trigger::Event{tenant:"t1",kind:"task.updated",data:&data}),Err(Error::Forbidden)));
+    assert!(run("native-rule-event","no-match",Trigger::Event{tenant:"t1",kind:"task.updated",data:&other}).unwrap().is_none());
+    assert!(run("native-rule-event","wrong-event",Trigger::Event{tenant:"t1",kind:"other",data:&data}).unwrap().is_none());
+    probe.batch("CREATE FUNCTION reject_rule_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.source='rule_engine' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_rule_audit AFTER INSERT ON autonomous_decisions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_rule_audit();").unwrap();
+    assert!(matches!(run("native-rule-event","rollback-rule-task",Trigger::Event{tenant:"t1",kind:"task.updated",data:&data}),Err(Error::OutcomeUnknown)));
+    assert_eq!(calls.get(),0);
+    assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE id='rollback-rule-task'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(probe.query("SELECT count(*)::text FROM agent_rule_runs WHERE rule_id='native-rule-event'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    probe.batch("DROP TRIGGER reject_rule_audit ON autonomous_decisions; DROP FUNCTION reject_rule_audit();").unwrap();
+    let created=run("native-rule-event","event-rule-task",Trigger::Event{tenant:"t1",kind:"task.updated",data:&data}).unwrap().unwrap();
+    assert_eq!(created.publication,Err(()));
+    assert_eq!(calls.get(),1);
+    assert_eq!(probe.query("SELECT metadata->>'tenant_id',metadata->>'rule_id',metadata->>'user_id',metadata->>'rule_run_id' FROM tasks WHERE id='event-rule-task'",&[]).unwrap().rows,vec![vec![Some("t1".into()),Some("native-rule-event".into()),None,Some("event-rule-task-run".into())]]);
+    assert!(run("native-rule-event","cooldown-rule-task",Trigger::Event{tenant:"t1",kind:"task.updated",data:&data}).unwrap().is_none());
+    assert_eq!(probe.query("SELECT status,task_id FROM agent_rule_runs WHERE id='cooldown-rule-task-run'",&[]).unwrap().rows,vec![vec![Some("cooldown_skipped".into()),None]]);
+    probe.query("UPDATE agent_rules SET last_triggered_at=$1::timestamptz-interval '300 seconds' WHERE id='native-rule-event'",&[Some(&now.isoformat())]).unwrap();
+    assert!(run("native-rule-event","boundary-rule-task",Trigger::Event{tenant:"t1",kind:"task.updated",data:&data}).unwrap().is_some());
+    assert!(run("native-rule-health","insufficient-health",Trigger::Health{check_id:"native-rule-check"}).unwrap().is_none());
+    probe.batch("UPDATE health_checks SET consecutive_failures=3 WHERE id='native-rule-check';").unwrap();
+    assert!(run("native-rule-health","health-rule-task",Trigger::Health{check_id:"native-rule-check"}).unwrap().is_some());
+    probe.batch(r#"UPDATE agent_rules SET trigger_config='{"health_check_id":"native-rule-foreign-check","condition":"status == ''failed''"}',last_triggered_at=NULL WHERE id='native-rule-health';"#).unwrap();
+    assert!(matches!(run("native-rule-health","foreign-health-task",Trigger::Health{check_id:"native-rule-foreign-check"}),Err(Error::Forbidden)));
+    probe.batch(r#"UPDATE agent_rules SET trigger_config='{"health_check_id":"native-rule-check","condition":"run arbitrary code"}' WHERE id='native-rule-health';"#).unwrap();
+    assert!(matches!(run("native-rule-health","invalid-health-condition",Trigger::Health{check_id:"native-rule-check"}),Err(Error::Invalid)));
+    probe.batch(r#"UPDATE agent_rules SET trigger_config='{"health_check_id":"native-rule-check","condition":"absent != ''anything''"}' WHERE id='native-rule-health';"#).unwrap();
+    assert!(run("native-rule-health","missing-field-condition",Trigger::Health{check_id:"native-rule-check"}).unwrap().is_none());
+    probe.batch(r#"UPDATE agent_rules SET trigger_config='{"health_check_id":"native-rule-check","condition":"stuck_tasks == ''2''"}' WHERE id='native-rule-health';"#).unwrap();
+    assert!(run("native-rule-health","result-field-condition",Trigger::Health{check_id:"native-rule-check"}).unwrap().is_some());
+    probe.batch(r#"UPDATE agent_rules SET enabled=false WHERE id='native-rule-event';"#).unwrap();
+    assert!(run("native-rule-event","disabled-rule",Trigger::Event{tenant:"t1",kind:"task.updated",data:&data}).unwrap().is_none());
+    probe.batch(r#"INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action) VALUES
+        ('native-rule-race','t1','race','event','{"event_type":"race"}','{"codebase_id":"create-workspace","prompt":"Race"}');"#).unwrap();
+    let race=|id:&str|{
+        dispatch(&config,&routing::Config::default(),Request{
+            workspace,rule_id:"native-rule-race",run_id:&format!("{id}-run"),task_id:id,now,
+            trigger:Trigger::Event{tenant:"t1",kind:"race",data:&data},
+        },&|_:&AgentTask|Ok::<(),()>(())).unwrap().is_some()
+    };
+    let created=std::thread::scope(|scope|{
+        let a=scope.spawn(||race("rule-race-a"));
+        let b=scope.spawn(||race("rule-race-b"));
+        usize::from(a.join().unwrap())+usize::from(b.join().unwrap())
+    });
+    assert_eq!(created,1);
+    assert_eq!(probe.query("SELECT status,count(*)::text FROM agent_rule_runs WHERE rule_id='native-rule-race' GROUP BY status ORDER BY status",&[]).unwrap().rows,
+        vec![vec![Some("cooldown_skipped".into()),Some("1".into())],vec![Some("task_created".into()),Some("1".into())]]);
+    assert_eq!(calls.get(),4);
+    let payload=probe.query("SELECT trigger_payload->>'check_status',trigger_payload->'check_result'->>'stuck_tasks' FROM agent_rule_runs WHERE id='health-rule-task-run'",&[]).unwrap().rows;
+    assert_eq!(payload,vec![vec![Some("failed".into()),Some("2".into())]]);
+    assert_eq!(probe.query("SELECT trigger_count::text FROM agent_rules WHERE id='native-rule-event'",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
 }

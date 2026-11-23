@@ -27,14 +27,33 @@ pub(super) fn record_loop(
     now: &Timestamp,
     event: Decision<'_>,
 ) -> Result<(), Error> {
+    record(connection, tenant, user, now, event, "perpetual_loop")
+}
+pub(super) fn record_rule(
+    connection: &mut Session,
+    tenant: &str,
+    user: Option<&str>,
+    now: &Timestamp,
+    event: Decision<'_>,
+) -> Result<(), Error> {
+    record(connection, tenant, user, now, event, "rule_engine")
+}
+fn record(
+    connection: &mut Session,
+    tenant: &str,
+    user: Option<&str>,
+    now: &Timestamp,
+    event: Decision<'_>,
+    source: &str,
+) -> Result<(), Error> {
     let id = Uuid::generate()
         .map_err(|_| Error::Unavailable)?
         .hyphenated();
     one(connection,
-        "WITH inserted AS (INSERT INTO autonomous_decisions(id,tenant_id,user_id,source,decision_type,description,trigger_data,decision_data,task_id,outcome,cost_cents,created_at) VALUES ($1,$2,$3,'perpetual_loop',$4,$5,$6::jsonb,$7::jsonb,$8,$9,0,$10::timestamptz) RETURNING id) SELECT to_jsonb(inserted) FROM inserted",
+        "WITH inserted AS (INSERT INTO autonomous_decisions(id,tenant_id,user_id,source,decision_type,description,trigger_data,decision_data,task_id,outcome,cost_cents,created_at) VALUES ($1,$2,$3,$11,$4,$5,$6::jsonb,$7::jsonb,$8,$9,0,$10::timestamptz) RETURNING id) SELECT to_jsonb(inserted) FROM inserted",
         &[Some(&id),Some(tenant),user,Some(event.kind),Some(event.description),
           Some(&json::encode(&event.trigger)),Some(&json::encode(&event.decision)),
-          event.task,Some(event.outcome),Some(&now.isoformat())])?
+          event.task,Some(event.outcome),Some(&now.isoformat()),Some(source)])?
         .ok_or(Error::Unavailable)?;
     Ok(())
 }

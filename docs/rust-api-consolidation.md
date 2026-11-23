@@ -15,6 +15,38 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
+## Atomic event and health rule dispatch (2026-11-23)
+
+The native rule dispatcher accepts a writable, authorized workspace binding and
+an authenticated event tenant or health-check ID. It locks the tenant-owned
+rule, rechecks workspace ownership/path, applies event filters or persisted
+health conditions, and enforces cooldown under the lock. Matching work creates
+the task, rule run, cooldown/counter update, and autonomous decision in one
+transaction. Notifications occur only after commit. Task metadata is stamped
+with the authoritative tenant, user, rule, and run IDs. Stable task/run IDs are
+supplied before dispatch so uncertain commits can be inspected.
+
+Health conditions use persisted results from the same tenant. The consecutive
+failure threshold is enforced; the previous Python implementation ignored it.
+Invalid expressions fail without dispatch, and missing result fields cannot
+satisfy negative predicates. Event filters use typed JSON equality and optional
+lists of accepted values. This intentionally removes Python's implicit equality
+between booleans and numbers and its fallback to triggering on malformed DSL.
+Supported comparisons remain field == value and field != value; no code executes.
+
+Cooldown skips are recorded in agent_rule_runs. Created-task audit outcomes begin
+pending and use the existing terminal-task settlement path. Failures roll back
+all creation state; an outer dispatcher still needs to persist separate failure
+attempts if desired. Cron scheduling, bounded rule discovery, and connecting
+health/broker callbacks to this dispatcher remain unfinished. No Python rule
+engine has been retired yet.
+
+The PostgreSQL integration test and strict all-target Clippy pass. Tests cover
+event filters, tenant/workspace grants, durable health predicates, consecutive
+failures, invalid/missing predicates, disabled rules, exact cooldown boundaries,
+metadata provenance, post-commit publication, full rollback on audit commit
+failure, and two concurrent dispatches yielding one task plus one cooldown skip.
+
 ## Task-queue health execution in shared Rust runtime (2026-11-23)
 
 The native task-queue probe executes bounded batches of due, enabled checks for
