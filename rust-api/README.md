@@ -1217,3 +1217,12 @@ The unused Python `BudgetCheck` model and `TokenBillingService.check_budget`
 implementation are also removed. Budget behavior is covered by the native
 PostgreSQL tests; the remaining Python billing service contains usage recording
 and Stripe reporting, not budget decisions.
+
+The superseded Python worker message-sync route and token-usage recorder are
+removed. Native worker sync persists the transcript, resolves billing ownership
+from the authorized workspace/session, and records each assistant-message
+charge idempotently. The PostgreSQL HTTP integration test replays a sync and
+verifies one ledger entry and one prepaid deduction. Existing tests cover
+billing outages without losing the persisted message, forged workers, token
+normalization, conflicting replays, and transaction failure behavior. The
+remaining Python `token_billing.py` contains only legacy Stripe reporting.

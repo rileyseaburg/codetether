@@ -1140,6 +1140,16 @@ fn exercise_runtime_authentication(tcp: bool, scram: bool) {
         request.target = "/v1/agent/workspaces/w1/sessions/native-http-sync/messages/sync".into();
         request.body = br#"{"worker_id":"worker-two","messages":[{"id":"native-http-message","role":"user","content":"Synced over HTTP"}]}"#.to_vec();
         assert_eq!(endpoint.handle(&request, &now).unwrap().status, 200);
+        setup.batch("INSERT INTO model_pricing(provider,model,input_cost_per_m,output_cost_per_m) VALUES ('sync-fixture','model',10,20); UPDATE tenants SET billing_model='prepaid',token_balance_micro_cents=1000000 WHERE id='t1'").unwrap();
+        request.body = br#"{"worker_id":"worker-two","messages":[{"id":"native-http-billed","role":"assistant","content":"Billed once","model":"sync-fixture/model","tokens":{"input":100,"output":50}}]}"#.to_vec();
+        for _ in 0..2 {
+            let response = endpoint.handle(&request,&now).unwrap();
+            assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+            assert!(!response.headers.iter().any(|(k,_)|k=="X-CodeTether-Usage-Errors"));
+        }
+        assert_eq!(setup.query("SELECT count(*)::text,SUM(cost_micro_cents)::text FROM token_usage WHERE message_id='native-http-billed'",&[]).unwrap().rows,vec![vec![Some("1".into()),Some("2000".into())]]);
+        assert_eq!(setup.query("SELECT token_balance_micro_cents::text FROM tenants WHERE id='t1'",&[]).unwrap().rows,vec![vec![Some("998000".into())]]);
+        setup.batch("DELETE FROM token_usage WHERE message_id='native-http-billed'; DELETE FROM model_pricing WHERE provider='sync-fixture'; UPDATE tenants SET billing_model='subscription',token_balance_micro_cents=0 WHERE id='t1'").unwrap();
         let unavailable_usage = usage::Config {
             password: db.password(), endpoint: codetether_api::postgres::usage::Endpoint::Unix(db.dir.join("missing-socket")),
             user: "postgres".into(),
