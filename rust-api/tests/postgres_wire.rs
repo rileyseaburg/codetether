@@ -4525,6 +4525,7 @@ fn exercise_loop_http(db: &Database, address: std::net::SocketAddr) {
     exercise_rule_mutations(db,address);
     exercise_workspace_details(db,address);
     exercise_workspace_registration(db,address);
+    exercise_workspace_requests(db,address);
     exercise_profile_reads(db,address);
     exercise_agent_definition_reads(db,address);
     exercise_profile_writes(db,address);
@@ -5944,4 +5945,42 @@ fn exercise_workspace_registration(db:&Database,address:std::net::SocketAddr) {
     assert_eq!(probe.query("SELECT (advertised_workspaces ? 'register-rollback')::text FROM workers WHERE worker_id='worker-two'",&[]).unwrap().rows,vec![vec![Some("false".into())]]);
     probe.batch("DROP TRIGGER reject_workspace_registration ON workspaces; DROP FUNCTION reject_workspace_registration(); DELETE FROM workspaces WHERE id IN ('register-own','register-foreign');").unwrap();
     probe.query("UPDATE workers SET advertised_workspaces=$1::jsonb WHERE worker_id='worker-two'",&[original.as_deref()]).unwrap();
+}
+
+
+fn exercise_workspace_requests(db:&Database,address:std::net::SocketAddr){
+    use codetether_api::{http::client::LocalClient,json::{self,Value}};
+    let client=LocalClient::new(address,Duration::from_secs(5)).unwrap().with_bearer("synthetic-test-credential").unwrap();
+    let mut probe=db.connect();
+    let snapshot=probe.query("SELECT worker_id,status,last_seen::text FROM workers",&[]).unwrap().rows;
+    probe.batch("UPDATE workers SET status='offline'; UPDATE workers SET status='active',last_seen='2026-01-03T00:00:00Z' WHERE worker_id='worker-two';").unwrap();
+    let path="/v1/agent/workspaces";
+    let created=client.post_json(path,br#"{"workspace_id":"request-own","name":"Requested","path":"/requested","agent_config":{"test":true}}"#).unwrap();
+    assert_eq!(created.status,202,"{}",String::from_utf8_lossy(&created.body));
+    let Value::Object(created)=json::parse(std::str::from_utf8(&created.body).unwrap()).unwrap() else {panic!("response");};
+    let Value::String(task_id)=&created["task_id"] else {panic!("task");};
+    assert_eq!(created["pending"],Value::Bool(true));
+    assert_eq!(probe.query("SELECT tenant_id,worker_id,status FROM workspaces WHERE id='request-own'",&[]).unwrap().rows,vec![vec![Some("t1".into()),Some("worker-two".into()),Some("pending_registration".into())]]);
+    assert_eq!(probe.query("SELECT agent_type,metadata->>'target_worker_id',metadata->>'path' FROM tasks WHERE id=$1",&[Some(task_id)]).unwrap().rows,vec![vec![Some("register_workspace".into()),Some("worker-two".into()),Some("/requested".into())]]);
+    let pending=client.get_json("/v1/worker/tasks/pending").unwrap();
+    assert_eq!(pending.status,200);
+    assert!(String::from_utf8(pending.body).unwrap().contains(task_id));
+    assert_eq!(client.post_json("/v1/agent/tasks",br#"{"workspace_id":"request-own","title":"Premature","prompt":"Run before validation"}"#).unwrap().status,404);
+    assert_eq!(client.post_json(path,br#"{"workspace_id":"request-own","name":"Duplicate","path":"/requested"}"#).unwrap().status,409);
+    let confirmed=client.post_json(path,br#"{"workspace_id":"request-own","worker_id":"worker-two","name":"Confirmed","path":"/requested"}"#).unwrap();
+    assert_eq!(confirmed.status,200);
+    assert_eq!(probe.query("SELECT status FROM workspaces WHERE id='request-own'",&[]).unwrap().rows,vec![vec![Some("active".into())]]);
+    probe.batch("CREATE FUNCTION reject_workspace_request() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.workspace_id='request-rollback' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_workspace_request AFTER INSERT ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_workspace_request();").unwrap();
+    let failed=client.post_json(path,br#"{"workspace_id":"request-rollback","name":"Rollback","path":"/rollback"}"#).unwrap();
+    assert_eq!(failed.status,503);
+    assert!(String::from_utf8(failed.body).unwrap().contains("registration_outcome_unknown"));
+    assert_eq!(probe.query("SELECT count(*)::text FROM workspaces WHERE id='request-rollback'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE workspace_id='request-rollback'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    probe.batch("DROP TRIGGER reject_workspace_request ON tasks; DROP FUNCTION reject_workspace_request(); UPDATE workers SET status='offline';").unwrap();
+    assert_eq!(client.post_json(path,br#"{"workspace_id":"request-no-worker","name":"No worker","path":"/none"}"#).unwrap().status,403);
+    assert_eq!(probe.query("SELECT count(*)::text FROM workspaces WHERE id='request-no-worker'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    for row in snapshot {
+        probe.query("UPDATE workers SET status=$2,last_seen=$3::timestamptz WHERE worker_id=$1",&[row[0].as_deref(),row[1].as_deref(),row[2].as_deref()]).unwrap();
+    }
+    probe.batch("DELETE FROM tasks WHERE workspace_id='request-own'; DELETE FROM workspaces WHERE id='request-own'; UPDATE workers SET advertised_workspaces=advertised_workspaces-'request-own' WHERE worker_id='worker-two';").unwrap();
 }

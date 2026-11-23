@@ -152,7 +152,16 @@ impl<A: Authenticate> Runtime<A> {
             });
         }
         if workspace_registration {
-            return Some(super::workspace_registration::handle(request, &identity, &self.database, now));
+            let worker_confirmation = std::str::from_utf8(&request.body).ok()
+                .and_then(|s|crate::json::parse(s).ok())
+                .is_some_and(|v|matches!(v,Value::Object(body) if body.get("worker_id").is_some_and(|v|*v!=Value::Null)));
+            if worker_confirmation {
+                return Some(super::workspace_registration::handle(request, &identity, &self.database, now));
+            }
+            return Some(super::workspace_request::handle(request, &identity, super::execution_create_http::Services {
+                database: &self.database, opa: &self.opa, roles: &self.roles, routing: &self.routing,
+                publisher: |task: &crate::execution::AgentTask| self.execution_publisher.publish(task), workers: &self.workers,
+            }, now));
         }
         if definitions {
             return super::agent_definition_http::handle(request, &identity, super::loop_http::Services {

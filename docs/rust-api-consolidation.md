@@ -1826,3 +1826,33 @@ conversation/runtime test, including verified-worker mismatch, tenant
 conflicts, path immutability, repeat registration without duplicate
 advertisements, metadata updates, and rollback of both workspace creation and
 worker advertisement on deferred commit failure.
+
+### UI workspace validation requests (2026-11-23)
+
+POST /v1/agent/workspaces without a worker_id now requires a verified user,
+OPA codebases:write and tasks:write, and workspace write authorization. It
+selects a recently active worker in the caller's tenant, reserves a workspace
+with pending_registration status, and inserts a register_workspace task in
+the same transaction. The task carries the requested path/configuration and
+the selected target_worker_id. It uses the existing task protocol and worker
+pending-task discovery, with notification attempted only after confirmed
+commit. Publication failure does not undo persisted work.
+
+Normal workspace authorization excludes pending_registration rows, so users
+cannot submit ordinary workspace tasks before validation. Worker confirmation
+at the same endpoint requires the assigned worker identity and original path,
+then activates the workspace. Explicit workspace IDs are creation-only for
+UI requests; conflicts do not reassign existing workspaces or create duplicate
+validation tasks. Uncertain commits return both workspace and task IDs.
+
+This replaces the legacy unowned __pending__ registration marker with an
+owned pending workspace and scoped task. Git clone/credential handling and VM
+provisioning remain separate gaps; this path accepts container/path
+registration requests only. The executable still does not serve these routes.
+
+Validation passed: strict all-target Clippy and the isolated PostgreSQL
+conversation/runtime integration test. New cases exercise pending task
+discovery, refusal of premature user tasks, worker activation, duplicate-ID
+conflicts, no available worker, and rollback of both records on commit
+failure. End-to-end execution by the separate worker binary remains
+unverified; its source directory was not present in this checkout.

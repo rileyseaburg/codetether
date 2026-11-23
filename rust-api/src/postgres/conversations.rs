@@ -118,7 +118,7 @@ impl Database {
 impl WorkspaceResolver for Database {
     fn resolve(&self, id: &str) -> Result<Option<access::Workspace>, access::Error> {
         let rows = self.rows(
-            "SELECT id, tenant_id, path FROM workspaces WHERE id = $1",
+            "SELECT id, tenant_id, path FROM workspaces WHERE id = $1 AND status IS DISTINCT FROM 'pending_registration'",
             &[Some(id)],
         )?;
         match rows.as_slice() {

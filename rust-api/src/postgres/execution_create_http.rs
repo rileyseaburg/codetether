@@ -43,7 +43,7 @@ fn text<'a>(body: &'a Object, key: &str) -> Result<Option<&'a str>, ()> {
         _ => Err(()),
     }
 }
-fn prepare(
+pub(super) fn prepare(
     body: &Object,
     user: &Object,
     config: &routing::Config,

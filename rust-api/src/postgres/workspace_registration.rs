@@ -124,7 +124,7 @@ pub fn handle(
             "WITH saved AS (
                 INSERT INTO workspaces(id,tenant_id,worker_id,name,path,description,agent_config,git_url,git_branch,status,created_at,updated_at)
                 VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,COALESCE($9,'main'),'active',$10::timestamptz,$10::timestamptz)
-                ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,description=EXCLUDED.description,agent_config=EXCLUDED.agent_config,
+                ON CONFLICT(id) DO UPDATE SET status='active',name=EXCLUDED.name,description=EXCLUDED.description,agent_config=EXCLUDED.agent_config,
                     git_url=COALESCE(EXCLUDED.git_url,workspaces.git_url),git_branch=COALESCE($9,workspaces.git_branch),updated_at=EXCLUDED.updated_at
                 WHERE workspaces.tenant_id=EXCLUDED.tenant_id AND workspaces.worker_id=EXCLUDED.worker_id AND workspaces.path=EXCLUDED.path
                 RETURNING *
