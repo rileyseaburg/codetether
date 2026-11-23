@@ -679,44 +679,6 @@ class MCPHTTPServer:
                 },
             },
             {
-                'name': 'ralph_get_run',
-                'description': 'Get the status and details of a Ralph run. Returns current status, completed stories, and iteration count.',
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'run_id': {
-                            'type': 'string',
-                            'description': 'The Ralph run ID to check',
-                        },
-                    },
-                    'required': ['run_id'],
-                },
-            },
-            {
-                'name': 'ralph_list_runs',
-                'description': 'List all Ralph runs, optionally filtered by status. Returns run summaries with progress information.',
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'status': {
-                            'type': 'string',
-                            'enum': [
-                                'pending',
-                                'running',
-                                'completed',
-                                'failed',
-                                'cancelled',
-                            ],
-                            'description': 'Filter by status (optional)',
-                        },
-                        'limit': {
-                            'type': 'integer',
-                            'description': 'Max number of runs to return (default: 20)',
-                        },
-                    },
-                },
-            },
-            {
                 'name': 'ralph_cancel_run',
                 'description': 'Cancel a running Ralph run. The run will stop after the current iteration completes.',
                 'inputSchema': {
@@ -1276,12 +1238,6 @@ class MCPHTTPServer:
             # Ralph (PRD-driven development) tools
             elif tool_name == 'ralph_create_run':
                 return await self._ralph_create_run(arguments)
-
-            elif tool_name == 'ralph_get_run':
-                return await self._ralph_get_run(arguments)
-
-            elif tool_name == 'ralph_list_runs':
-                return await self._ralph_list_runs(arguments)
 
             elif tool_name == 'ralph_cancel_run':
                 return await self._ralph_cancel_run(arguments)
@@ -2608,56 +2564,6 @@ class MCPHTTPServer:
                         error_text = await resp.text()
                         return {
                             'error': f'Failed to create Ralph run: {error_text}'
-                        }
-        except Exception as e:
-            return {'error': f'Failed to call Ralph API: {str(e)}'}
-
-    async def _ralph_get_run(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """Get the status of a Ralph run."""
-        import aiohttp
-
-        run_id = args.get('run_id')
-        if not run_id:
-            return {'error': 'run_id is required'}
-
-        api_url = f'http://localhost:8001/v1/ralph/runs/{run_id}'
-        try:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(api_url) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        return data
-                    elif resp.status == 404:
-                        return {'error': f'Ralph run not found: {run_id}'}
-                    else:
-                        error_text = await resp.text()
-                        return {
-                            'error': f'Failed to get Ralph run: {error_text}'
-                        }
-        except Exception as e:
-            return {'error': f'Failed to call Ralph API: {str(e)}'}
-
-    async def _ralph_list_runs(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """List Ralph runs."""
-        import aiohttp
-
-        status = args.get('status')
-        limit = args.get('limit', 20)
-
-        api_url = f'http://localhost:8001/v1/ralph/runs?limit={limit}'
-        if status:
-            api_url += f'&status={status}'
-
-        try:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(api_url) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        return data
-                    else:
-                        error_text = await resp.text()
-                        return {
-                            'error': f'Failed to list Ralph runs: {error_text}'
                         }
         except Exception as e:
             return {'error': f'Failed to call Ralph API: {str(e)}'}

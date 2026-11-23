@@ -32,8 +32,17 @@ pub fn handle<I: IdentityVerifier, P: Publisher>(
     publisher: P,
     now: &Timestamp,
 ) -> Response {
+    handle_extended(endpoint,request,config,publisher,now,|_,_|None)
+}
+
+pub fn handle_extended<I: IdentityVerifier, P: Publisher, F>(
+    endpoint: &Endpoint<'_, I>, request: &Request, config: &Config,
+    publisher: P, now: &Timestamp, extension: F,
+) -> Response
+where F: Fn(&crate::mcp::Request,&Object)->Option<Result<Object,HandlerError>> {
     let mut publication = PublicationStatus::default();
     let mut response = endpoint.handle(request, |call, user| {
+        if call.method!="tools/list" && let Some(result)=extension(call,user) {return result;}
         let identity = Verified(user);
         let Some(crate::json::Value::String(tenant)) = user.get("tenant_id") else {
             return Err(HandlerError::Forbidden);
@@ -48,12 +57,19 @@ pub fn handle<I: IdentityVerifier, P: Publisher>(
             resources: &store,
             roles: endpoint.roles,
         };
-        let result = TaskTools {
+        let mut result = TaskTools {
             tasks: &store,
             access: &access,
             now,
         }
         .invoke(call);
+        if call.method=="tools/list" && let Some(extra)=extension(call,user) {
+            let extra=extra?;
+            if let (Ok(base),Some(crate::json::Value::Array(additions)))=(&mut result,extra.get("tools")) {
+                let Some(crate::json::Value::Array(mut tools))=base.remove("tools") else{return Err(HandlerError::Unavailable)};
+                tools.extend(additions.iter().cloned());base.insert("tools".into(),crate::json::Value::Array(tools));
+            }
+        }
         publication = store.publication_status();
         result
     });

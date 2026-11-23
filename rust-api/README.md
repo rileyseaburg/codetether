@@ -5541,3 +5541,13 @@ link timestamps advance with the reply. Lease fencing rejects a repeated
 completion before another message can be inserted; an insertion or commit failure
 rolls back the task result as well. The former Python completion hook and unused
 Ralph/PRD storage functions are removed.
+
+Native MCP discovery now includes `ralph_get_run` and `ralph_list_runs` alongside
+the task tools. Calls use the same verified MCP identity and the native Ralph
+read handlers directly, including `ralph:read` and tenant filtering. There is no
+loopback HTTP request or separate credential context. Run IDs are encoded as a
+single path segment. Listing accepts an optional status and a limit of 1–200
+(default 20); its structured result is `{runs: [...]}`. Missing/foreign runs are
+reported as tool errors without exposing another tenant's run. The corresponding
+Python tool definitions, dispatch branches, and HTTP read adapters are removed.
+Other legacy MCP tools remain to be migrated.

@@ -168,12 +168,13 @@ impl<A: Authenticate> Runtime<A> {
                 discovery: &config.discovery,
                 allowed_origins: &origins,
             };
-            return Some(super::execution_http::handle(
+            return Some(super::execution_http::handle_extended(
                 &endpoint,
                 request,
                 &self.database,
                 |task: &crate::execution::AgentTask| self.execution_publisher.publish(task),
                 now,
+                |call,user|super::mcp_ralph::invoke(call,user,&self.database,&self.opa,&self.roles,now),
             ));
         }
         let sync =
