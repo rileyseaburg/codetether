@@ -8940,6 +8940,18 @@ fn exercise_stripe_meter(
     let sql="SELECT o.id::text,u.model,o.customer_id,o.event_name,o.micro_cents::text,o.event_timestamp::text,o.state FROM stripe_meter_outbox o JOIN token_usage u ON u.id=o.usage_id WHERE u.provider='meter-test' ORDER BY u.model";
     let original=connection.query(sql,&[]).unwrap().rows;
     assert_eq!(original.len(),4);
+    let meter_url=format!("postgresql://postgres@{}/postgres",db.dir.to_str().unwrap().replace('/',"%2F"));
+    let meter_command=|args:&[&str]|Command::new(env!("CARGO_BIN_EXE_codetether-meter")).env_clear().env("DATABASE_URL",&meter_url).args(args).output().unwrap();
+    let pending=meter_command(&["pending","t1"]);
+    assert!(pending.status.success(),"{}",String::from_utf8_lossy(&pending.stderr));
+    let pending=String::from_utf8(pending.stdout).unwrap();
+    assert_eq!(pending.lines().count(),4);
+    for line in pending.lines() { codetether_api::json::parse(line).unwrap(); }
+    assert!(!pending.contains("foreign"));
+    let foreign=meter_command(&["pending","t2"]);
+    assert!(foreign.status.success());
+    assert!(foreign.stdout.is_empty());
+
     for row in &original {
         assert_eq!(row[2].as_deref(),Some("cus_original"));
         assert_eq!(row[3].as_deref(),Some("tokens"));
@@ -8996,7 +9008,16 @@ fn exercise_stripe_meter(
     wrong.body=String::from_utf8(wrong.body).unwrap().replace("cus_original","cus_wrong").into_bytes();
     assert_eq!(reconcile_accepted(database,"t1",id,wrong),Err(Error::Invalid));
     assert_eq!(dispatch(database,"t1",now,&mut Never),Ok(Dispatch::Blocked));
-    assert_eq!(reconcile_accepted(database,"t1",id,ack()),Ok(()));
+    let evidence_path=db.dir.join("stripe-ack.json");
+    fs::write(&evidence_path,ack().body).unwrap();
+    let recovered=meter_command(&["reconcile-accepted","t1",id,evidence_path.to_str().unwrap()]);
+    assert!(recovered.status.success(),"{}",String::from_utf8_lossy(&recovered.stderr));
+    assert_eq!(String::from_utf8(recovered.stdout).unwrap().trim(),r#"{"status":"accepted"}"#);
+    fs::write(&evidence_path,vec![b'x';65537]).unwrap();
+    let oversized=meter_command(&["reconcile-accepted","t1",id,evidence_path.to_str().unwrap()]);
+    assert!(!oversized.status.success());
+    assert!(oversized.stdout.is_empty());
+
     let accepted=connection.query("SELECT o.accepted_at::text,u.stripe_reported_at::text FROM stripe_meter_outbox o JOIN token_usage u ON u.id=o.usage_id WHERE o.id::text=$1",&[Some(id)]).unwrap().rows;
     assert!(accepted[0].iter().all(Option::is_some));
     assert_eq!(reconcile_accepted(database,"t1",id,ack()),Ok(()));

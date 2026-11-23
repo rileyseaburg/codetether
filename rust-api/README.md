@@ -1319,8 +1319,7 @@ transport, committing a sending marker before network I/O. A matching Stripe
 acknowledgement atomically marks that event accepted and only its usage record
 reported. Rejected or uncertain sends require reconciliation and block further
 sends for that tenant; a crash leaves the sending marker with the same effect.
-There is no automatic replay. The live TLS transport and operator reconciliation
-command remain to implement.
+There is no automatic replay. The live TLS transport remains to implement.
 
 `reconcile_accepted` provides the internal recovery operation for an interrupted
 send. A trusted caller must supply the acknowledgement obtained from the
@@ -1329,3 +1328,19 @@ and complete frozen payload before atomically accepting the event and updating
 `stripe_reported` and `stripe_reported_at`. Repeating that same recovery preserves
 the original timestamps and performs no network submission. This does not
 provide a public endpoint or authorize untrusted acknowledgement bodies.
+
+Use the native operator command after applying migrations:
+
+```sh
+cargo run --manifest-path rust-api/Cargo.toml --bin codetether-meter -- pending TENANT
+cargo run --manifest-path rust-api/Cargo.toml --bin codetether-meter -- reconcile-accepted TENANT EVENT /path/to/stripe-ack.json
+```
+
+Both commands read `DATABASE_URL` or `A2A_DATABASE_URL` and use the native local
+PostgreSQL transport. `pending` prints the oldest 100 unaccepted events for that
+tenant as JSON lines. `reconcile-accepted` is a privileged operator action: supply
+the successful meter-event response body obtained from the configured Stripe
+account, not a fabricated acknowledgement. It reads at most 64 KiB and prints
+only the result. It neither contacts Stripe nor enables automatic retries.
+Unknown outcomes still need investigation; this command cannot prove acceptance
+from an event ID alone. Database credentials determine operator access.
