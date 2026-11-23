@@ -76,6 +76,10 @@ impl<A: Authenticate> Runtime<A> {
             let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
             return Some(super::ralph_create::handle(self,request,&identity,now));
         }
+        if request.method=="DELETE" && path!=super::ralph_runs::PATH && super::ralph_runs::recognizes(path) {
+            let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
+            return Some(super::ralph_cancel::delete(self,request,&identity,now));
+        }
         if super::ralph_runs::recognizes(path) {
             let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
             return Some(super::ralph_runs::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},now));

@@ -1,4 +1,4 @@
-//! Cancel a Ralph run, its child tasks and active leases under the dispatch lock.
+//! Stop or delete a Ralph run with child tasks and leases under the dispatch lock.
 use super::{
     Transaction,
     conversation_runtime::Runtime,
@@ -27,25 +27,61 @@ pub fn handle<A>(
     identity: &impl IdentityVerifier,
     now: &Timestamp,
 ) -> Response {
+    control(runtime, request, identity, now, false)
+}
+pub fn delete<A>(
+    runtime: &Runtime<A>,
+    request: &Request,
+    identity: &impl IdentityVerifier,
+    now: &Timestamp,
+) -> Response {
+    control(runtime, request, identity, now, true)
+}
+fn control<A>(
+    runtime: &Runtime<A>,
+    request: &Request,
+    identity: &impl IdentityVerifier,
+    now: &Timestamp,
+    deleting: bool,
+) -> Response {
     let services = Services {
         database: &runtime.database,
         opa: &runtime.opa,
         roles: &runtime.roles,
     };
-    let scope = || queue_runs::authorize(identity, &services, "ralph:write");
+    let scope = || {
+        queue_runs::authorize(
+            identity,
+            &services,
+            if deleting {
+                "ralph:delete"
+            } else {
+                "ralph:write"
+            },
+        )
+    };
     let (tenant, user) = match scope() {
         Ok(v) => v,
         Err(r) => return r,
     };
-    if request.method != "POST" {
+    let method = if deleting { "DELETE" } else { "POST" };
+    if request.method != method {
         let mut r = failure(405, "method_not_allowed");
-        r.headers.push(("Allow".into(), "POST".into()));
+        r.headers.push(("Allow".into(), method.into()));
         return r;
     }
     if request.target.contains('?') || !request.body.is_empty() {
         return failure(422, "invalid_cancellation");
     }
-    let Some(id) = route(request.path()) else {
+    let candidate = if deleting {
+        request
+            .path()
+            .strip_prefix("/v1/ralph/runs/")
+            .and_then(crate::conversations::worker_sync_http::segment)
+    } else {
+        route(request.path())
+    };
+    let Some(id) = candidate else {
         return failure(404, "not_found");
     };
     let result = (|| {
@@ -74,7 +110,9 @@ pub fn handle<A>(
             return Ok(None);
         };
         let status = text(&run, "status")?.ok_or(Error::Invalid)?.to_owned();
-        if !matches!(status.as_str(), "pending" | "running" | "cancelled") {
+        if !matches!(status.as_str(), "pending" | "running" | "cancelled")
+            && !(deleting && matches!(status.as_str(), "completed" | "failed"))
+        {
             return Err(Error::Conflict);
         }
         let Some(Value::Array(mut stories)) = run.remove("story_results") else {
@@ -155,35 +193,39 @@ pub fn handle<A>(
             super::decision_audit::settle_task(&mut c, &tenant, &task_id)?;
             changed.push(AgentTask::from_row(&task, now).map_err(|_| Error::Invalid)?);
         }
-        for story in &mut stories {
-            let Value::Object(story) = story else {
+        if deleting {
+            one(&mut c,"WITH removed AS (DELETE FROM ralph_runs WHERE id=$1 RETURNING id) SELECT to_jsonb(removed) FROM removed",&[Some(&id)])?.ok_or(Error::Conflict)?;
+        } else {
+            for story in &mut stories {
+                let Value::Object(story) = story else {
+                    return Err(Error::Invalid);
+                };
+                if matches!(text(story, "status")?, Some("pending" | "running")) {
+                    story.insert("status".into(), Value::String("failed".into()));
+                    story.insert("error".into(), Value::String("Ralph run cancelled".into()));
+                    story.insert("completed_at".into(), Value::String(date.clone()));
+                }
+            }
+            let Some(Value::Array(mut logs)) = run.remove("logs") else {
                 return Err(Error::Invalid);
             };
-            if matches!(text(story, "status")?, Some("pending" | "running")) {
-                story.insert("status".into(), Value::String("failed".into()));
-                story.insert("error".into(), Value::String("Ralph run cancelled".into()));
-                story.insert("completed_at".into(), Value::String(date.clone()));
+            if status != "cancelled" {
+                logs.push(Value::Object(Object::from([
+                    ("timestamp".into(), Value::String(date.clone())),
+                    ("type".into(), Value::String("info".into())),
+                    (
+                        "message".into(),
+                        Value::String("Run cancelled by user".into()),
+                    ),
+                ])));
             }
+            let stories = json::encode(&Value::Array(stories));
+            let logs = json::encode(&Value::Array(logs));
+            if stories.len() + logs.len() > 900000 {
+                return Err(Error::Invalid);
+            }
+            one(&mut c,"WITH changed AS (UPDATE ralph_runs SET status='cancelled',completed_at=COALESCE(completed_at,$2::timestamptz),story_results=$3::jsonb,logs=$4::jsonb WHERE id=$1 RETURNING id) SELECT to_jsonb(changed) FROM changed",&[Some(&id),Some(&date),Some(&stories),Some(&logs)])?.ok_or(Error::Conflict)?;
         }
-        let Some(Value::Array(mut logs)) = run.remove("logs") else {
-            return Err(Error::Invalid);
-        };
-        if status != "cancelled" {
-            logs.push(Value::Object(Object::from([
-                ("timestamp".into(), Value::String(date.clone())),
-                ("type".into(), Value::String("info".into())),
-                (
-                    "message".into(),
-                    Value::String("Run cancelled by user".into()),
-                ),
-            ])));
-        }
-        let stories = json::encode(&Value::Array(stories));
-        let logs = json::encode(&Value::Array(logs));
-        if stories.len() + logs.len() > 900000 {
-            return Err(Error::Invalid);
-        }
-        one(&mut c,"WITH changed AS (UPDATE ralph_runs SET status='cancelled',completed_at=COALESCE(completed_at,$2::timestamptz),story_results=$3::jsonb,logs=$4::jsonb WHERE id=$1 RETURNING id) SELECT to_jsonb(changed) FROM changed",&[Some(&id),Some(&date),Some(&stories),Some(&logs)])?.ok_or(Error::Conflict)?;
         if scope().map_err(|_| Error::Forbidden)? != (tenant.clone(), user.clone()) {
             return Err(Error::Forbidden);
         }
@@ -199,7 +241,10 @@ pub fn handle<A>(
             let mut response = no_store(Response::json(
                 200,
                 &Value::Object(Object::from([
-                    ("status".into(), Value::String("cancelled".into())),
+                    (
+                        "status".into(),
+                        Value::String(if deleting { "deleted" } else { "cancelled" }.into()),
+                    ),
                     ("run_id".into(), Value::String(id)),
                 ])),
             ));
@@ -218,7 +263,14 @@ pub fn handle<A>(
         Ok(None) => failure(404, "ralph_run_not_found"),
         Err(Error::Conflict) => failure(400, "ralph_run_not_cancelable"),
         Err(Error::Forbidden) => failure(403, "forbidden"),
-        Err(Error::OutcomeUnknown) => failure(503, "cancellation_outcome_unknown"),
+        Err(Error::OutcomeUnknown) => failure(
+            503,
+            if deleting {
+                "deletion_outcome_unknown"
+            } else {
+                "cancellation_outcome_unknown"
+            },
+        ),
         Err(_) => failure(503, "ralph_cancellation_unavailable"),
     }
 }

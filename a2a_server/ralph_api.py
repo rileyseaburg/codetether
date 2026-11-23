@@ -867,27 +867,6 @@ async def trigger_recovery():
     return {'status': 'recovery_complete'}
 
 
-@ralph_router.delete('/runs/{run_id}')
-async def delete_ralph_run(run_id: str):
-    """Delete a Ralph run from history."""
-    db_run = await db.db_get_ralph_run(run_id)
-    if not db_run:
-        raise HTTPException(status_code=404, detail='Ralph run not found')
-
-    # Cancel if still running
-    status = db_run.get('status')
-    if status in ['pending', 'running']:
-        task = _ralph_tasks.get(run_id)
-        if task and not task.done():
-            task.cancel()
-
-    # Delete from database
-    await db.db_delete_ralph_run(run_id)
-    _ralph_tasks.pop(run_id, None)
-
-    return {'status': 'deleted', 'run_id': run_id}
-
-
 # ============================================================================
 # AI PRD Chat Endpoint
 # ============================================================================

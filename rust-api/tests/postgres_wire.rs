@@ -7424,6 +7424,27 @@ fn exercise_executable_service(mode: &str) {
         assert!(matches!(execution_finish::finish(&config,&WorkerIdentity{id:"ralph-cancel-worker".into(),tenant:"cron-tenant".into()},&execution_finish::Completion{task:&task,run:"ralph-cancel-lease",status:"completed",result:Some("late result"),error:None},&Timestamp::now_naive_utc().unwrap()),Err(Error::Conflict)));
         assert_eq!(client.post_json("/v1/ralph/runs/missing/cancel",b"").unwrap().status,404);
         assert_eq!(client.post_json(&format!("{cancel_path}?extra=1"),b"").unwrap().status,422);
+        let delete_path=format!("/v1/ralph/runs/{id}");
+        assert_eq!(client.clone().with_bearer(token("viewer")).unwrap().delete_json(&delete_path,b"").unwrap().status,403);
+        assert_eq!(client.delete_json(&format!("{delete_path}?extra=1"),b"").unwrap().status,422);
+        // Restore one active attempt atomically so the worker cannot observe half a fixture.
+        setup.batch("BEGIN").unwrap();
+        setup.query("UPDATE ralph_runs SET status='running',completed_at=NULL,story_results=jsonb_set(story_results,'{0,status}','\"running\"'::jsonb) WHERE id=$1",&[Some(id)]).unwrap();
+        setup.query("UPDATE tasks SET status='running',completed_at=NULL WHERE id=$1",&[Some(&task)]).unwrap();
+        setup.batch("UPDATE task_runs SET status='running',completed_at=NULL,lease_owner='ralph-cancel-worker',lease_expires_at=NOW()+interval '1 minute' WHERE id='ralph-cancel-lease'; COMMIT").unwrap();
+        setup.batch("CREATE FUNCTION fail_ralph_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER fail_ralph_delete AFTER DELETE ON ralph_runs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_ralph_delete()").unwrap();
+        let failed=client.delete_json(&delete_path,b"").unwrap();
+        assert_eq!(failed.status,503);
+        assert!(String::from_utf8_lossy(&failed.body).contains("deletion_outcome_unknown"));
+        assert_eq!(setup.query("SELECT status FROM ralph_runs WHERE id=$1",&[Some(id)]).unwrap().rows[0][0].as_deref(),Some("running"));
+        assert_eq!(setup.query("SELECT status FROM tasks WHERE id=$1",&[Some(&task)]).unwrap().rows[0][0].as_deref(),Some("running"));
+        assert_eq!(setup.query("SELECT lease_owner FROM task_runs WHERE id='ralph-cancel-lease'",&[]).unwrap().rows[0][0].as_deref(),Some("ralph-cancel-worker"));
+        setup.batch("DROP TRIGGER fail_ralph_delete ON ralph_runs; DROP FUNCTION fail_ralph_delete()").unwrap();
+        assert_eq!(client.delete_json(&delete_path,b"").unwrap().status,200);
+        assert_eq!(client.delete_json(&delete_path,b"").unwrap().status,404);
+        assert_eq!(setup.query("SELECT status FROM tasks WHERE id=$1",&[Some(&task)]).unwrap().rows[0][0].as_deref(),Some("cancelled"));
+        assert_eq!(setup.query("SELECT status,lease_owner,lease_expires_at::text FROM task_runs WHERE id='ralph-cancel-lease'",&[]).unwrap().rows[0],vec![Some("cancelled".into()),None,None]);
+
     }
     if ralph {
         setup.batch("UPDATE tasks SET status='completed',result='STORY_COMPLETE' WHERE metadata->>'ralph_run_id'='ralph-startup'").unwrap();

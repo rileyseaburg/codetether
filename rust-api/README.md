@@ -5399,7 +5399,7 @@ work and before commit. Only confirmed commits publish worker notifications.
 Concurrent ticks and restart reconciliation reuse recorded tasks; a missing or
 unbound active attempt fails closed rather than dispatching a duplicate.
 
-Native deletion and manual recovery still need wiring before the remaining
+Native manual recovery still needs wiring before the remaining
 Python execution loop can be removed. Startup can now run the managed worker
 for explicitly configured workspaces, as described below.
 
@@ -5482,3 +5482,10 @@ or failed run returns 400; missing or foreign runs return 404. Requests with
 bodies or query parameters return 422. No cancellation event is published
 before confirmed commit. This fences later worker completion in storage;
 process termination still follows the worker's cancellation contract.
+
+`DELETE /v1/ralph/runs/{id}` now uses the native transaction with
+`ralph:delete` and live workspace authorization. Active child tasks are cancelled
+and their execution leases revoked atomically with removal of the run. Completed
+child tasks and their history are retained. Repeated deletion returns 404; an
+uncertain commit returns 503 and publishes no cancellation events. The Python
+deletion endpoint is removed.
