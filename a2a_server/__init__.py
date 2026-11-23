@@ -1,7 +1,7 @@
 """Agent2Agent (A2A) Protocol Server Implementation.
 
-This package provides a complete implementation of the A2A protocol
-specification, enabling inter-agent communication and collaboration.
+Remaining Python modules during the Rust migration. The native Rust API
+owns A2A transport and task execution.
 """
 
 from importlib import import_module
@@ -24,7 +24,6 @@ __all__ = [
     'A2AServer',
     'AgentCard',
     'MessageBroker',
-    'TaskManager',
     'get_agent_bridge',
 ]
 
@@ -33,7 +32,6 @@ _LAZY_ATTRS = {
     'A2AServer': ('.server', 'A2AServer'),
     'AgentCard': ('.agent_card', 'AgentCard'),
     'MessageBroker': ('.message_broker', 'MessageBroker'),
-    'TaskManager': ('.task_manager', 'TaskManager'),
 }
 
 

@@ -11,7 +11,6 @@ from a2a_server.models import (
     AgentCard, AgentProvider, AgentCapabilities, AgentSkill,
     Task, TaskStatus, Message, Part, JSONRPCRequest
 )
-from a2a_server.task_manager import InMemoryTaskManager
 from a2a_server.message_broker import InMemoryMessageBroker
 from a2a_server.agent_card import create_agent_card
 
@@ -58,76 +57,6 @@ class TestModels:
         assert len(message.parts) == 1
         assert message.parts[0].kind == "text"
         assert message.parts[0].text == "Hello world"
-
-
-class TestTaskManager:
-    """Test task manager functionality."""
-
-    @pytest_asyncio.fixture
-    async def task_manager(self):
-        """Create a task manager instance."""
-        return InMemoryTaskManager()
-
-    @pytest.mark.asyncio
-    async def test_create_task(self, task_manager):
-        """Test creating a task."""
-        task = await task_manager.create_task(
-            title="Test Task",
-            description="A test task"
-        )
-
-        assert task.title == "Test Task"
-        assert task.status == TaskStatus.PENDING
-        assert task.id is not None
-
-    @pytest.mark.asyncio
-    async def test_get_task(self, task_manager):
-        """Test retrieving a task."""
-        created_task = await task_manager.create_task(title="Test")
-        retrieved_task = await task_manager.get_task(created_task.id)
-
-        assert retrieved_task is not None
-        assert retrieved_task.id == created_task.id
-        assert retrieved_task.title == "Test"
-
-    @pytest.mark.asyncio
-    async def test_update_task_status(self, task_manager):
-        """Test updating task status."""
-        import asyncio
-        task = await task_manager.create_task(title="Test")
-
-        # Small delay to ensure timestamp difference
-        await asyncio.sleep(0.01)
-
-        updated_task = await task_manager.update_task_status(
-            task.id, TaskStatus.WORKING
-        )
-
-        assert updated_task is not None
-        assert updated_task.status == TaskStatus.WORKING
-        assert updated_task.updated_at >= task.updated_at
-
-    @pytest.mark.asyncio
-    async def test_cancel_task(self, task_manager):
-        """Test cancelling a task."""
-        task = await task_manager.create_task(title="Test")
-        cancelled_task = await task_manager.cancel_task(task.id)
-
-        assert cancelled_task is not None
-        assert cancelled_task.status == TaskStatus.CANCELLED
-
-    @pytest.mark.asyncio
-    async def test_list_tasks(self, task_manager):
-        """Test listing tasks."""
-        await task_manager.create_task(title="Task 1")
-        await task_manager.create_task(title="Task 2")
-
-        tasks = await task_manager.list_tasks()
-        assert len(tasks) == 2
-
-        # Test filtering by status
-        pending_tasks = await task_manager.list_tasks(TaskStatus.PENDING)
-        assert len(pending_tasks) == 2
 
 
 class TestMessageBroker:

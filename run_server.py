@@ -14,8 +14,6 @@ import os
 
 from a2a_server.config import load_config, create_agent_config
 from a2a_server.agent_card import create_agent_card
-from a2a_server.task_manager import PersistentTaskManager
-from a2a_server.redis_task_manager import RedisTaskManager
 from a2a_server.message_broker import MessageBroker, InMemoryMessageBroker
 from a2a_server.server import A2AServer
 
@@ -44,46 +42,14 @@ async def create_server(
         name=agent_name, description=agent_description, port=port
     )
 
-    # Load config and auto-detect Redis availability
+    # This is only the remaining Python message broker, not task storage.
     config = load_config()
-
-    # Auto-detect Redis: try to connect, fall back to in-memory if unavailable
-    redis_available = False
-    if config.redis_url:
-        try:
-            # Test if Redis is available
-            from a2a_server.redis_task_manager import (
-                RedisTaskManager,
-                REDIS_AVAILABLE,
-            )
-
-            if REDIS_AVAILABLE:
-                test_manager = RedisTaskManager(config.redis_url)
-                await test_manager.connect()
-                await test_manager.disconnect()
-                redis_available = True
-                print(f'✓ Redis detected and available at {config.redis_url}')
-        except Exception as e:
-            print(f'⚠ Redis not available ({e}), using PostgreSQL task storage')
-            redis_available = False
-
-    # Create components with Redis if available
-    if redis_available:
-        task_manager = RedisTaskManager(config.redis_url)
-        await task_manager.connect()
+    if use_redis:
+        if not config.redis_url:
+            raise ValueError('--redis requires a configured Redis URL')
         message_broker = MessageBroker(config.redis_url)
-        print('✓ Using Redis for task persistence and message broker')
     else:
-        task_manager = PersistentTaskManager(config.database_url)
         message_broker = InMemoryMessageBroker()
-        print('✓ Using PostgreSQL task manager and in-memory message broker')
-
-    # Create authentication callback if needed
-    auth_callback = None
-    if config.auth_enabled and config.auth_tokens:
-
-        def auth_callback(token: str) -> bool:
-            return token in config.auth_tokens.values()
 
     # The remaining Python app mounts webhook and worker routes only.
     agent_card = create_agent_card(
@@ -95,9 +61,7 @@ async def create_server(
     ).build()
     return A2AServer(
         agent_card=agent_card,
-        task_manager=task_manager,
         message_broker=message_broker,
-        auth_callback=auth_callback,
     )
 
 

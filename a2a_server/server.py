@@ -6,7 +6,7 @@ A2A JSON-RPC and execution are served exclusively by the Rust API.
 
 import logging
 import os
-from typing import Optional, Callable, List
+from typing import Optional, List
 from datetime import datetime
 
 from fastapi import FastAPI
@@ -14,8 +14,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 
-from .task_manager import TaskManager, PersistentTaskManager
-from .database import DATABASE_URL
 from .message_broker import MessageBroker, InMemoryMessageBroker
 from .agent_card import AgentCard
 from .monitor_api import (
@@ -98,14 +96,10 @@ class A2AServer:
     def __init__(
         self,
         agent_card: AgentCard,
-        task_manager: Optional[TaskManager] = None,
         message_broker: Optional[MessageBroker] = None,
-        auth_callback: Optional[Callable[[str], bool]] = None,
     ):
         self.agent_card = agent_card
-        self.task_manager = task_manager or PersistentTaskManager(DATABASE_URL)
         self.message_broker = message_broker or InMemoryMessageBroker()
-        self.auth_callback = auth_callback
 
         # Create FastAPI app
         self.app = FastAPI(

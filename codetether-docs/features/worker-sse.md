@@ -94,16 +94,13 @@ SSE is enabled by default. Configure via environment variables:
 | `WORKER_SSE_KEEPALIVE` | Keepalive interval (seconds) | `30` |
 | `WORKER_SSE_TIMEOUT` | Worker idle timeout (seconds) | `300` |
 
-### Task Creation Hook
+### Task creation and notifications
 
-When SSE is enabled, tasks are automatically pushed to workers:
-
-```python
-from a2a_server.worker_sse import setup_task_creation_hook
-
-# Hook is automatically called when task is created
-setup_task_creation_hook(task_manager, notify_workers_of_new_task)
-```
+Native task admission commits the task before publishing worker notifications.
+Worker claims independently recheck authorization and ownership. The Python
+`setup_task_creation_hook` example and legacy task-manager objects are retired;
+there is no application hook to register. A notification alone is not proof of
+a successful claim or completed execution.
 
 ## Connecting Workers
 

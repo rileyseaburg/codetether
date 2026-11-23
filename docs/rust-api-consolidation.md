@@ -2925,3 +2925,19 @@ schema-startup changes remain intact. Native same-task continuation, blocking
 submission and some other protocol modes remain explicit gaps, not silently
 handled through the old Python fallback. Existing legacy task data is not
 converted or deleted by this removal.
+
+## Remove unused Python task-manager stores
+
+The old root A2A transport was the last consumer of `TaskManager`,
+`PersistentTaskManager` and `RedisTaskManager`. Removed their implementation,
+package export, runner construction and obsolete in-memory manager tests. The
+remaining Python app no longer accepts a task-manager or static-token callback
+constructor argument. Authorization continues through its existing middleware.
+
+The remaining Python runner uses an in-memory broker by default, with Redis
+selected explicitly using `--redis`; it no longer probes task storage to choose
+a broker. Native execution remains in the PostgreSQL task/claim pipeline.
+Existing `a2a_tasks`, `a2a_push_notification_configs` and legacy Redis keys are
+not dropped or imported by this removal. Rust Redis storage coverage retains
+legacy-format reads, claim ownership, persistence and terminal-state invariants;
+that storage adapter does not imply automatic adoption into native executions.
