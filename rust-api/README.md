@@ -10151,3 +10151,29 @@ and review/recovery options. The Python reconciler enable/interval environment
 variables no longer start background work. Native polling uses explicit
 bindings and admissions; legacy task metadata alone does not enroll a repository.
 Python webhook hooks still run for their remaining callers during migration.
+
+### Check Keycloak discovery transport
+
+The native `codetether-keycloak-check` replaces
+`scripts/check_keycloak_transport.py`. Point `KEYCLOAK_GATEWAY_ADDR` at a
+loopback HTTP gateway that verifies upstream TLS and preserves Keycloak's
+`/realms/...` paths. Set `KEYCLOAK_REALM` and the public HTTPS
+`KEYCLOAK_ISSUER`, then run:
+
+```bash
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline \
+  --bin codetether-keycloak-check
+```
+
+The default only checks discovery, even if credentials are present. To also
+issue a service-account token and inspect its issuer, add `-- --service-token`
+and provide `KEYCLOAK_PROVISIONER_CLIENT_ID` and
+`KEYCLOAK_PROVISIONER_CLIENT_SECRET` through the environment. Optional
+`KEYCLOAK_PROVISIONER_REALM` defaults to `KEYCLOAK_REALM`.
+
+The JSON report contains boolean results only. Token issuer inspection does
+not verify the signature, audience, or user login; `signature_verified` and
+`user_login_attempted` remain false. Responses, tokens and credentials are not
+printed. Redirects and discovery-supplied token endpoints are not followed.
+To compare a different transport, configure a different local gateway address;
+the old `--compare-internal` flag and implicit `KEYCLOAK_URL` routing are retired.

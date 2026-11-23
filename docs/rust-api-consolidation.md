@@ -2801,3 +2801,18 @@ requests and durable publication/recovery behavior. This removes an unused
 client rather than replacing native retry semantics with the old generic
 retry loop. Other Python integrations still use `httpx`, so that dependency
 remains until those callers move. The overall Python runtime is not yet retired.
+
+## Native Keycloak transport diagnostic
+
+Replaced `scripts/check_keycloak_transport.py` with the standard-library Rust
+binary `codetether-keycloak-check`. It reuses the native bounded local HTTP
+client, client-credentials exchange, and strict JWT envelope parser. The
+operator supplies a local verified-TLS gateway, realm and public issuer;
+request targets are constructed from validated realms rather than discovery
+metadata. Service-token issuance now requires `--service-token` explicitly.
+
+Four CLI tests exercise discovery-only behavior despite ambient credentials,
+explicit token exchange, mismatched issuers, malformed JSON, redirects,
+invalid configuration, form encoding and redacted output. The diagnostic
+reports unverified token-issuer inspection as such; it does not claim to test
+signature validity or browser login. No live identity provider was contacted.
