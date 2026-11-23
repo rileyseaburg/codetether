@@ -1,0 +1,20 @@
+CREATE TABLE forgejo_review_deliveries (
+    tenant_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    repository TEXT NOT NULL,
+    remote_task_id BIGINT NOT NULL CHECK (remote_task_id > 0),
+    issue_number BIGINT NOT NULL CHECK (issue_number > 0),
+    gateway TEXT NOT NULL,
+    body TEXT NOT NULL,
+    head_sha TEXT NOT NULL,
+    requested_event TEXT NOT NULL CHECK (requested_event IN ('APPROVED','REQUEST_CHANGES','COMMENT')),
+    event TEXT NOT NULL CHECK (event IN ('APPROVED','REQUEST_CHANGES','COMMENT')),
+    state TEXT NOT NULL CHECK (state IN ('posting','comment_ready','delivered')),
+    review_id BIGINT CHECK (review_id > 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (tenant_id, task_id),
+    CHECK (event = requested_event OR event = 'COMMENT'),
+    CHECK (state <> 'comment_ready' OR (event='COMMENT' AND requested_event<>'COMMENT')),
+    CHECK ((state = 'delivered') = (review_id IS NOT NULL))
+);

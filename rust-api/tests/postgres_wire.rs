@@ -13672,3 +13672,95 @@ fn forgejo_review_admission_is_atomic_scoped_and_deduplicated() {
     assert!(matches!(review::admit_fix(&config,&fix_scope,&pr,&options,&now,|_,_|Ok(())),Err(Error::Conflict)));
 
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; durable PR review delivery"]
+fn forgejo_review_delivery_recovers_without_reposting() {
+    use codetether_api::{forgejo::pull_reviews::PullReview, postgres::{forgejo_review_delivery::{self, Destination},forgejo_transcript::Binding,execution_claim::Error,usage},json::{self,Value,Object}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut setup=db.connect();
+    setup.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('terminal-tenant','terminal');
+        INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES
+        ('terminal-task','terminal-tenant','T','P','completed','{"source":"forgejo-webhook","repo":"owner/repo","forgejo_agent_task_id":7,"pr_number":9,"workflow_stage":"review","pr_head_sha":"1234567890123456789012345678901234567890"}');"#).unwrap();
+    setup.batch("UPDATE tasks SET result='FINAL VERDICT: APPROVED'").unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address=listener.local_addr().unwrap();
+    let d=Destination{binding:Binding{tenant:"terminal-tenant",task:"terminal-task",repository:"owner/repo",remote_task:7},address,issue:9};
+    let comment=PullReview::new("terminal-task","1234567890123456789012345678901234567890","FINAL VERDICT: APPROVED","").unwrap();
+    let body=comment.body().to_owned();
+    let server=std::thread::spawn(move || {
+        // First attempt: POST response lost/ambiguous. Second: absent, no POST.
+        // Third: observed remote comment, then terminating empty page.
+        for (method,status,payload) in [
+            ("GET",200,Value::Array(vec![])),
+            ("POST",500,Value::Object(Object::new())),
+            ("GET",200,Value::Array(vec![])),
+            ("GET",200,Value::Array(vec![Value::Object(Object::from([("id".into(),91_u64.into()),("body".into(),Value::String(body)),("commit_id".into(),Value::String("1234567890123456789012345678901234567890".into())),("state".into(),Value::String("APPROVED".into()))]))])),
+            ("GET",200,Value::Array(vec![])),
+        ] {
+            let (socket,_)=listener.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();
+            assert_eq!(request.method,method);
+            let payload=json::encode(&payload);
+            write!(reader.get_mut(),"HTTP/1.1 {status} Response\r\nContent-Length: {}\r\n\r\n{payload}",payload.len()).unwrap();
+        }
+    });
+    // Denied authorization persists nothing and performs no network I/O.
+    assert!(matches!(forgejo_review_delivery::deliver(&config,&d,"synthetic",|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    assert_eq!(setup.query("SELECT count(*)::text FROM forgejo_review_deliveries",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert!(matches!(forgejo_review_delivery::deliver(&config,&d,"synthetic",|_|Ok(())),Err(Error::OutcomeUnknown)));
+    assert_eq!(setup.query("SELECT state FROM forgejo_review_deliveries",&[]).unwrap().rows,vec![vec![Some("posting".into())]]);
+    // Changed content cannot reuse the same delivery identity.
+    setup.batch("UPDATE tasks SET result='Changed' WHERE id='terminal-task'").unwrap();
+    assert!(matches!(forgejo_review_delivery::deliver(&config,&d,"synthetic",|_|Ok(())),Err(Error::Conflict)));
+    setup.batch("UPDATE tasks SET result='FINAL VERDICT: APPROVED' WHERE id='terminal-task'").unwrap();
+    assert!(matches!(forgejo_review_delivery::deliver(&config,&d,"synthetic",|_|Ok(())),Err(Error::OutcomeUnknown)));
+    assert_eq!(forgejo_review_delivery::deliver(&config,&d,"synthetic",|_|Ok(())).unwrap(),91);
+    server.join().unwrap();
+    // Confirmed receipt replays without a listener or another remote request.
+    assert_eq!(forgejo_review_delivery::deliver(&config,&d,"synthetic",|_|Ok(())).unwrap(),91);
+    assert_eq!(setup.query("SELECT state,review_id::text FROM forgejo_review_deliveries",&[]).unwrap().rows,vec![vec![Some("delivered".into()),Some("91".into())]]);
+    setup.batch("UPDATE tasks SET metadata=metadata || '{\"temporal_orchestrated\":true}'::jsonb WHERE id='terminal-task'").unwrap();
+    assert!(matches!(forgejo_review_delivery::deliver(&config,&d,"synthetic",|_|Ok(())),Err(Error::Forbidden)));
+    setup.batch(r#"INSERT INTO tasks(id,tenant_id,title,prompt,status,result,metadata) VALUES
+        ('own-task','terminal-tenant','T','P','completed','FINAL VERDICT: APPROVED','{"source":"forgejo-webhook","repo":"owner/repo","forgejo_agent_task_id":7,"pr_number":9,"workflow_stage":"review","pr_head_sha":"1234567890123456789012345678901234567890"}')"#).unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let own=Destination{binding:Binding{task:"own-task",..d.binding},address:listener.local_addr().unwrap(),issue:9};
+    let body=PullReview::new("own-task","1234567890123456789012345678901234567890","FINAL VERDICT: APPROVED","").unwrap().body().to_owned();
+    let server=std::thread::spawn(move || {
+        for (index,method) in ["GET","POST","GET","POST"].iter().enumerate() {
+            let (socket,_)=listener.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();
+            assert_eq!(&request.method,method);
+            if *method=="POST" {
+                let Value::Object(payload)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
+                assert_eq!(payload["event"],Value::String(if index==1 {"APPROVED"}else{"COMMENT"}.into()));
+                assert_eq!(payload["body"],Value::String(body.clone()));
+            }
+            let (status,payload)=match index {
+                1=>(422, r#"{"message":"approve your own pull is not allowed"}"#.to_owned()),
+                3=>(200,json::encode(&Value::Object(Object::from([
+                    ("id".into(),92_u64.into()),("body".into(),Value::String(body.clone())),
+                    ("commit_id".into(),Value::String("1234567890123456789012345678901234567890".into())),
+                    ("state".into(),Value::String("COMMENT".into())),
+                ])))),
+                _=>(200,"[]".into()),
+            };
+            write!(reader.get_mut(),"HTTP/1.1 {status} Response\r\nContent-Length: {}\r\n\r\n{payload}",payload.len()).unwrap();
+        }
+    });
+    assert!(matches!(forgejo_review_delivery::deliver(&config,&own,"synthetic",|_|Ok(())),Err(Error::Unavailable)));
+    assert_eq!(setup.query("SELECT state,event,requested_event FROM forgejo_review_deliveries WHERE task_id='own-task'",&[]).unwrap().rows,vec![vec![Some("comment_ready".into()),Some("COMMENT".into()),Some("APPROVED".into())]]);
+    // A separate invocation claims the fallback. Denial must leave it claimable.
+    assert!(matches!(forgejo_review_delivery::deliver(&config,&own,"synthetic",|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    assert_eq!(forgejo_review_delivery::deliver(&config,&own,"synthetic",|_|Ok(())).unwrap(),92);
+    server.join().unwrap();
+    assert_eq!(forgejo_review_delivery::deliver(&config,&own,"synthetic",|_|Ok(())).unwrap(),92);
+
+}

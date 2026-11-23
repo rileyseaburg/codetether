@@ -3726,7 +3726,13 @@ matching body, head, and event before accepting an existing review. Creation
 requires HTTP 200 and an exact receipt. A confirmed HTTP 422 own-PR rejection
 is returned separately so orchestration can persist a switch to `COMMENT`;
 transport never automatically repeats a POST after an uncertain response.
-Durable review intent and worker integration are still pending.
+Migration 085 records durable review delivery intent, including body, head,
+requested and actual event, destination, and receipt. The native delivery path
+rechecks task ownership and the rendered review before every request and before
+recording acceptance. Retries of uncertain writes only reconcile remote reviews;
+absence never authorizes another POST. A confirmed own-PR rejection durably
+enables one COMMENT fallback, claimed by a later invocation. Worker integration
+is still pending.
 
 The wire contract was checked against Forgejo's upstream
 [review types](https://codeberg.org/forgejo/forgejo/src/branch/forgejo/modules/structs/pull_review.go)
