@@ -46,3 +46,5 @@ pub mod publisher_mode;
 pub mod progress_comment;
 
 pub mod incident;
+
+pub mod incident_search;

@@ -492,8 +492,16 @@ incidents; update an existing issue), the standard labels, scope fields, and
 fingerprint marker. Rendering bounds and redacts display text. Search snapshots
 must be complete; an existing issue must be open, in the requested repository,
 and contain the exact fingerprint marker. Ambiguous matches fail explicitly.
-This is planning only: the authenticated Rudder HTTP route, search transport,
-and durable issue publication still need to replace the Python incident broker.
+`Client::plan_incident` now queries GitHub through the fixed gateway, encodes
+the repository/fingerprint search, and rechecks authorization before returning
+a plan. It accepts only a complete result of at most 100 issues; incomplete,
+paginated, malformed, redirected, and failed responses cannot produce a plan.
+The authenticated Rudder HTTP route and durable issue publication still need
+to replace the Python incident broker. The callback must verify the requested
+installation and repository against the trusted service binding.
+
+Search behavior follows [GitHub's search documentation](https://docs.github.com/en/rest/search/search#search-issues-and-pull-requests),
+including explicit rejection of responses marked `incomplete_results`.
 
 ## Agent provenance verifier
 
