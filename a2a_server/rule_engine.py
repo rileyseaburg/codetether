@@ -1,8 +1,9 @@
-"""Remaining Python event and threshold rule callbacks.
+"""Remaining Python event-rule callbacks.
 
 Cron-triggered rule polling runs in the Rust API through
 CODETETHER_CRON_WORKSPACES and CODETETHER_SERVICE_TOKEN_FILE.
-Event publisher hooks and threshold callbacks remain here during migration.
+Event publisher hooks remain here during migration.
+Threshold rules now run after native health checks.
 """
 
 import json
@@ -47,7 +48,6 @@ class ProactiveRuleEngine:
 
     Supports the remaining callback trigger types:
     - event: evaluated in real-time when events are published
-    - threshold: evaluated when health check results are published
     """
 
     def __init__(self, check_interval: int = RULE_CHECK_INTERVAL):
@@ -56,7 +56,7 @@ class ProactiveRuleEngine:
         self._last_stats: Optional[RuleEngineStats] = None
 
     async def start(self) -> None:
-        """Enable remaining event and threshold callbacks."""
+        """Enable remaining event callbacks."""
         if not RULE_ENGINE_ENABLED:
             logger.info('Proactive rule engine disabled via RULE_ENGINE_ENABLED')
             return
@@ -65,7 +65,7 @@ class ProactiveRuleEngine:
             return
 
         self._running = True
-        logger.info('Python event and threshold rule callbacks enabled; cron polling runs in Rust')
+        logger.info('Python event-rule callbacks enabled; cron and threshold rules run in Rust')
 
     async def stop(self) -> None:
         """Disable the remaining callbacks."""
@@ -121,66 +121,6 @@ class ProactiveRuleEngine:
 
         except Exception as e:
             logger.error('Event rule evaluation failed: %s', e, exc_info=True)
-
-    # ------------------------------------------------------------------
-    # Threshold evaluation (called from health monitor)
-    # ------------------------------------------------------------------
-
-    async def evaluate_threshold_rules(
-        self, health_check_id: str, check_status: str, check_result: Dict[str, Any]
-    ) -> None:
-        """
-        Evaluate threshold-triggered rules for a specific health check.
-
-        Called by HealthMonitor after each health check execution.
-        """
-        if not self._running:
-            return
-
-        try:
-            from . import database as db
-
-            pool = await db.get_pool()
-            if not pool:
-                return
-
-            async with pool.acquire() as conn:
-                rules = await conn.fetch(
-                    """
-                    SELECT id, tenant_id, user_id, name, trigger_config, action,
-                           cooldown_seconds, last_triggered_at
-                    FROM agent_rules
-                    WHERE enabled = true
-                      AND trigger_type = 'threshold'
-                      AND trigger_config->>'health_check_id' = $1
-                    """,
-                    health_check_id,
-                )
-
-                stats = RuleEngineStats()
-                stats.rules_evaluated = len(rules)
-
-                for rule in rules:
-                    trigger_config = rule['trigger_config']
-                    if isinstance(trigger_config, str):
-                        trigger_config = json.loads(trigger_config)
-
-                    # Check threshold condition
-                    condition = trigger_config.get('condition', '')
-                    if self._evaluate_threshold_condition(condition, check_status, check_result):
-                        await self._try_trigger_rule(
-                            conn, rule,
-                            trigger_payload={
-                                'trigger': 'threshold',
-                                'health_check_id': health_check_id,
-                                'check_status': check_status,
-                                'check_result': check_result,
-                            },
-                            stats=stats,
-                        )
-
-        except Exception as e:
-            logger.error('Threshold rule evaluation failed: %s', e, exc_info=True)
 
     # ------------------------------------------------------------------
     # Core trigger logic
@@ -325,40 +265,6 @@ class ProactiveRuleEngine:
             elif actual != expected:
                 return False
         return True
-
-    def _evaluate_threshold_condition(
-        self, condition: str, check_status: str, check_result: Dict[str, Any]
-    ) -> bool:
-        """
-        Evaluate a simple threshold condition string.
-
-        Supported conditions:
-        - "status == 'failed'"
-        - "status == 'degraded'"
-        - "status != 'healthy'"
-        """
-        condition = condition.strip()
-        if not condition:
-            return check_status != 'healthy'  # default: trigger on any non-healthy
-
-        # Simple DSL: "status == 'value'" or "status != 'value'"
-        if '==' in condition:
-            parts = condition.split('==', 1)
-            field_name = parts[0].strip()
-            expected = parts[1].strip().strip("'\"")
-            if field_name == 'status':
-                return check_status == expected
-            return str(check_result.get(field_name)) == expected
-        elif '!=' in condition:
-            parts = condition.split('!=', 1)
-            field_name = parts[0].strip()
-            expected = parts[1].strip().strip("'\"")
-            if field_name == 'status':
-                return check_status != expected
-            return str(check_result.get(field_name)) != expected
-
-        # Fallback: trigger on non-healthy
-        return check_status != 'healthy'
 
     def get_stats(self) -> Optional[Dict[str, Any]]:
         if self._last_stats:

@@ -1090,3 +1090,5 @@ pub mod mcp_builtin;
 
 pub mod agent_memory;
 pub mod mcp_memory;
+
+pub mod health_sql_probe;

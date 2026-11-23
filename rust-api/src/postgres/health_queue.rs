@@ -87,9 +87,22 @@ pub fn sweep<E>(
 ) -> Result<Report, Error> {
     sweep_with_http(config, tenant, now, limit, None, || Ok(()), publish)
 }
+#[derive(Default)]
+pub struct Probes<'a> {
+    pub http: Option<&'a crate::health_probe::Targets>,
+    pub sql: Option<&'a super::health_sql_probe::Targets>,
+}
 pub fn sweep_with_http<E>(
     config: &Config, tenant: &str, now: &Timestamp, limit: u32,
     http: Option<&crate::health_probe::Targets>,
+    authorize: impl FnMut() -> Result<(), Error>,
+    publish: impl Fn(&Event) -> Result<(), E>,
+) -> Result<Report, Error> {
+    sweep_with_probes(config, tenant, now, limit, Probes { http, sql: None }, authorize, publish)
+}
+pub fn sweep_with_probes<E>(
+    config: &Config, tenant: &str, now: &Timestamp, limit: u32,
+    probes: Probes<'_>,
     mut authorize: impl FnMut() -> Result<(), Error>,
     publish: impl Fn(&Event) -> Result<(), E>,
 ) -> Result<Report, Error> {
@@ -106,12 +119,13 @@ pub fn sweep_with_http<E>(
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     let due = rows(
         &mut connection,
-        "SELECT jsonb_build_object('id',id,'name',name,'check_type',check_type,'check_config',check_config) FROM health_checks WHERE tenant_id=$1 AND enabled AND (check_type IN ('task_queue','metric') OR ($4::boolean AND check_type='http')) AND (next_check_at IS NULL OR next_check_at<=$2::timestamptz) ORDER BY next_check_at ASC NULLS FIRST,id LIMIT $3::integer FOR UPDATE SKIP LOCKED",
+        "SELECT jsonb_build_object('id',id,'name',name,'check_type',check_type,'check_config',check_config) FROM health_checks WHERE tenant_id=$1 AND enabled AND (check_type IN ('task_queue','metric') OR ($4::boolean AND check_type='http') OR ($5::boolean AND check_type='db_query')) AND (next_check_at IS NULL OR next_check_at<=$2::timestamptz) ORDER BY next_check_at ASC NULLS FIRST,id LIMIT $3::integer FOR UPDATE SKIP LOCKED",
         &[
             Some(tenant),
             Some(&now.isoformat()),
             Some(&limit.to_string()),
-            Some(if http.is_some() { "true" } else { "false" }),
+            Some(if probes.http.is_some() { "true" } else { "false" }),
+            Some(if probes.sql.is_some() { "true" } else { "false" }),
         ],
     )?;
     if due.is_empty() {
@@ -140,7 +154,9 @@ pub fn sweep_with_http<E>(
         let name = text(&row, "name")?.ok_or(Error::Unavailable)?;
         authorize()?;
         let (status, result) = if text(&row, "check_type")? == Some("http") {
-            http.ok_or(Error::Invalid)?.evaluate(tenant, row.get("check_config"))
+            probes.http.ok_or(Error::Invalid)?.evaluate(tenant, row.get("check_config"))
+        } else if text(&row, "check_type")? == Some("db_query") {
+            probes.sql.ok_or(Error::Invalid)?.evaluate(tenant, row.get("check_config"))
         } else if text(&row, "check_type")? == Some("metric") {
             super::health_metric::evaluate(row.get("check_config"), pending, stuck, completed, failed)
         } else { evaluate(row.get("check_config"), pending, stuck) };

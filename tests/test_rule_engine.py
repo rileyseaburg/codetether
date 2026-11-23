@@ -3,7 +3,6 @@ Tests for the rule engine module.
 
 Tests cover:
 - Filter matching logic (_matches_filter)
-- Threshold condition evaluation (_evaluate_threshold_condition)
 - Cooldown enforcement
 - Engine health reporting
 """
@@ -70,40 +69,6 @@ class TestMatchesFilter:
         assert not self.engine._matches_filter(
             {'status': 'failed'},
             'just a string',
-        )
-
-
-class TestThresholdCondition:
-    def setup_method(self):
-        self.engine = ProactiveRuleEngine()
-
-    def test_status_equals(self):
-        assert self.engine._evaluate_threshold_condition(
-            "status == 'failed'", 'failed', {}
-        )
-
-    def test_status_equals_mismatch(self):
-        assert not self.engine._evaluate_threshold_condition(
-            "status == 'failed'", 'healthy', {}
-        )
-
-    def test_status_not_equals(self):
-        assert self.engine._evaluate_threshold_condition(
-            "status != 'healthy'", 'degraded', {}
-        )
-
-    def test_status_not_equals_mismatch(self):
-        assert not self.engine._evaluate_threshold_condition(
-            "status != 'healthy'", 'healthy', {}
-        )
-
-    def test_empty_condition_triggers_on_non_healthy(self):
-        assert self.engine._evaluate_threshold_condition('', 'failed', {})
-        assert not self.engine._evaluate_threshold_condition('', 'healthy', {})
-
-    def test_double_quoted_value(self):
-        assert self.engine._evaluate_threshold_condition(
-            'status == "failed"', 'failed', {}
         )
 
 

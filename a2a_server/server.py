@@ -238,25 +238,6 @@ class A2AServer:
             except Exception:
                 pass
 
-        # Start health monitor for proactive health checks
-        @self.app.on_event('startup')
-        async def start_health_monitor():
-            try:
-                from .health_monitor import start_health_monitor
-
-                await start_health_monitor()
-            except Exception as e:
-                logger.warning(f'Failed to start health monitor: {e}')
-
-        @self.app.on_event('shutdown')
-        async def stop_health_monitor():
-            try:
-                from .health_monitor import stop_health_monitor
-
-                await stop_health_monitor()
-            except Exception:
-                pass
-
         # Start perpetual cognition manager for persistent thought loops
         @self.app.on_event('startup')
         async def start_perpetual_manager():

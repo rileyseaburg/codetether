@@ -9852,3 +9852,54 @@ batch. Health events and threshold-rule evaluation happen after commit, through
 the existing native pipeline. HTTP requests themselves cannot be rolled back.
 The legacy Python monitor retains only SQL-query checks; those still need a
 native replacement.
+
+### SQL health checks and retirement of the Python monitor
+
+SQL probes join the native health/rule worker when
+`CODETETHER_HEALTH_SQL_TARGETS_FILE` points to an operator-managed JSON array.
+The existing health workspace, service-token, and Redis settings still apply.
+
+```json
+[
+  {
+    "tenant_id": "your-tenant",
+    "query": "SELECT count(*) FROM health_probe_view",
+    "database_url": "postgresql://health_reader:password@127.0.0.1:5432/application"
+  }
+]
+```
+
+Each stored `db_query` check must exactly match its tenant's configured query.
+The operator file supplies independent database credentials; the probe never
+uses the API's normal database connection. Use a dedicated login with SELECT
+grants only on the intended views or tables, and enforce tenant visibility with
+grants and row-level security. The query binding authorizes that dataset for
+the named tenant. A query or view that explicitly exposes other tenants is not
+made safe merely by listing it in this file.
+
+The reader must not be a superuser or have BYPASSRLS, CREATEROLE, CREATEDB, or
+REPLICATION privileges. Each probe opens a separate read-only transaction,
+sets `app.current_tenant_id` and `app.current_tenant`, applies a five-second
+statement timeout and one-second lock timeout, reads its result, and rolls back.
+The database URL uses the existing explicit local PostgreSQL transport; remote
+TLS requires an operator-managed secure local transport. Protect the file as
+a credential file.
+
+The file is limited to 64 KiB and 64 unique tenant/query entries. Queries must
+start with SELECT, contain no semicolon, and fit within 16 KiB. They run as a
+materialized subquery; the first column of the first row is the measured value.
+No rows or a SQL NULL produce a null measurement. JSON results are limited to
+64 KiB after decoding, with the database transport's overall response bound
+also enforced. SQL errors and rejected reader privileges produce a failed
+check without publishing query text or credentials in the error.
+
+Optional `threshold_min` and `threshold_max` must be JSON numbers or null.
+Comparisons use PostgreSQL numeric arithmetic, preserving large-integer
+precision. Values outside a bound are degraded. Null measurements are healthy,
+as in the old monitor. Non-numeric values are supported without thresholds;
+applying numeric thresholds to them fails explicitly.
+
+Without the file, SQL checks remain due and untouched. An invalid file fails
+the sweep. Results use the same authorized, atomic persistence and post-commit
+event/rule pipeline as HTTP checks. The Python health monitor and its lifecycle
+hooks are retired; Python event-rule ingestion remains separate migration work.

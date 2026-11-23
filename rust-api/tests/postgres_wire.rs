@@ -7712,7 +7712,8 @@ fn exercise_executable_service(mode: &str) {
     let reconcile=mode=="reconcile";
     let cronjobs=mode=="cronjobs";
     let http_health=mode=="health-http";
-    let health=mode=="health" || http_health;
+    let sql_health=mode=="health-sql";
+    let health=mode=="health" || http_health || sql_health;
     let recovery=mode=="recovery";
     let loops=mode=="loops";
     use codetether_api::{
@@ -7799,6 +7800,13 @@ fn exercise_executable_service(mode: &str) {
     }
     let mut command=Command::new(env!("CARGO_BIN_EXE_codetether-api"));
     configure_application(&mut command,&db.dir);
+    if sql_health {
+        setup.batch(r#"CREATE ROLE health_reader LOGIN; UPDATE health_checks SET check_type='db_query',check_config='{"query":"SELECT 2","threshold_max":1}' WHERE id='startup-check'"#).unwrap();
+        let targets=db.dir.join("sql-targets.json");
+        fs::write(&targets,format!(r#"[{{"tenant_id":"cron-tenant","query":"SELECT 2","database_url":"postgresql://health_reader@{}/postgres"}}]"#,db.tcp.unwrap())).unwrap();
+        command.env("CODETETHER_HEALTH_SQL_TARGETS_FILE",targets);
+    }
+
     let mut registry_redis = ralph.then(|| registry_test_redis::Redis::start(Some("registry-test-secret")));
     if let Some(redis) = &registry_redis {
         command.env("CODETETHER_REGISTRY_REDIS_SOCKET",redis.directory.join("redis.sock")).env("REDIS_PASSWORD","registry-test-secret").env_remove("REDIS_USERNAME");
@@ -21523,4 +21531,17 @@ fn native_http_health_results_are_scoped_and_revocation_rolls_back() {
 #[ignore = "requires Docker, PostgreSQL, Redis and OPA; native HTTP health startup"]
 fn executable_http_health_publishes_and_dispatches_under_live_identity() {
     exercise_executable_service("health-http");
+}
+
+#[path = "support/health_sql_probe.rs"]
+mod health_sql_probe;
+#[test]
+#[ignore = "requires Docker and PostgreSQL; native SQL health"]
+fn native_sql_health_enforces_readonly_scope_and_exact_thresholds() {
+    health_sql_probe::exercise();
+}
+#[test]
+#[ignore = "requires Docker, PostgreSQL, Redis and OPA; SQL health startup"]
+fn executable_sql_health_publishes_and_dispatches_under_live_identity() {
+    exercise_executable_service("health-sql");
 }
