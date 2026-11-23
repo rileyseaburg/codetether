@@ -73,6 +73,7 @@ impl<A: Authenticate> Runtime<A> {
     /// Known routes fail closed on identity or dependency failures.
     pub fn handle(&self, request: &Request, now: &Timestamp) -> Option<Response> {
         let path = request.path();
+        if path==super::retired_password_login::PATH {return Some(super::retired_password_login::response());}
         if path==super::auth_refresh::PATH {
             return Some(super::signup_runtime::handle_with(request,&self.database,self.signup.as_deref(),||{
                 match (super::auth_session_reads::configured_store(),super::auth_logout::Config::from_env_for("CODETETHER_KEYCLOAK_TOKEN_ADDR")){

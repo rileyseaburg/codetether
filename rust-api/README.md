@@ -7416,7 +7416,7 @@ durable agent-session tracking (`agent_sessions`). It additionally requires the
 workspace read permission and rechecks authority before returning. The legacy
 `active_devices` field counts active login sessions. This is a combined read,
 not an atomic snapshot across Redis and PostgreSQL; concurrent updates can appear
-on the next sync. All responses disable caching. Python login remains migration work. These reads do not register NextAuth sessions automatically. Native logout is described below.
+on the next sync. All responses disable caching. Native authorization-code session enrollment remains migration work. These reads do not register NextAuth sessions automatically. Native logout is described below.
 
 The superseded Python workspace/agent-session dataclasses, process-local caches,
 association helpers, and in-memory sync implementation have now been deleted.
@@ -7509,7 +7509,7 @@ Redis deletion returns `logout_local_unconfirmed`. Local denial remains in
 force. Provider failure keeps the record so another valid owner credential can
 retry or an operator can reconcile it. There are no automatic retries. These
 operations span PostgreSQL, Keycloak and Redis and are not one atomic transaction.
-No browser SSO logout is implied. Login remains separate migration work. The Python logout routes, deletion helper and service method
+No browser SSO logout is implied. Native authorization-code session enrollment remains separate migration work. The Python logout routes, deletion helper and service method
 have been removed after native integration tests passed.
 
 ## Native rotating refresh exchange
@@ -7579,3 +7579,29 @@ no-store`. The Python refresh routes, models and service implementation are
 removed. Integration coverage uses signed JWT fixtures, real PostgreSQL/Redis
 and a fake Keycloak token endpoint; live provider validation remains a deployment
 check.
+
+## Keycloak sign-in uses the existing OIDC flow
+
+The Python OAuth password-grant login has been retired. The native API returns
+410 (`password_grant_retired`) for `/v1/auth/login` without processing or
+forwarding submitted credentials. This is an intentional API contract change:
+old clients must initiate OpenID Connect authorization-code sign-in with PKCE.
+The existing browser SSO action already does this with PKCE and state checks,
+trusted realm selection, and constrained callback URLs. No new protocol is
+needed. RFC 9700 section 2.4 prohibits the password grant.
+
+The email/password form continues to call the native `/v1/users/login` for
+local accounts. It no longer retries those credentials against Keycloak after
+a local failure; Keycloak users use the existing SSO button. Browser OIDC
+sessions remain managed by the web authentication layer. This change does not
+create records in the native Redis session store; native clients that need that
+store still require an authorization-code session-enrollment path. The native
+API continues verifying Keycloak access tokens directly.
+
+The Python login routes, request/response models, password-grant implementation,
+and now-unused session writer are removed. Tests cover local login, failure
+without credential forwarding, SSO initiation, real Auth.js callback handling
+with fake provider responses, and rejected missing PKCE/state. Live Keycloak
+sign-in was not exercised in this change.
+
+Reference: [OAuth Security BCP, password grant](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.4).

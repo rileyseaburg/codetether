@@ -91,7 +91,7 @@ function LoginForm() {
       process.env.NEXT_PUBLIC_API_URL || 'https://api.codetether.run'
 
     try {
-      // Try new self-service user auth first
+      // Local-account credentials go only to the native local-account API.
       const userAuthResponse = await fetch(`${apiUrl}/v1/users/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -109,31 +109,10 @@ function LoginForm() {
         return
       }
 
-      // Fall back to Keycloak-based auth
-      const keycloakResponse = await fetch(`${apiUrl}/v1/auth/login`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: email, password }),
-      })
-
-      if (keycloakResponse.ok) {
-        const data = await keycloakResponse.json()
-        const accessToken = data.accessToken || data.access_token
-        // Store token and redirect
-        localStorage.setItem('a2a_token', accessToken)
-        localStorage.setItem(
-          'a2a_refresh_token',
-          data.refreshToken || data.refresh_token || '',
-        )
-        localStorage.setItem('a2a_session', JSON.stringify(data.session || {}))
-        // The middleware gates /dashboard on this cookie. Without it the
-        // dashboard redirected straight back to /login, which the client then
-        // left again from localStorage, flickering between the two forever.
-        setAuthTokenCookie(accessToken)
-        router.push(callbackUrl)
+      if (userAuthResponse.status === 401) {
+        setError('Invalid email or password. For a Keycloak account, use Continue with Quantum Forge SSO.')
       } else {
-        const errorData = await keycloakResponse.json().catch(() => ({}))
-        setError(errorData.detail || 'Invalid email or password')
+        setError('Sign-in is temporarily unavailable. Please try again.')
       }
     } catch {
       setError('Failed to connect to authentication server')

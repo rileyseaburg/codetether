@@ -5888,48 +5888,10 @@ def get_keycloak_auth():
 auth_router = APIRouter(prefix='/v1/auth', tags=['authentication'])
 
 
-class LoginRequest(BaseModel):
-    """Login request model."""
-
-    username: str
-    password: str
-    device_id: Optional[str] = None
-    device_name: Optional[str] = None
-    device_type: Optional[str] = None  # ios, macos, web, linux
 
 
 
 
-@auth_router.post('/login')
-async def login(request: LoginRequest, req: Request):
-    """Authenticate user with username/password."""
-    auth = get_keycloak_auth()
-    if auth is None:
-        raise HTTPException(
-            status_code=503, detail='Authentication service not available'
-        )
-
-    device_info = {
-        'device_id': request.device_id or str(uuid.uuid4()),
-        'device_name': request.device_name,
-        'device_type': request.device_type,
-        'ip_address': req.client.host if req.client else None,
-        'user_agent': req.headers.get('user-agent'),
-    }
-
-    session = await auth.authenticate_password(
-        username=request.username,
-        password=request.password,
-        device_info=device_info,
-    )
-
-    return {
-        'success': True,
-        'session': session.to_dict(),
-        'access_token': session.access_token,
-        'refresh_token': session.refresh_token,
-        'expires_at': session.expires_at.isoformat(),
-    }
 
 
 

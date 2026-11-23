@@ -58,7 +58,6 @@ if not KEYCLOAK_CLIENT_SECRET:
 # JWT Configuration
 JWT_ALGORITHM = 'RS256'
 
-HTTP_OK = 200
 
 # Security schemes
 security = HTTPBearer(auto_error=False)
@@ -117,7 +116,6 @@ class KeycloakAuthService:
     """Manages Keycloak authentication and user sessions."""
 
     SESSION_PREFIX = 'kc:session:'
-    SESSION_TTL = 86400  # 24 hours
 
     def __init__(self):
         self.keycloak_url = KEYCLOAK_URL
@@ -128,9 +126,7 @@ class KeycloakAuthService:
         # Token endpoints (default realm)
         realm_path = f'{self.keycloak_url}/realms/{self.realm}'
         oidc = f'{realm_path}/protocol/openid-connect'
-        self.token_url = f'{oidc}/token'
         self.auth_url = f'{oidc}/auth'
-        self.userinfo_url = f'{oidc}/userinfo'
         self.jwks_url = f'{oidc}/certs'
 
         # Caches - keyed by realm for multi-tenant support
@@ -177,26 +173,6 @@ class KeycloakAuthService:
             self._redis = None
             return None
 
-    async def _store_session(self, session: UserSession) -> None:
-        """Store session in Redis (with in-memory fallback)."""
-        r = await self._get_redis()
-        if r:
-            data = session.to_dict()
-            data['access_token'] = session.access_token
-            data['refresh_token'] = session.refresh_token
-            await r.set(
-                f'{self.SESSION_PREFIX}{session.session_id}',
-                json.dumps(data),
-                ex=self.SESSION_TTL,
-            )
-            # Index by token for fast lookup
-            await r.set(
-                f'{self.SESSION_PREFIX}token:{session.access_token}',
-                session.session_id,
-                ex=self.SESSION_TTL,
-            )
-        else:
-            self._sessions[session.session_id] = session
 
     async def _load_session(self, session_id: str) -> UserSession | None:
         """Load session from Redis (with in-memory fallback)."""
@@ -374,78 +350,6 @@ class KeycloakAuthService:
                 status_code=401, detail=f'Invalid token: {e!s}'
             ) from e
 
-    async def authenticate_password(
-        self,
-        username: str,
-        password: str,
-        device_info: dict[str, Any] | None = None,
-    ) -> UserSession:
-        """Authenticate user with username/password and create session."""
-        try:
-            async with httpx.AsyncClient() as client:
-                response = await client.post(
-                    self.token_url,
-                    data={
-                        'grant_type': 'password',
-                        'client_id': self.client_id,
-                        'client_secret': self.client_secret,
-                        'username': username,
-                        'password': password,
-                        'scope': 'openid profile email',
-                    },
-                    timeout=10.0,
-                )
-
-                if response.status_code != HTTP_OK:
-                    error_data = response.json() if response.content else {}
-                    error_msg = error_data.get(
-                        'error_description', 'Authentication failed'
-                    )
-                    raise HTTPException(status_code=401, detail=error_msg)
-
-                token_data = response.json()
-
-        except httpx.HTTPError as e:
-            logger.error(f'Keycloak authentication error: {e}')
-            raise HTTPException(
-                status_code=503, detail='Authentication service unavailable'
-            ) from e
-
-        # Validate and decode access token
-        payload = await self.validate_token(token_data['access_token'])
-
-        # Get user ID - prefer 'sub', then a stable ID from email.
-        # Keycloak 'sid' changes per session, so it is never used here.
-        user_id = payload.get('sub')
-        if not user_id:
-            # Generate a stable ID from email for cross-session consistency
-            email = payload.get('email', username)
-            user_id = 'u-' + hashlib.sha256(email.encode()).hexdigest()[:30]
-
-        # Create session
-        session = UserSession(
-            user_id=user_id,
-            email=payload.get('email', ''),
-            username=payload.get('preferred_username', username),
-            name=payload.get('name', ''),
-            session_id=str(uuid.uuid4()),
-            access_token=token_data['access_token'],
-            refresh_token=token_data.get('refresh_token'),
-            expires_at=datetime.utcnow()
-            + timedelta(seconds=token_data.get('expires_in', 300)),
-            device_info=device_info or {},
-            roles=payload.get('realm_access', {}).get('roles', []),
-        )
-
-        # Store session
-        await self._store_session(session)
-
-        logger.info(
-            'User authenticated: %s (session: %s)',
-            session.username,
-            session.session_id,
-        )
-        return session
 
 
     async def get_session(self, session_id: str) -> UserSession | None:

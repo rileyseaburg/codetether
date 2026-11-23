@@ -7412,6 +7412,8 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
     let client=LocalClient::new(address,Duration::from_secs(5)).unwrap();
     assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,401);
     assert_eq!(client.clone().with_bearer(token("expired")).unwrap().get_json("/v1/tenants/me").unwrap().status,401);
+    let retired=client.post_json("/v1/auth/login",br#"{"username":"someone","password":"must-not-echo"}"#).unwrap();
+    assert_eq!(retired.status,410);assert!(!String::from_utf8_lossy(&retired.body).contains("must-not-echo"));
     let client=client.with_bearer(token("valid")).unwrap();
     let response=client.get_json("/v1/tenants/me").unwrap();
     assert_eq!(response.status,200);

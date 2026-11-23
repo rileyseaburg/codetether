@@ -2,53 +2,20 @@
 Authentication API endpoints for A2A Server.
 
 Provides REST endpoints for:
-- User login
+- Authentication status and current user metadata
 """
 
-import logging
-from typing import Optional, Dict, Any, List
-from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, Depends, Query
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel
 
 from .keycloak_auth import (
     keycloak_auth,
-    get_current_user,
     require_auth,
     UserSession,
 )
 
-logger = logging.getLogger(__name__)
-
 router = APIRouter(prefix='/v1/auth', tags=['Authentication'])
-
-
-# Request/Response Models
-
-
-class LoginRequest(BaseModel):
-    username: str
-    password: str
-    device_id: Optional[str] = None
-    device_name: Optional[str] = None
-    device_type: Optional[str] = None
-
-
-class LoginResponse(BaseModel):
-    access_token: str = Field(..., alias='accessToken')
-    refresh_token: Optional[str] = Field(None, alias='refreshToken')
-    expires_at: str = Field(..., alias='expiresAt')
-    session: Dict[str, Any]
-
-    class Config:
-        populate_by_name = True
-
-
-
-
-
-
 
 
 class AuthStatusResponse(BaseModel):
@@ -72,48 +39,6 @@ async def get_auth_status():
     )
 
 
-@router.post('/login', response_model=LoginResponse)
-async def login(request: LoginRequest):
-    """Authenticate user with username and password."""
-    try:
-        device_info = {}
-        if request.device_id:
-            device_info['device_id'] = request.device_id
-        if request.device_name:
-            device_info['device_name'] = request.device_name
-        if request.device_type:
-            device_info['device_type'] = request.device_type
-
-        session = await keycloak_auth.authenticate_password(
-            username=request.username,
-            password=request.password,
-            device_info=device_info,
-        )
-
-        return LoginResponse(
-            accessToken=session.access_token,
-            refreshToken=session.refresh_token,
-            expiresAt=session.expires_at.isoformat(),
-            session={
-                'userId': session.user_id,
-                'sessionId': session.session_id,
-                'email': session.email,
-                'username': session.username,
-                'name': session.name,
-                'roles': session.roles,
-            },
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f'Login error: {e}')
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-
-
-
-
 @router.get('/me')
 async def get_current_user_info(user: UserSession = Depends(require_auth)):
     """Get current authenticated user info."""
@@ -126,11 +51,3 @@ async def get_current_user_info(user: UserSession = Depends(require_auth)):
         'roles': user.roles,
         'expiresAt': user.expires_at.isoformat(),
     }
-
-
-
-
-# User workspace associations are served by the native Rust API.
-
-
-# Session management
