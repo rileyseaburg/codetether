@@ -3906,3 +3906,19 @@ rechecked by each activity.
 This is the progression entry point, not a background scheduler. Owner creation,
 scheduled ticks, durable deadlines, retry signals, pending/cancelled commit
 statuses, and legacy-workflow cutover still remain.
+
+Native `ensure_forgejo_owner` now verifies the live PR head and creates the
+aggregate owner under the authenticated tenant and workspace. Concurrent
+deliveries attach to one record; retries preserve its current status. A matching
+legacy identifier already bound to a different tenant or workspace is rejected,
+not reassigned. Authorization is checked before insertion and again before
+commit. The progression integration now starts from this entry point instead of
+a manually inserted owner.
+
+Task and workflow identifiers retain the Python derivation: URL-namespace UUIDv5
+for the task and the existing SHA-256 workflow suffix. UUIDv5 follows
+[RFC 9562 section 5.5](https://www.rfc-editor.org/rfc/rfc9562.html#section-5.5);
+the private SHA-1 implementation is only for identifier compatibility, not
+authentication. Python-generated ASCII and Unicode fixtures verify parity.
+Owner creation does not yet schedule ticks, enforce repository opt-in, or cancel
+older heads; those remain responsibilities of the pending scheduler integration.

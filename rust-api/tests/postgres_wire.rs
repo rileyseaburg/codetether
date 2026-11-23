@@ -14196,7 +14196,7 @@ fn forgejo_owner_cancellation_fences_chunk_runs() {
 }
 
 fn exercise_forgejo_owner_progress<A: codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>) {
-    use codetether_api::{postgres::{forgejo_owner_runtime::{Step,StepOptions},forgejo_review_snapshot::Scope,execution_claim::Error},forgejo::client::Client,http::{Request,Header},json::{self,Value}};
+    use codetether_api::{postgres::{forgejo_owner_runtime::{StartOptions,Step,StepOptions},forgejo_review_snapshot::Scope,execution_claim::Error},forgejo::client::Client,http::{Request,Header},json::{self,Value}};
     use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
     let mut c=db.connect();
     let added=c.query("INSERT INTO users(id,email,password_hash,tenant_id,status,tasks_limit,concurrency_limit) VALUES('test','progress@example.test','unused','t1','active',1000,1000) ON CONFLICT(id) DO NOTHING",&[]).unwrap().command=="INSERT 0 1";
@@ -14250,8 +14250,13 @@ fn exercise_forgejo_owner_progress<A: codetether_api::postgres::conversation_run
     let invalid=Request{method:"POST".into(),target:"/internal/review-owner".into(),headers:vec![],trailers:vec![],body:vec![]};
     let options=StepOptions{workspace:"w1",worker:"progress-worker",model:"provider:model",attempt:1};
     for verdict in ["APPROVED","CHANGES_REQUESTED","BLOCKED"] {
-        let owner=format!("progress-{verdict}");
-        c.query(r#"INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES($1,'t1','T','P','working','{"source":"forgejo-review-owner","review_owner":true,"repo":"owner/repo","pr_number":9,"pr_head_sha":"1234567890123456789012345678901234567890"}')"#,&[Some(&owner)]).unwrap();
+        let start=StartOptions{tenant:"t1",workspace:"w1",number:9,head:"1234567890123456789012345678901234567890"};
+        assert!(matches!(runtime.ensure_forgejo_owner(&client,&start,&invalid),Err(Error::Forbidden)));
+        let created=runtime.ensure_forgejo_owner(&client,&start,&credential).unwrap();
+        assert!(created.created);
+        let owner=created.task_id;
+        let existing=runtime.ensure_forgejo_owner(&client,&start,&credential).unwrap();
+        assert!(!existing.created);assert_eq!(existing.task_id,owner);
         let scope=Scope{tenant:"t1",owner:&owner,repository:"owner/repo",number:9,head:"1234567890123456789012345678901234567890"};
         assert!(matches!(runtime.advance_forgejo_owner(&scope,&client,&options,&invalid),Err(Error::Forbidden)));
         for _ in 0..2 {
@@ -14274,4 +14279,35 @@ fn exercise_forgejo_owner_progress<A: codetether_api::postgres::conversation_run
     assert_eq!(server.join().unwrap(),(3,3,3));
     c.batch("DELETE FROM workers WHERE worker_id='progress-worker'").unwrap();
     if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; atomic review owner creation"]
+fn forgejo_owner_creation_is_idempotent_and_scoped() {
+    use codetether_api::{postgres::{forgejo_owner_create::{self as create,Input},usage,execution_claim::Error},forgejo::pull_request::PullRequest};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('create-tenant','create'),('other-tenant','other'); INSERT INTO workspaces(id,name,path,tenant_id) VALUES('create-workspace','W','/work','create-tenant'),('other-workspace','W','/other','other-tenant')").unwrap();
+    let pr=PullRequest{number:9,open:true,head_sha:"1234567890123456789012345678901234567890".into(),branch:"work".into(),title:"Change".into(),body:"Details".into(),url:"https://forgejo.example/pr/9".into()};
+    let input=Input{tenant:"create-tenant",workspace:"create-workspace",repository:"owner/repo",pr:&pr};
+    let mut calls=0;
+    assert!(matches!(create::ensure(&config,&input,|_,_|{calls+=1;if calls==1 {Ok(())}else{Err(Error::Forbidden)}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM tasks",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    let results=std::thread::scope(|threads| {
+        let a=threads.spawn(||create::ensure(&config,&input,|_,_|Ok(())).unwrap());
+        let b=threads.spawn(||create::ensure(&config,&input,|_,_|Ok(())).unwrap());
+        [a.join().unwrap(),b.join().unwrap()]
+    });
+    assert_eq!(results.iter().filter(|r|r.created).count(),1);
+    assert_eq!(results[0].task_id,results[1].task_id);
+    assert_eq!(results[0].workflow_id,results[1].workflow_id);
+    let id=&results[0].task_id;
+    assert_eq!(c.query("SELECT status,workspace_id,metadata->>'review_workflow_id' FROM tasks WHERE id=$1",&[Some(id)]).unwrap().rows,vec![vec![Some("working".into()),Some("create-workspace".into()),Some(results[0].workflow_id.clone())]]);
+    let foreign=Input{tenant:"other-tenant",workspace:"other-workspace",..input};
+    assert!(matches!(create::ensure(&config,&foreign,|_,_|Ok(())),Err(Error::Conflict)));
+    c.query("UPDATE tasks SET status='cancelled' WHERE id=$1",&[Some(id)]).unwrap();
+    assert!(!create::ensure(&config,&input,|_,_|Ok(())).unwrap().created);
+    assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(id)]).unwrap().rows,vec![vec![Some("cancelled".into())]]);
 }

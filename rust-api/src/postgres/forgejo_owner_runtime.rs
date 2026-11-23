@@ -26,6 +26,12 @@ pub struct Observation<'a> {
     pub attempt: u64,
     pub task: &'a str,
 }
+pub struct StartOptions<'a> {
+    pub tenant: &'a str,
+    pub workspace: &'a str,
+    pub number: u64,
+    pub head: &'a str,
+}
 pub struct StepOptions<'a> {
     pub workspace: &'a str,
     pub worker: &'a str,
@@ -137,6 +143,67 @@ impl<A: Authenticate> Authorization<'_, A> {
     }
 }
 impl<A: Authenticate> Runtime<A> {
+    /// Establish the current PR-head owner without starting a process-local workflow.
+    pub fn ensure_forgejo_owner(
+        &self,
+        client: &Client,
+        options: &StartOptions<'_>,
+        credential: &Request,
+    ) -> Result<super::forgejo_owner_create::Created, Error> {
+        let (id, _) = crate::forgejo::owner_identity::identities(
+            client.repository(),
+            options.number,
+            options.head,
+        )
+        .map_err(|_| Error::Invalid)?;
+        let scope = Scope {
+            tenant: options.tenant,
+            owner: &id,
+            repository: client.repository(),
+            number: options.number,
+            head: options.head,
+        };
+        let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?.to_owned();
+        let auth = Authorization {
+            runtime: self,
+            scope: &scope,
+            workspace: options.workspace,
+            request: credential,
+            subject,
+        };
+        let candidate = Object::from([
+            ("id".into(), Value::String(id.clone())),
+            ("tenant_id".into(), Value::String(scope.tenant.into())),
+            (
+                "workspace_id".into(),
+                Value::String(options.workspace.into()),
+            ),
+        ]);
+        let mut denied = None;
+        let pr = client.bound_review_head(scope.number, scope.head, || {
+            auth.workspace()
+                .and_then(|workspace| auth.check(&candidate, &workspace))
+                .map_err(|e| {
+                    denied = Some(e);
+                    crate::forgejo::publisher::Error::Unavailable
+                })
+        });
+        if let Some(e) = denied {
+            return Err(e);
+        }
+        let (pr, _) = pr.map_err(|_| Error::Unavailable)?;
+        super::forgejo_owner_create::ensure(
+            &self.database,
+            &super::forgejo_owner_create::Input {
+                tenant: scope.tenant,
+                workspace: options.workspace,
+                repository: scope.repository,
+                pr: &pr,
+            },
+            |owner, workspace| auth.check(owner, workspace),
+        )
+    }
     /// One restartable progression tick; the caller schedules subsequent ticks.
     pub fn advance_forgejo_owner(
         &self,
