@@ -2531,3 +2531,36 @@ response models are removed. Instance mutation and policy/user-management
 routes remain under migration. Local HTTP protocol and PostgreSQL/OPA tests
 cover pagination consistency, readiness, complete dashboard fields, disabled
 integrations, access denial, and duplicate-user inventory counts.
+
+### Administrative instance scaling
+
+Rust serves these global-admin controls through the configured Kubernetes
+gateway:
+
+- `POST /v1/admin/instances/{namespace}/scale?tier=free|pro|agency|enterprise`
+- `POST /v1/admin/instances/{namespace}/suspend`
+- `POST /v1/admin/instances/{namespace}/resume?tier=free|pro|agency|enterprise`
+  (resume defaults to `free`)
+
+Each namespace must map to exactly one tenant. Requests with no mapping or an
+ambiguous mapping return 409. The native scaler lists deployments, applies
+resource-version-conditional strategic patches, preserves unrelated containers,
+and checks the returned replicas/resources. Authorization is checked before
+each Kubernetes request, and a tenant row lock prevents its namespace assignment
+from changing during execution.
+
+An optional `Idempotency-Key` identifies the operation; otherwise the server
+generates one. `X-CodeTether-Operation-Id` reports it on execution responses.
+Migration 065 stores the actor, target, requested action, and outcome before any
+external mutation. A completed retry with the same actor/target/request returns
+the recorded response. Conflicting keys return 409. Interrupted or ambiguous
+operations remain `running` or `unknown` and block further mutations for that
+namespace, including requests with a fresh key. These outcomes require operator
+reconciliation of the actual deployments and operation record; automatic replay
+and a reconciliation UI are not implemented.
+
+The Python scale, suspend, and resume routes are removed. Namespace deletion
+remains in Python pending its separate UID-preconditioned native implementation.
+PostgreSQL/OPA and local HTTP integration exercise all three controls, verify
+the durable record exists before requests, check replay, and inject an uncertain
+patch response.

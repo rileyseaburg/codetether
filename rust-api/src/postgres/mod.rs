@@ -671,3 +671,5 @@ pub mod admin_health;
 
 pub mod admin_instances;
 pub mod admin_dashboard;
+
+pub mod admin_instance_control;

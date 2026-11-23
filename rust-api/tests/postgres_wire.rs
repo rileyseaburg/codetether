@@ -2334,6 +2334,7 @@ fn exercise_conversation_runtime(
     exercise_admin_metrics(db, &runtime);
     exercise_admin_health(&runtime);
     exercise_admin_dashboard(db,&runtime,now);
+    exercise_admin_instance_control(db,&runtime);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -11119,4 +11120,57 @@ fn exercise_admin_dashboard<A>(db:&Database,runtime:&codetether_api::postgres::c
   let owned:Vec<_>=items.iter().filter(|v|matches!(v,Value::Object(o) if o.get("tenant_id")==Some(&Value::String("dashboard-tenant".into())))).collect();assert_eq!(owned.len(),1);
  }
  c.batch("DELETE FROM users WHERE id IN ('dashboard-u1','dashboard-u2'); DELETE FROM tenants WHERE id='dashboard-tenant'").unwrap();
+}
+
+fn exercise_admin_instance_control<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+ use codetether_api::{json::{self,Object,Value},http::{Request,client::LocalClient},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{admin_instance_control::handle,loop_http::Services}};
+ struct Identity(&'static str);
+ impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{
+  let Value::Object(mut o)=json::parse(r#"{"user_id":"instance-admin","tenant_id":"t1","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap()else{panic!()};
+  o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)
+ }}
+ let services=||Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles};
+ let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name,k8s_namespace) VALUES ('control-tenant','control-tenant','control-test')").unwrap();
+ let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+ listener.set_nonblocking(true).unwrap();
+ let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap();
+ let call=|suffix:&str,key:&str,role|handle(&Request{method:"POST".into(),target:format!("/v1/admin/instances/control-test/{suffix}"),headers:vec![codetether_api::http::Header{name:"idempotency-key".into(),value:key.as_bytes().to_vec()}],trailers:vec![],body:vec![]},&Identity(role),services(),&client);
+ assert_eq!(call("scale?tier=agency","control-denied","viewer").status,403);
+ assert_eq!(call("scale?tier=invalid","control-invalid","admin").status,422);
+ std::thread::scope(|scope|{
+  let server=scope.spawn(||{
+   let mut c=db.connect();
+   for step in 0..8{
+    let deadline=Instant::now()+Duration::from_secs(10);
+    let (mut socket,_)=loop{match listener.accept(){Ok(s)=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline,"missing Kubernetes request");std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let request=codetether_api::http::read_request(&mut std::io::BufReader::new(&socket)).unwrap();
+    let running=c.query("SELECT count(*)::text FROM admin_instance_operations WHERE namespace='control-test' AND status='running'",&[]).unwrap();
+    assert_eq!(running.rows,vec![vec![Some("1".into())]]);
+    if step%2==0{
+     assert_eq!(request.method,"GET");
+     assert_eq!(request.target,"/apis/apps/v1/namespaces/control-test/deployments?limit=100");
+     let body=json::parse(r#"{"kind":"DeploymentList","apiVersion":"apps/v1","metadata":{},"items":[{"metadata":{"name":"api","namespace":"control-test","uid":"uid-api","resourceVersion":"7"},"spec":{"replicas":1,"template":{"spec":{"containers":[{"name":"a2a-server"}]}}}}]}"#).unwrap();
+     codetether_api::http::write_response(&mut socket,&codetether_api::http::Response::json(200,&body),false).unwrap();
+    }else{
+     assert_eq!(request.method,"PATCH");
+     let Value::Object(mut patch)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap()else{panic!()};
+     let Some(Value::Object(spec))=patch.get("spec")else{panic!()};
+     assert_eq!(spec.get("replicas"),Some(&Value::from(match step{1=>2,3=>0,_=>1} as u64)));
+     patch.insert("metadata".into(),json::parse(r#"{"name":"api","namespace":"control-test","uid":"uid-api","resourceVersion":"8"}"#).unwrap());
+     codetether_api::http::write_response(&mut socket,&codetether_api::http::Response::json(if step==7{500}else{200},&Value::Object(patch)),false).unwrap();
+    }
+   }
+  });
+  for (suffix,key) in [("scale?tier=agency","control-scale"),("suspend","control-suspend"),("resume","control-resume")]{
+   let response=call(suffix,key,"admin");assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+   let cached=call(suffix,key,"admin");assert_eq!(cached.status,200);assert_eq!(json::parse(std::str::from_utf8(&cached.body).unwrap()).unwrap(),json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap());
+  }
+  assert_eq!(call("scale?tier=free","control-unknown","admin").status,503);
+  server.join().unwrap();
+ });
+ assert_eq!(call("scale?tier=free","control-unknown","admin").status,409);
+ assert_eq!(call("resume","control-new-key","admin").status,409);
+ assert_eq!(call("resume","control-scale","admin").status,409);
+ assert_eq!(c.query("SELECT status FROM admin_instance_operations WHERE id='control-unknown'",&[]).unwrap().rows,vec![vec![Some("unknown".into())]]);
+ c.batch("DELETE FROM admin_instance_operations WHERE namespace='control-test'; DELETE FROM tenants WHERE id='control-tenant'").unwrap();
 }
