@@ -6892,4 +6892,34 @@ fn forgejo_publication_pages_and_rechecks_authority() {
     setup.batch("UPDATE tasks SET metadata=jsonb_set(metadata,'{session_id}','\"session\"') WHERE id='task'; INSERT INTO session_messages(id,session_id,content,created_at) VALUES ('huge','session',repeat('x',600000),'2026-02-01');").unwrap();
     assert_eq!(forgejo_transcript::publish(&config,&binding,&mut remote,|_,_|Ok(())),Err(Error::Invalid));
     assert_eq!(remote.events.len(),105);
+    // The concrete HTTP operation publishes before linking and never claims
+    // workflow lifecycle ownership on behalf of an intermediate task.
+    setup.batch("DELETE FROM session_messages; INSERT INTO session_messages(id,session_id,role,content) VALUES ('only','session','assistant','hello');").unwrap();
+    for revoke_before_link in [false,true] {
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address=listener.local_addr().unwrap();
+    let server=std::thread::spawn(move || {
+        for method in ["GET","POST","PATCH"].into_iter().take(if revoke_before_link {2} else {3}) {
+            let (socket,_)=listener.accept().unwrap();let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(request.method,method);
+            let body=match method {
+                "GET"=>r#"{"events":[]}"#,
+                "POST"=>r#"{"id":1,"sequence":1}"#,
+                _=>{
+                    let text=std::str::from_utf8(&request.body).unwrap();assert!(!text.contains("status"));
+                    assert!(text.contains("external_session_id"));
+                    r#"{"id":7,"external_task_id":"task","external_session_id":"session"}"#
+                }
+            };
+            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let mut checks=0;
+    let result=forgejo_transcript::publish_http(&config,&binding,address,"synthetic-token",|_,_| {
+        checks+=1;
+        if revoke_before_link && checks>6 {Err(Error::Forbidden)} else {Ok(())}
+    });
+    assert_eq!(result,if revoke_before_link {Err(Error::Forbidden)} else {Ok(1)});
+    server.join().unwrap();
+    }
 }

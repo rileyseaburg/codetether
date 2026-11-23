@@ -11,8 +11,9 @@ use crate::{
 use std::{net::SocketAddr, time::Duration};
 
 pub struct Client {
-    http: LocalClient,
-    path: String,
+    pub(super) http: LocalClient,
+    pub(super) path: String,
+    pub(super) task: u64,
 }
 impl Client {
     /// The address must be loopback. No environment credentials or task-supplied URLs.
@@ -42,6 +43,7 @@ impl Client {
             .map_err(|_| Error::Invalid)?;
         Ok(Self {
             http,
+            task,
             path: format!(
                 "/api/v1/repos/{}/{}/agent/tasks/{task}/events",
                 segment(owner),
@@ -134,7 +136,7 @@ impl Transport for Client {
         Ok(())
     }
 }
-fn object(response: ClientResponse) -> Result<Object, ()> {
+pub(super) fn object(response: ClientResponse) -> Result<Object, ()> {
     if !(200..300).contains(&response.status) {
         return Err(());
     }
@@ -145,7 +147,7 @@ fn object(response: ClientResponse) -> Result<Object, ()> {
     };
     Ok(value)
 }
-fn number(value: &Value) -> Option<u64> {
+pub(super) fn number(value: &Value) -> Option<u64> {
     match value {
         Value::Number(n) => n.as_str().parse().ok(),
         _ => None,

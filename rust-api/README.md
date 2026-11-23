@@ -81,8 +81,13 @@ rejecting oversized messages without skipping them. Snapshot reads do not block
 workers; current task/session ownership is rechecked before every remote call.
 A 30-second job budget is checked between requests; each in-flight request
 retains its own 30-second transport deadline.
-Automatic scheduling, trusted binding provisioning, remote HTTPS, and task
-lifecycle updates remain unfinished.
+After a successful transcript pass, the HTTP publisher rechecks access and
+updates the external task/session link. This PATCH omits lifecycle state so a
+stage completion cannot reopen or complete its parent workflow. The separate
+`Client::set_workflow_state` operation accepts explicit workflow-owner state,
+result and error updates and validates the returned task/link/state receipt.
+Automatic scheduling, trusted binding provisioning, remote HTTPS, and workflow
+owner integration remain unfinished.
 Remote Forgejo transcript publication is not connected yet, so the Python
 output implementation remains until that replacement is verified.
 

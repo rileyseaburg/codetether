@@ -40,8 +40,16 @@ pub fn publish(
     config: &Config,
     binding: &Binding<'_>,
     transport: &mut impl Transport,
-    mut authorize: impl FnMut(&str, &Object) -> Result<(), Error>,
+    authorize: impl FnMut(&str, &Object) -> Result<(), Error>,
 ) -> Result<usize, Error> {
+    publish_snapshot(config, binding, transport, authorize).map(|(count, _)| count)
+}
+fn publish_snapshot(
+    config: &Config,
+    binding: &Binding<'_>,
+    transport: &mut impl Transport,
+    mut authorize: impl FnMut(&str, &Object) -> Result<(), Error>,
+) -> Result<(usize, String), Error> {
     if binding.tenant.is_empty()
         || binding.task.is_empty()
         || binding.remote_task == 0
@@ -134,29 +142,7 @@ pub fn publish(
             if started.elapsed() >= std::time::Duration::from_secs(30) {
                 return Err(Error::Unavailable);
             }
-            let mut current = config.connect().map_err(|_| Error::Unavailable)?;
-            execution_claim::command(&mut current, "BEGIN", Transaction::InTransaction)?;
-            let authority = one(
-                &mut current,
-                include_str!("../../sql/authorize_forgejo_publication.sql"),
-                &[
-                    Some(binding.task),
-                    Some(binding.tenant),
-                    Some(session_id),
-                    Some(binding.repository),
-                    Some(&binding.remote_task.to_string()),
-                ],
-            )?
-            .ok_or(Error::Forbidden)?;
-            let (Some(Value::Object(current_task)), Some(Value::Object(current_session))) =
-                (authority.get("task"), authority.get("session"))
-            else {
-                return Err(Error::Unavailable);
-            };
-            authorize("tasks:read", current_task)?;
-            authorize("sessions:read", current_session)?;
-            execution_claim::command(&mut current, "ROLLBACK", Transaction::Idle)?;
-            Ok(())
+            check_current(config, binding, session_id, &mut authorize)
         };
         let mut guarded = Guarded {
             transport,
@@ -171,7 +157,7 @@ pub fn publish(
         cursor = Some(next);
     }
     execution_claim::command(&mut conn, "ROLLBACK", Transaction::Idle)?;
-    Ok(published)
+    Ok((published, session_id.to_owned()))
 }
 struct Guarded<'a, T, F> {
     transport: &'a mut T,
@@ -204,7 +190,7 @@ pub fn publish_http(
     binding: &Binding<'_>,
     address: std::net::SocketAddr,
     token: &str,
-    authorize: impl FnMut(&str, &Object) -> Result<(), Error>,
+    mut authorize: impl FnMut(&str, &Object) -> Result<(), Error>,
 ) -> Result<usize, Error> {
     let mut client = crate::forgejo::client::Client::new(
         address,
@@ -213,5 +199,41 @@ pub fn publish_http(
         binding.remote_task,
     )
     .map_err(Error::Remote)?;
-    publish(config, binding, &mut client, authorize)
+    let (count, session) = publish_snapshot(config, binding, &mut client, &mut authorize)?;
+    check_current(config, binding, &session, &mut authorize)?;
+    client
+        .link_session(binding.task, &session)
+        .map_err(Error::Remote)?;
+    Ok(count)
+}
+
+fn check_current(
+    config: &Config,
+    binding: &Binding<'_>,
+    session_id: &str,
+    authorize: &mut impl FnMut(&str, &Object) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let mut current = config.connect().map_err(|_| Error::Unavailable)?;
+    execution_claim::command(&mut current, "BEGIN", Transaction::InTransaction)?;
+    let authority = one(
+        &mut current,
+        include_str!("../../sql/authorize_forgejo_publication.sql"),
+        &[
+            Some(binding.task),
+            Some(binding.tenant),
+            Some(session_id),
+            Some(binding.repository),
+            Some(&binding.remote_task.to_string()),
+        ],
+    )?
+    .ok_or(Error::Forbidden)?;
+    let (Some(Value::Object(current_task)), Some(Value::Object(current_session))) =
+        (authority.get("task"), authority.get("session"))
+    else {
+        return Err(Error::Unavailable);
+    };
+    authorize("tasks:read", current_task)?;
+    authorize("sessions:read", current_session)?;
+    execution_claim::command(&mut current, "ROLLBACK", Transaction::Idle)?;
+    Ok(())
 }

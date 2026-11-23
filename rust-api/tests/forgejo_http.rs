@@ -124,3 +124,92 @@ fn rejects_untrusted_destinations_and_invalid_credentials() {
     }
     assert!(Client::new(loopback, "token", "owner/repo", 0).is_err());
 }
+
+#[test]
+fn session_links_preserve_status_and_workflow_updates_are_explicit() {
+    use codetether_api::forgejo::lifecycle::State;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = Client::new(
+        listener.local_addr().unwrap(),
+        "synthetic-token",
+        "owner/repo",
+        7,
+    )
+    .unwrap();
+    let server = thread::spawn(move || {
+        for workflow in [false, true] {
+            let (socket, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(socket);
+            let request = http::read_request(&mut reader).unwrap();
+            assert_eq!(request.method, "PATCH");
+            assert_eq!(request.target, "/api/v1/repos/owner/repo/agent/tasks/7");
+            assert_eq!(
+                request.header_values("authorization").next(),
+                Some(b"token synthetic-token".as_slice())
+            );
+            let Value::Object(payload) =
+                json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap()
+            else {
+                panic!()
+            };
+            if workflow {
+                assert_eq!(payload["status"], Value::String("failed".into()));
+                assert_eq!(payload["error"], Value::String("execution failed".into()));
+            } else {
+                assert!(!payload.contains_key("status"));
+                assert!(!payload.contains_key("result"));
+                assert!(!payload.contains_key("error"));
+            }
+            let status = if workflow { "failed" } else { "cancelled" };
+            let body = format!(
+                r#"{{"id":7,"external_task_id":"task","external_session_id":"session","status":"{status}"}}"#
+            );
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        }
+    });
+    client.link_session("task", "session").unwrap();
+    client
+        .set_workflow_state(
+            "task",
+            "session",
+            State::Failed,
+            None,
+            Some("execution failed"),
+        )
+        .unwrap();
+    server.join().unwrap();
+}
+
+#[test]
+fn lifecycle_receipt_must_confirm_the_exact_task_and_link() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut client = Client::new(
+        listener.local_addr().unwrap(),
+        "synthetic-token",
+        "owner/repo",
+        7,
+    )
+    .unwrap();
+    let server = thread::spawn(move || {
+        let (socket, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(socket);
+        http::read_request(&mut reader).unwrap();
+        let body = r#"{"id":8,"external_task_id":"task","external_session_id":"session"}"#;
+        write!(
+            reader.get_mut(),
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    assert_eq!(
+        client.link_session("task", "session"),
+        Err(Error::OutcomeUnknown)
+    );
+    server.join().unwrap();
+}

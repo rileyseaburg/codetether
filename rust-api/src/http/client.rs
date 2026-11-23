@@ -54,6 +54,10 @@ impl LocalClient {
     pub fn post_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         self.request("POST", path, body)
     }
+    /// Apply a JSON update without retries or redirect following.
+    pub fn patch_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
+        self.request("PATCH", path, body)
+    }
     /// Read a JSON resource using the same bounded transport and no redirects.
     pub fn get_json(&self, path: &str) -> Result<ClientResponse, Error> {
         self.request("GET", path, &[])
@@ -114,7 +118,7 @@ impl Write for Timed {
         self.stream.flush()
     }
 }
-/// Parse a final GET/POST response; informational responses and upgrades are rejected.
+/// Parse a final GET/POST/PATCH response; informational responses and upgrades are rejected.
 pub fn read_response<R: io::BufRead>(reader: &mut R) -> Result<ClientResponse, Error> {
     let mut total = 0;
     let line = fields::next_line(reader, &mut total)?;
