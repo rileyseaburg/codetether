@@ -44,6 +44,7 @@ impl LocalClient {
         self.bearer = Some(token.into());
         Ok(self)
     }
+    pub fn address(&self) -> SocketAddr { self.address }
     /// Forgejo token authentication, subject to the same header validation.
     pub fn with_token(self, token: &str) -> Result<Self, Error> {
         let mut client = self.with_bearer(token)?;

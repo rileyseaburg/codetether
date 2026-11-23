@@ -2750,189 +2750,91 @@ separate Python router awaiting migration. Integration tests cover the default
 role synchronization step, pre-write durable records, verified assignment,
 snapshot commit, cached replay, key conflicts, and uncertain-write blocking.
 
-### Agent-identity provisioning contracts
+### Native workload-identity provisioning
 
-The native `agent_identity` module now validates provisioning requests, derives
-workload names, and builds identity receipts. Roles and groups are explicit,
-normalized, and deduplicated. Roles must exist in the supplied raw OPA catalog;
-`admin` and `a2a-admin` are prohibited. A persona name never grants authority.
-Callers must load the policy catalog once and use that same value for validation
-and receipt generation, so the recorded revision describes the approved roles.
+`POST /v1/admin/agent-identities` now runs entirely through native Rust. The
+request retains `provisioning_id`, `persona_id`, `display_name`, `realm_name`,
+`realm_roles`, and `groups`; successful creation and completed replay return 201
+with the existing response fields, including `forgejo_identity_id`.
 
-Workload names retain the Python algorithm: a normalized persona prefix plus
-ten hexadecimal characters from the provisioning ID's SHA-256 digest. The
-Kubernetes service-account name, Keycloak client ID, Forgejo username, email,
-SPIFFE ID, policy binding hash, and provenance ID remain stable. Namespace and
-trust-domain inputs are validated before constructing a SPIFFE path.
+Both `admin:access` and `admin:manage_users` are required. Authorization is
+rechecked before external requests, binding persistence, and completion.
+Persona names never imply authority: roles and groups are explicit, normalized,
+and deduplicated; roles must exist in the loaded policy catalog. Agents cannot
+receive `admin` or `a2a-admin`. The requested realm must match the managed realm.
 
-The policy revision preserves Python's sorted compact JSON and ASCII escaping,
-including Unicode surrogate pairs and legacy numeric formatting. A checked-in
-Python-standard-library fixture verifies the names and complete receipt,
-including Unicode, negative zero, exponent notation, and a large integer.
-Malformed requests and non-finite numeric policy values fail validation.
+The orchestrator performs these steps in order:
 
-This module performs no network or database operations. The workload-identity
-HTTP route and its Kubernetes, Keycloak, PostgreSQL, and Forgejo orchestration
-still run in Python until the native service integrations are implemented and
-verified. No Python provisioning modules have been removed for this slice.
+1. Admit an operation with its actor, original request, policy snapshot, resolved
+   namespace/SPIFFE ID, and gateway addresses.
+2. Create or verify the owned Kubernetes service account, recording its UID.
+3. Create or verify the owned Keycloak confidential client, update its service
+   account profile, and converge its managed realm roles and exact groups.
+4. Build the receipt and persist the immutable SPIFFE/Keycloak/OPA binding.
+5. Record publication intent, publish to Forgejo, save the acknowledged ID,
+   and mark the operation complete.
 
-### Native Kubernetes identity provisioning
+Migration 068 supplies ordered checkpoints and retained artifacts. Concurrent
+admission and changed actor/request/policy/target retries conflict. An exact
+completed replay returns the saved result without external writes. Failures
+retain an `unknown` operation; a process crash can leave it `running`. Both
+states block automatic replay. **Operator reconciliation is currently required
+for incomplete operations; there is no recovery endpoint yet.** Existing
+external objects and bindings are not rolled back after a later step fails.
 
-`agent_identity::kubernetes::ensure` creates or converges the deterministic
-service account through the authenticated local Kubernetes gateway. It uses
-[the core/v1 ServiceAccount API](https://kubernetes.io/docs/reference/kubernetes-api/core/service-account-v1/).
-Existing accounts must carry the exact persona and provisioning annotations;
-unmarked accounts, ownership mismatches, and terminating accounts are rejected.
-An account already carrying the expected management label requires no write.
+Configure all three dedicated authenticated loopback gateways:
 
-A metadata-only merge patch includes the observed UID and resource version,
-following Kubernetes' [conditional update guidance](https://kubernetes.io/docs/reference/using-api/api-concepts/).
-Only a structured ServiceAccount NotFound response permits creation; a proxy
-404 does not. Every attempted write is followed by an independent GET that
-checks ownership, management label, and—when updating—unchanged UID. An uncertain
-write response can succeed only when that read confirms the desired state.
-The routine issues at most three requests, rechecks authorization before each,
-and never retries a write blindly. It returns the verified UID for persistence
-by the upcoming provisioning orchestrator.
+| Setting | Purpose |
+|---|---|
+| `CODETETHER_IDENTITY_KUBE_GATEWAY_ADDR` / `_TOKEN` | Kubernetes endpoint and bearer credential |
+| `CODETETHER_IDENTITY_KEYCLOAK_GATEWAY_ADDR` / `_TOKEN` | Dedicated Keycloak provisioner endpoint and bearer credential |
+| `CODETETHER_IDENTITY_FORGEJO_GATEWAY_ADDR` / `_TOKEN` | Forgejo SPIFFE bridge endpoint and token credential |
+| `KEYCLOAK_AGENT_REALM` | Only realm permitted for workload provisioning |
+| `SPIFFE_TRUST_DOMAIN` | Validated trust domain for deterministic workload IDs |
+| `AGENT_IDENTITY_NAMESPACE` | Namespace; falls back to `KUBERNETES_NAMESPACE`, then `a2a-server` |
+| `CODETETHER_POLICY_DATA_FILE` | Absolute path to the raw OPA catalog; read once per request, bounded to 1 MiB |
 
-This step changes identity metadata only; it does not create token secrets or
-alter token automounting, image pull secrets, or Kubernetes RBAC assignments.
-Native tests cover creation, conditional patching, no-op replay, ownership
-conflict, replacement UID, incomplete writes, proxy errors, and revoked access.
-The Python provisioning path remains until the complete native orchestrator is
-wired and verified.
+Each `_ADDR` is a loopback socket address such as `127.0.0.1:18081`.
+Each `_TOKEN` is the full corresponding variable name, for example
+`CODETETHER_IDENTITY_KUBE_GATEWAY_TOKEN`. Gateways provide upstream TLS and
+scoped credentials. The Rust crate adds no third-party dependencies and does
+not fall back to human passwords or general-purpose administrator credentials.
+This endpoint does not install or configure those gateways.
 
-### Native Keycloak workload client creation
+Kubernetes uses the [core/v1 ServiceAccount API](https://kubernetes.io/docs/reference/kubernetes-api/core/service-account-v1/).
+Ownership annotations must match exactly. Metadata patches include the observed
+UID and resource version; unmarked, replaced, or terminating accounts are
+rejected. Token secrets, automount settings, and Kubernetes RBAC are unchanged.
 
-`agent_identity::keycloak_client::ensure` uses the standard
-[Keycloak Admin REST client endpoints](https://www.keycloak.org/docs-api/latest/rest-api/)
-to find or create the workload's confidential OIDC client. The caller supplies
-an explicit managed realm and a dedicated authenticated provisioner gateway;
-a different requested realm is rejected before network access.
+Keycloak uses its [Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/).
+Clients must be confidential, enabled, service-account-enabled, and marked with
+the exact SPIFFE ID; interactive and direct-grant flows remain disabled. Profile
+updates contain only email, verification, display name, and enabled state.
+Managed realm roles are verified by name and ID. Group lists are paginated;
+requested names resolve to top-level paths, and undesired memberships are
+removed without deleting group objects. Writes are reread and verified without
+blind retries. Group and role scans have explicit bounds and work budgets.
 
-Client lookup uses the exact client ID and requests up to two results to detect
-ambiguity. The client must be enabled, confidential, service-account-enabled,
-and marked with the workload's exact `codetether.spiffe_id`. Standard, implicit,
-and direct-access-grant flows must be disabled. Existing incompatible clients
-are rejected rather than modified or adopted. New clients are created with
-those settings; the routine neither fetches nor returns client secrets.
+Names and receipt hashes retain the Python algorithms, including sorted compact
+JSON, ASCII escaping, Unicode surrogate pairs, and numeric formatting. The
+binding writer verifies all unique identity coordinates in one transaction and
+rejects changed authority or tenant mappings. Unmapped realms retain a null
+tenant and do not thereby gain native SPIFFE tenant access.
 
-Every creation attempt is followed by another exact lookup and verification,
-including after conflicts or uncertain upstream responses. No blind write retry
-occurs. The function makes at most three requests and checks authorization before
-each one. Tests cover successful creation, replay, conflict reconciliation,
-uncertain responses, ambiguous results, missing clients, ownership/settings
-mismatches, and revoked authorization. Service-account profile updates, group
-convergence, and the complete provisioning endpoint still await native wiring.
+Forgejo publication uses the existing `POST /api/v1/spiffe/identities` extension,
+not a new protocol. Only receipt fields are transmitted; 200/201 must acknowledge
+a positive integer ID, while 409 is a conflict. No independent Forgejo read-back
+is assumed by this contract.
 
-### Native Keycloak service-account profile
+Native tests cover Python receipt compatibility, ownership refusal, pagination,
+conditional writes, uncertain results, profile/role/group convergence, immutable
+bindings, concurrent operation admission, ordered checkpoints, and publication.
+The PostgreSQL/OPA integration also exercises the whole successful sequence,
+cached replay, denied requests, and failed publication retaining an unknown
+operation. External services are simulated in these tests; no live provisioning
+or deployment was performed.
 
-`agent_identity::keycloak_account::ensure` composes the owned-client step with
-Keycloak's [service-account-user endpoint](https://www.keycloak.org/docs-api/latest/rest-api/).
-It obtains the subject through that client's dedicated endpoint, checks any
-returned `serviceAccountClientId`, and updates only `email`, `emailVerified`,
-`firstName`, and `enabled`. It does not copy upstream credentials, roles,
-groups, or arbitrary attributes into the update body.
-
-An already-correct profile requires no PUT. Otherwise, a fresh service-account
-read must show the same subject and all requested profile values, including
-after an uncertain write response. The client is then looked up again to verify
-that its UUID and SPIFFE ownership still match. Every request rechecks caller
-authorization; no write is automatically retried. Callers remain responsible
-for recording the operation durably before invoking this step.
-
-Tests cover profile updates, no-op replay, uncertain-write verification,
-subject/client replacement, conflicting service-account linkage, incomplete
-updates, revoked access, and omission of credentials from write payloads.
-The Python provisioning flow remains until group projection, durable binding,
-Forgejo receipt publication, and the native HTTP orchestration are complete.
-
-### Native Keycloak group membership
-
-`agent_identity::keycloak_groups::ensure` projects the requested groups onto an
-owned workload subject using [Keycloak's group APIs](https://www.keycloak.org/docs-api/latest/rest-api/).
-It scans top-level groups and user memberships with explicit 200-row pages,
-a 10,000-row bound, duplicate detection, and a 30-second work budget plus the
-current request timeout. Requested names resolve to exact top-level paths;
-a nested group with the same display name does not satisfy the request.
-
-Missing top-level groups are created and then looked up again, including after
-conflicts or uncertain responses. The routine reads current memberships twice
-before changing them, removes memberships outside the requested set, and adds
-missing memberships. Every write is followed by a complete membership read
-that must match the expected IDs and paths. It does not delete group objects
-or retry writes automatically. Authorization is rechecked before every request.
-
-Tests cover group creation, conflict reconciliation, no-op membership, nested
-name collisions, concurrent changes, failed removals/additions, uncertain writes,
-revoked authorization, pagination, and repeated IDs. Subject ownership and
-durable operation records are responsibilities of the enclosing provisioner;
-this helper alone does not expose an HTTP endpoint. The Python identity
-provisioning flow remains until native orchestration is completed and verified.
-
-### Native immutable identity bindings
-
-`postgres::agent_identity_binding::save` persists a verified provisioning receipt
-in the existing `agent_identity_bindings` schema. It validates normalized role
-and group claims, the SPIFFE ID, the policy-revision format, and the deterministic
-binding/provenance hashes before opening a transaction. The enclosing provisioner
-must authorize the request, validate roles against its policy snapshot, and
-verify ownership of the external identities before calling this function.
-
-An insert and exact replay verification execute in one transaction. All unique
-coordinates—provisioning ID, SPIFFE ID, Keycloak subject, binding ID, and provenance
-ID—must resolve to the same immutable row. Conflicting authority or identity
-values are rejected without replacing the stored binding. The realm's tenant
-mapping is locked while saving and included in replay verification; unmapped
-realms retain a null tenant, which does not grant native SPIFFE tenant access.
-
-PostgreSQL tests cover durable insert, exact and concurrent replay, persona
-conflicts, crossed SPIFFE/subject identities, forged provenance, changed tenant
-mapping, and unmapped realms. The Python repository remains in use until the
-native provisioning endpoint calls this writer and completes receipt publication.
-
-### Native Forgejo identity receipt publication
-
-`agent_identity::forgejo::publish` implements the existing CodeTether Forgejo
-SPIFFE bridge contract: `POST /api/v1/spiffe/identities`. The caller supplies an
-authenticated local gateway client configured with the dedicated Forgejo token
-(`with_token`); upstream TLS and credential handling remain at the gateway.
-Only the defined identity receipt fields are serialized. Unrelated fields from
-a larger internal record cannot leak into the request.
-
-Both 200 (replay) and 201 (creation) require a positive signed-64-bit-range integer
-`id`. Booleans, strings, fractional numbers, zero, negative values, and malformed
-responses are rejected. A 409 reports an immutable receipt conflict. Other
-statuses and transport failures are errors, with no automatic POST retry.
-The returned ID is an acknowledgment under the bridge's existing contract;
-there is no independent read-back endpoint assumed here.
-
-The enclosing provisioner must commit the binding and record the publication
-attempt before calling, then store the acknowledged ID durably. Tests verify
-the exact endpoint, token authentication scheme, receipt-field projection,
-creation/replay acknowledgment, conflict handling, malformed IDs, and denied
-requests. Python publication remains until the native endpoint orchestrates
-all steps and its recovery behavior is verified.
-
-### Durable identity provisioning checkpoints
-
-Migration 068 adds `agent_identity_operations`. Its admission step reserves both
-the provisioning ID and SPIFFE ID, recording the actor and approved request,
-policy snapshot, and resolved configuration supplied by the orchestrator.
-A concurrent attempt cannot start the same operation twice. Completed operations
-can replay only when actor, SPIFFE ID, and the complete recorded intent match.
-Running and unknown operations return a conflict rather than retrying effects.
-
-`postgres::agent_identity_operation` advances one checkpoint at a time:
-`admitted → workload → keycloak → bound → publishing → published`.
-Checkpoint artifacts accumulate instead of replacing earlier evidence. The
-orchestrator must record `publishing` before sending the Forgejo request and
-`published` only after its acknowledgment. Completion is permitted only after
-that final checkpoint. An uncertain operation retains its phase and artifacts
-when marked `unknown`; operator reconciliation is required before further work.
-
-The journal does not itself perform external calls or authorize requests. The
-native HTTP orchestrator still needs to connect these checkpoints to the tested
-Kubernetes, Keycloak, binding, and Forgejo steps. Database tests exercise
-concurrent first admission, checkpoint ordering, artifact retention, completion,
-exact replay, changed actor/intent, SPIFFE collisions, and unknown-state blocking.
+The Python provisioning API, orchestration, external clients, and replaced tests
+are removed. The Python binding reader/cache remains for legacy authentication
+until that remaining server path is retired. Other Python application areas and
+the overall executable cutover remain under migration.

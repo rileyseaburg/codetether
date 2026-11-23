@@ -137,6 +137,7 @@ impl<A: Authenticate> Runtime<A> {
         let conversion_stats = path == super::conversion_stats::PATH;
         let conversion_retry = path == super::conversion_retry::PATH;
         let funnel_state = path == super::funnel_state::PATH;
+        let agent_identity = path == super::agent_identity_provision::PATH;
         let admin_rbac = super::admin_role_assignment::matches(path) || matches!(path, super::admin_rbac::ROLES | super::admin_rbac::SYNC | super::admin_rbac_users::USERS);
         let admin_policy = super::admin_policy::matches(path);
         let admin_instance_control = super::admin_instance_control::matches(path);
@@ -215,6 +216,7 @@ impl<A: Authenticate> Runtime<A> {
             && !conversion_stats
             && !conversion_retry
             && !funnel_state
+            && !agent_identity
             && !admin_rbac
             && !admin_policy
             && !admin_instance_control
@@ -509,6 +511,9 @@ impl<A: Authenticate> Runtime<A> {
             return Some(super::funnel_state::handle(request,&identity,super::loop_http::Services {
                 database:&self.database,opa:&self.opa,roles:&self.roles,
             }));
+        }
+        if agent_identity {
+            return Some(super::agent_identity_provision::from_environment(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));
         }
         if admin_rbac {
             return Some(super::admin_rbac::from_environment(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));

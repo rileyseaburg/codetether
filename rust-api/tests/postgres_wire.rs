@@ -2342,6 +2342,7 @@ fn exercise_conversation_runtime(
     exercise_admin_role_assignment(db,&runtime);
     exercise_agent_identity_binding(db,&runtime);
     exercise_agent_identity_operation(db,&runtime);
+    exercise_agent_identity_provision(db,&runtime);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -11478,4 +11479,42 @@ fn exercise_agent_identity_operation<A>(db:&Database,runtime:&codetether_api::po
  assert_eq!(operation::begin(config,"actor","native-identity-unknown",second,&intent),Err(Error::Conflict));
  assert_eq!(operation::checkpoint(config,"native-identity-unknown",Phase::Admitted,Phase::Workload,&artifact),Err(Error::Conflict));
  c.batch("DELETE FROM agent_identity_operations WHERE provisioning_id IN ('native-identity-operation','native-identity-unknown')").unwrap();
+}
+
+fn exercise_agent_identity_provision<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+ use codetether_api::{agent_identity,json::{self,Object,Value},http::{Request,client::LocalClient},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{agent_identity_provision::{handle,Config,PATH},loop_http::Services}};
+ struct Identity(&'static str);
+ impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{let Value::Object(mut o)=json::parse(r#"{"user_id":"provision-admin","tenant_id":"t1","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap()else{panic!()};o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)}}
+ for failed in [false,true]{
+  let id=if failed{"native-provision-failed"}else{"native-provision-ok"};
+  let body=format!(r#"{{"provisioning_id":"{id}","persona_id":"manager","display_name":"Manager","realm_name":"r1","realm_roles":["viewer"],"groups":["engineering"]}}"#);
+  let catalog=json::parse(r#"{"roles":{"viewer":{"permissions":["task:read"]}}}"#).unwrap();let request=agent_identity::Request::parse(body.as_bytes(),&catalog).unwrap();let w=request.workload("a2a-server","codetether.run").unwrap();
+  let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap();
+  let config=Config{kubernetes:client.clone(),keycloak:client.clone(),forgejo:client,namespace:"a2a-server".into(),trust_domain:"codetether.run".into(),realm:"r1".into(),catalog};
+  let call=|role|handle(&Request{method:"POST".into(),target:PATH.into(),body:body.as_bytes().to_vec(),headers:vec![],trailers:vec![]},&Identity(role),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},&config);
+  assert_eq!(call("viewer").status,403);
+  std::thread::scope(|scope|{
+   let server=scope.spawn(||{
+    let mut c=db.connect();
+    for step in 0..9{
+     let end=Instant::now()+Duration::from_secs(10);let mut socket=loop{match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<end,"missing provisioning request {step}");std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
+     socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();let received=codetether_api::http::read_request(&mut std::io::BufReader::new(&socket)).unwrap();
+     assert_eq!(c.query("SELECT phase FROM agent_identity_operations WHERE provisioning_id=$1",&[Some(id)]).unwrap().rows,vec![vec![Some(if step==0{"admitted"}else if step==8{"publishing"}else{"workload"}.into())]]);
+     let response=match step{
+      0=>{assert_eq!(received.target,format!("/api/v1/namespaces/a2a-server/serviceaccounts/{}",w.service_account));format!(r#"{{"kind":"ServiceAccount","apiVersion":"v1","metadata":{{"name":"{}","namespace":"a2a-server","uid":"uid","resourceVersion":"7","labels":{{"app.kubernetes.io/managed-by":"codetether"}},"annotations":{{"codetether.io/persona-id":"manager","codetether.io/provisioning-id":"{id}"}}}}}}"#,w.service_account)},
+      1|3=>{assert_eq!(received.target,format!("/admin/realms/r1/clients?clientId={}&first=0&max=2",w.client_id));format!(r#"[{{"id":"client-uuid","clientId":"{}","protocol":"openid-connect","enabled":true,"publicClient":false,"standardFlowEnabled":false,"implicitFlowEnabled":false,"directAccessGrantsEnabled":false,"serviceAccountsEnabled":true,"attributes":{{"codetether.spiffe_id":"{}"}}}}]"#,w.client_id,w.spiffe_id)},
+      2=>{assert_eq!(received.target,"/admin/realms/r1/clients/client-uuid/service-account-user");format!(r#"{{"id":"{id}","email":"{}","emailVerified":true,"firstName":"Manager","enabled":true}}"#,w.email)},
+      4|5=>{assert_eq!(received.target,if step==4{"/admin/realms/r1/roles?first=0&max=200&briefRepresentation=true".into()}else{format!("/admin/realms/r1/users/{id}/role-mappings/realm")});r#"[{"id":"viewer-id","name":"viewer","clientRole":false}]"#.into()},
+      6|7=>{assert_eq!(received.target,if step==6{"/admin/realms/r1/groups?first=0&max=200&briefRepresentation=false".into()}else{format!("/admin/realms/r1/users/{id}/groups?first=0&max=200&briefRepresentation=false")});r#"[{"id":"engineering-id","name":"engineering","path":"/engineering"}]"#.into()},
+      _=>{assert_eq!(received.method,"POST");assert_eq!(received.target,"/api/v1/spiffe/identities");assert_eq!(c.query("SELECT tenant_id FROM agent_identity_bindings WHERE provisioning_id=$1",&[Some(id)]).unwrap().rows,vec![vec![Some("t1".into())]]);assert_eq!(json::parse(std::str::from_utf8(&received.body).unwrap()).unwrap(),request.receipt(&w,id,&config.catalog).unwrap());r#"{"id":73}"#.into()}
+     };
+     codetether_api::http::write_response(&mut socket,&codetether_api::http::Response::json(if failed&&step==8{503}else{200},&json::parse(&response).unwrap()),false).unwrap();
+    }
+   });
+   let first=call("admin");assert_eq!(first.status,if failed{503}else{201},"{}",String::from_utf8_lossy(&first.body));server.join().unwrap();
+   let replay=call("admin");assert_eq!(replay.status,if failed{409}else{201});if !failed{assert_eq!(json::parse(std::str::from_utf8(&first.body).unwrap()).unwrap(),json::parse(std::str::from_utf8(&replay.body).unwrap()).unwrap());}
+  });
+  let mut c=db.connect();assert_eq!(c.query("SELECT status FROM agent_identity_operations WHERE provisioning_id=$1",&[Some(id)]).unwrap().rows,vec![vec![Some(if failed{"unknown"}else{"completed"}.into())]]);
+  c.query("DELETE FROM agent_identity_bindings WHERE provisioning_id=$1",&[Some(id)]).unwrap();c.query("DELETE FROM agent_identity_operations WHERE provisioning_id=$1",&[Some(id)]).unwrap();
+ }
 }

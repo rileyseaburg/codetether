@@ -111,15 +111,6 @@ except ImportError:
     create_mcp_router = None
     MCPToolHandler = None
 
-# Import admin API for system overview
-try:
-    from .admin_api_bundle import router as admin_router
-
-    ADMIN_API_AVAILABLE = True
-except ImportError:
-    ADMIN_API_AVAILABLE = False
-    admin_router = None
-
 # Import automation API for third-party platforms
 try:
     from .automation_api import router as automation_api_router
@@ -604,11 +595,6 @@ class A2AServer:
             logger.info(
                 'OAuth 2.1 provider mounted (/.well-known/oauth-*, /oauth/*)'
             )
-
-        # Include admin API for system overview dashboard
-        if ADMIN_API_AVAILABLE and admin_router:
-            self.app.include_router(admin_router)
-            logger.info('Admin API router mounted at /v1/admin')
 
         # Include automation API for third-party platforms
         if AUTOMATION_API_AVAILABLE and automation_api_router:
