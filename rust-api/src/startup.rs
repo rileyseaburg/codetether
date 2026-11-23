@@ -17,6 +17,13 @@ struct CronReconciliation {
     cluster: codetether_api::cron::cluster_http::LocalCluster,
 }
 
+struct Billing {
+    token: std::path::PathBuf,
+    stripe: codetether_api::http::client::LocalClient,
+    cluster: Option<codetether_api::http::client::LocalClient>,
+    options: codetether_api::postgres::billing_worker::Options,
+}
+
 struct FunnelSnapshots {
     token: std::path::PathBuf,
     client: codetether_api::http::client::LocalClient,
@@ -24,6 +31,7 @@ struct FunnelSnapshots {
 }
 
 pub struct Application {
+    billing: Option<Billing>,
     funnel: Option<FunnelSnapshots>,
     reconciliation: Option<CronReconciliation>,
     issuer: TrustedIssuer,
@@ -113,6 +121,28 @@ impl Application {
         let health_scope = optional("CODETETHER_HEALTH_WORKSPACES")?;
         let loop_scope = optional("CODETETHER_LOOP_WORKSPACES")?;
         let token = optional("CODETETHER_SERVICE_TOKEN_FILE")?;
+        let billing = match optional("CODETETHER_BILLING_WORKER_ENABLED")?.as_deref() {
+            None | Some("false") => None,
+            Some("true") => {
+                let path=std::path::PathBuf::from(token.as_ref().ok_or("billing worker requires CODETETHER_SERVICE_TOKEN_FILE")?);
+                if !path.is_absolute(){return Err("billing worker requires an absolute service token path".into());}
+                let gateway=|prefix:&str|->Result<codetether_api::http::client::LocalClient,String>{
+                    let address=required(&format!("{prefix}_ADDR"))?.parse::<std::net::SocketAddr>().map_err(|_|format!("invalid {prefix}_ADDR"))?;
+                    if address.port()==0{return Err(format!("{prefix}_ADDR port must be nonzero"));}
+                    codetether_api::http::client::LocalClient::new(address,std::time::Duration::from_secs(15)).map_err(|_|format!("{prefix}_ADDR must be loopback"))?
+                        .with_bearer(&required(&format!("{prefix}_TOKEN"))?).map_err(|_|format!("invalid {prefix}_TOKEN"))
+                };
+                let scaling=match optional("CODETETHER_BILLING_SCALING_ENABLED")?.as_deref(){None|Some("false")=>false,Some("true")=>true,_=>return Err("CODETETHER_BILLING_SCALING_ENABLED must be true or false".into())};
+                let integer=|key:&str,default:u64,min:u64,max:u64|->Result<u64,String>{let value=optional(key)?.map(|s|s.parse::<u64>()).transpose().map_err(|_|format!("invalid {key}"))?.unwrap_or(default);if value<min || value>max{return Err(format!("{key} must be {min}..{max}"));}Ok(value)};
+                Some(Billing {token:path,stripe:gateway("CODETETHER_STRIPE_GATEWAY")?,cluster:if scaling{Some(gateway("CODETETHER_KUBE_GATEWAY")?)}else{None},options:codetether_api::postgres::billing_worker::Options {
+                    interval:std::time::Duration::from_secs(integer("CODETETHER_BILLING_INTERVAL_SECONDS",5,1,86400)?),
+                    initial_delay:std::time::Duration::from_secs(integer("CODETETHER_BILLING_INITIAL_DELAY_SECONDS",0,0,86400)?),
+                    batch_size:integer("CODETETHER_BILLING_BATCH_SIZE",25,1,100)? as u32,
+                    scaling_enabled:scaling,
+                }})
+            },
+            _=>return Err("CODETETHER_BILLING_WORKER_ENABLED must be true or false".into()),
+        };
         let funnel = match optional("CODETETHER_FUNNEL_SNAPSHOTS_ENABLED")?.as_deref() {
             None | Some("false") => None,
             Some("true") => {
@@ -195,7 +225,7 @@ impl Application {
             _ => return Err("CODETETHER_RECOVERY_ENABLED must be true or false".into()),
         };
         let cron = if cron_scope.is_some()
-            || (health_scope.is_none() && recovery.is_none() && loops.is_none() && cronjobs.is_none() && reconciliation.is_none() && funnel.is_none())
+            || (health_scope.is_none() && recovery.is_none() && loops.is_none() && cronjobs.is_none() && reconciliation.is_none() && funnel.is_none() && billing.is_none())
         {
             workspace_configuration(cron_scope, token.clone())?
         } else {
@@ -228,6 +258,7 @@ impl Application {
             None
         };
         Ok(Self {
+            billing,
             funnel,
             reconciliation,
             issuer,
@@ -282,6 +313,11 @@ impl Application {
             client
                 .ping()
                 .map_err(|_| "health event Redis connection failed")?;
+        }
+        if let Some(config)=self.billing {
+            let identity=Arc::new(codetether_api::postgres::keycloak_service::ServiceIdentity::new(runtime.authentication.users.clone(),config.token).map_err(|_|"background service credential verification failed")?);
+            runtime.start_billing_worker(identity,config.options,config.stripe,config.cluster).map_err(|_|"background billing startup failed")?;
+            eprintln!("Started authorized billing inbox worker");
         }
         if let Some(config) = self.funnel {
             let identity=Arc::new(codetether_api::postgres::keycloak_service::ServiceIdentity::new(

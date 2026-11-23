@@ -1857,12 +1857,12 @@ reuse of an event ID with different JSON returns 409. Unconfirmed commits return
 envelopes are rejected. No Keycloak bearer credential is required on this route;
 the endpoint secret authenticates it.
 
-**This inbox is disabled by default and has no background processor yet.**
-`CODETETHER_STRIPE_INBOX_ENABLED=true` opts into collection only. Configure
+**Inbox collection and background processing are disabled by default.**
+`CODETETHER_STRIPE_INBOX_ENABLED=true` enables collection. Configure
 `STRIPE_WEBHOOK_SECRET` and optionally `STRIPE_WEBHOOK_PREVIOUS_SECRET` for
-rotation. A 200 means durable receipt, not completed billing changes. Do not
-switch production billing delivery to this route until tenant, user, invoice,
-and checkout processors are connected. Secrets must be supplied by the deployment;
+rotation. A 200 means durable receipt, not completed billing changes. The worker
+configuration below enables tenant, user, invoice, and checkout processing.
+Secrets must be supplied by the deployment;
 this route does not fetch them from Vault. The Python billing webhook remains
 until processing has moved over.
 
@@ -1875,8 +1875,8 @@ consumers serialize on the inbox row and completed stages do not run again.
 Unknown customers leave the stage and receipt unchanged so account linking can
 be followed by a retry. Missing events and non-subscription events are explicit
 outcomes. This is an internal entry point, not an unauthenticated processing API.
-Overall inbox status remains pending: tenant, invoice, checkout, event-ordering,
-and background dispatch work are still required before enabling billing cutover.
+This stage leaves overall finalization to the dispatcher. Subscription event
+ordering and live gateway deployment verification remain cutover concerns.
 
 `postgres::tenant_subscription::process` handles the tenant stage of stored
 subscription-created, updated, and deleted events. It preserves the Python
@@ -1885,9 +1885,9 @@ behavior. Tenant changes and `tenant_processed_at` commit together; missing
 customers remain retryable and ambiguous customer ownership is rejected.
 Migration 056 adds this stage marker and `stripe_instance_actions`. When scaling
 is enabled, subscription updates record a scale or suspend action atomically
-with the tenant change. These actions are pending work: no native action executor
-is connected yet. Completing the tenant stage does not complete user billing or
-the overall event. Python billing remains until all stages and dispatch are wired.
+with the tenant change. The worker executes these through the guarded instance
+runner below. Completing the tenant stage does not complete user billing or
+the overall event.
 
 The tenant stage also handles subscription checkout completion: it resolves the
 signed session's client reference first, falls back to the linked customer,
@@ -1901,8 +1901,7 @@ receipts (migration 057). It records the invoice/customer, optional tenant,
 integer amount, currency, and attempt count, and completes the inbox event in
 the same transaction. Unknown customers can still be recorded. Neither invoice
 handler changes the plan or charges a customer. Delivery notifications were not
-implemented by the Python handlers and are not added here. User checkout lookup,
-instance action execution, and background dispatch remain pending.
+implemented by the Python handlers and are not added here.
 
 `postgres::user_checkout::process` performs user checkout synchronization from
 an authenticated inbox event. The trusted lookup runs without database locks;
@@ -1918,8 +1917,8 @@ The lookup adapter uses Stripe's standard
 over an explicitly configured loopback gateway, checks the response ID/type,
 and rejects redirects and non-200 responses. The deployment must authenticate
 upstream TLS and supply Stripe credentials and the API version (the current
-Stripe example uses `2026-11-18.endive`). No live Stripe gateway or background
-checkout worker has been enabled by this change.
+Stripe example uses `2026-11-18.endive`). Live Stripe gateway deployment has not
+been verified by the local fixture tests.
 
 `postgres::stripe_dispatch::process` dispatches authenticated inbox events to
 subscription, checkout, and invoice processors. It resumes completed stages
@@ -1930,8 +1929,7 @@ subscription finalization. Unsupported event types are recorded as ignored.
 Migration 058 stores the completion outcome and applied-owner flags. A failure
 of the final completion commit leaves earlier stage receipts intact for retry.
 An owner linked only after overall completion does not replay an old event.
-This remains a service entry point; the periodic worker and runtime configuration
-still need to be connected before enabling automatic inbox consumption.
+The periodic billing worker invokes this service entry point.
 
 `instance_scaling` provides the native Kubernetes deployment adapter for instance
 scale/suspend actions. It preserves free/pro/agency/enterprise CPU, memory, and
@@ -1944,7 +1942,7 @@ namespace is already suspended. Responses must confirm object identity and the
 requested settings. Partial failures remain errors and may be reconciled by
 re-listing current state; this is desired-state reconciliation, not an exactly-once
 remote operation. The gateway must authenticate Kubernetes TLS and credentials.
-The billing action queue and worker are not yet connected to this adapter.
+The billing action runner below connects this adapter to the queue.
 
 `postgres::stripe_instance::run` connects durable billing instance actions to
 that adapter. It requires live global admin authorization, claims actions in
@@ -1958,7 +1956,7 @@ completed actions. Crashes, partial writes, and unconfirmed completion commits
 block automatic replay and subsequent actions for that tenant; reconciliation
 is required. An already sent Kubernetes request cannot be revoked by a later
 policy or ownership change. This is not distributed exactly-once execution.
-The periodic billing worker remains to be connected.
+The periodic billing worker invokes this runner for pending instance actions.
 
 `Runtime::start_billing_worker` owns automatic inbox consumption and joins the
 worker during runtime shutdown. Configure its interval, initial delay, batch size
@@ -1971,5 +1969,28 @@ Keyset pagination rotates through pending events so an unlinked customer does
 not starve later events. Revocation and uncertain outcomes halt the worker and
 are visible through `billing_status`; transient processing errors are counted.
 Polling waits are interruptible, and shutdown joins any bounded in-flight work.
-Executable environment configuration is not connected yet, so normal startup
-does not automatically enable this worker.
+Executable startup enables the worker only when explicitly configured below.
+
+
+To enable processing at native executable startup:
+
+| Variable | Meaning / default |
+| --- | --- |
+| `CODETETHER_BILLING_WORKER_ENABLED` | `true` to start; defaults to `false` |
+| `CODETETHER_SERVICE_TOKEN_FILE` | Absolute path to a live Keycloak service JWT with global admin permission |
+| `CODETETHER_STRIPE_GATEWAY_ADDR` | Explicit nonzero loopback socket address |
+| `CODETETHER_STRIPE_GATEWAY_TOKEN` | Bearer credential for that gateway |
+| `CODETETHER_BILLING_INTERVAL_SECONDS` | Poll interval, 1–86400; default 5 |
+| `CODETETHER_BILLING_INITIAL_DELAY_SECONDS` | Initial delay, 0–86400; default 0 |
+| `CODETETHER_BILLING_BATCH_SIZE` | Events per page, 1–100; default 25 |
+| `CODETETHER_BILLING_SCALING_ENABLED` | `true` to execute instance scaling; defaults to `false` |
+| `CODETETHER_KUBE_GATEWAY_ADDR` | Nonzero loopback socket address, required when scaling is enabled |
+| `CODETETHER_KUBE_GATEWAY_TOKEN` | Kubernetes gateway bearer, required when scaling is enabled |
+
+Boolean flags accept exactly `true` or `false`. Invalid configuration or a service
+identity that cannot obtain global admin authorization fails startup before the
+listener opens. The service token is reread and verified during processing;
+expiry/revocation stops the worker. The gateways must handle authenticated upstream
+TLS, upstream credentials, and Stripe API versioning. These are not public proxy
+addresses. Collection may be enabled independently of processing, and processing
+may drain previously collected events while collection is disabled.
