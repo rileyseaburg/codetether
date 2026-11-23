@@ -5,7 +5,6 @@ Enhanced A2A agents that perform tasks and communicate with other agents.
 import asyncio
 import json
 import logging
-import re
 import uuid
 from typing import Any, Dict, List, Optional, Union
 from datetime import datetime
@@ -170,82 +169,7 @@ class EnhancedAgent:
 # Calculation and text analysis use the native calculate/analyze_text MCP tools.
 
 
-class MemoryAgent(EnhancedAgent):
-    """Agent that manages in-memory key-value storage for other agents."""
-
-    def __init__(self, message_broker=None):
-        super().__init__(
-            name="Memory Agent",
-            description="Manages key-value storage for other agents",
-            message_broker=message_broker
-        )
-        self._memory: Dict[str, Any] = {}
-
-    async def process_message(self, message: Message) -> Message:
-        """Process memory management requests."""
-        text = self._extract_text_content(message)
-
-        if not self._initialized:
-            await self.initialize()
-
-        result_text = self._handle_memory_request(text)
-        return Message(parts=[Part(type="text", content=result_text)])
-
-    def _handle_memory_request(self, text: str) -> str:
-        """Handle various types of memory requests."""
-        text_lower = text.lower()
-
-        if "store" in text_lower or "save" in text_lower or "remember" in text_lower:
-            return self._store(text)
-        elif "retrieve" in text_lower or "get" in text_lower or "recall" in text_lower:
-            return self._retrieve(text)
-        elif "list" in text_lower or "show" in text_lower:
-            return self._list_keys()
-        elif "delete" in text_lower or "remove" in text_lower or "forget" in text_lower:
-            return self._delete(text)
-        else:
-            return "I can help you store, retrieve, list, or delete information. Please specify what you'd like me to do."
-
-    def _store(self, text: str) -> str:
-        """Handle store requests."""
-        for pattern in [r"store (.+) as (.+)", r"save (.+) as (.+)", r"remember (.+) as (.+)"]:
-            match = re.search(pattern, text.lower())
-            if match:
-                value, key = match.group(1).strip(), match.group(2).strip()
-                self._memory[key] = value
-                return f"Stored '{value}' with key '{key}'"
-        return "Please use the format: 'store [value] as [key]' or 'save [value] as [key]'"
-
-    def _retrieve(self, text: str) -> str:
-        """Handle retrieve requests."""
-        for pattern in [r"retrieve (.+)", r"get (.+)", r"recall (.+)"]:
-            match = re.search(pattern, text.lower())
-            if match:
-                key = match.group(1).strip()
-                value = self._memory.get(key)
-                if value is not None:
-                    return f"Retrieved '{key}': {value}"
-                return f"No data found for key '{key}'"
-        return "Please specify what you'd like to retrieve: 'retrieve [key]' or 'get [key]'"
-
-    def _list_keys(self) -> str:
-        """Handle list requests."""
-        keys = list(self._memory.keys())
-        if keys:
-            return f"Stored keys ({len(keys)}): {', '.join(keys)}"
-        return "No data stored in memory"
-
-    def _delete(self, text: str) -> str:
-        """Handle delete requests."""
-        for pattern in [r"delete (.+)", r"remove (.+)", r"forget (.+)"]:
-            match = re.search(pattern, text.lower())
-            if match:
-                key = match.group(1).strip()
-                if key in self._memory:
-                    del self._memory[key]
-                    return f"Deleted key '{key}'"
-                return f"Key '{key}' not found"
-        return "Please specify what you'd like to delete: 'delete [key]' or 'remove [key]'"
+# Key-value memory uses the native tenant-scoped agent_memory MCP tool.
 
 
 # Media commands are provided by the native Rust media_session MCP tool.
@@ -259,7 +183,6 @@ def initialize_agent_registry(message_broker=None):
     """Initialize the agent registry with message broker support."""
     global ENHANCED_AGENTS
     ENHANCED_AGENTS = {
-        "memory": MemoryAgent(message_broker=message_broker),
     }
 
 

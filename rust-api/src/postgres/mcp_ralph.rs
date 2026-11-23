@@ -59,6 +59,7 @@ pub fn invoke<A>(
             | "media_session"
             | "calculate"
             | "analyze_text"
+            | "agent_memory"
     ) {
         return None;
     }
@@ -76,6 +77,9 @@ pub fn invoke<A>(
             None => &empty,
             _ => return Err(HandlerError::InvalidParams),
         };
+        if name == "agent_memory" {
+            return super::mcp_memory::invoke(args,&Verified(user),Services {database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles});
+        }
         if matches!(name.as_str(), "calculate" | "analyze_text") {
             return super::mcp_builtin::invoke(name,args,&Verified(user),Services {database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles});
         }
@@ -414,6 +418,7 @@ fn definitions() -> Value {
  {"name":"ralph_list_runs","description":"List Ralph runs in your tenant, newest first.","inputSchema":{"type":"object","properties":{"status":{"type":"string","enum":["pending","running","completed","failed","cancelled"]},"limit":{"type":"integer","minimum":1,"maximum":200,"default":20}},"additionalProperties":false}}
 ]"#).expect("static tool schemas");
     if let Value::Array(entries) = &mut tools {
+        entries.push(super::mcp_memory::definition());
         entries.extend(super::mcp_builtin::definitions());
         entries.push(super::mcp_media::definition());
         entries.push(super::mcp_models::definition());

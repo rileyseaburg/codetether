@@ -21482,3 +21482,11 @@ mod voice;
 fn native_voice_api_preserves_ownership_and_target_authority() {
     voice::run();
 }
+
+#[path = "support/agent_memory.rs"]
+mod agent_memory;
+#[test]
+#[ignore = "requires Docker, postgres:16-alpine and OPA; native agent memory"]
+fn native_agent_memory_is_durable_scoped_and_atomic() {
+    agent_memory::exercise();
+}

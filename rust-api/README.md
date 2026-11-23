@@ -9683,7 +9683,7 @@ roles require `voice:delete` in addition to `voice:write`. Room inspection requi
 `voice:read`. Generic media room creation does not dispatch a voice worker.
 
 The Python `MediaAgent`, bridge module, and their superseded tests are removed.
-The legacy memory agent remains until its own migration. Python LiveKit package dependencies remain because `apps/voice-agent`
+All four legacy built-in agents now have native MCP replacements. Python LiveKit package dependencies remain because `apps/voice-agent`
 and `apps/remote_employee` still use them. Native LiveKit unit tests and the
 PostgreSQL/OPA integration test cover command parsing, generic room creation,
 join/inspection, spoofed identities, foreign rooms, and restricted API keys;
@@ -9722,7 +9722,49 @@ implementations for 22 cases. Native unit tests separately exercise signed
 operands and bounded/non-finite inputs. The ignored OPA integration test verifies
 role permissions, API-key scopes, and authorization revocation; run
 `cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test builtin_tools -- --include-ignored`.
-The remaining Python memory-agent test now exercises storage/retrieval directly
-instead of skipping because of a stale imported registry dictionary. Historical
+The memory-agent behavior is verified by the native PostgreSQL tests described
+below. Historical
 Python examples that select calculator or analysis registry entries should use
 the MCP tools above; they no longer start these removed local agents.
+
+
+### Durable agent memory
+
+The `agent_memory` MCP tool replaces Python's process-local memory agent. Pass
+one `command` string, for example:
+
+```json
+{"name":"agent_memory","arguments":{"command":"store project notes as context"}}
+{"name":"agent_memory","arguments":{"command":"get context"}}
+{"name":"agent_memory","arguments":{"command":"list keys"}}
+{"name":"agent_memory","arguments":{"command":"forget context"}}
+```
+
+Keys and values are lowercased, matching the old command interface. Overwriting a
+key keeps its insertion position; deleting and recreating it moves it to the
+end. Command verbs are matched as words, so `forget` now deletes rather than
+accidentally matching `get`. The response is in `structuredContent.text`.
+
+Migration 144 creates `agent_memory_entries`. Memory is shared by authorized
+users and agents within a tenant and survives process restarts. Reads/help
+require `agent:read`; writes/deletes require `agent:write`. The tenant row is
+locked during operations, and authorization is checked before access and again
+before commit. Revocation rolls back mutations. Each tenant may store 1,000
+keys; keys are at most 256 UTF-8 bytes without control characters, values at most
+8 KiB, and command input at most 16 KiB. A full namespace still permits updating
+or deleting existing keys. Commit uncertainty is returned as an unavailable
+operation, never reported as confirmed success.
+
+The old Python class and its tests are removed; the legacy broker scaffolding
+remains for its separate migration. No running Python dictionary is automatically
+imported: existing process-local values must be explicitly stored through the
+native tool before that process is retired. No existing archive is deleted.
+
+`tests/fixtures/agent-memory.json` captures 15 commands and responses from the
+Python implementation. The PostgreSQL integration test additionally verifies
+migration re-entry, separate connections, tenant isolation, mutation rollback,
+concurrent quota enforcement, and MCP authorization. Run:
+
+```bash
+cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test postgres_wire native_agent_memory_is_durable_scoped_and_atomic -- --ignored --exact
+```

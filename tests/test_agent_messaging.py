@@ -4,7 +4,7 @@ Tests for agent-to-agent messaging functionality.
 
 import asyncio
 import pytest
-from a2a_server.enhanced_agents import EnhancedAgent, MemoryAgent
+from a2a_server.enhanced_agents import EnhancedAgent
 from a2a_server.message_broker import InMemoryMessageBroker
 from a2a_server.models import Message, Part
 
@@ -173,26 +173,6 @@ async def test_event_aggregation():
     assert len(aggregator.received_events) >= 2
 
     await broker.stop()
-
-
-@pytest.mark.asyncio
-async def test_remaining_memory_agent():
-    """Exercise the remaining legacy memory agent without a stale registry alias."""
-    broker = InMemoryMessageBroker()
-    await broker.start()
-    try:
-        memory = MemoryAgent(message_broker=broker)
-        await memory.initialize(broker)
-        stored = await memory.process_message(Message(parts=[
-            Part(type="text", content="store test value as test_key")
-        ]))
-        assert stored.parts[0].text == "Stored 'test value' with key 'test_key'"
-        recalled = await memory.process_message(Message(parts=[
-            Part(type="text", content="get test_key")
-        ]))
-        assert recalled.parts[0].text == "Retrieved 'test_key': test value"
-    finally:
-        await broker.stop()
 
 
 @pytest.mark.asyncio

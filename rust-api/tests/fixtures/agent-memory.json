@@ -1,0 +1,62 @@
+[
+  {
+    "command": "list keys",
+    "response": "No data stored in memory"
+  },
+  {
+    "command": "store Mixed Value as FIRST",
+    "response": "Stored 'mixed value' with key 'first'"
+  },
+  {
+    "command": "save second as another",
+    "response": "Stored 'second' with key 'another'"
+  },
+  {
+    "command": "get FIRST",
+    "response": "Retrieved 'first': mixed value"
+  },
+  {
+    "command": "list keys",
+    "response": "Stored keys (2): first, another"
+  },
+  {
+    "command": "remember Changed as first",
+    "response": "Stored 'changed' with key 'first'"
+  },
+  {
+    "command": "list keys",
+    "response": "Stored keys (2): first, another"
+  },
+  {
+    "command": "delete first",
+    "response": "Deleted key 'first'"
+  },
+  {
+    "command": "list keys",
+    "response": "Stored keys (1): another"
+  },
+  {
+    "command": "store Third as first",
+    "response": "Stored 'third' with key 'first'"
+  },
+  {
+    "command": "list keys",
+    "response": "Stored keys (2): another, first"
+  },
+  {
+    "command": "recall missing",
+    "response": "No data found for key 'missing'"
+  },
+  {
+    "command": "remove missing",
+    "response": "Key 'missing' not found"
+  },
+  {
+    "command": "store value as key as last",
+    "response": "Stored 'value as key' with key 'last'"
+  },
+  {
+    "command": "get last",
+    "response": "Retrieved 'last': value as key"
+  }
+]

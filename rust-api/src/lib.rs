@@ -88,3 +88,5 @@ pub mod monitor_ui;
 pub mod livekit;
 
 pub mod builtin_agents;
+
+pub mod agent_memory;

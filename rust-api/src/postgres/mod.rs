@@ -1087,3 +1087,6 @@ pub mod livekit_token;
 pub mod mcp_media;
 
 pub mod mcp_builtin;
+
+pub mod agent_memory;
+pub mod mcp_memory;

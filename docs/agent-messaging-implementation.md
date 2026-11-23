@@ -23,7 +23,7 @@ This document summarizes the implementation of agent-to-agent messaging capabili
 **Updated Agent Classes:**
 - Calculation uses the authenticated Rust `calculate` MCP tool.
 - Text analysis uses the authenticated Rust `analyze_text` MCP tool.
-- `MemoryAgent` - Now supports messaging
+- Key-value memory uses the authenticated, tenant-scoped Rust `agent_memory` MCP tool.
 - Media commands now use the authenticated Rust `media_session` MCP tool; the legacy `MediaAgent` broker callback is retired.
 
 **Updated Functions:**
