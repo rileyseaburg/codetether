@@ -5344,3 +5344,19 @@ return 422. Malformed stored logs fail closed; records above 900,000 encoded
 bytes return 413. Responses are not cacheable. Ralph execution and its legacy
 aggregate SSE stream are separate migration work; this endpoint does not start
 or advance a run.
+
+`GET /v1/ralph/runs` and `GET /v1/ralph/runs/{run_id}` use the same
+`ralph:read` authorization and tenant boundary. Lists return the existing JSON
+array shape, newest creation time first, with ID as a deterministic tie-breaker.
+`status` accepts pending/running/completed/failed/cancelled; `limit` defaults to
+50 and accepts 1–200. Single-run reads reject query parameters. Unknown or
+duplicate filters and request bodies return 422. Missing, foreign and unowned
+runs return 404 on individual reads and are excluded from lists.
+
+Responses preserve PRD aliases (`branchName`, `userStories`,
+`acceptanceCriteria`), story-result defaults and the legacy `codebase_id` field,
+now sourced from the persisted `workspace_id`. Internal columns and unknown
+PRD/story fields are excluded. Malformed stored values fail closed with 503;
+SQL bounds the combined encoded page at 900,000 bytes before transport, and the
+public projection is checked again before sending. Oversized pages return 413;
+callers can lower the list limit. These routes do not mutate run state.

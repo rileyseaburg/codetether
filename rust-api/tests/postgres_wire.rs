@@ -2389,6 +2389,7 @@ fn exercise_conversation_runtime(
     exercise_task_requeue(db,&runtime,now);
     exercise_stuck_tasks(db,&runtime,now);
     exercise_ralph_logs(db,&runtime,now);
+    exercise_ralph_runs(db,&runtime,now);
     exercise_knative_cleanup(db,&runtime,now);
     exercise_knative_cleanup_cycle(db,&mut runtime,now);
     exercise_agent_trigger_journal(db,&runtime);
@@ -18336,4 +18337,34 @@ fn exercise_ralph_logs<A:codetether_api::postgres::conversation_runtime::Authent
  c.batch("UPDATE ralph_runs SET logs=jsonb_build_array(jsonb_build_object('message',repeat('x',900001))) WHERE id='logs-owned'").unwrap();
  assert_eq!(call("logs-owned","","viewer").status,413);
  c.batch("DELETE FROM ralph_runs WHERE id IN ('logs-owned','logs-foreign','logs-unowned')").unwrap();
+}
+
+fn exercise_ralph_runs<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+ use codetether_api::{http::Request,json::{self,Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{ralph_runs,loop_http::Services}};
+ struct Identity(bool);
+ impl IdentityVerifier for Identity {fn verify(&self)->Result<Object,AccessError>{Ok(Object::from([("user_id".into(),Value::String("run-reader".into())),("tenant_id".into(),Value::String("t1".into())),("roles".into(),Value::Array(vec![Value::String("viewer".into())])),("auth_source".into(),Value::String(if self.0 {"keycloak"} else {"api_key"}.into()))]))}}
+ let mut c=db.connect();
+ c.batch(r#"INSERT INTO ralph_runs(id,tenant_id,workspace_id,prd,status,created_at) VALUES('native-run-a','t1','workspace-a','{"project":"Project","branchName":"branch","userStories":[]}','pending','2026-01-01'),('native-run-b','t1',NULL,'{}','completed','2026-01-02'),('native-run-foreign','t2',NULL,'{}','pending','2026-01-03'),('native-run-unowned',NULL,NULL,'{}','pending','2026-01-04')"#).unwrap();
+ let request=|suffix:&str|Request{method:"GET".into(),target:format!("/v1/ralph/runs{suffix}"),headers:vec![],body:vec![],trailers:vec![]};
+ let call=|suffix:&str,allowed|ralph_runs::handle(&request(suffix),&Identity(allowed),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},now);
+ let decode=|r:codetether_api::http::Response|{assert_eq!(r.status,200,"{}",String::from_utf8_lossy(&r.body));json::parse(std::str::from_utf8(&r.body).unwrap()).unwrap()};
+ assert_eq!(runtime.handle(&request(""),now).unwrap().status,401);
+ assert_eq!(runtime.handle(&request("/native-run-a"),now).unwrap().status,401);
+ assert_eq!(call("",false).status,403);
+ let Value::Array(list)=decode(call("?limit=1",true))else{panic!()};
+ assert_eq!(list.len(),1);let Value::Object(first)=&list[0]else{panic!()};assert_eq!(first["id"],Value::String("native-run-b".into()));
+ let Value::Array(list)=decode(call("?status=pending",true))else{panic!()};
+ assert_eq!(list.len(),1);
+ let Value::Object(run)=decode(call("/native-run-a",true))else{panic!()};
+ assert_eq!(list[0],Value::Object(run.clone()));
+ assert_eq!(run["codebase_id"],Value::String("workspace-a".into()));
+ assert!(!run.contains_key("tenant_id"));
+ for suffix in ["/missing","/native-run-foreign","/native-run-unowned"]{assert_eq!(call(suffix,true).status,404);}
+ for suffix in ["?limit=0","?limit=201","?status=invalid","?status=pending&status=pending","?tenant_id=t2","/native-run-a?limit=1"]{assert_eq!(call(suffix,true).status,422);}
+ c.batch("UPDATE ralph_runs SET status='broken' WHERE id='native-run-a'").unwrap();
+ assert_eq!(call("/native-run-a",true).status,503);
+ c.batch("UPDATE ralph_runs SET status='pending',logs=jsonb_build_array(jsonb_build_object('message',repeat('x',500000))) WHERE tenant_id='t1'").unwrap();
+ assert_eq!(call("",true).status,413);
+ assert_eq!(call("/native-run-a",true).status,200);
+ c.batch("DELETE FROM ralph_runs WHERE id IN ('native-run-a','native-run-b','native-run-foreign','native-run-unowned')").unwrap();
 }

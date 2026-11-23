@@ -953,25 +953,6 @@ async def trigger_recovery():
     return {'status': 'recovery_complete'}
 
 
-@ralph_router.get('/runs', response_model=List[RalphRun])
-async def list_ralph_runs(
-    status: Optional[str] = None,
-    limit: int = 50,
-):
-    """List Ralph runs, optionally filtered by status."""
-    db_runs = await db.db_list_ralph_runs(status=status, limit=limit)
-    return [db_run_to_model(r) for r in db_runs]
-
-
-@ralph_router.get('/runs/{run_id}', response_model=RalphRun)
-async def get_ralph_run(run_id: str):
-    """Get a specific Ralph run by ID."""
-    db_run = await db.db_get_ralph_run(run_id)
-    if not db_run:
-        raise HTTPException(status_code=404, detail='Ralph run not found')
-    return db_run_to_model(db_run)
-
-
 @ralph_router.post('/runs/{run_id}/cancel')
 async def cancel_ralph_run(run_id: str):
     """Cancel a running Ralph run."""
