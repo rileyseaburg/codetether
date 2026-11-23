@@ -71,7 +71,7 @@ reservations open connections through that configuration.
 Integration-tested areas include:
 
 - Tenant-scoped task creation, discovery, claims, leases, checkpoints, completion, cancellation, release/retry, and worker SSE delivery.
-- Worker registration/discovery, workspace and conversation access, and task-backed remote session resume.
+- Worker registration/discovery, worker-confirmed workspace registration, workspace and conversation access, and task-backed remote session resume.
 - Persistent cognition loops and recovery; rule CRUD; event/health evaluation; cron dispatch and an owned periodic worker.
 - Five-field cron expressions and named timezones, including recurring DST, skipped times, and repeated times.
 - Health-check CRUD, task-queue probes, and measured tenant task metrics.

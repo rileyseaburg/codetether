@@ -1800,3 +1800,29 @@ Validation passed: the complete regular check (312 passed, no failures,
 14 isolated PostgreSQL tests (five schema plus nine wire/runtime tests).
 Both Unix and TCP shared-runtime variants passed. Session logs are
 /tmp/runtime-tcp-full-check.log and /tmp/runtime-tcp-full-postgres.log.
+
+### Worker-confirmed workspace registration (2026-11-23)
+
+POST /v1/agent/workspaces now supports the worker-confirmed registration path
+in the shared Rust runtime. It requires a verified worker identity and an
+existing worker row in that tenant. A submitted worker_id must match that
+identity. Ownership and initial status come from the server, not request
+fields; remote paths are recorded without accessing the API host filesystem.
+
+Registration and addition to the worker's advertised workspace list commit
+atomically. Repeating an explicit workspace_id can update metadata only when
+tenant, worker, and path match the existing binding. The handler refuses
+reassignment of another worker's workspace or relocation of existing
+session/task data. Optional Git metadata is preserved when omitted on repeat
+registration. Unknown fields, inline Git tokens, and VM provisioning requests
+are rejected. An uncertain commit returns the workspace ID for reconciliation.
+
+This implements worker confirmation only. UI-originated validation scheduling,
+Git clone dispatch/credential storage, and VM provisioning remain migration
+gaps. The executable still has not activated the shared application runtime.
+
+Validation passed: strict all-target Clippy and the isolated PostgreSQL
+conversation/runtime test, including verified-worker mismatch, tenant
+conflicts, path immutability, repeat registration without duplicate
+advertisements, metadata updates, and rollback of both workspace creation and
+worker advertisement on deferred commit failure.

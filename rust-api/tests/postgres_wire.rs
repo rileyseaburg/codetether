@@ -4524,6 +4524,7 @@ fn exercise_loop_http(db: &Database, address: std::net::SocketAddr) {
     exercise_rule_reads(db,address);
     exercise_rule_mutations(db,address);
     exercise_workspace_details(db,address);
+    exercise_workspace_registration(db,address);
     exercise_profile_reads(db,address);
     exercise_agent_definition_reads(db,address);
     exercise_profile_writes(db,address);
@@ -5902,4 +5903,45 @@ fn tcp_transport_runs_real_queries_and_executable_migrations() {
     assert!(String::from_utf8_lossy(&repeated.stderr).contains("0 applied"));
     assert!(matches!(session.query("SELECT no_such_tcp_column",&[]),Err(Error::Server(_))));
     assert!(matches!(session.query("SELECT 1",&[]),Err(Error::Closed)));
+}
+
+
+fn exercise_workspace_registration(db:&Database,address:std::net::SocketAddr) {
+    use codetether_api::{http::client::LocalClient,json::{self,Value}};
+    let client=LocalClient::new(address,Duration::from_secs(5)).unwrap().with_bearer("synthetic-test-credential").unwrap();
+    let path="/v1/agent/workspaces";
+    let mut probe=db.connect();
+    let original=probe.query("SELECT advertised_workspaces::text FROM workers WHERE worker_id='worker-two'",&[]).unwrap().rows[0][0].clone();
+    probe.batch("INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('register-foreign','Foreign','/remote','t2');").unwrap();
+    assert_eq!(LocalClient::new(address,Duration::from_secs(5)).unwrap().post_json(path,b"{}").unwrap().status,401);
+    assert_eq!(client.get_json(path).unwrap().status,405);
+    for body in [r#"{}"#,r#"{"worker_id":"worker-two","name":"Test"}"#,
+        r#"{"worker_id":"worker-two","name":"Test","path":"/remote","tenant_id":"t2"}"#,
+        r#"{"worker_id":"worker-two","name":"Test","path":"/remote","runtime":"vm"}"#,
+        r#"{"worker_id":"worker-two","name":"Test","path":"/remote","git_token":"secret"}"#] {
+        assert_eq!(client.post_json(path,body.as_bytes()).unwrap().status,422,"{body}");
+    }
+    assert_eq!(client.post_json(path,br#"{"worker_id":"someone-else","name":"Test","path":"/remote"}"#).unwrap().status,403);
+    let body=br#"{"workspace_id":"register-own","worker_id":"worker-two","name":"Test","path":"/remote","git_url":"https://example.test/repo.git","git_branch":"dev","agent_config":{"model":"example"}}"#;
+    let created=client.post_json(path,body).unwrap();
+    assert_eq!(created.status,200);
+    let Value::Object(created)=json::parse(std::str::from_utf8(&created.body).unwrap()).unwrap() else {panic!("response");};
+    let Value::Object(workspace)=&created["workspace"] else {panic!("workspace");};
+    assert_eq!(workspace["tenant_id"],Value::String("t1".into()));
+    assert_eq!(workspace["worker_id"],Value::String("worker-two".into()));
+    assert_eq!(workspace["git_branch"],Value::String("dev".into()));
+    assert_eq!(client.post_json(path,body).unwrap().status,200);
+    assert_eq!(probe.query("SELECT count(*)::text FROM workers,jsonb_array_elements_text(advertised_workspaces) item WHERE worker_id='worker-two' AND item='register-own'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    assert_eq!(client.post_json(path,br#"{"workspace_id":"register-own","worker_id":"worker-two","name":"Updated","path":"/remote"}"#).unwrap().status,200);
+    assert_eq!(probe.query("SELECT name,git_branch FROM workspaces WHERE id='register-own'",&[]).unwrap().rows,vec![vec![Some("Updated".into()),Some("dev".into())]]);
+    assert_eq!(client.post_json(path,br#"{"workspace_id":"register-own","worker_id":"worker-two","name":"Moved","path":"/other"}"#).unwrap().status,409);
+    assert_eq!(client.post_json(path,br#"{"workspace_id":"register-foreign","worker_id":"worker-two","name":"Stolen","path":"/remote"}"#).unwrap().status,409);
+    probe.batch("CREATE FUNCTION reject_workspace_registration() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='register-rollback' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_workspace_registration AFTER INSERT ON workspaces DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_workspace_registration();").unwrap();
+    let failed=client.post_json(path,br#"{"workspace_id":"register-rollback","worker_id":"worker-two","name":"Rollback","path":"/rollback"}"#).unwrap();
+    assert_eq!(failed.status,503);
+    assert!(String::from_utf8(failed.body).unwrap().contains("register-rollback"));
+    assert_eq!(probe.query("SELECT count(*)::text FROM workspaces WHERE id='register-rollback'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(probe.query("SELECT (advertised_workspaces ? 'register-rollback')::text FROM workers WHERE worker_id='worker-two'",&[]).unwrap().rows,vec![vec![Some("false".into())]]);
+    probe.batch("DROP TRIGGER reject_workspace_registration ON workspaces; DROP FUNCTION reject_workspace_registration(); DELETE FROM workspaces WHERE id IN ('register-own','register-foreign');").unwrap();
+    probe.query("UPDATE workers SET advertised_workspaces=$1::jsonb WHERE worker_id='worker-two'",&[original.as_deref()]).unwrap();
 }

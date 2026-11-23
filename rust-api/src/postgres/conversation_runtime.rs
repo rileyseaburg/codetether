@@ -92,6 +92,7 @@ impl<A: Authenticate> Runtime<A> {
         let read = history_http::route(path).is_some()
             || session_details_http::route(path).is_some()
             || session_listing_http::route(path).is_some();
+        let workspace_registration = path == super::workspace_registration::PATH;
         let profile_assignment = super::profile_assignment::route(path).is_some();
         let definitions = super::agent_definition_http::route(path).is_some();
         let profiles = super::profile_http::route(path).is_some();
@@ -119,6 +120,7 @@ impl<A: Authenticate> Runtime<A> {
             && !rules
             && !profiles
             && !definitions
+            && !workspace_registration
             && !profile_assignment
             && !health_config
             && !proactive_status
@@ -148,6 +150,9 @@ impl<A: Authenticate> Runtime<A> {
             return super::profile_assignment::handle(request, &identity, super::loop_http::Services {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
             });
+        }
+        if workspace_registration {
+            return Some(super::workspace_registration::handle(request, &identity, &self.database, now));
         }
         if definitions {
             return super::agent_definition_http::handle(request, &identity, super::loop_http::Services {
