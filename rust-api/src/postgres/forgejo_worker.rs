@@ -49,6 +49,12 @@ impl Worker {
             let user=verified(&host,&request,&job.tenant).map_err(|_|"Forgejo merge service credential rejected")?;
             merge_subjects.push(user.get("user_id").cloned().ok_or("Forgejo merge service identity missing")?);
         }
+        let mut job_subjects=Vec::new();
+        for job in &config.task_jobs {
+            let user=verified(&host,&request,&job.tenant).map_err(|_|"Job scheduler credential rejected")?;
+            job_subjects.push(user.get("user_id").cloned().ok_or("Job scheduler identity missing")?);
+        }
+        let mut job_cursors=vec![[String::new(),String::new(),String::new()];config.task_jobs.len()];
         let mut merge_cursors=vec![String::new();config.merges.len()];
         let mut cursors=vec![0_u64;config.repositories.len()];
         token(&config).map_err(|_| "Forgejo token unavailable")?;
@@ -223,6 +229,24 @@ impl Worker {
                             *cursor=id.clone();
                             if let Err(error)=host.tick_forgejo_merge(job,&id,config.address,&token,&request) {
                                 eprintln!("Forgejo merge deferred: {error:?}");
+                            }
+                        }
+                    }
+                    for ((job,subject),cursors) in config.task_jobs.iter().zip(&job_subjects).zip(&mut job_cursors) {
+                        if stopped(&signal) {return;}
+                        let Some(host)=runtime.upgrade() else{return};
+                        let Ok(request)=credential(&config) else {eprintln!("Job scheduler halted: service credential unavailable");return};
+                        let Ok(user)=verified(&host,&request,&job.tenant) else {eprintln!("Job scheduler halted: service credential rejected");return};
+                        if user.get("user_id")!=Some(subject){eprintln!("Job scheduler halted: identity changed");return;}
+                        let Ok(forgejo_token)=token(&config) else {eprintln!("Job scheduler halted: Forgejo token unavailable");return};
+                        let Ok(kube_token)=config::read(&job.token,16384) else {eprintln!("Job scheduler halted: Kubernetes token unavailable");return};
+                        for (lane,cursor) in cursors.iter_mut().enumerate() {
+                            let sources=match host.task_job_sources(job,lane,cursor,&request){Ok(rows)=>rows,Err(error)=>{eprintln!("Job discovery deferred: {error:?}");continue;}};
+                            if sources.is_empty(){cursor.clear();}
+                            for source in sources {
+                                if stopped(&signal){return;}
+                                if let Some(crate::json::Value::String(id))=source.get("id"){*cursor=id.clone();}
+                                if let Err(error)=host.tick_task_job(job,&source,config.address,(kube_token.trim(),&forgejo_token),&request){eprintln!("Job reconciliation deferred: {error:?}");}
                             }
                         }
                     }

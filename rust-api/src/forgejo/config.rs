@@ -60,6 +60,7 @@ pub struct Config {
     pub(crate) repositories: Vec<ReviewRepository>,
     pub(crate) recovery_api_base: Option<String>,
     pub(crate) merges: Vec<AutoMerge>,
+    pub(crate) task_jobs: Vec<crate::task_jobs::config::Config>,
 }
 impl Config {
     pub fn from_environment() -> Result<Option<Self>, String> {
@@ -78,6 +79,7 @@ impl Config {
         let Value::Object(mut root) = json::parse(source).map_err(|_| ())? else {
             return Err(());
         };
+        let task_jobs = crate::task_jobs::config::parse(root.remove("task_jobs"))?;
         let merge_rows = match root.remove("auto_merge") {
             None => Vec::new(),
             Some(Value::Array(rows)) if rows.len() <= 128 => rows,
@@ -130,7 +132,7 @@ impl Config {
         let Some(Value::Array(rows)) = root.get("bindings") else {
             return Err(());
         };
-        if (rows.is_empty() && owner_rows.is_empty() && repository_rows.is_empty() && merge_rows.is_empty()) || rows.len()+owner_rows.len()+repository_rows.len()+merge_rows.len() > 128 {
+        if (rows.is_empty() && owner_rows.is_empty() && repository_rows.is_empty() && merge_rows.is_empty() && task_jobs.is_empty()) || rows.len()+owner_rows.len()+repository_rows.len()+merge_rows.len()+task_jobs.len() > 128 {
             return Err(());
         }
         let mut bindings = Vec::new();
@@ -316,6 +318,7 @@ impl Config {
             repositories,
             recovery_api_base,
             merges,
+            task_jobs,
         })
     }
 }
@@ -488,6 +491,25 @@ mod merge_tests {
         let Value::Object(mut root)=json::parse(VALID).unwrap() else {panic!()};
         let Some(Value::Array(mut rows))=root.remove("auto_merge") else {panic!()};
         rows.push(rows[0].clone());root.insert("auto_merge".into(),Value::Array(rows));
+        assert!(Config::parse(&json::encode(&Value::Object(root))).is_err());
+    }
+}
+
+#[cfg(test)]
+mod task_job_tests {
+    use super::*;
+    const CONFIG:&str=r#"{"address":"127.0.0.1:3000","forgejo_token_file":"/run/forgejo","service_token_file":"/run/service","interval_seconds":1,"bindings":[],"task_jobs":[{"tenant_id":"t","workspace_id":"w","repository":"org/repo","address":"127.0.0.1:3001","namespace":"jobs","template":"worker","token_file":"/run/kube","coding_limit":2,"readonly_limit":4,"retained_limit":16,"ttl_seconds":900}]}"#;
+    #[test]
+    fn scheduler_configuration_is_scoped_and_bounded(){
+        let config=Config::parse(CONFIG).unwrap();
+        assert_eq!(config.task_jobs.len(),1);
+        assert_eq!(config.task_jobs[0].limits.coding,2);
+        for (old,new) in [("127.0.0.1:3001","192.168.1.1:3001"),("/run/kube","relative"),("\"coding_limit\":2","\"coding_limit\":0"),("\"workspace_id\":\"w\"","\"workspace_id\":\"global\""),("\"template\":\"worker\"","\"template\":\"../worker\""),("\"ttl_seconds\":900","\"ttl_seconds\":2147483648")] {
+            assert!(Config::parse(&CONFIG.replace(old,new)).is_err(),"{new}");
+        }
+        let Value::Object(mut root)=json::parse(CONFIG).unwrap() else{panic!()};
+        let Some(Value::Array(mut jobs))=root.remove("task_jobs") else{panic!()};
+        jobs.push(jobs[0].clone());root.insert("task_jobs".into(),Value::Array(jobs));
         assert!(Config::parse(&json::encode(&Value::Object(root))).is_err());
     }
 }

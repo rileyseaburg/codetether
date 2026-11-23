@@ -15553,7 +15553,7 @@ fn task_job_admission_reserves_uncertain_work_without_double_counting() {
     assert!(journal.read(|_|Ok(())).unwrap().is_none());
 }
 
-fn exercise_task_job_runtime<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+fn exercise_task_job_runtime<A:codetether_api::postgres::conversation_runtime::Authenticate+Send+Sync+'static>(db:&Database,runtime:&std::sync::Arc<codetether_api::postgres::conversation_runtime::Runtime<A>>){
     use codetether_api::{postgres::{task_job_runtime::{Target,Outcome},task_job_launch::Scope,execution_claim::Error},task_jobs::{self,Limits},json::{self,Object,Value},http::{Request,Header}};
     use std::sync::{Arc,Mutex,atomic::{AtomicBool,AtomicUsize,Ordering}};
     let mut c=db.connect();
@@ -15665,6 +15665,30 @@ fn exercise_task_job_runtime<A:codetether_api::postgres::conversation_runtime::A
     assert_eq!(runtime.reconcile_task_job(&scope,&target,900,"synthetic","synthetic",&credential).unwrap(),TerminalOutcome::Observed{failure:None,cleanup:true});
     assert_eq!(patches.load(Ordering::SeqCst),1,"recover a lost patch response through observation");
     assert_eq!(c.query("SELECT metadata->>'job_cleanup_scheduled' FROM tasks WHERE id='runtime-job'",&[]).unwrap().rows,vec![vec![Some("true".into())]]);
+    // The configured background scheduler skips malformed and foreign tasks,
+    // launches pending work, then records cleanup on a subsequent scan.
+    use codetether_api::{forgejo::config::Config,postgres::forgejo_worker::Worker};
+    c.batch(r#"DELETE FROM task_job_launches WHERE task_id='runtime-job'; UPDATE tasks SET status='pending',metadata=metadata-'job_created'-'job_uid'-'job_cleanup_scheduled'-'job_cleanup_eligible'-'job_terminal_observed' WHERE id='runtime-job';
+        INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) SELECT 'aaa-invalid-job',tenant_id,workspace_id,'Invalid','P','pending',metadata-'job_name' FROM tasks WHERE id='runtime-job';
+        INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) SELECT 'foreign-job','t2','w2','Foreign','P','pending',metadata FROM tasks WHERE id='runtime-job';"#).unwrap();
+    *deployed.lock().unwrap()=None;lost.store(false,Ordering::SeqCst);
+    let folder=directory("job-scheduler");let service=folder.join("service");let token=folder.join("token");let config=folder.join("config.json");
+    fs::write(&service,"synthetic-test-credential").unwrap();fs::write(&token,"synthetic").unwrap();
+    fs::write(&config,format!(r#"{{"address":"{address}","forgejo_token_file":"{}","service_token_file":"{}","interval_seconds":1,"bindings":[],"task_jobs":[{{"tenant_id":"t1","workspace_id":"w1","repository":"org/job","address":"{address}","namespace":"jobs","template":"template","token_file":"{}","coding_limit":4,"readonly_limit":4,"retained_limit":16,"ttl_seconds":900}}]}}"#,token.display(),service.display(),token.display())).unwrap();
+    let mut worker=Worker::start(Arc::downgrade(runtime),Config::load(&config).unwrap()).unwrap();
+    let deadline=std::time::Instant::now()+Duration::from_secs(30);
+    while posts.load(Ordering::SeqCst)<3 {assert!(!worker.is_finished());assert!(std::time::Instant::now()<deadline,"scheduler launch timed out");std::thread::sleep(Duration::from_millis(20));}
+    worker.shutdown();
+    deployed.lock().unwrap().as_mut().unwrap().insert("status".into(),json::parse(r#"{"conditions":[{"type":"Complete","status":"True"}]}"#).unwrap());
+    c.batch("UPDATE tasks SET status='completed' WHERE id='runtime-job'").unwrap();
+    worker=Worker::start(Arc::downgrade(runtime),Config::load(&config).unwrap()).unwrap();
+    while c.query("SELECT metadata->>'job_cleanup_scheduled' FROM tasks WHERE id='runtime-job'",&[]).unwrap().rows!=vec![vec![Some("true".into())]] {assert!(!worker.is_finished());assert!(std::time::Instant::now()<deadline,"scheduler cleanup timed out");std::thread::sleep(Duration::from_millis(20));}
+    assert_eq!(posts.load(Ordering::SeqCst),3);
+    assert_eq!(c.query("SELECT metadata->>'job_uid' FROM tasks WHERE id='foreign-job'",&[]).unwrap().rows,vec![vec![None]]);
+    fs::write(&service,"revoked").unwrap();
+    while !worker.is_finished(){assert!(std::time::Instant::now()<deadline);std::thread::sleep(Duration::from_millis(20));}
+    worker.shutdown();fs::remove_dir_all(folder).unwrap();
+    c.batch("DELETE FROM tasks WHERE id IN ('aaa-invalid-job','foreign-job')").unwrap();
     let before=requests.load(Ordering::SeqCst);
     c.batch("UPDATE tasks SET tenant_id='t2' WHERE id='runtime-job'").unwrap();
     assert!(matches!(runtime.reconcile_task_job(&scope,&target,900,"synthetic","synthetic",&credential),Err(Error::Forbidden)));

@@ -4576,3 +4576,46 @@ The integration test covers failed evidence persistence preventing all patches,
 lost-response recovery, remote coding audits and tenant revocation preventing
 network access. Controller scheduling, failure notifications and handling of
 absent/legacy Jobs remain to be connected before deleting the Python controller.
+
+The existing `CODETETHER_FORGEJO_PUBLICATION_FILE` worker configuration now
+accepts optional `task_jobs` scopes. Each scope explicitly binds a tenant,
+workspace, repository and Kubernetes gateway. For example:
+
+```json
+{
+  "address": "127.0.0.1:3000",
+  "forgejo_token_file": "/run/codetether/forgejo-token",
+  "service_token_file": "/run/codetether/service-token",
+  "interval_seconds": 15,
+  "bindings": [],
+  "task_jobs": [{
+    "tenant_id": "tenant-id",
+    "workspace_id": "workspace-id",
+    "repository": "owner/repository",
+    "address": "127.0.0.1:3001",
+    "namespace": "a2a-system",
+    "template": "codetether-task-job",
+    "token_file": "/run/codetether/kubernetes-token",
+    "coding_limit": 4,
+    "readonly_limit": 4,
+    "retained_limit": 16,
+    "ttl_seconds": 900
+  }]
+}
+```
+
+Optional `allowed_nodes` and `excluded_nodes` arrays constrain placement.
+Configuration rejects duplicate scopes, remote gateway addresses, relative
+credential paths, zero capacity and invalid template/namespace names. The
+worker pins the verified service identity and reloads credentials between
+scope scans. Missing or rejected service credentials stop the worker.
+
+Each scope has separate cleanup, read-only and coding scan cursors, with at most
+40 tasks per lane per pass. Cursors advance before task processing, so a
+malformed task does not starve later tasks. Discovery is tenant/workspace/repo
+scoped; each launch and cleanup rechecks task permissions. The worker launches
+active tasks and reconciles terminal Jobs through the same tested runtime.
+Tests cover background launch, restart into cleanup, malformed-task isolation,
+foreign-tenant exclusion and credential-file revocation. Legacy/untracked and
+absent Job reconciliation, permanent launch failures and completion
+notifications remain before removal of the Python controller.

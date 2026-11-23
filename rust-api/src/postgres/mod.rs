@@ -817,3 +817,4 @@ mod forgejo_merge_job;
 pub mod task_job_launch;
 
 pub mod task_job_runtime;
+mod task_job_scheduler;
