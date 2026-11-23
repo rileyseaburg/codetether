@@ -581,3 +581,40 @@ fn execution_schema(db: &Database) {
     let sql = codetether_api::migrations::bundled().into_iter().map(|migration| migration.sql).collect::<Vec<_>>().join("\n");
     db.sql(&sql);
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; creates disposable isolated database"]
+fn queue_runs_require_both_user_and_tenant_and_hide_execution_secrets() {
+    use codetether_api::{json::{self, Value}, postgres::queue_runs::{GET_SQL, LIST_SQL}};
+    let db = Database::start();
+    execution_schema(&db);
+    db.sql("INSERT INTO tenants(id,realm_name) VALUES ('qa','qa'),('qb','qb');
+        INSERT INTO users(id,email,password_hash,tenant_id) VALUES ('alice','alice@example.test','unused','qa'),('bob','bob@example.test','unused','qa');
+        INSERT INTO tasks(id,title,prompt,tenant_id) VALUES ('ta','a','a','qa'),('tb','b','b','qb');
+        INSERT INTO task_runs(id,task_id,user_id,tenant_id,status,lease_owner,created_at) VALUES
+        ('own','ta','alice','qa','running','secret-worker',now()),
+        ('other-user','ta','bob','qa','running','secret-worker',now()),
+        ('other-tenant','tb','alice','qb','running','secret-worker',now()),
+        ('mismatched-task','tb','alice','qa','running','secret-worker',now()),
+        ('old','ta','alice','qa','completed','secret-worker',now()-interval '1 day');");
+    let list = |tenant: &str, user: &str, status: &str, limit: u32| db.sql(&format!(
+        "PREPARE queue_list(text,text,text,integer) AS {LIST_SQL}; EXECUTE queue_list('{tenant}','{user}',{status},{limit});"
+    ));
+    let filtered = list("qa", "alice", "'running'", 100);
+    let Value::Object(run) = json::parse(&filtered).unwrap() else { panic!() };
+    assert_eq!(run.get("id"), Some(&Value::String("own".into())));
+    assert!(run.get("lease_owner").is_none());
+    assert!(run.get("result_full").is_none());
+    let all = list("qa", "alice", "NULL", 100);
+    assert_eq!(all.lines().count(), 2);
+    assert_eq!(list("qa", "alice", "NULL", 1).lines().count(), 1);
+    assert!(list("missing", "alice", "NULL", 100).is_empty());
+    for id in ["other-user", "other-tenant", "mismatched-task", "missing"] {
+        assert!(db.sql(&format!("PREPARE queue_get(text,text,text) AS {GET_SQL}; EXECUTE queue_get('qa','alice','{id}');")).is_empty());
+    }
+    let detail = db.sql(&format!("PREPARE queue_get(text,text,text) AS {GET_SQL}; EXECUTE queue_get('qa','alice','own');"));
+    let Value::Object(detail) = json::parse(&detail).unwrap() else { panic!() };
+    assert_eq!(detail.get("user_id"), Some(&Value::String("alice".into())));
+    assert!(detail.get("lease_owner").is_none());
+    assert!(detail.get("result_full").is_some());
+}

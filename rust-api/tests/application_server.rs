@@ -88,13 +88,15 @@ fn application_host_routes_probes_and_authenticated_apis_and_stops() {
         "/v1/agent/workspaces",
         "/v1/worker/tasks/stream",
         "/v1/worker/tasks/claim",
+        "/v1/queue/runs",
+        "/v1/queue/runs/run-1",
     ];
     let responses: Vec<_> = paths.iter().map(|path| client.get_json(path)).collect();
     stop.store(true, Ordering::Release);
     server.join().unwrap().unwrap();
     let statuses: Vec<_> = responses.into_iter().map(|r| r.unwrap().status).collect();
-    assert_eq!(statuses, [200, 503, 404, 401, 401, 401]);
-    assert_eq!(calls.load(Ordering::SeqCst), 3);
+    assert_eq!(statuses, [200, 503, 404, 401, 401, 401, 401, 401]);
+    assert_eq!(calls.load(Ordering::SeqCst), 5);
     assert!(dropped.load(Ordering::SeqCst));
 }
 #[test]

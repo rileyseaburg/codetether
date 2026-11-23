@@ -385,3 +385,19 @@ snapshot. Existing stream registration checks still apply; authority bindings
 are resolved per new request, not continuously reauthorized on an open stream.
 Other signing algorithms, automatic SPIRE bundle acquisition, transport security, and identity
 provisioning remain required work before replacing the Python SPIFFE path.
+
+### Queue run inspection
+
+`GET /v1/queue/runs` and `GET /v1/queue/runs/{id}` use the authenticated
+user's identity, OPA `tasks:read`, and persisted tenant/user ownership. Lists
+accept `status` (`queued`, `running`, `needs_input`, `completed`, `failed`,
+`cancelled`) and `limit` (1–100, default 50), ordered newest first with an ID
+tiebreaker. Invalid, duplicate, or unknown query parameters return 422.
+
+Both routes are user-scoped, including for administrators. A run from another
+user or tenant, an absent run, or a run linked to a task in another tenant
+returns 404 on detail lookup. Lists omit those rows. Responses retain the
+Python API's listing/detail fields, omit internal lease fields, and disable
+caching. The list excludes full results; detail includes them. Database/policy
+outages fail closed. The `/v1/queue/status` and `/v1/queue/my` summaries still
+require migration; this does not retire the Python queue module yet.
