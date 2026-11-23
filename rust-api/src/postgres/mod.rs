@@ -828,3 +828,5 @@ pub mod extended_claim;
 pub mod worker_discovery;
 
 mod post_clone;
+
+pub mod github_inbox;

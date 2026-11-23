@@ -2502,3 +2502,13 @@ context is not permission to execute: the caller still needs configured installa
 and repository ownership checks and durable task admission. These modules are not
 yet attached to the HTTP route; Python mention helpers remain in use until that
 cutover.
+
+GitHub mention intake now has a native transactional inbox (migration 104,
+`postgres::github_inbox`). Operator-provided installation/repository bindings are
+checked against the signed context, and the target workspace must belong to the
+configured tenant. The runtime wrapper revalidates the service identity and
+workspace write grant before commit. Receipts retain immutable routing and parsed
+context; exact replay is a no-op, while changed routing on replay is a conflict.
+Authorization failure rolls the transaction back, and uncertain commits are
+reported as such. HTTP configuration/wiring and inbox consumption into execution
+remain unfinished; this change does not advertise a functioning GitHub endpoint.

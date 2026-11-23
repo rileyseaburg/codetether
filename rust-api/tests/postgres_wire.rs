@@ -16182,3 +16182,34 @@ fn exercise_task_job_runtime<A:codetether_api::postgres::conversation_runtime::A
     c.batch("DELETE FROM task_job_launches WHERE task_id='runtime-job'; DELETE FROM tasks WHERE id='runtime-job'").unwrap();
     if added{c.batch("DELETE FROM users WHERE id='test'").unwrap();}
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; signed GitHub intake"]
+fn github_mention_intake_is_atomic_and_deduplicated() {
+    use codetether_api::{github::{webhook,mention::Mentions},postgres::{github_inbox::{self as inbox,Binding},usage,execution_claim::Error},http::{Request,Header}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('github-tenant','github'); INSERT INTO workspaces(id,tenant_id,name,path) VALUES('github-workspace','github-tenant','GitHub','/github')").unwrap();
+    let mut request=Request{method:"POST".into(),target:"/v1/webhooks/github".into(),headers:vec![
+        Header{name:"X-GitHub-Event".into(),value:"issue_comment".into()},
+        Header{name:"X-Hub-Signature-256".into(),value:"sha256=c1d99df0773fc359395c851c4ef8f1a1ee3602ee27cd8cb57a5275af78296898".into()},
+    ],trailers:vec![],body:br#"{"action":"created","installation":{"id":7},"repository":{"full_name":"owner/repo"},"issue":{"number":42},"comment":{"id":123,"body":"@codetether fix this","user":{"login":"alice"}}}"#.to_vec()};
+    let event=webhook::verify(&request,b"synthetic-webhook-secret").unwrap();
+    let mentions=Mentions::new("codetether","");
+    let binding=Binding{tenant:"github-tenant",installation:7,repository:"owner/repo",workspace:"github-workspace",worker:"safe-worker",model:"provider:model"};
+    let mut calls=0;
+    assert!(matches!(inbox::accept(&config,&binding,&event,"codetether",&mentions,|_|{calls+=1;if calls==2 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM github_mention_inbox",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(inbox::accept(&config,&binding,&event,"codetether",&mentions,|_|Ok(())).unwrap(),Some(true));
+    request.headers.push(Header{name:"X-GitHub-Delivery".into(),value:"different-unsigned-delivery".into()});
+    let replay=webhook::verify(&request,b"synthetic-webhook-secret").unwrap();
+    assert_eq!(inbox::accept(&config,&binding,&replay,"codetether",&mentions,|_|Ok(())).unwrap(),Some(false));
+    let changed=Binding{model:"other:model",..binding};
+    assert!(matches!(inbox::accept(&config,&changed,&event,"codetether",&mentions,|_|Ok(())),Err(Error::Conflict)));
+    for other in [Binding{tenant:"other",..binding},Binding{installation:8,..binding},Binding{repository:"other/repo",..binding}] {
+        assert!(matches!(inbox::accept(&config,&other,&event,"codetether",&mentions,|_|Ok(())),Err(Error::Forbidden)));
+    }
+    assert_eq!(c.query("SELECT context->>'body',context->>'fix_requested',model,consumed_at IS NULL FROM github_mention_inbox",&[]).unwrap().rows,vec![vec![Some("@codetether fix this".into()),Some("true".into()),Some("provider:model".into()),Some("t".into())]]);
+}
