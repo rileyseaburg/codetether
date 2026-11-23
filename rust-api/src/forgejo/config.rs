@@ -15,6 +15,13 @@ pub(crate) struct Binding {
     pub(crate) remote_task: u64,
     pub(crate) terminal_lifecycle: bool,
     pub(crate) terminal_issue: Option<u64>,
+    pub(crate) temporal: Option<Temporal>,
+}
+pub(crate) struct Temporal {
+    pub(crate) address: SocketAddr,
+    pub(crate) namespace: String,
+    pub(crate) run_id: String,
+    pub(crate) token_file: PathBuf,
 }
 pub struct Config {
     pub(crate) address: SocketAddr,
@@ -77,6 +84,36 @@ impl Config {
                 return Err(());
             };
             let mut required = row.clone();
+            let temporal = match required.remove("temporal") {
+                None => None,
+                Some(Value::Object(settings)) => {
+                    fields(&settings, &["address", "namespace", "run_id", "token_file"])?;
+                    let address = string(&settings, "address")?.parse().map_err(|_| ())?;
+                    let namespace = string(&settings, "namespace")?.to_owned();
+                    crate::temporal::Client::new(address, &namespace, "validation-only")
+                        .map_err(|_| ())?;
+                    let run_id = string(&settings, "run_id")?.to_owned();
+                    if run_id.len() > 255
+                        || matches!(run_id.as_str(), "." | "..")
+                        || !run_id
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                    {
+                        return Err(());
+                    }
+                    let token_file = PathBuf::from(string(&settings, "token_file")?);
+                    if !token_file.is_absolute() {
+                        return Err(());
+                    }
+                    Some(Temporal {
+                        address,
+                        namespace,
+                        run_id,
+                        token_file,
+                    })
+                }
+                _ => return Err(()),
+            };
             let terminal_issue = match required.remove("terminal_issue") {
                 None => None,
                 Some(Value::Number(n)) => Some(
@@ -115,6 +152,7 @@ impl Config {
                 remote_task,
                 terminal_lifecycle,
                 terminal_issue,
+                temporal,
             });
         }
         Ok(Self {
@@ -176,10 +214,24 @@ mod tests {
         let config = Config::parse(VALID).unwrap();
         assert_eq!(config.bindings.len(), 1);
         assert!(!config.bindings[0].terminal_lifecycle);
-        assert_eq!(config.bindings[0].terminal_issue,None);
-        let issue = VALID.replace("\"remote_task_id\":1", "\"remote_task_id\":1,\"terminal_issue\":9");
-        assert_eq!(Config::parse(&issue).unwrap().bindings[0].terminal_issue,Some(9));
-        assert!(Config::parse(&issue.replace("\"terminal_issue\":9", "\"terminal_issue\":0")).is_err());
+        assert_eq!(config.bindings[0].terminal_issue, None);
+        assert!(config.bindings[0].temporal.is_none());
+        let temporal = VALID.replace("\"remote_task_id\":1", r#""remote_task_id":1,"temporal":{"address":"127.0.0.1:8233","namespace":"default","run_id":"run-1","token_file":"/run/temporal-token"}"#);
+        assert!(Config::parse(&temporal).unwrap().bindings[0].temporal.is_some());
+        assert!(Config::parse(&temporal.replace("/run/temporal-token","relative")).is_err());
+        assert!(Config::parse(&temporal.replace("127.0.0.1:8233","192.0.2.1:8233")).is_err());
+
+        let issue = VALID.replace(
+            "\"remote_task_id\":1",
+            "\"remote_task_id\":1,\"terminal_issue\":9",
+        );
+        assert_eq!(
+            Config::parse(&issue).unwrap().bindings[0].terminal_issue,
+            Some(9)
+        );
+        assert!(
+            Config::parse(&issue.replace("\"terminal_issue\":9", "\"terminal_issue\":0")).is_err()
+        );
         let enabled = VALID.replace(
             "\"remote_task_id\":1",
             "\"remote_task_id\":1,\"terminal_lifecycle\":true",

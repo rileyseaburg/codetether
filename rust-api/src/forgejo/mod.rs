@@ -6,3 +6,5 @@ pub mod lifecycle;
 pub mod config;
 
 pub mod comments;
+
+pub mod review;

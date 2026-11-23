@@ -61,9 +61,15 @@ fn current(c: &mut Session, d: &Destination<'_>, s: &TerminalSignal<'_>) -> Resu
     {
         return Err(Error::Conflict);
     }
+    let projected = temporal::projection::from_task(&t)
+        .map_err(remote)?
+        .ok_or(Error::Conflict)?;
+    if projected.payload().map_err(remote)? != s.payload().map_err(remote)? {
+        return Err(Error::Conflict);
+    }
     Ok(t)
 }
-/// The trusted caller derives verdict/review ownership from task evidence and
+/// The signal is compared against a fresh database projection. The caller
 /// verifies its identity plus tasks:write against each supplied current task.
 /// Retries must supply the identical projection and destination. The persisted
 /// request ID and pinned run ID prevent a lost receipt creating a new signal.
@@ -146,4 +152,30 @@ pub fn deliver(
     authorize(&task)?;
     one(&mut c,"WITH j AS (UPDATE temporal_terminal_signals SET state='accepted',updated_at=NOW() WHERE tenant_id=$1 AND task_id=$2 AND request_id=$3 RETURNING task_id) SELECT to_jsonb(j) FROM j",&[Some(d.tenant),Some(s.task_id),Some(&request_id)])?.ok_or(Error::Conflict)?;
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)
+}
+
+/// Derive the signal from the current database task; active/non-Temporal tasks
+/// are skipped. Delivery rechecks the full projection before every send.
+pub fn publish(
+    config: &Config,
+    d: &Destination<'_>,
+    task_id: &str,
+    token: &str,
+    mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<bool, Error> {
+    let mut c = config.connect().map_err(|_| Error::Unavailable)?;
+    command(&mut c, "BEGIN", Transaction::InTransaction)?;
+    let task = one(
+        &mut c,
+        "SELECT to_jsonb(t) FROM tasks t WHERE id=$1 AND tenant_id=$2",
+        &[Some(task_id), Some(d.tenant)],
+    )?
+    .ok_or(Error::Forbidden)?;
+    authorize(&task)?;
+    command(&mut c, "ROLLBACK", Transaction::Idle)?;
+    let Some(signal) = temporal::projection::from_task(&task).map_err(remote)? else {
+        return Ok(false);
+    };
+    deliver(config, d, token, &signal, &mut authorize)?;
+    Ok(true)
 }

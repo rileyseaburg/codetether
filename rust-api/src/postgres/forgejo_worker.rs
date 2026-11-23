@@ -79,6 +79,24 @@ impl Worker {
                             job.terminal_lifecycle,
                         ) {
                             Ok(count) => {
+                                if let Some(settings) = &job.temporal {
+                                    if stopped(&signal) {return;}
+                                    let Ok(secret)=config::read(&settings.token_file,4096) else {
+                                        eprintln!("Temporal signal deferred: credential unavailable");
+                                        continue;
+                                    };
+                                    let destination=super::temporal_signals::Destination{
+                                        tenant:&job.tenant,repository:&job.repository,remote_task:job.remote_task,
+                                        address:settings.address,namespace:&settings.namespace,run_id:&settings.run_id,
+                                    };
+                                    match host.publish_temporal_terminal(&destination,&job.task,secret.trim(),&request) {
+                                        Ok(_)=>(),
+                                        Err(super::execution_claim::Error::Forbidden)=>{
+                                            eprintln!("Forgejo publisher halted: Temporal signal authorization rejected");return;
+                                        }
+                                        Err(error)=>eprintln!("Temporal signal deferred: {error:?}"),
+                                    }
+                                }
                                 if let Some(issue) = job.terminal_issue {
                                     if stopped(&signal) { return; }
                                     let destination = super::forgejo_terminal::Destination {

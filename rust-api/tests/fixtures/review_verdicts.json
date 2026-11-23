@@ -1,0 +1,834 @@
+[
+  {
+    "input": "",
+    "verdict": null
+  },
+  {
+    "input": "No verdict",
+    "verdict": null
+  },
+  {
+    "input": "unapproved",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "XBLOCKED: reason",
+    "verdict": null
+  },
+  {
+    "input": "BLOCKED: reason",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "APPROVED\nCHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "STATUS: BLOCKED\nAPPROVED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "Final RESPONSE: approved",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "statusapproved",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "VERDICT: APPROVED\u00e9",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "VERDICT: APPROVED_",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "VERDICT: APPROVED!",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL VERDICT APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL VERDICT CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL VERDICT BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL VERDICT **APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL VERDICT **CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL VERDICT **BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL VERDICT: APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL VERDICT: CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL VERDICT: BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL VERDICT: **APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL VERDICT: **CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL VERDICT: **BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL VERDICT:\nAPPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL VERDICT:\nCHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL VERDICT:\nBLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL VERDICT:\n**APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL VERDICT:\n**CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL VERDICT:\n**BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL VERDICT\u00a0APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL VERDICT\u00a0CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL VERDICT\u00a0BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL VERDICT\u00a0**APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL VERDICT\u00a0**CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL VERDICT\u00a0**BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL VERDICT\u001cAPPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL VERDICT\u001cCHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL VERDICT\u001cBLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL VERDICT\u001c**APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL VERDICT\u001c**CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL VERDICT\u001c**BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL\nSTATUS APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL\nSTATUS CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL\nSTATUS BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL\nSTATUS **APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL\nSTATUS **CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL\nSTATUS **BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL\nSTATUS: APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL\nSTATUS: CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL\nSTATUS: BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL\nSTATUS: **APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL\nSTATUS: **CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL\nSTATUS: **BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL\nSTATUS:\nAPPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL\nSTATUS:\nCHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL\nSTATUS:\nBLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL\nSTATUS:\n**APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL\nSTATUS:\n**CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL\nSTATUS:\n**BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL\nSTATUS\u00a0APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL\nSTATUS\u00a0CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL\nSTATUS\u00a0BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL\nSTATUS\u00a0**APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL\nSTATUS\u00a0**CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL\nSTATUS\u00a0**BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL\nSTATUS\u001cAPPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL\nSTATUS\u001cCHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL\nSTATUS\u001cBLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL\nSTATUS\u001c**APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL\nSTATUS\u001c**CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL\nSTATUS\u001c**BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL RESPONSE APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL RESPONSE CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL RESPONSE BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL RESPONSE **APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL RESPONSE **CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL RESPONSE **BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL RESPONSE: APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL RESPONSE: CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL RESPONSE: BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL RESPONSE: **APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL RESPONSE: **CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL RESPONSE: **BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL RESPONSE:\nAPPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL RESPONSE:\nCHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL RESPONSE:\nBLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL RESPONSE:\n**APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL RESPONSE:\n**CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL RESPONSE:\n**BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL RESPONSE\u00a0APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL RESPONSE\u00a0CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL RESPONSE\u00a0BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL RESPONSE\u00a0**APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL RESPONSE\u00a0**CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL RESPONSE\u00a0**BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL RESPONSE\u001cAPPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL RESPONSE\u001cCHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL RESPONSE\u001cBLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL RESPONSE\u001c**APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL RESPONSE\u001c**CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "FINAL RESPONSE\u001c**BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "VERDICT APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "VERDICT CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "VERDICT BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "VERDICT **APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "VERDICT **CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "VERDICT **BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "VERDICT: APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "VERDICT: CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "VERDICT: BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "VERDICT: **APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "VERDICT: **CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "VERDICT: **BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "VERDICT:\nAPPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "VERDICT:\nCHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "VERDICT:\nBLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "VERDICT:\n**APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "VERDICT:\n**CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "VERDICT:\n**BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "VERDICT\u00a0APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "VERDICT\u00a0CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "VERDICT\u00a0BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "VERDICT\u00a0**APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "VERDICT\u00a0**CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "VERDICT\u00a0**BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "VERDICT\u001cAPPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "VERDICT\u001cCHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "VERDICT\u001cBLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "VERDICT\u001c**APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "VERDICT\u001c**CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "VERDICT\u001c**BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "STATUS APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "STATUS CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "STATUS BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "STATUS **APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "STATUS **CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "STATUS **BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "STATUS: APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "STATUS: CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "STATUS: BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "STATUS: **APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "STATUS: **CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "STATUS: **BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "STATUS:\nAPPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "STATUS:\nCHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "STATUS:\nBLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "STATUS:\n**APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "STATUS:\n**CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "STATUS:\n**BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "STATUS\u00a0APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "STATUS\u00a0CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "STATUS\u00a0BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "STATUS\u00a0**APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "STATUS\u00a0**CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "STATUS\u00a0**BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "STATUS\u001cAPPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "STATUS\u001cCHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "STATUS\u001cBLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "STATUS\u001c**APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "STATUS\u001c**CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "STATUS\u001c**BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": " APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": " CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": " BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": " **APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": " **CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": " **BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": ": APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": ": CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": ": BLOCKED",
+    "verdict": null
+  },
+  {
+    "input": ": **APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": ": **CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": ": **BLOCKED",
+    "verdict": null
+  },
+  {
+    "input": ":\nAPPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": ":\nCHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": ":\nBLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": ":\n**APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": ":\n**CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": ":\n**BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "\u00a0APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "\u00a0CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "\u00a0BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "\u00a0**APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "\u00a0**CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "\u00a0**BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "\u001cAPPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "\u001cCHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "\u001cBLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "\u001c**APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "\u001c**CHANGES_REQUESTED",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "\u001c**BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "STATUS: APPROVED\nSTATUS: APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "STATUS: APPROVED\nFINAL VERDICT: BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "STATUS: APPROVED\nchanges_requested",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "STATUS: APPROVED\n** APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL VERDICT: BLOCKED\nSTATUS: APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "FINAL VERDICT: BLOCKED\nFINAL VERDICT: BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL VERDICT: BLOCKED\nchanges_requested",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "FINAL VERDICT: BLOCKED\n** APPROVED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "changes_requested\nSTATUS: APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "changes_requested\nFINAL VERDICT: BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "changes_requested\nchanges_requested",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "changes_requested\n** APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "** APPROVED\nSTATUS: APPROVED",
+    "verdict": "APPROVED"
+  },
+  {
+    "input": "** APPROVED\nFINAL VERDICT: BLOCKED",
+    "verdict": "BLOCKED"
+  },
+  {
+    "input": "** APPROVED\nchanges_requested",
+    "verdict": "CHANGES_REQUESTED"
+  },
+  {
+    "input": "** APPROVED\n** APPROVED",
+    "verdict": "APPROVED"
+  }
+]

@@ -7542,13 +7542,50 @@ fn exercise_forgejo_worker<A: codetether_api::postgres::conversation_runtime::Au
     worker.shutdown();server.join().unwrap();
     assert_eq!(setup.query("SELECT state,comment_id::text FROM forgejo_terminal_deliveries WHERE task_id='forgejo-worker-task'",&[]).unwrap().rows,vec![vec![Some("delivered".into()),Some("44".into())]]);
     assert!(Worker::start(std::sync::Arc::downgrade(runtime),Config::load(&configuration).unwrap()).is_err());
+    // The same runtime worker projects Temporal-owned task completion, then
+    // replays the accepted journal without sending another signal.
+    fs::write(&service,"synthetic-test-credential").unwrap();
+    setup.batch("UPDATE tasks SET result='FINAL VERDICT: BLOCKED',metadata=metadata || '{\"temporal_orchestrated\":true,\"workflow_stage\":\"review\"}'::jsonb WHERE id='forgejo-worker-task'").unwrap();
+    let temporal_token=folder.join("temporal-token");fs::write(&temporal_token,"temporal-secret").unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let temporal_address=listener.local_addr().unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let settings=fs::read_to_string(&configuration).unwrap().replace(&address.to_string(),&temporal_address.to_string()).replace("\"terminal_issue\":9",&format!(r#""terminal_issue":9,"temporal":{{"address":"{temporal_address}","namespace":"default","run_id":"run-123","token_file":"{}"}}"#,temporal_token.display()));
+    fs::write(&configuration,settings).unwrap();
+    let server_service=service.clone();
+    let server=std::thread::spawn(move || {
+        let mut event_id=String::new();
+        for (index,method) in ["GET","POST","PATCH","POST","GET","PATCH"].iter().enumerate() {
+            let deadline=Instant::now()+Duration::from_secs(20);
+            let socket=loop {match listener.accept(){Ok((socket,_))=>break socket,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(10));},Err(e)=>panic!("{e}")}};
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(&request.method,method);
+            let body=match index {
+                0=>r#"{"events":[]}"#.to_owned(),
+                1=>{let Value::Object(data)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};let Value::String(id)=&data["external_id"] else {panic!()};event_id=id.clone();r#"{"id":1,"sequence":1}"#.to_owned()},
+                3=>{
+                    assert_eq!(request.target,"/api/v1/namespaces/default/workflows/forgejo-agent-task-7/signal/task_terminal");
+                    assert_eq!(request.header_values("authorization").next(),Some(b"Bearer temporal-secret".as_slice()));
+                    "{}".to_owned()
+                },
+                4=>format!(r#"{{"events":[{{"external_id":"{event_id}","sequence":1}}]}}"#),
+                _=>r#"{"id":7,"external_task_id":"forgejo-worker-task","external_session_id":"forgejo-worker-session"}"#.to_owned(),
+            };
+            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            if index==5 {fs::write(&server_service,"revoked-credential").unwrap();}
+        }
+    });
+    let mut worker=Worker::start(std::sync::Arc::downgrade(runtime),Config::load(&configuration).unwrap()).unwrap();
+    let deadline=Instant::now()+Duration::from_secs(20);
+    while !worker.is_finished(){assert!(Instant::now()<deadline,"Temporal publisher did not halt");std::thread::sleep(Duration::from_millis(20));}
+    worker.shutdown();server.join().unwrap();
+    assert_eq!(setup.query("SELECT state,payload->>'verdict',run_id FROM temporal_terminal_signals WHERE task_id='forgejo-worker-task'",&[]).unwrap().rows,vec![vec![Some("accepted".into()),Some("BLOCKED".into()),Some("run-123".into())]]);
     fs::write(&service,"synthetic-test-credential").unwrap();
     let updated=fs::read_to_string(&configuration).unwrap().replace("\"interval_seconds\":1","\"interval_seconds\":3600");
     fs::write(&configuration,updated).unwrap();
     let mut waiting=Worker::start(std::sync::Arc::downgrade(runtime),Config::load(&configuration).unwrap()).unwrap();
     std::thread::sleep(Duration::from_millis(100));
     let before=Instant::now();waiting.shutdown();assert!(before.elapsed()<Duration::from_secs(2));
-    setup.batch("DELETE FROM forgejo_terminal_deliveries WHERE task_id='forgejo-worker-task'; DELETE FROM tasks WHERE id='forgejo-worker-task'; DELETE FROM sessions WHERE id='forgejo-worker-session';").unwrap();
+    setup.batch("DELETE FROM temporal_terminal_signals WHERE task_id='forgejo-worker-task'; DELETE FROM forgejo_terminal_deliveries WHERE task_id='forgejo-worker-task'; DELETE FROM tasks WHERE id='forgejo-worker-task'; DELETE FROM sessions WHERE id='forgejo-worker-session';").unwrap();
     fs::remove_dir_all(folder).unwrap();
 }
 

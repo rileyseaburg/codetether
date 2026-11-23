@@ -82,6 +82,32 @@ impl<A: Authenticate> Runtime<A> {
             }
         })
     }
+    pub fn publish_temporal_terminal(
+        &self,
+        destination: &super::temporal_signals::Destination<'_>,
+        task_id: &str,
+        token: &str,
+        credential: &Request,
+    ) -> Result<bool, super::execution_claim::Error> {
+        use super::execution_claim::Error as E;
+        let initial = verified(self, credential, destination.tenant).map_err(|_| E::Forbidden)?;
+        let subject = initial.get("user_id").cloned().ok_or(E::Forbidden)?;
+        super::temporal_signals::publish(&self.database, destination, task_id, token, |task| {
+            let user = verified(self, credential, destination.tenant).map_err(|_| E::Forbidden)?;
+            if user.get("user_id") != Some(&subject) {
+                return Err(E::Forbidden);
+            }
+            let mut resource = task.clone();
+            resource.insert("type".into(), Value::String("task".into()));
+            let input = build_input(&user, "tasks:write", &resource, &self.roles)
+                .map_err(|_| E::Forbidden)?;
+            match self.opa.evaluate(Rule::Access, &input) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(E::Forbidden),
+                Err(_) => Err(E::Unavailable),
+            }
+        })
+    }
 }
 pub(super) fn verified<A: Authenticate>(
     runtime: &Runtime<A>,

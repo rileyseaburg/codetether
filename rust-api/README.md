@@ -3603,20 +3603,44 @@ Temporal gRPC port is not an HTTP endpoint.
 Callers must persist the request ID and exact payload before sending and reuse
 both on retries. The transport makes one attempt; ambiguous responses remain
 `OutcomeUnknown`. A successful response means server acceptance, not workflow
-processing. Runtime wiring and replacement of the Python Temporal workflow/activity
-workers remain unfinished.
+processing. Replacement of the Python Temporal workflow/activity workers remains unfinished.
 
 `postgres::temporal_signals::deliver` adds durable terminal-signal tracking in
 migration 082. It requires a trusted namespace/gateway, a pinned execution run
 ID, and a task projection supplied by the trusted caller. It checks the current
 tenant, Forgejo repository/task binding, Temporal ownership, stage, status,
-session, head SHA, and PR number. The caller remains responsible for deriving
-review verdict/ownership from task evidence and authorizing `tasks:write`.
+session, head SHA, and PR number. The caller authorizes `tasks:write`; delivery re-derives the complete projection
+from current task evidence and rejects mismatches.
 
 The request ID, payload, and destination commit before network I/O. An uncertain
 response leaves the signal pending; retry uses the same request ID, payload, and
 execution run. Changed projections or destinations conflict instead of silently
 changing the event. Accepted receipts replay locally with fresh authorization.
 Authorization and task state are rechecked immediately before sending and before
-recording acceptance. Runtime configuration and automatic signal projection are
-still required before this replaces the Python completion hook.
+recording acceptance. The runtime worker can project and deliver signals using the binding settings
+below. Python workflow/activity execution and the other completion hooks still
+require migration.
+
+
+To enable Temporal signals for a Forgejo publication binding, add:
+
+```json
+"temporal": {
+  "address": "127.0.0.1:8233",
+  "namespace": "default",
+  "run_id": "the-existing-temporal-execution-run-id",
+  "token_file": "/run/secrets/temporal-token"
+}
+```
+
+The address must be an HTTP frontend or local TLS gateway, not a gRPC port.
+The token file must be absolute; the worker reloads it each sweep. After
+successful transcript publication, Temporal-owned terminal tasks are projected
+from database fields and delivered using the durable request record. The
+existing service credential is reverified and must have `tasks:write` for the
+task tenant. Unknown stages, active tasks, and non-Temporal tasks are skipped.
+Review verdict parsing preserves explicit-label, line, and fallback precedence;
+208 checked-in cases were generated from the Python reference implementation.
+Missing verdicts produce an empty string. Prompts, transcripts, and raw review
+results are not included in the signal. `review_owner` remains false, matching
+the original task-completion hook.
