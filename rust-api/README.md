@@ -569,9 +569,9 @@ External HTTPS remains to be connected. Rust now owns task-run notification
 delivery: the hosted Python worker no longer sends or retries these messages.
 Migration 043 removes the legacy unfenced claim/receipt functions while preserving
 existing run data and retry state. Older hosted-worker binaries must be stopped
-before applying this migration. Separate Python task-reaper and worker-SSE email
-entry points still remain to migrate. Background notification delivery is
-disabled unless explicitly configured below.
+before applying this migration. The separate Python reaper and worker-SSE
+email entry points have also been removed. Background notification delivery
+is disabled unless explicitly configured below.
 
 The native `notification_webhook::Webhook` sender and
 `Runtime::deliver_webhook` support an explicitly configured literal loopback HTTP
@@ -3563,8 +3563,8 @@ tables wait during the bounded stage. Orphan completion updates only the journal
 `tasks:read`. It lists running tasks whose `started_at` precedes the request
 snapshot by `timeout_seconds` (default 300, range 1–604800). This is an inspection
 view, not evidence that a worker has stopped heartbeating, and does not mutate
-or requeue tasks. The Python listing endpoint is removed; manual recovery,
-manual requeue, and the Python task-reaper lifecycle remain under migration.
+or requeue tasks. The Python listing endpoint is removed. Native manual and
+scheduled recovery are documented below.
 
 Responses retain `timeout_seconds`, `count`, and `tasks`, and add `limit`,
 `offset`, and `has_more`. Pagination defaults to 100, allows at most 200 rows,
@@ -3597,15 +3597,15 @@ new queued run. Multiple active runs, conflicting tenants, or malformed attempt
 metadata are rejected instead of being silently overwritten. Notifications
 occur only after confirmed commit; failures are reported in the response header.
 
-The Python manual-requeue handler is removed. Automated stuck-task recovery
-and the Python reaper lifecycle remain to be migrated.
+The Python manual-requeue handler is removed. Automated recovery uses the
+shared Rust sweep documented below.
 
 `POST /v1/agent/tasks/stuck/recover` now executes a bounded Rust recovery sweep
 under tenant-scoped `tasks:write`. It accepts no body or query parameters.
 `TASK_STUCK_TIMEOUT_SECONDS` defaults to 300 (1–604800), `TASK_MAX_ATTEMPTS` to 3
 (1–100), and `TASK_REAPER_BATCH` to 100 (1–100). Invalid operator configuration
-returns 503. The Python manual-recovery handler is removed; its background
-reaper and failure-specific email/GitHub hooks are still awaiting replacement.
+returns 503. The Python manual-recovery handler and background reaper are
+removed. GitHub failure-comment integration remains to be migrated.
 
 Candidate selection is advisory. Each independent transaction locks the worker
 before the task, then rechecks task age, last task update, worker heartbeat,
@@ -3635,8 +3635,8 @@ service identity must have `tasks:write`; its tenant and user remain pinned
 throughout the worker's lifetime. `TASK_REAPER_INTERVAL_SECONDS` defaults to 60
 and accepts 1–86400 seconds. The first sweep waits 10 seconds. Recovery timeout,
 retry limit, and batch size use the settings documented above. Invalid settings
-or initial authorization fail application startup. Do not run the legacy Python
-reaper against the same tasks at the same time.
+or initial authorization fail application startup. The Python startup/shutdown
+hooks and `task_reaper.py` have been removed; this is the sole recovery daemon.
 
 Manual and scheduled recovery share one sweep implementation. Shutdown
 interrupts the timer's wait and denies subsequent mutations; the runtime joins
@@ -3648,8 +3648,11 @@ next tick.
 only the caller tenant's reaper in the current process, including active/running
 state, interval, timeout, retry limit, cycle count, and last-run statistics. A
 missing worker reports `not_running`, rather than claiming a global reaper is
-healthy. The Python health handler has been removed. The Python background
-reaper itself remains until failure email/GitHub integration is fully replaced.
+healthy. The Python health handler and background reaper have been removed.
+GitHub task-failure comments are an outstanding integration gap: removing the
+old daemon also removes its call to the Python GitHub terminal hook. The
+GitHub App workflow has not cut over and must supply a Rust completion path
+before the full application migration can be declared complete.
 Failure recovery now creates a terminal run when no active run exists, including
 legacy tasks without run history. A valid email destination from the latest run
 or task metadata is persisted in the same transaction for the durable Rust email

@@ -266,25 +266,6 @@ class A2AServer:
                 self.agent_id, self._agent_name
             )
 
-        # Start background task reaper for stuck task recovery
-        @self.app.on_event('startup')
-        async def start_reaper():
-            try:
-                from .task_reaper import start_task_reaper
-
-                await start_task_reaper()
-            except Exception as e:
-                logger.warning(f'Failed to start task reaper: {e}')
-
-        @self.app.on_event('shutdown')
-        async def stop_reaper():
-            try:
-                from .task_reaper import stop_task_reaper
-
-                await stop_task_reaper()
-            except Exception:
-                pass
-
         # Start GitHub progress reporter for fire-and-forget task comments
         @self.app.on_event('startup')
         async def start_github_progress():

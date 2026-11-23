@@ -31,6 +31,18 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
+## Recovery daemon cutover
+
+The Python `task_reaper.py` and its server lifecycle hooks are removed. Rust
+manual and scheduled recovery share the tenant-authorized sweep, including
+worker/lease freshness checks, checkpoint deadlines, bounded retry, and durable
+failure email handoff. Enable scheduled recovery explicitly with
+`CODETETHER_TASK_REAPER_ENABLED=true` and `CODETETHER_SERVICE_TOKEN_FILE`.
+
+This removal does not complete GitHub App migration: the old daemon invoked a
+Python terminal hook for failure comments. A Rust GitHub completion path remains
+required. There is no Python recovery fallback during the direct cutover.
+
 ## Remaining shared dispatch callers
 
 The Python ordinary task-claim endpoint and its separate task/run lease writers
