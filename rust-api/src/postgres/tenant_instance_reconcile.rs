@@ -54,8 +54,17 @@ pub fn page(
     let size = (limit + 1).to_string();
     let stored = rows(
         &mut c,
-        "SELECT jsonb_build_object('tenant',p.tenant_id,'intent',p.intent) FROM tenant_instance_plans p JOIN tenants t ON t.id=p.tenant_id WHERE p.cluster_key=$1 AND t.instance_cluster_key=$1 AND t.instance_provisioning_status IN ('instance_pending','instance_failed') AND ($2::text IS NULL OR p.tenant_id>$2) ORDER BY p.tenant_id LIMIT $3::integer",
-        &[Some(instance.cluster), after, Some(&size)],
+        "SELECT jsonb_build_object('tenant',p.tenant_id,'intent',p.intent) FROM tenant_instance_plans p JOIN tenants t ON t.id=p.tenant_id WHERE p.cluster_key=$1 AND t.instance_cluster_key=$1 AND (t.instance_provisioning_status IN ('instance_pending','instance_failed') OR ($4::boolean AND t.instance_provisioning_status IN ('controller_ready','public_pending'))) AND ($2::text IS NULL OR p.tenant_id>$2) ORDER BY p.tenant_id LIMIT $3::integer",
+        &[
+            Some(instance.cluster),
+            after,
+            Some(&size),
+            Some(if instance.probe.is_some() {
+                "true"
+            } else {
+                "false"
+            }),
+        ],
     )?;
     if !authorize(None) {
         return Err(Error::Forbidden);
@@ -96,6 +105,7 @@ pub fn page(
                     gateway_controller: instance.gateway_controller,
                     secret_copies: instance.secret_copies,
                     service_account: instance.service_account,
+                    probe: instance.probe,
                 },
                 &mut allowed,
             )
@@ -252,6 +262,21 @@ pub fn authorized_page(
                     return false;
                 };
                 resource.insert("service_account".into(), account.intent().clone());
+            }
+            if let Some(proxy) = instance.probe {
+                resource.insert(
+                    "readiness_probe".into(),
+                    Value::Object(Object::from([
+                        ("gateway".into(), Value::String(proxy.address().to_string())),
+                        (
+                            "url".into(),
+                            Value::String(format!(
+                                "https://{}.{}/health/ready",
+                                candidate.slug, instance.config.domain
+                            )),
+                        ),
+                    ])),
+                );
             }
             let Ok(copies) = crate::tenant_instance::secret::prepare_copies(
                 instance.secret_copies,

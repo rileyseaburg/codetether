@@ -6886,6 +6886,32 @@ redirects, proxy authentication failures, and application errors are returned
 without following or retrying them. Responses are limited to 16 KiB and the
 entire exchange has an explicit deadline of at most 60 seconds.
 
-This is transport support, not yet connected to provisioning status updates.
-An HTTP 200 alone does not establish tenant identity or application readiness.
-The native `/health/ready` endpoint retains its incomplete-cutover 503 gate.
+To enable public checks for signup and background reconciliation, add this
+optional field to the existing `instance` configuration:
+
+```json
+"readiness_proxy": {
+  "address": "127.0.0.1:8092",
+  "token_file": "/run/secrets/readiness-proxy"
+}
+```
+
+The proxy receives only its own credential, never the Kubernetes credential.
+Authorization includes the gateway address and exact public probe URL. Probes
+run only after Deployment readiness and, for Gateway routes, current controller
+acceptance. Ingress routes require Deployment readiness before probing.
+
+An HTTP 200 alone does not establish readiness: the JSON body must contain
+`"status": "ready"` and `"tenant_id"` equal to the provisioned tenant. A failed
+transport, non-200 response, malformed body or mismatched tenant leaves status
+`public_pending`; a verified response produces `completed`. Authorization is
+rechecked after network access and before committing the observation. This is a
+point-in-time readiness observation through the configured trusted gateway, not
+continuous monitoring or cryptographic workload attestation.
+
+Reconciliation includes `controller_ready` and `public_pending` rows when a proxy
+is configured, so checks can be enabled for existing immutable deployment plans.
+Completed rows are excluded. Without a proxy, the previous controller-only
+behavior remains. The native `/health/ready` endpoint retains its
+incomplete-cutover 503 gate, so this does not claim the application migration is
+complete or bypass missing runtime services.

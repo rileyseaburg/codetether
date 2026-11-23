@@ -24,6 +24,9 @@ impl ProbeProxy {
             client: LocalClient::new(address, timeout)?.with_bearer(token)?,
         })
     }
+    pub fn address(&self) -> SocketAddr {
+        self.client.address
+    }
     /// A single uncached GET to the fixed readiness path on HTTPS port 443.
     /// A returned 200 is transport evidence only, not tenant identity or readiness.
     pub fn readiness(&self, hostname: &str) -> Result<ClientResponse, Error> {

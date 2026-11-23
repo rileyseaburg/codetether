@@ -26,6 +26,7 @@ pub struct Dns<'a> {
 }
 #[derive(Clone, Copy)]
 pub struct Instance<'a> {
+    pub probe: Option<&'a crate::http::client::proxy::ProbeProxy>,
     pub client: &'a crate::http::client::LocalClient,
     pub cluster: &'a str,
     pub config: crate::tenant_instance::Config<'a>,
@@ -159,6 +160,7 @@ pub fn run(
                 gateway_controller: instance.gateway_controller,
                 secret_copies: instance.secret_copies,
                 service_account: instance.service_account,
+                probe: instance.probe,
             },
             &mut allowed,
         )?;

@@ -112,6 +112,7 @@ export default function Register() {
       instance_pending: 'Workspace setup pending',
       instance_failed: 'Workspace setup needs attention',
       controller_ready: 'Workspace awaiting verification',
+      public_pending: 'Workspace awaiting public readiness',
     }
     const setupFailed = signupResult.provisioning_status === 'instance_failed'
     return (

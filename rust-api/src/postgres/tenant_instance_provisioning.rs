@@ -16,6 +16,7 @@ use crate::{
 };
 
 pub struct Request<'a> {
+    pub probe: Option<&'a crate::http::client::proxy::ProbeProxy>,
     pub cluster: &'a str,
     pub scope: tenant_instance::Scope<'a>,
     pub config: tenant_instance::Config<'a>,
@@ -34,6 +35,7 @@ pub struct Observation {
     pub secrets: Vec<Receipt>,
     pub service_account: Option<Receipt>,
     pub rollout: State,
+    pub public_ready: Option<bool>,
     /// None for Ingress, whose reachability must be established separately.
     pub route_acceptance: Option<State>,
 }
@@ -41,6 +43,10 @@ impl Observation {
     pub fn status(&self) -> &'static str {
         if self.rollout == State::Failed || self.route_acceptance == Some(State::Failed) {
             "instance_failed"
+        } else if self.rollout == State::Ready && self.public_ready == Some(true) {
+            "completed"
+        } else if self.public_ready == Some(false) {
+            "public_pending"
         } else if self.rollout == State::Ready && self.route_acceptance == Some(State::Ready) {
             "controller_ready"
         } else {
@@ -59,6 +65,7 @@ pub fn run(
     mut authorize: impl FnMut() -> bool,
 ) -> Result<Observation, Error> {
     let Request {
+        probe,
         cluster,
         scope,
         config,
@@ -226,7 +233,23 @@ pub fn run(
     if !authorize() {
         return Err(Error::Forbidden);
     }
+    let public_ready = if rollout.state == State::Ready
+        && route_acceptance != Some(State::Pending)
+        && route_acceptance != Some(State::Failed)
+    {
+        probe.map(|proxy| {
+            proxy.readiness(&hostname).is_ok_and(|response| {
+                response.status == 200 && public_identity(&response.body, tenant)
+            })
+        })
+    } else {
+        None
+    };
+    if !authorize() {
+        return Err(Error::Forbidden);
+    }
     let observation = Observation {
+        public_ready,
         namespace,
         hostname,
         resources: receipts,
@@ -242,4 +265,35 @@ pub fn run(
     }
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(observation)
+}
+
+// An unrelated 200 page or another tenant's healthy endpoint is not readiness.
+fn public_identity(body: &[u8], tenant: &str) -> bool {
+    let Ok(text) = std::str::from_utf8(body) else {
+        return false;
+    };
+    let Ok(Value::Object(value)) = json::parse(text) else {
+        return false;
+    };
+    value.get("status") == Some(&Value::String("ready".into()))
+        && value.get("tenant_id") == Some(&Value::String(tenant.into()))
+}
+#[cfg(test)]
+mod probe_tests {
+    use super::*;
+    #[test]
+    fn requires_explicit_readiness_for_the_expected_tenant() {
+        assert!(public_identity(
+            br#"{"status":"ready","tenant_id":"mine"}"#,
+            "mine"
+        ));
+        for body in [
+            br#"{"status":"ready","tenant_id":"other"}"#.as_slice(),
+            br#"{"status":"not_ready","tenant_id":"mine"}"#.as_slice(),
+            br#"{"status":"ready"}"#.as_slice(),
+            b"<html>OK</html>".as_slice(),
+        ] {
+            assert!(!public_identity(body, "mine"));
+        }
+    }
 }

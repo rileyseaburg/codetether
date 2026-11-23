@@ -19950,7 +19950,7 @@ fn exercise_tenant_instance_provisioning(db:&Database,database:&codetether_api::
     let Value::Object(pod)=json::parse(r#"{"containers":[{"name":"a2a-server","image":"example/native:test"}]}"#).unwrap() else {panic!()};
     let scope=||Scope{tenant:"kp-owned",user:"owner",slug:"org"};
     let config=||Config{pod:&pod,domain:"example.test",port:8000,routing:Routing::Gateway{name:"edge",namespace:"network",section:"https"}};
-    let request=|tier|Request{cluster:"cluster-1",scope:scope(),config:config(),tier,operation:"whole-plan",secret_copies:&[],service_account:None,gateway_controller:Some("example.test/controller")};
+    let request=|tier|Request{cluster:"cluster-1",scope:scope(),config:config(),tier,operation:"whole-plan",secret_copies:&[],service_account:None,probe:None,gateway_controller:Some("example.test/controller")};
     let resources=api::prepare(scope(),config(),Plan::Pro,"whole-plan").unwrap();
     let receipt=|index:usize|{
         let Value::Object(mut root)=resources[index].intent().clone() else {panic!()};
@@ -19974,7 +19974,7 @@ fn exercise_tenant_instance_provisioning(db:&Database,database:&codetether_api::
         ("GET",resources[1].path().into(),200,Some(receipt(1))),
         ("GET",resources[3].path().into(),200,Some(receipt(3))),
     ];
-    for i in [0,1,2,3,1,3,0,1,2,3,1,3] { steps.push(("GET",resources[i].path().into(),200,Some(receipt(i)))); }
+    for i in [0,1,2,3,1,3,0,1,2,3,1,3,0,1,2,3,1,3,0,1,2,3,1,3] { steps.push(("GET",resources[i].path().into(),200,Some(receipt(i)))); }
     let server=std::thread::spawn(move||{
         for (method,path,status,response) in steps {
             let deadline=Instant::now()+Duration::from_secs(20);
@@ -20001,7 +20001,7 @@ fn exercise_tenant_instance_provisioning(db:&Database,database:&codetether_api::
     c.batch("DROP TRIGGER reject_kp_observation ON tenants; DROP FUNCTION reject_kp_observation()").unwrap();
     assert_eq!(c.query("SELECT instance_provisioning_status FROM tenants WHERE id='kp-owned'",&[]).unwrap().rows[0][0].as_deref(),Some("instance_pending"));
     use codetether_api::postgres::{tenant_instance_reconcile as reconcile,tenant_signup_stored::Instance};
-    let instance=Instance{client:&client,cluster:"cluster-1",config:config(),secret_copies:&[],service_account:None,gateway_controller:Some("example.test/controller")};
+    let instance=Instance{client:&client,cluster:"cluster-1",config:config(),secret_copies:&[],service_account:None,probe:None,gateway_controller:Some("example.test/controller")};
     assert_eq!(reconcile::page(database,instance,None,0,|_|true).err(),Some(Error::Invalid));
     assert_eq!(reconcile::page(database,instance,None,1,|_|false).err(),Some(Error::Forbidden));
     c.batch("INSERT INTO tenants(id,realm_name,plan,instance_cluster_key,instance_provisioning_status) VALUES('kp-before','kp-before.example.test','free','cluster-1','instance_pending'); INSERT INTO tenant_instance_plans(cluster_key,tenant_id,intent) VALUES('cluster-1','kp-before','{}')").unwrap();
@@ -20017,6 +20017,30 @@ fn exercise_tenant_instance_provisioning(db:&Database,database:&codetether_api::
     assert_eq!(provisioning::run(database,&client,request(Plan::Pro),||true).unwrap(),observed);
     let saved=c.query("SELECT k8s_namespace,k8s_external_url,k8s_internal_url,instance_cluster_key,instance_provisioning_status,instance_observed_at IS NOT NULL FROM tenants WHERE id='kp-owned'",&[]).unwrap();
     assert_eq!(saved.rows[0],vec![Some("tenant-kp-owned".into()),Some("https://org.example.test".into()),Some("http://a2a-kp-owned-svc.tenant-kp-owned:8000".into()),Some("cluster-1".into()),Some("controller_ready".into()),Some("t".into())]);
+    let proxy_listener=TcpListener::bind("127.0.0.1:0").unwrap();
+    let proxy=codetether_api::http::client::proxy::ProbeProxy::new(proxy_listener.local_addr().unwrap(),Duration::from_secs(3),"synthetic-proxy").unwrap();
+    let proxy_server=std::thread::spawn(move||{
+        use std::io::BufRead;
+        for tenant in ["foreign","kp-owned"] {
+            let (mut stream,_)=proxy_listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut reader=BufReader::new(&mut stream);
+            let mut first=String::new();reader.read_line(&mut first).unwrap();
+            assert_eq!(first,"GET https://org.example.test/health/ready HTTP/1.1\r\n");
+            loop {let mut line=String::new();reader.read_line(&mut line).unwrap();if line=="\r\n"{break;}assert!(!line.starts_with("Authorization:"));}
+            let body=format!(r#"{{"status":"ready","tenant_id":"{tenant}"}}"#);
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let probed=Instance{probe:Some(&proxy),..instance};
+    for expected in ["public_pending","completed"] {
+        let page=reconcile::page(database,probed,None,25,|_|true).unwrap();
+        assert_eq!(page.entries.len(),1);
+        assert_eq!(page.entries[0].result.as_ref().unwrap().status(),expected);
+        assert_eq!(c.query("SELECT instance_provisioning_status FROM tenants WHERE id='kp-owned'",&[]).unwrap().rows[0][0].as_deref(),Some(expected));
+    }
+    assert!(reconcile::page(database,probed,None,25,|_|true).unwrap().entries.is_empty());
+    proxy_server.join().unwrap();
     c.batch("UPDATE tenants SET instance_provisioning_status='deleted',instance_cluster_key=NULL,k8s_namespace=NULL,k8s_external_url=NULL,k8s_internal_url=NULL WHERE id='kp-owned'").unwrap();
     assert_eq!(provisioning::run(database,&client,request(Plan::Pro),||true),Err(Error::Conflict));
     assert!(reconcile::page(database,instance,None,25,|_|true).unwrap().entries.is_empty());

@@ -5,6 +5,7 @@ use crate::{
 };
 use std::{path::Path, time::Duration};
 pub(super) struct Instance {
+    probe: Option<crate::http::client::proxy::ProbeProxy>,
     client: LocalClient,
     cluster: String,
     domain: String,
@@ -45,7 +46,10 @@ impl Instance {
         ];
         if fields.iter().any(|k| !o.contains_key(*k))
             || o.keys().any(|k| {
-                !fields.contains(&k.as_str()) && k != "secret_copies" && k != "service_account"
+                !fields.contains(&k.as_str())
+                    && k != "secret_copies"
+                    && k != "service_account"
+                    && k != "readiness_proxy"
             })
         {
             return Err(());
@@ -169,7 +173,28 @@ impl Instance {
             }
             _ => return Err(()),
         };
+        let probe = match o.get("readiness_proxy") {
+            None => None,
+            Some(Value::Object(proxy)) if proxy.len() == 2 => {
+                let address = string(proxy, "address")?.parse().map_err(|_| ())?;
+                let path = Path::new(string(proxy, "token_file")?);
+                if !path.is_absolute() {
+                    return Err(());
+                }
+                let token = read(path)?;
+                Some(
+                    crate::http::client::proxy::ProbeProxy::new(
+                        address,
+                        Duration::from_secs(15),
+                        token.trim_end_matches(['\r', '\n']),
+                    )
+                    .map_err(|_| ())?,
+                )
+            }
+            _ => return Err(()),
+        };
         let result = Self {
+            probe,
             service_account,
             secret_copies,
             client,
@@ -210,6 +235,7 @@ impl Instance {
             Route::Ingress { class, issuer } => (Routing::Ingress { class, issuer }, None),
         };
         super::super::tenant_signup_stored::Instance {
+            probe: self.probe.as_ref(),
             client: &self.client,
             cluster: &self.cluster,
             config: Config {
@@ -255,6 +281,21 @@ impl Instance {
                 Value::Array(resources.iter().map(|r| r.intent().clone()).collect()),
             ),
         ]);
+        if let Some(proxy) = &self.probe {
+            intent.insert(
+                "readiness_probe".into(),
+                Value::Object(Object::from([
+                    ("gateway".into(), Value::String(proxy.address().to_string())),
+                    (
+                        "url".into(),
+                        Value::String(format!(
+                            "https://{}.{}/health/ready",
+                            attempt.slug, self.domain
+                        )),
+                    ),
+                ])),
+            );
+        }
         let copies = crate::tenant_instance::secret::prepare_copies(
             &self.secret_copies,
             Scope {
@@ -300,6 +341,39 @@ mod tests {
     use crate::json;
     fn fixture() -> Value {
         json::parse(r#"{"address":"127.0.0.1:8090","token_file":"/fixture/kube","cluster":"cluster-1","domain":"example.test","port":8000,"pod":{"containers":[{"name":"a2a-server","image":"example/native:test"}]},"routing":{"kind":"gateway","name":"edge","namespace":"network","section":"https","controller":"example.test/controller"}}"#).unwrap()
+    }
+    #[test]
+    fn readiness_proxy_is_explicit_loopback_and_policy_contains_no_credential() {
+        let Value::Object(mut root) = fixture() else {
+            panic!()
+        };
+        root.insert(
+            "readiness_proxy".into(),
+            json::parse(r#"{"address":"127.0.0.1:8092","token_file":"/fixture/probe"}"#).unwrap(),
+        );
+        let instance = Instance::parse(&Value::Object(root.clone()), |_| {
+            Ok("synthetic-secret".into())
+        })
+        .unwrap();
+        assert!(instance.borrow().probe.is_some());
+        let attempt=crate::tenant_signup::Input::parse(br#"{"org_name":"Example Org","admin_email":"owner@example.test","admin_password":"test-password","plan":"pro"}"#).unwrap().new_attempt().unwrap();
+        let intent = json::encode(&instance.intent(&attempt).unwrap());
+        assert!(intent.contains("127.0.0.1:8092"));
+        assert!(intent.contains(&format!(
+            "https://{}.example.test/health/ready",
+            attempt.slug
+        )));
+        assert!(!intent.contains("synthetic-secret"));
+        for value in [
+            r#"{"address":"192.0.2.1:8092","token_file":"/fixture/probe"}"#,
+            r#"{"address":"127.0.0.1:0","token_file":"/fixture/probe"}"#,
+            r#"{"address":"127.0.0.1:8092","token_file":"relative"}"#,
+            r#"{"address":"127.0.0.1:8092","token_file":"/fixture/probe","token":"inline"}"#,
+            "null",
+        ] {
+            root.insert("readiness_proxy".into(), json::parse(value).unwrap());
+            assert!(Instance::parse(&Value::Object(root.clone()), |_| Ok("token".into())).is_err());
+        }
     }
     #[test]
     fn instance_settings_validate_gateway_destination_and_pod_before_signup() {
