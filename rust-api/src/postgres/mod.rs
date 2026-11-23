@@ -566,3 +566,5 @@ pub mod transcript_ingest;
 pub mod session_view;
 
 pub mod stripe_meter;
+
+pub mod billing_usage;

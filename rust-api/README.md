@@ -1344,3 +1344,12 @@ account, not a fabricated acknowledgement. It reads at most 64 KiB and prints
 only the result. It neither contacts Stripe nor enables automatic retries.
 Unknown outcomes still need investigation; this command cannot prove acceptance
 from an event ID alone. Database credentials determine operator access.
+
+`GET /v1/billing/usage` now runs in Rust. It preserves authenticated self-service
+access scoped to the verified user's tenant and the free/pro/enterprise resource
+limits. A single SQL snapshot counts stored workers and workspaces plus up to
+10,000 stored tasks, matching the legacy dashboard contract. These are stored
+resource counts, not invoice-period Stripe usage; inactive workers are included.
+Unknown plan names use the free limits. Database failures return 503 instead of
+silently presenting zero usage, and caller-supplied tenant query parameters are
+rejected. The superseded Python usage route and response model are removed.

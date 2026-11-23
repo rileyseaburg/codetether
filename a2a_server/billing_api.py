@@ -25,9 +25,6 @@ from .billing_service import (
     get_billing_service,
 )
 from .database import (
-    db_list_codebases,
-    db_list_tasks,
-    db_list_workers,
     get_tenant_by_id,
     update_tenant_stripe,
 )
@@ -36,24 +33,6 @@ from .keycloak_auth import require_auth, UserSession
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix='/v1/billing', tags=['billing'])
-
-
-# ========================================
-# Helper Functions
-# ========================================
-
-
-def get_plan_limits(plan: str) -> dict:
-    """Get the resource limits for a given plan.
-
-    Args:
-        plan: Plan identifier ('free', 'pro', 'enterprise')
-
-    Returns:
-        Dict with 'workers', 'codebases', 'tasks_per_month' limits (-1 = unlimited)
-    """
-    plan_data = PLANS.get(plan, PLANS['free'])
-    return plan_data['limits']
 
 
 # ========================================
@@ -132,23 +111,6 @@ class ChangeSubscriptionRequest(BaseModel):
 
     new_plan: str = Field(
         ..., description='New plan to switch to (free, pro, enterprise)'
-    )
-
-
-class UsageResponse(BaseModel):
-    """Response model for usage metrics."""
-
-    tasks_used: int = Field(..., description='Tasks used in current period')
-    tasks_limit: int = Field(
-        ..., description='Task limit for plan (-1 = unlimited)'
-    )
-    workers_used: int = Field(..., description='Active workers')
-    workers_limit: int = Field(
-        ..., description='Worker limit for plan (-1 = unlimited)'
-    )
-    codebases_used: int = Field(..., description='Registered codebases')
-    codebases_limit: int = Field(
-        ..., description='Codebase limit for plan (-1 = unlimited)'
     )
 
 
@@ -532,46 +494,6 @@ async def change_subscription(
     except BillingServiceError as e:
         logger.error(f'Failed to change subscription: {e}')
         raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.get('/usage', response_model=UsageResponse)
-async def get_usage(
-    user: UserSession = Depends(require_auth),
-):
-    """
-    Get usage metrics for the current billing period.
-    """
-    tenant_id = getattr(user, 'tenant_id', None)
-    if not tenant_id:
-        raise HTTPException(
-            status_code=400, detail='No tenant associated with this user'
-        )
-
-    tenant = await get_tenant_by_id(tenant_id)
-    if not tenant:
-        raise HTTPException(status_code=404, detail='Tenant not found')
-
-    # Get plan limits
-    plan = tenant.get('plan', 'free')
-    limits = get_plan_limits(plan)
-
-    # Count current usage
-    try:
-        workers = await db_list_workers(tenant_id=tenant_id)
-        codebases = await db_list_codebases(tenant_id=tenant_id)
-        tasks = await db_list_tasks(tenant_id=tenant_id, limit=10000)
-    except Exception as e:
-        logger.error(f'Failed to get usage metrics: {e}')
-        raise HTTPException(status_code=500, detail='Failed to get usage data')
-
-    return UsageResponse(
-        tasks_used=len(tasks),
-        tasks_limit=limits.get('tasks_per_month', 100),
-        workers_used=len(workers),
-        workers_limit=limits.get('workers', 1),
-        codebases_used=len(codebases),
-        codebases_limit=limits.get('codebases', 3),
-    )
 
 
 @router.get('/invoices', response_model=InvoiceListResponse)

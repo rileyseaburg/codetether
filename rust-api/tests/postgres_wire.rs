@@ -2300,6 +2300,7 @@ fn exercise_conversation_runtime(
     exercise_finops_costs(db, &runtime, now);
     exercise_external_ingest(db, &runtime, now);
     exercise_stripe_meter(db, &runtime.database, now);
+    exercise_billing_usage(db, &runtime, now);
     exercise_workflow_monitor(db, &runtime, now);
     exercise_analytics_reports(db, &runtime, now);
     exercise_crash_reports(db, &runtime, now);
@@ -9028,4 +9029,40 @@ fn exercise_stripe_meter(
     connection.batch("UPDATE tenants SET billing_model='subscription' WHERE id='t1'; INSERT INTO token_usage(tenant_id,provider,model,cost_micro_cents) VALUES ('t1','meter-test','subscription',100);").unwrap();
     assert_eq!(prepare(database,"t1","tokens",now,100),Ok(0));
     connection.batch("DELETE FROM stripe_meter_outbox WHERE usage_id IN (SELECT id FROM token_usage WHERE provider='meter-test'); DELETE FROM token_usage WHERE provider='meter-test'; UPDATE tenants SET billing_model='subscription',stripe_customer_id=NULL WHERE id='t1';").unwrap();
+}
+
+fn exercise_billing_usage<A: codetether_api::postgres::conversation_runtime::Authenticate>(
+    db: &Database,
+    runtime: &codetether_api::postgres::conversation_runtime::Runtime<A>,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{http::{Request,Header},json::{self,Value}};
+    let request=|target:&str|Request{method:"GET".into(),target:target.into(),body:vec![],trailers:vec![],headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}]};
+    let read=|| {
+        let response=runtime.handle(&request("/v1/billing/usage"),now).unwrap();
+        assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+        let Value::Object(value)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};
+        value
+    };
+    let mut conn=db.connect();
+    let old_plan=conn.query("SELECT plan FROM tenants WHERE id='t1'",&[]).unwrap().rows[0][0].clone();
+    let before=read();
+    conn.batch("INSERT INTO workers(worker_id,name,tenant_id,status) VALUES ('usage-foreign','Other','t2','active'); INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('usage-foreign','Other','/other','t2'); INSERT INTO tasks(id,title,prompt,tenant_id) VALUES ('usage-foreign','Other','Prompt','t2');").unwrap();
+    assert_eq!(read(),before);
+    for (plan,tasks,workers,codebases) in [("free",100,1,3),("pro",5000,5,20),("enterprise",-1,-1,-1),("unknown",100,1,3)] {
+        conn.query("UPDATE tenants SET plan=$1 WHERE id='t1'",&[Some(plan)]).unwrap();
+        let value=read();
+        assert_eq!(value["tasks_limit"],Value::from(tasks as i64));
+        assert_eq!(value["workers_limit"],Value::from(workers as i64));
+        assert_eq!(value["codebases_limit"],Value::from(codebases as i64));
+    }
+    conn.batch("INSERT INTO tasks(id,title,prompt,tenant_id) SELECT 'usage-count-'||n,'Count','Prompt','t1' FROM generate_series(1,10001) n;").unwrap();
+    assert_eq!(read()["tasks_used"],Value::from(10000_i64));
+    let mut anonymous=request("/v1/billing/usage");anonymous.headers.clear();
+    assert_eq!(runtime.handle(&anonymous,now).unwrap().status,401);
+    assert_eq!(runtime.handle(&request("/v1/billing/usage?tenant_id=t2"),now).unwrap().status,422);
+    let mut post=request("/v1/billing/usage");post.method="POST".into();
+    assert_eq!(runtime.handle(&post,now).unwrap().status,405);
+    conn.batch("DELETE FROM tasks WHERE id='usage-foreign' OR id LIKE 'usage-count-%'; DELETE FROM workspaces WHERE id='usage-foreign'; DELETE FROM workers WHERE worker_id='usage-foreign';").unwrap();
+    conn.query("UPDATE tenants SET plan=$1 WHERE id='t1'",&[old_plan.as_deref()]).unwrap();
 }

@@ -145,6 +145,7 @@ impl<A: Authenticate> Runtime<A> {
         let token_config = path == super::token_config::PATH;
         let token_pricing = path == super::token_pricing::PATH;
         let token_credits = path == super::token_credits::PATH;
+        let billing_usage = path == super::billing_usage::PATH;
         let token_budget = path == super::token_budget::PATH;
         let transcript_ingest = super::transcript_ingest::route(path).is_some();
         let token_recent = path == super::token_recent::PATH;
@@ -197,6 +198,7 @@ impl<A: Authenticate> Runtime<A> {
             && !token_config
             && !token_pricing
             && !token_credits
+            && !billing_usage
             && !token_budget
             && !transcript_ingest
             && !token_recent
@@ -248,6 +250,11 @@ impl<A: Authenticate> Runtime<A> {
         }
         if token_credits {
             return Some(super::token_credits::handle(request, &identity, super::loop_http::Services {
+                database: &self.database, opa: &self.opa, roles: &self.roles,
+            }));
+        }
+        if billing_usage {
+            return Some(super::billing_usage::handle(request, &identity, super::loop_http::Services {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
             }));
         }
