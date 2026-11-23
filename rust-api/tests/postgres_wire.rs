@@ -6385,6 +6385,16 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
         assert_eq!(binary_client.get_json("/v1/tenants/me").unwrap().status,200);
         assert_eq!(binary_client.get_json("/v1/worker/tasks/stream").unwrap().status,403);
         assert_eq!(binary_client.get_json("/health/ready").unwrap().status,503);
+        let keys = db.dir.join("application-jwks.json");
+        let saved_keys = fs::read(&keys).unwrap();
+        fs::remove_file(&keys).unwrap();
+        assert_eq!(binary_client.get_json("/v1/tenants/me").unwrap().status,503);
+        fs::write(&keys, "invalid JSON").unwrap();
+        assert_eq!(binary_client.get_json("/v1/tenants/me").unwrap().status,503);
+        let replacement = db.dir.join("replacement-jwks.json");
+        fs::write(&replacement, saved_keys).unwrap();
+        fs::rename(&replacement, &keys).unwrap();
+        assert_eq!(binary_client.get_json("/v1/tenants/me").unwrap().status,200);
     }
     setup.query("UPDATE tenants SET realm_name='detached' WHERE id='verified-tenant'",&[]).unwrap();
     assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,404);

@@ -187,7 +187,7 @@ Normal startup requires these exported settings before it applies migrations:
 | `CODETETHER_POLICY_DATA_FILE` | Policy role data, normally `policies/data.json` |
 | `OPA_ADDR` | Local OPA address; defaults to `127.0.0.1:8181` |
 
-Provision the key snapshot through a trusted channel. Expired snapshots fail closed; automatic key refresh is not implemented. OPA must be available for policy-protected operations. RS256 SPIFFE worker authentication is available with an explicit bundle configuration (below); extra execution lifecycle callbacks remain unconfigured. Cron, task-health scheduling, tenant recovery, and loop dispatch are available with the explicit service configuration below; other background services are not automatically started. Owned handlers retain their scoped worker notifications.
+Provision the key snapshot through a trusted channel. The mounted file is reloaded for every authentication, so atomic file replacement takes effect without restarting. Missing, invalid, oversized, or expired keys fail closed without a cached fallback. Replacement does not extend `CODETETHER_JWKS_VALID_UNTIL`; fetching keys from Keycloak automatically is not implemented. OPA must be available for policy-protected operations. RS256 SPIFFE worker authentication is available with an explicit bundle configuration (below); extra execution lifecycle callbacks remain unconfigured. Cron, task-health scheduling, tenant recovery, and loop dispatch are available with the explicit service configuration below; other background services are not automatically started. Owned handlers retain their scoped worker notifications.
 
 To start cron scheduling with the API, set both `CODETETHER_CRON_WORKSPACES`
 (comma-separated workspace IDs, at most 64 unique entries) and
@@ -344,7 +344,7 @@ issuer-trusted RSA keys, in addition to parsing and claims-policy checks.
 `identity::keycloak_verify::TrustedIssuer` combines signature verification with
 an exact issuer binding, audience and expiry policy, a bearer access-token type
 check, and a required subject. It accepts an explicitly trusted JWKS snapshot
-or bounded local file, with a deadline after which that snapshot is rejected.
+or bounded local file, with a fixed deadline. File-backed verifiers reload the trusted mount on every request and reject missing or invalid replacements without falling back to old keys.
 `postgres::keycloak_auth::KeycloakAuthentication` connects this verifier to the
 shared HTTP runtime. It resolves the tenant from the verified realm in
 PostgreSQL on every request and validates role/scope fields. Caller-provided

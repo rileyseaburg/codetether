@@ -2,7 +2,11 @@
 //! supplied by trusted application configuration, never by the incoming token.
 use super::{jwt, keycloak};
 use crate::json::{self, Object, Value};
-use std::{collections::BTreeSet, io::Read, path::Path};
+use std::{
+    collections::BTreeSet,
+    io::Read,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -42,6 +46,7 @@ pub struct TrustedIssuer {
     policy: keycloak::ClaimsPolicy,
     jwks: String,
     keys_valid_until: i64,
+    source: Option<PathBuf>,
 }
 impl TrustedIssuer {
     /// The caller vouches for the provenance of this JWKS and its binding to
@@ -119,10 +124,12 @@ impl TrustedIssuer {
             issuer,
             jwks,
             keys_valid_until,
+            source: None,
         })
     }
 
-    /// Load an explicit trusted key snapshot; no URL is read from a token.
+    /// Validate a trusted mount and reload it on each verification.
+    /// No URL is read from a token, and reload does not extend its deadline.
     /// Symlinks are allowed for managed configuration mounts. The caller must
     /// control the file and its directory. No stale snapshot fallback occurs.
     pub fn from_file(
@@ -134,6 +141,24 @@ impl TrustedIssuer {
     ) -> Result<Self, Error> {
         if !path.is_absolute() {
             return Err(Error::Configuration);
+        }
+        let mut snapshot = Self::load_file(issuer, realm, audiences, path, keys_valid_until)?;
+        snapshot.source = Some(path.to_owned());
+        Ok(snapshot)
+    }
+
+    fn load_file(
+        issuer: String,
+        realm: String,
+        audiences: BTreeSet<String>,
+        path: &Path,
+        keys_valid_until: i64,
+    ) -> Result<Self, Error> {
+        if !std::fs::metadata(path)
+            .map_err(|_| Error::KeysUnavailable)?
+            .is_file()
+        {
+            return Err(Error::KeysUnavailable);
         }
         let file = std::fs::File::open(path).map_err(|_| Error::KeysUnavailable)?;
         if !file
@@ -156,6 +181,16 @@ impl TrustedIssuer {
     pub fn verify(&self, compact: &str, now: i64) -> Result<VerifiedAccessToken, Error> {
         if now >= self.keys_valid_until {
             return Err(Error::KeysExpired);
+        }
+        if let Some(path) = &self.source {
+            return Self::load_file(
+                self.issuer.clone(),
+                self.policy.default_realm.clone(),
+                self.policy.audiences.clone(),
+                path,
+                self.keys_valid_until,
+            )?
+            .verify(compact, now);
         }
         let token = jwt::UnverifiedToken::parse(compact).map_err(Error::Token)?;
         let claims = token.unverified_claims();

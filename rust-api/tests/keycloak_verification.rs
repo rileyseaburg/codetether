@@ -164,13 +164,42 @@ fn file_snapshot_is_bounded_and_has_no_automatic_stale_fallback() {
     };
     std::fs::write(&path, json::encode(&f["jwks"])).unwrap();
     let snapshot = load().unwrap();
+    assert!(snapshot.verify(token(&f, "valid"), 1000).is_ok());
+    let replacement = path.with_extension("replacement");
+    std::fs::write(&replacement, json::encode(&f["other_jwks"])).unwrap();
+    std::fs::rename(&replacement, &path).unwrap();
+    assert_eq!(
+        snapshot.verify(token(&f, "valid"), 1000).err(),
+        Some(Error::Token(jwt::Error::Signature))
+    );
+    std::fs::write(&path, "invalid JSON").unwrap();
+    assert_eq!(
+        snapshot.verify(token(&f, "valid"), 1000).err(),
+        Some(Error::Configuration)
+    );
     std::fs::write(&path, vec![b' '; 262145]).unwrap();
     assert_eq!(load().err(), Some(Error::Configuration));
+    assert_eq!(
+        snapshot.verify(token(&f, "valid"), 1000).err(),
+        Some(Error::Configuration)
+    );
     std::fs::remove_file(&path).unwrap();
     assert_eq!(load().err(), Some(Error::KeysUnavailable));
+    assert_eq!(
+        snapshot.verify(token(&f, "valid"), 1000).err(),
+        Some(Error::KeysUnavailable)
+    );
+    std::fs::create_dir(&path).unwrap();
+    assert_eq!(
+        snapshot.verify(token(&f, "valid"), 1000).err(),
+        Some(Error::KeysUnavailable)
+    );
+    std::fs::remove_dir(&path).unwrap();
+    std::fs::write(&path, json::encode(&f["jwks"])).unwrap();
     assert!(snapshot.verify(token(&f, "valid"), 1000).is_ok());
     assert_eq!(
         snapshot.verify(token(&f, "valid"), 2000).err(),
         Some(Error::KeysExpired)
     );
+    std::fs::remove_file(&path).unwrap();
 }
