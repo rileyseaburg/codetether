@@ -284,6 +284,14 @@ evidence. This is an internal primitive, not a public HTTP endpoint. A denied
 pre-send gate keeps the reservation; an uncertain final database commit cannot
 cause a resend. Integrating the concrete approved-review workflow and remote
 outcome reconciliation remains before the Python merge path can be removed.
+`github::merge_plan` builds the merge-only provenance envelope from trusted
+review admission metadata and fresh PR proof. It requires a matching repository,
+issue, PR, branch, head, installation, and workspace, plus an explicit approval
+verdict line. The origin hash and all prior input taints must survive verification.
+The merge-steward plan carries the review task and exact head and cannot authorize
+review or fix actions. Constructing it does not verify the stored task/run or
+remote approval: those checks, current CI/review evidence, and workspace policy
+remain mandatory at workflow admission and execution.
 GitHub branch protection remains authoritative.
 
 ## Agent provenance verifier

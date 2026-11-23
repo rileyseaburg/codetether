@@ -42,13 +42,22 @@ fn capability(operations: &[&str], depth: u64, fanout: u64, calls: u64) -> Value
     ])
 }
 pub fn build(context: &Context<'_>, proof: &Proof) -> Result<Plan, Error> {
-    build_stage(context, proof, false)
+    build_stage(context, proof, Stage::Review)
 }
-pub(super) fn build_stage(context: &Context<'_>, proof: &Proof, fix: bool) -> Result<Plan, Error> {
-    let action = if fix {
-        "github:fix_pr"
-    } else {
-        "github:review_pr"
+pub(super) enum Stage {
+    Review,
+    Fix,
+    Merge,
+}
+pub(super) fn build_stage(
+    context: &Context<'_>,
+    proof: &Proof,
+    stage: Stage,
+) -> Result<Plan, Error> {
+    let (action, actor) = match stage {
+        Stage::Review => ("github:review_pr", "codetether-reviewer"),
+        Stage::Fix => ("github:fix_pr", "codetether-builder"),
+        Stage::Merge => ("github:merge_pr", "codetether-merge-steward"),
     };
     checkout::repository(context.repository).map_err(|_| Error::Invalid)?;
     if context.issue == 0
@@ -168,14 +177,7 @@ pub(super) fn build_stage(context: &Context<'_>, proof: &Proof, fix: bool) -> Re
                         ),
                     ]),
                     o([
-                        (
-                            "actor",
-                            s(if fix {
-                                "codetether-builder"
-                            } else {
-                                "codetether-reviewer"
-                            }),
-                        ),
+                        ("actor", s(actor)),
                         ("capability", capability(&[action], 1, 1, 100)),
                     ]),
                 ]),

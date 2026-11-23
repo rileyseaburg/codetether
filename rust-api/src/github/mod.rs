@@ -24,3 +24,5 @@ pub mod merge_gates;
 
 pub mod merge_evidence;
 pub mod merge;
+
+pub mod merge_plan;

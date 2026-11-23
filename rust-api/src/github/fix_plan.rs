@@ -66,7 +66,7 @@ pub fn build(
             ("taints".into(), Value::Array(taints.clone())),
         ])),
     )]);
-    let mut plan = review_plan::build_stage(context, proof, true)?;
+    let mut plan = review_plan::build_stage(context, proof, review_plan::Stage::Fix)?;
     let Some(Value::Object(envelope)) = plan.metadata.get("codetether_provenance") else {
         return Err(Error::Provenance);
     };
