@@ -547,3 +547,25 @@ Configuration changes require restarting the server.
 During the lift-and-shift, configure the Rust notification bindings when running
 hosted task execution. The Python hosted worker only commits terminal run state;
 without a configured Rust delivery worker those notifications remain queued.
+
+### Inbound reply preparation
+
+`notifications::reply::Routing` builds and parses the same
+`prefix+session[+workspace]@domain` addresses used by outbound task emails.
+Parsing requires the configured domain and exactly one session plus an optional
+workspace. Prefix and domain comparisons ignore case; session and workspace
+identifiers retain it. Display-name wrappers and recipient lists must be decoded
+by the ingress adapter before this parser is called.
+
+`Routing::prepare` extracts plain-text reply content and optional `[model:...]`,
+`[use:...]` or `[with:...]` subject tags. Aliases are supplied by configuration;
+explicit provider/model IDs keep their case. Conflicting tags are rejected.
+Quoted-only replies are rejected, and short answers never fall back to quoted
+instructions. Subjects are limited to 4 KiB and bodies to 1 MiB. HTML-only replies
+are not converted to executable task text.
+
+These helpers do not authenticate a sender or create tasks. The inbound HTTP
+adapter, authenticated tenant/session authorization, durable deduplication and
+continuation-task transaction still need connecting before the Python inbound
+handler can be retired. An address containing a session ID is not proof that the
+sender may resume that session.

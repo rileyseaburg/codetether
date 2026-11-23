@@ -19,7 +19,7 @@ pub enum Status {
 pub struct Config {
     from: String,
     worker: String,
-    reply: Option<(String, String)>,
+    reply: Option<super::reply::Routing>,
 }
 pub struct Message<'a> {
     pub to: &'a str,
@@ -44,11 +44,7 @@ impl Config {
             return Err(Error::TooLarge);
         }
         let reply = if let Some(domain) = reply_domain {
-            if !component(reply_prefix) || reply_prefix.len() > 32 {
-                return Err(Error::InvalidAddress);
-            }
-            address(&format!("{reply_prefix}@{domain}"))?;
-            Some((domain.into(), reply_prefix.into()))
+            Some(super::reply::Routing::new(domain, reply_prefix)?)
         } else {
             None
         };
@@ -64,18 +60,7 @@ impl Config {
             return Err(Error::InvalidContent);
         }
         let reply = match (&self.reply, message.session) {
-            (Some((domain, prefix)), Some(session)) => {
-                if !component(session) || message.workspace.is_some_and(|w| !component(w)) {
-                    return Err(Error::InvalidAddress);
-                }
-                let local = message.workspace.map_or_else(
-                    || format!("{prefix}+{session}"),
-                    |w| format!("{prefix}+{session}+{w}"),
-                );
-                let reply = format!("{local}@{domain}");
-                address(&reply)?;
-                Some(reply)
-            }
+            (Some(routing), Some(session)) => Some(routing.build(session, message.workspace)?),
             _ => None,
         };
         let (label, subject) = match message.status {
@@ -170,13 +155,13 @@ fn mailbox(email: &str) -> Value {
         Value::String(email.into()),
     )]))
 }
-fn component(value: &str) -> bool {
+pub(super) fn component(value: &str) -> bool {
     !value.is_empty()
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
-fn address(value: &str) -> Result<(), Error> {
+pub(super) fn address(value: &str) -> Result<(), Error> {
     let Some((local, domain)) = value.split_once('@') else {
         return Err(Error::InvalidAddress);
     };
