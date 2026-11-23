@@ -4223,7 +4223,7 @@ head do not establish progress.
 For an unchanged head, all configured required checks must now succeed and the
 review's previous CI evidence must differ. CodeTether's own review check is
 excluded. Both paths re-read the same-repository PR and reject a changed branch,
-head, or base during observation. This verifier still needs to be connected to
+head, or base during observation. The authenticated recovery runtime connects this verifier to
 durable recovery outcome records and the next-review transition.
 
 Recovery outcomes now have an immutable PostgreSQL receipt keyed by tenant and
@@ -4236,5 +4236,10 @@ run leases prevent premature completion.
 A verified new-head outcome requires the corresponding deterministic review owner
 to already exist in the same tenant and review workspace. A same-head validation
 outcome queues one next-attempt signal within the existing seven-day retry
-window. Runtime orchestration must still connect remote verification, next-owner
-creation, this transaction, and the recovery watcher.
+window. `Runtime::reconcile_forgejo_recovery` verifies the native request and
+remote progress, creates the deterministic next-head owner in the review
+workspace, and records the outcome. It rechecks authorization and remote evidence
+through the recording transaction. Saved outcomes replay without requiring the
+old remote head, while still requiring access to both local tasks. Native request
+cancellation records an operator-input outcome and creates no next review.
+The scheduler and cancellation watcher still need to call these entry points.

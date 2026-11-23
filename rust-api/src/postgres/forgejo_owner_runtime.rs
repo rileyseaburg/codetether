@@ -853,3 +853,241 @@ mod tests {
         assert!(!paused("", "owner/repo", 9));
     }
 }
+
+#[derive(Debug, PartialEq)]
+pub enum RecoveryStep {
+    Waiting,
+    Recorded { created: bool, outcome: Object },
+}
+impl<A: Authenticate> Runtime<A> {
+    /// Reconcile a terminal repair against native request, commit and CI evidence.
+    /// Operator configuration supplies the transport; persisted task metadata only
+    /// selects the native request within the already-bound repository.
+    pub fn reconcile_forgejo_recovery(
+        &self,
+        scope: &Scope<'_>,
+        task_id: &str,
+        target: &super::forgejo_recovery_runtime::Target<'_>,
+        token: &str,
+        required: &[String],
+        credential: &Request,
+    ) -> Result<RecoveryStep, Error> {
+        use crate::forgejo::recovery_progress::Progress;
+        let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?.to_owned();
+        let read = |id: &str| -> Result<Object, Error> {
+            let mut c = self.database.connect().map_err(|_| Error::Unavailable)?;
+            command(&mut c, "BEGIN", Transaction::InTransaction)?;
+            let row = one(
+                &mut c,
+                "SELECT to_jsonb(t) FROM tasks t WHERE id=$1 AND tenant_id=$2",
+                &[Some(id), Some(scope.tenant)],
+            )?
+            .ok_or(Error::Forbidden)?;
+            command(&mut c, "ROLLBACK", Transaction::Idle)?;
+            Ok(row)
+        };
+        let owner = read(scope.owner)?;
+        let task = read(task_id)?;
+        let meta = recovery_metadata(&task)?;
+        let owner_meta = recovery_metadata(&owner)?;
+        let attempt = recovery_number(meta, "recovery_review_attempt")?;
+        if text(owner_meta, "source")? != Some("forgejo-review-owner")
+            || owner_meta.get("review_owner") != Some(&Value::Bool(true))
+            || text(owner_meta, "repo")? != Some(scope.repository)
+            || text(owner_meta, "pr_head_sha")? != Some(scope.head)
+            || recovery_number(owner_meta, "pr_number")? != scope.number
+            || text(meta, "source")? != Some("forgejo-webhook")
+            || text(meta, "workflow_stage")? != Some("review_recovery")
+            || text(meta, "review_owner_id")? != Some(scope.owner)
+            || text(meta, "repo")? != Some(scope.repository)
+            || text(meta, "pr_head_sha")? != Some(scope.head)
+            || recovery_number(meta, "pr_number")? != scope.number
+        {
+            return Err(Error::Conflict);
+        }
+        let authorize = |row: &Object, cancelling: bool| -> Result<(), Error> {
+            let workspace = text(row, "workspace_id")?.ok_or(Error::Forbidden)?;
+            let auth = Authorization {
+                runtime: self,
+                scope,
+                workspace,
+                request: credential,
+                subject: subject.clone(),
+            };
+            auth.check_operation(row, &auth.workspace()?, cancelling)
+        };
+        // Receipt replay still requires current identity and access to both tasks,
+        // but does not depend on a PR that may have moved on since the commit.
+        authorize(&owner, true)?;
+        authorize(&task, true)?;
+        let receipt = || -> Result<Option<Object>, Error> {
+            let mut c = self.database.connect().map_err(|_| Error::Unavailable)?;
+            command(&mut c, "BEGIN", Transaction::InTransaction)?;
+            let row = one(
+                &mut c,
+                "SELECT to_jsonb(o) FROM forgejo_recovery_outcomes o WHERE tenant_id=$1 AND task_id=$2",
+                &[Some(scope.tenant), Some(task_id)],
+            )?;
+            command(&mut c, "ROLLBACK", Transaction::Idle)?;
+            row.map(|row| {
+                if text(&row, "owner_task_id")? != Some(scope.owner)
+                    || recovery_number(&row, "attempt")? != attempt
+                {
+                    return Err(Error::Conflict);
+                }
+                match row.get("outcome") {
+                    Some(Value::Object(o)) => Ok(o.clone()),
+                    _ => Err(Error::Invalid),
+                }
+            })
+            .transpose()
+        };
+        if let Some(outcome) = receipt()? {
+            return Ok(RecoveryStep::Recorded {
+                created: false,
+                outcome,
+            });
+        }
+        let status = text(&task, "status")?.ok_or(Error::Invalid)?;
+        if !matches!(status, "completed" | "failed" | "cancelled") {
+            return Ok(RecoveryStep::Waiting);
+        }
+        let failed = status != "completed";
+        if recovery_number(owner_meta, "review_attempt")? != attempt
+            || text(owner_meta, "recovery_task_id")? != Some(task_id)
+            || !matches!(
+                text(&owner, "status")?,
+                Some("completed" | "failed" | "cancelled")
+            )
+            || (!failed && text(&owner, "status")? == Some("cancelled"))
+        {
+            return Err(Error::Conflict);
+        }
+        let issue = recovery_number(meta, "issue_number")?;
+        let native = recovery_number(meta, "recovery_native_request")?;
+        let branch = text(meta, "branch_name")?.ok_or(Error::Invalid)?;
+        if text(owner_meta, "branch_name")? != Some(branch) {
+            return Err(Error::Conflict);
+        }
+        let client = Client::new(target.address, token, scope.repository, native)
+            .map_err(|_| Error::Invalid)?;
+        let check = |row: &Object| -> Result<(), Error> {
+            authorize(row, failed)?;
+            if !failed
+                && paused(
+                    &std::env::var("FORGEJO_AUTOMATION_PAUSED_PRS").unwrap_or_default(),
+                    scope.repository,
+                    issue,
+                )
+            {
+                return Err(Error::Forbidden);
+            }
+            let original = match text(row, "id")? {
+                Some(id) if id == scope.owner => Some(&owner),
+                Some(id) if id == task_id => Some(&task),
+                _ => None,
+            };
+            if let Some(original) = original {
+                for key in ["status", "workspace_id", "metadata", "result", "error"] {
+                    if row.get(key) != original.get(key) {
+                        return Err(Error::Conflict);
+                    }
+                }
+            }
+            Ok(())
+        };
+        let local = || -> Result<(), Error> {
+            check(&read(scope.owner)?)?;
+            check(&read(task_id)?)
+        };
+        let observe = || -> Result<Progress, Error> {
+            local()?;
+            if failed {
+                return Ok(Progress::Unverified {
+                    reason: "recovery_task_failed",
+                });
+            }
+            let mut denied = None;
+            let mut auth = || {
+                local().map_err(|e| {
+                    denied = Some(e);
+                    crate::forgejo::publisher::Error::Unavailable
+                })
+            };
+            let result = (|| {
+                let request = client.read_recovery_request(issue, branch, &mut auth)?;
+                if request.get("status") == Some(&Value::String("cancelled".into())) {
+                    return Ok(Progress::Unverified {
+                        reason: "native_request_cancelled",
+                    });
+                }
+                client.observe_recovery_progress(
+                    scope.number,
+                    scope.head,
+                    branch,
+                    owner_meta,
+                    required,
+                    &mut auth,
+                )
+            })();
+            if let Some(e) = denied {
+                return Err(e);
+            }
+            result.map_err(|_| Error::Unavailable)
+        };
+        let progress = observe()?;
+        if progress == Progress::Closed {
+            return Ok(RecoveryStep::Waiting);
+        }
+        if let Progress::NewHead { head } = &progress {
+            // Use the review workspace, which may differ from the writer's.
+            self.ensure_forgejo_owner(
+                &client,
+                &StartOptions {
+                    tenant: scope.tenant,
+                    workspace: text(&owner, "workspace_id")?.ok_or(Error::Forbidden)?,
+                    number: scope.number,
+                    head,
+                },
+                credential,
+            )?;
+        }
+        let created = super::forgejo_recovery_outcome::record(
+            &self.database,
+            scope,
+            task_id,
+            attempt,
+            &progress,
+            |row| {
+                check(row)?;
+                // Plain reads avoid taking a second connection's row lock while
+                // record holds the owner and repair locks through its commit.
+                if observe()? != progress {
+                    return Err(Error::Conflict);
+                }
+                Ok(())
+            },
+        )?;
+        let outcome = receipt()?.ok_or(Error::OutcomeUnknown)?;
+        Ok(RecoveryStep::Recorded { created, outcome })
+    }
+}
+fn recovery_metadata(row: &Object) -> Result<&Object, Error> {
+    match row.get("metadata") {
+        Some(Value::Object(m)) => Ok(m),
+        _ => Err(Error::Invalid),
+    }
+}
+fn recovery_number(row: &Object, key: &str) -> Result<u64, Error> {
+    let value = match row.get(key) {
+        Some(Value::Number(n)) => n.as_str(),
+        Some(Value::String(s)) => s,
+        _ => return Err(Error::Invalid),
+    };
+    value
+        .parse::<u64>()
+        .ok()
+        .filter(|n| *n > 0 && *n < i64::MAX as u64)
+        .ok_or(Error::Invalid)
+}

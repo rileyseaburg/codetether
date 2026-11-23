@@ -14920,6 +14920,7 @@ fn exercise_forgejo_recovery_dispatch<A:codetether_api::postgres::conversation_r
     let stop=Arc::new(AtomicBool::new(false));let stopped=stop.clone();
     let cancelled=Arc::new(AtomicBool::new(false));let remote_cancelled=cancelled.clone();
     let branch_changed=Arc::new(AtomicBool::new(false));let remote_branch=branch_changed.clone();
+    let advanced=Arc::new(AtomicBool::new(false));let remote_advanced=advanced.clone();
     let server=std::thread::spawn(move||{
         let deadline=std::time::Instant::now()+Duration::from_secs(90);
         let mut requests=0;
@@ -14936,10 +14937,14 @@ fn exercise_forgejo_recovery_dispatch<A:codetether_api::postgres::conversation_r
             assert_eq!(request.method,"GET");requests+=1;
             let body=if request.target=="/api/v1/repos/org/repo/agent/tasks/7" {
                 format!(r#"{{"id":7,"issue_index":3,"operation":"fix","status":"{}","branch":"repair"}}"#,if remote_cancelled.load(Ordering::SeqCst) {"cancelled"}else{"completed"})
+            }else if request.target.contains("/compare/") {
+                assert!(remote_advanced.load(Ordering::SeqCst));
+                r#"{"total_commits":1,"commits":[{"sha":"cccccccccccccccccccccccccccccccccccccccc","parents":[{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}],"files":[{"filename":"src/fix.rs"}]}"#.to_owned()
             }else{
                 assert_eq!(request.target,"/api/v1/repos/org/repo/pulls/9");
                 r#"{"number":9,"state":"open","head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ref":"repair","repo":{"full_name":"org/repo"}},"base":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"title":"Repair","body":"","html_url":"https://forgejo.example/org/repo/pulls/9"}"#.to_owned()
             };
+            let body=if remote_advanced.load(Ordering::SeqCst) && request.target.ends_with("/pulls/9") {body.replace("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","cccccccccccccccccccccccccccccccccccccccc")}else{body};
             let body=if remote_branch.load(Ordering::SeqCst) {body.replace("repair","different-branch")}else{body};
             write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
         }
@@ -14960,11 +14965,34 @@ fn exercise_forgejo_recovery_dispatch<A:codetether_api::postgres::conversation_r
     branch_changed.store(false,Ordering::SeqCst);
     cancelled.store(true,Ordering::SeqCst);
     assert!(matches!(runtime.start_forgejo_recovery(&scope,&target,"synthetic",&credential),Err(Error::Unavailable)));
-    stop.store(true,Ordering::SeqCst);assert_eq!(server.join().unwrap(),35);
-    assert_eq!(c.query("SELECT status FROM task_runs WHERE id=$1",&[Some(&first.run_id)]).unwrap().rows,vec![vec![Some("queued".into())]]);
+    use codetether_api::postgres::forgejo_owner_runtime::RecoveryStep;
+    assert_eq!(runtime.reconcile_forgejo_recovery(&scope,&first.task_id,&target,"synthetic",&[],&credential).unwrap(),RecoveryStep::Waiting);
+    c.query("UPDATE task_runs SET status='completed' WHERE id=$1",&[Some(&first.run_id)]).unwrap();
+    c.query("UPDATE tasks SET status='completed' WHERE id=$1",&[Some(&first.task_id)]).unwrap();
+    let RecoveryStep::Recorded{created,outcome}=runtime.reconcile_forgejo_recovery(&scope,&first.task_id,&target,"synthetic",&[],&credential).unwrap() else {panic!()};
+    assert!(created);
+    assert_eq!(outcome.get("recovery_state"),Some(&codetether_api::json::Value::String("needs_input".into())));
+    assert_eq!(outcome.get("recovery_blocker"),Some(&codetether_api::json::Value::String("native_request_cancelled".into())));
+    // Exercise the commit-success path using the same completed repair fixture.
+    c.query("DELETE FROM forgejo_recovery_outcomes WHERE task_id=$1",&[Some(&first.task_id)]).unwrap();
+    cancelled.store(false,Ordering::SeqCst);advanced.store(true,Ordering::SeqCst);
+    let RecoveryStep::Recorded{created,outcome}=runtime.reconcile_forgejo_recovery(&scope,&first.task_id,&target,"synthetic",&[],&credential).unwrap() else {panic!()};
+    assert!(created);
+    assert_eq!(outcome.get("recovery_state"),Some(&codetether_api::json::Value::String("new_head_review".into())));
+    let (next_owner,_)=codetether_api::forgejo::owner_identity::identities("org/repo",9,&"c".repeat(40)).unwrap();
+    assert_eq!(c.query("SELECT workspace_id FROM tasks WHERE id=$1",&[Some(&next_owner)]).unwrap().rows,vec![vec![Some("w1".into())]]);
+    stop.store(true,Ordering::SeqCst);assert!(server.join().unwrap()>40);
+    // A saved outcome is replayable with the remote endpoint gone and after the
+    // owner has advanced. Current credentials are still required.
+    c.batch("UPDATE tasks SET metadata=metadata || '{\"review_attempt\":2}'::jsonb WHERE id='runtime-recovery-owner'").unwrap();
+    assert_eq!(runtime.reconcile_forgejo_recovery(&scope,&first.task_id,&target,"synthetic",&[],&credential).unwrap(),RecoveryStep::Recorded{created:false,outcome});
+    let anonymous=Request{method:"POST".into(),target:"/".into(),headers:vec![],trailers:vec![],body:vec![]};
+    assert!(matches!(runtime.reconcile_forgejo_recovery(&scope,&first.task_id,&target,"synthetic",&[],&anonymous),Err(Error::Forbidden)));
+    c.query("DELETE FROM forgejo_recovery_outcomes WHERE task_id=$1",&[Some(&first.task_id)]).unwrap();
     c.query("DELETE FROM task_runs WHERE id=$1",&[Some(&first.run_id)]).unwrap();
     c.query("DELETE FROM forgejo_review_admissions WHERE task_id=$1",&[Some(&first.task_id)]).unwrap();
     c.query("DELETE FROM tasks WHERE id=$1 OR id IN ('runtime-recovery-owner','runtime-recovery-source')",&[Some(&first.task_id)]).unwrap();
+    c.query("DELETE FROM tasks WHERE id=$1",&[Some(&next_owner)]).unwrap();
     if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
 }
 
