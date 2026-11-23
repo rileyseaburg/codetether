@@ -14273,10 +14273,11 @@ fn exercise_forgejo_owner_progress<A: codetether_api::postgres::conversation_run
         c.query("DELETE FROM tasks WHERE metadata->>'review_owner_id'=$1",&[Some(&owner)]).unwrap();
         c.query("DELETE FROM forgejo_review_chunk_admissions WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
         c.query("DELETE FROM forgejo_review_decisions WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
+        c.query("DELETE FROM forgejo_owner_pending WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
         c.query("DELETE FROM tasks WHERE id=$1",&[Some(&owner)]).unwrap();
     }
     stop.store(true,Ordering::SeqCst);
-    assert_eq!(server.join().unwrap(),(3,3,3));
+    assert_eq!(server.join().unwrap(),(3,3,6));
     c.batch("DELETE FROM workers WHERE worker_id='progress-worker'").unwrap();
     if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
 }
@@ -14310,4 +14311,65 @@ fn forgejo_owner_creation_is_idempotent_and_scoped() {
     c.query("UPDATE tasks SET status='cancelled' WHERE id=$1",&[Some(id)]).unwrap();
     assert!(!create::ensure(&config,&input,|_,_|Ok(())).unwrap().created);
     assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(id)]).unwrap().rows,vec![vec![Some("cancelled".into())]]);
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; pending check reconciliation"]
+fn forgejo_pending_check_reconciles_without_reposting() {
+    use codetether_api::{postgres::{forgejo_owner_pending as pending,forgejo_review_snapshot::Scope,usage,execution_claim::Error},forgejo::{client::Client,commit_status::CONTEXT},json::{self,Value,Object}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('pending-tenant','pending');
+      INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES('pending-owner','pending-tenant','T','P','working','{"source":"forgejo-review-owner","review_owner":true,"repo":"owner/repo","pr_number":9,"pr_head_sha":"1234567890123456789012345678901234567890","review_attempt":1}');"#).unwrap();
+    let scope=Scope{tenant:"pending-tenant",owner:"pending-owner",repository:"owner/repo",number:9,head:"1234567890123456789012345678901234567890"};
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client=Client::new(listener.local_addr().unwrap(),"synthetic","owner/repo",1).unwrap();
+    assert!(matches!(pending::publish(&config,&scope,1,&client,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    let server=std::thread::spawn(move || {
+        for kind in ["head","head","empty","head","post","head","head","empty","head","head","found","head","end","head"] {
+            let (socket,_)=listener.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();
+            let expected=match kind {
+                "head"=>"/api/v1/repos/owner/repo/pulls/9".to_owned(),
+                "post"=>"/api/v1/repos/owner/repo/statuses/1234567890123456789012345678901234567890".to_owned(),
+                _=>format!("/api/v1/repos/owner/repo/commits/1234567890123456789012345678901234567890/status?page={}&limit=50",if kind=="end" {2}else{1}),
+            };
+            assert_eq!(request.target,expected);
+            assert_eq!(request.method,if kind=="post" {"POST"}else{"GET"});
+            let (code,body)=match kind {
+                "head"=>(200,r#"{"number":9,"state":"open","head":{"sha":"1234567890123456789012345678901234567890","ref":"work"},"base":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"title":"Change","body":"Details","html_url":"https://forgejo.example/pr/9"}"#.to_owned()),
+                "post"=>{
+                    let Value::Object(p)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
+                    assert_eq!(p["state"],Value::String("pending".into()));
+                    assert_eq!(p["description"],Value::String("Complete diff review in progress".into()));
+                    (500,"{}".into())
+                },
+                _=>{
+                    let receipt=Value::Object(Object::from([
+                        ("id".into(),99_u64.into()),("context".into(),Value::String(CONTEXT.into())),
+                        ("status".into(),Value::String("pending".into())),
+                        ("description".into(),Value::String("Complete diff review in progress".into())),
+                        ("target_url".into(),Value::String("https://forgejo.example/pr/9".into())),
+                    ]));
+                    (200,json::encode(&Value::Object(Object::from([
+                        ("sha".into(),Value::String("1234567890123456789012345678901234567890".into())),
+                        ("total_count".into(),(if kind=="empty" {0_u64}else{1}).into()),
+                        ("statuses".into(),Value::Array(if kind=="found" {vec![receipt]}else{vec![]})),
+                    ]))))
+                },
+            };
+            write!(reader.get_mut(),"HTTP/1.1 {code} Response\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    for _ in 0..2 {assert!(matches!(pending::publish(&config,&scope,1,&client,|_|Ok(())),Err(Error::OutcomeUnknown)));}
+    assert_eq!(pending::publish(&config,&scope,1,&client,|_|Ok(())).unwrap(),99);
+    assert_eq!(pending::publish(&config,&scope,1,&client,|_|Ok(())).unwrap(),99);
+    server.join().unwrap();
+    assert_eq!(c.query("SELECT state,status_id::text FROM forgejo_owner_pending",&[]).unwrap().rows,vec![vec![Some("delivered".into()),Some("99".into())]]);
+    c.batch("UPDATE tasks SET status='cancelled' WHERE id='pending-owner'").unwrap();
+    assert!(matches!(pending::publish(&config,&scope,1,&client,|_|Ok(())),Err(Error::Conflict)));
 }

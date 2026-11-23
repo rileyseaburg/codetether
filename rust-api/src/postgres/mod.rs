@@ -784,3 +784,5 @@ pub mod forgejo_owner_cancel;
 pub mod forgejo_owner_progress;
 
 pub mod forgejo_owner_create;
+
+pub mod forgejo_owner_pending;

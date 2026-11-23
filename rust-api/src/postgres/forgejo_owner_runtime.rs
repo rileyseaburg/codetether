@@ -143,6 +143,27 @@ impl<A: Authenticate> Authorization<'_, A> {
     }
 }
 impl<A: Authenticate> Runtime<A> {
+    pub fn publish_forgejo_pending(
+        &self,
+        scope: &Scope<'_>,
+        client: &Client,
+        workspace: &str,
+        attempt: u64,
+        credential: &Request,
+    ) -> Result<u64, Error> {
+        let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?.to_owned();
+        let auth = Authorization {
+            runtime: self,
+            scope,
+            workspace,
+            request: credential,
+            subject,
+        };
+        super::forgejo_owner_pending::publish(&self.database, scope, attempt, client, |owner| {
+            auth.check(owner, &auth.workspace()?)
+        })
+    }
     /// Establish the current PR-head owner without starting a process-local workflow.
     pub fn ensure_forgejo_owner(
         &self,
@@ -263,6 +284,13 @@ impl<A: Authenticate> Runtime<A> {
                 let mut pending = Vec::new();
                 let mut blocked = cancelled_chunks;
                 if !blocked {
+                    self.publish_forgejo_pending(
+                        scope,
+                        client,
+                        options.workspace,
+                        options.attempt,
+                        credential,
+                    )?;
                     for (index, id) in &admitted {
                         match self.observe_forgejo_chunk(
                             scope,

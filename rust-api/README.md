@@ -3922,3 +3922,13 @@ the private SHA-1 implementation is only for identifier compatibility, not
 authentication. Python-generated ASCII and Unicode fixtures verify parity.
 Owner creation does not yet schedule ticks, enforce repository opt-in, or cancel
 older heads; those remain responsibilities of the pending scheduler integration.
+
+Native progression now requires an acknowledged pending commit check before
+dispatching chunks. The check retains the existing context and description
+(`CodeTether / Harvester Review`, `Complete diff review in progress`).
+Its intent, bound gateway/head/target, and receipt are durable per attempt.
+Uncertain writes are reconciled against the current combined status; an absent
+receipt never authorizes a blind second POST. Replays verify the live PR head,
+then reuse the recorded receipt. Cancelled attempts and staged decisions reject
+pending publication. This does not yet add scheduler ticks or remote
+cancellation-status publication.
