@@ -8076,3 +8076,21 @@ The removed Python handler's two now-unused database helpers
 (`db_log_inbound_email` and `db_update_inbound_email`) are also deleted. Native
 reply processing retains its transactional inbound audit; existing database
 records and schema are not deleted.
+
+### Removal of unused Python protocol wrappers
+
+The unused `a2a_server/mcp_client.py` subprocess wrapper is removed. It had no
+application callers and attempted to start a Python MCP server from a hard-coded
+CI checkout path. Native APIs expose MCP through `/mcp`; this deletion does not
+introduce a replacement client protocol or remove the separately used voice-agent
+and external MCP clients. The standalone Python demo server remains pending its
+own removal; this is not a claim that every Python MCP component is migrated.
+
+The unused `a2a_server/webhook_security.py` helper is also removed. Completion
+webhook signing already lives in `http::client::LocalClient::post_signed_json`,
+called by `postgres::notification_webhook`. It signs the exact outgoing body as
+HMAC-SHA256 and emits the existing `X-CodeTether-Signature` and timestamp headers.
+Provider-specific inbound signature verification remains in the native Forgejo
+and GitHub webhook parsers. Removing an uncalled timestamp-check helper does not
+establish replay protection for external recipients; they must verify the signed
+body and apply their own replay policy.
