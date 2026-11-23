@@ -77,7 +77,7 @@ pub fn run(
             scope,
             namespace: get("namespace")?,
             service_uid: get("service_uid")?,
-            trigger_uid: get("trigger_uid")?,
+            trigger_uid: text(&row,"trigger_uid")?,
             idle_before: o.idle_before,
         };
         if journal::admit(config, plan, &mut authorize).is_err() {

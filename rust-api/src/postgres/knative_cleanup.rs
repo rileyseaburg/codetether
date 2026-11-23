@@ -20,7 +20,7 @@ pub struct Plan<'a> {
     pub scope: Scope<'a>,
     pub namespace: &'a str,
     pub service_uid: &'a str,
-    pub trigger_uid: &'a str,
+    pub trigger_uid: Option<&'a str>,
     pub idle_before: &'a Timestamp,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -75,9 +75,8 @@ pub fn admit(
         return Err(Error::Invalid);
     }
     if !scope_valid(s)
-        || ![p.namespace, p.service_uid, p.trigger_uid]
-            .iter()
-            .all(|s| valid(s))
+        || ![p.namespace, p.service_uid].iter().all(|s| valid(s))
+        || p.trigger_uid.is_some_and(|s| !valid(s))
     {
         return Err(Error::Invalid);
     }
@@ -109,7 +108,11 @@ pub fn admit(
         if old.get("kube_address") != Some(&Value::String(p.kube_address.into()))
             || old.get("namespace") != Some(&Value::String(p.namespace.into()))
             || old.get("service_uid") != Some(&Value::String(p.service_uid.into()))
-            || old.get("trigger_uid") != Some(&Value::String(p.trigger_uid.into()))
+            || old.get("trigger_uid")
+                != Some(
+                    &p.trigger_uid
+                        .map_or(Value::Null, |s| Value::String(s.into())),
+                )
         {
             return Err(Error::Conflict);
         }
@@ -118,7 +121,7 @@ pub fn admit(
         one(&mut c,"SELECT jsonb_build_object('id',id) FROM sessions WHERE id=$1 AND workspace_id=$2 AND (tenant_id=$3 OR tenant_id IS NULL) AND COALESCE(last_activity_at,updated_at,created_at)<$4::timestamptz FOR UPDATE",&[Some(s.session),Some(s.workspace),Some(s.tenant),Some(&p.idle_before.isoformat())])?.ok_or(Error::Conflict)?;
         // Conservative workspace-wide exclusion also catches older tasks without a session ID.
         if one(&mut c,"SELECT jsonb_build_object('blocked',true) WHERE EXISTS(SELECT 1 FROM tasks WHERE workspace_id=$1 AND tenant_id=$2 AND status IN ('pending','queued','assigned','running')) OR EXISTS(SELECT 1 FROM agent_trigger_operations WHERE workspace_id=$1 AND tenant_id=$2 AND status<>'completed') OR EXISTS(SELECT 1 FROM interactive_session_operations WHERE workspace_id=$1 AND tenant_id=$2 AND status<>'completed') OR EXISTS(SELECT 1 FROM knative_cleanup_operations WHERE workspace_id=$1 AND tenant_id=$2 AND session_id=$3 AND phase<>'completed')",&[Some(s.workspace),Some(s.tenant),Some(s.session)])?.is_some(){return Err(Error::Conflict);}
-        one(&mut c,"WITH saved AS (INSERT INTO knative_cleanup_operations(tenant_id,workspace_id,session_id,operation_key,namespace,service_uid,trigger_uid,kube_address) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *) SELECT to_jsonb(saved) FROM saved",&[Some(s.tenant),Some(s.workspace),Some(s.session),Some(s.key),Some(p.namespace),Some(p.service_uid),Some(p.trigger_uid),Some(p.kube_address)])?.ok_or(Error::Unavailable)?
+        one(&mut c,"WITH saved AS (INSERT INTO knative_cleanup_operations(tenant_id,workspace_id,session_id,operation_key,namespace,service_uid,trigger_uid,kube_address) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *) SELECT to_jsonb(saved) FROM saved",&[Some(s.tenant),Some(s.workspace),Some(s.session),Some(s.key),Some(p.namespace),Some(p.service_uid),p.trigger_uid,Some(p.kube_address)])?.ok_or(Error::Unavailable)?
     };
     if !authorize() {
         return Err(Error::Forbidden);

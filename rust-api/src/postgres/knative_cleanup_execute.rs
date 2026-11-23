@@ -39,7 +39,9 @@ pub fn execute(
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
     one(&mut c,"SELECT jsonb_build_object('id',id) FROM workspaces WHERE id=$1 AND tenant_id=$2 FOR UPDATE",&[Some(s.workspace),Some(s.tenant)])?.ok_or(Error::Forbidden)?;
     let row=one(&mut c,"SELECT to_jsonb(o) FROM knative_cleanup_operations o WHERE tenant_id=$1 AND workspace_id=$2 AND session_id=$3 AND operation_key=$4",&[Some(s.tenant),Some(s.workspace),Some(s.session),Some(s.key)])?.ok_or(Error::Conflict)?;
-    if text(&row,"kube_address")? != Some(client.address().to_string().as_str()) {return Err(Error::Conflict);}
+    if text(&row, "kube_address")? != Some(client.address().to_string().as_str()) {
+        return Err(Error::Conflict);
+    }
     let phase = text(&row, "phase")?.ok_or(Error::Invalid)?;
     if phase == "completed" {
         return Ok(Outcome::Completed);
@@ -85,7 +87,8 @@ pub fn execute(
         tenant: s.tenant,
         workspace: s.workspace,
     };
-    let uid = text(&row, uid)?.ok_or(Error::Invalid)?;
+    let uid = text(&row, uid)?;
+    let trigger_absent = text(&row, "trigger_uid")?.is_none();
     if fresh {
         let (a, b) = if phase == "admitted" {
             (Phase::Admitted, Phase::TriggerDeleting)
@@ -94,12 +97,26 @@ pub fn execute(
         };
         journal::advance(config, s, a, b)?;
     }
-    let check = || authorize() && eligible(&mut c, s, cutoff).unwrap_or(false);
-    let result = if fresh {
-        delete::remove(client, &scope, resource, uid, check)
-    } else {
-        delete::inspect(client, &scope, resource, uid, check)
-    };
+    let mut check = || authorize() && eligible(&mut c, s, cutoff).unwrap_or(false);
+    let result = (|| {
+        if matches!(resource, Resource::Service)
+            && trigger_absent
+            && delete::discover(client, &scope, Resource::Trigger, &mut check)?.is_some()
+        {
+            return Err(delete::Error::Conflict);
+        }
+        match uid {
+            Some(uid) if fresh => delete::remove(client, &scope, resource, uid, &mut check),
+            Some(uid) => delete::inspect(client, &scope, resource, uid, &mut check),
+            None if matches!(resource, Resource::Trigger) => {
+                match delete::discover(client, &scope, resource, &mut check)? {
+                    None => Ok(State::Absent),
+                    Some(_) => Err(delete::Error::Conflict),
+                }
+            }
+            None => Err(delete::Error::Invalid),
+        }
+    })();
     match result {
         Ok(State::Pending) => Ok(Outcome::Pending),
         Err(_) => {

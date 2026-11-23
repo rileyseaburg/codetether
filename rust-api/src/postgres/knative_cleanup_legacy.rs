@@ -22,7 +22,7 @@ pub struct Candidate<'a> {
     pub idle_before: &'a Timestamp,
 }
 /// The service UID comes from inventory; never derive identity solely from names.
-/// No Kubernetes mutation occurs. Missing paired resources need reconciliation.
+/// No Kubernetes mutation occurs. An absent Trigger is recorded explicitly.
 pub fn admit(
     config: &Config,
     gateway: &LocalClient,
@@ -59,9 +59,7 @@ pub fn admit(
     if service.uid != c.service_uid {
         return Err(Error::Conflict);
     }
-    let trigger = delete::discover(gateway, &scope, Resource::Trigger, &mut check)
-        .map_err(map)?
-        .ok_or(Error::Conflict)?;
+    let trigger = delete::discover(gateway, &scope, Resource::Trigger, &mut check).map_err(map)?;
     command(&mut db, "ROLLBACK", Transaction::Idle)?;
     journal::admit(
         config,
@@ -70,7 +68,7 @@ pub fn admit(
             scope: s,
             namespace: c.namespace,
             service_uid: &service.uid,
-            trigger_uid: &trigger.uid,
+            trigger_uid: trigger.as_ref().map(|t| t.uid.as_str()),
             idle_before: c.idle_before,
         },
         authorize,

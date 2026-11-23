@@ -3485,8 +3485,9 @@ session/tenant/workspace labels are verified on both resources. Authorization
 and database eligibility are rechecked around discovery. Final journal admission
 again checks eligibility under the workspace lock and records the observed UIDs.
 
-A missing Service or Trigger is not replaced with a synthetic UID; it returns a
-conflict for reconciliation. Missing sessions, orphaned workspaces, and active
+A missing Service returns a conflict for reconciliation. Migration 077 allows
+a NULL Trigger UID to record verified absence. Cleanup rechecks that absence
+in both stages; a replacement Trigger blocks cleanup without being deleted. Missing sessions, orphaned workspaces, and active
 sessions are not adopted by this path. Automatic inventory-to-admission wiring is described below. Partial/orphan
 resource cleanup remains unfinished. Existing Python GC therefore remains in place.
 
@@ -3515,6 +3516,6 @@ per pass. Inventory retains its 128-page / 16,384-worker bound.
 Discovery records UIDs but issues no deletes. Adopted work is picked up by the
 normal journal recovery pass on a later tick. Runtime reports include observed
 and adopted counts; discovery transport/adoption failures remain visible. The
-scanner still rejects missing sessions, missing paired resources, and orphaned
+scanner still rejects missing sessions, missing Services, and orphaned
 workspaces. Those cases require reconciliation before the Python collector can
 be fully removed.
