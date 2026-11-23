@@ -11,6 +11,7 @@ import {
 import { useSession } from 'next-auth/react'
 import { useTenantApi } from '@/hooks/useTenantApi'
 import { ModelSelector } from '@/components/ModelSelector'
+import { watchTaskOutput } from '@/lib/task-output-stream'
 
 const FALLBACK_API_URL =
   process.env.NEXT_PUBLIC_API_URL || 'https://api.codetether.run'
@@ -425,7 +426,7 @@ export default function WorkersPage() {
   const streamRef = useRef<{
     workerId: string
     taskId: string
-    source: EventSource
+    controller: AbortController
     assistantMessageId: string
   } | null>(null)
   const messagesContainerRef = useRef<HTMLDivElement | null>(null)
@@ -484,79 +485,74 @@ export default function WorkersPage() {
 
   const closeActiveStream = useCallback(() => {
     if (!streamRef.current) return
-    streamRef.current.source.close()
+    streamRef.current.controller.abort()
+    clearPendingForWorker(streamRef.current.workerId)
     streamRef.current = null
-  }, [])
+  }, [clearPendingForWorker])
+
+  const finalResultRef = useRef(fetchTaskFinalResult)
+  useEffect(() => {
+    finalResultRef.current = fetchTaskFinalResult
+  }, [fetchTaskFinalResult])
+
+  const tokenRef = useRef(session?.accessToken)
+  useEffect(() => {
+    tokenRef.current = session?.accessToken
+    if (!session?.accessToken) closeActiveStream()
+  }, [session?.accessToken, closeActiveStream])
 
   const startTaskStream = useCallback(
     async (workerId: string, taskId: string, assistantMessageId: string) => {
       closeActiveStream()
-
-      // Handle relative API URLs by resolving against window.location
-      const absoluteApiUrl = resolvedApiUrl.startsWith('/')
-        ? `${window.location.origin}${resolvedApiUrl}`
-        : resolvedApiUrl
-      const baseUrl = absoluteApiUrl.replace(/\/+$/, '')
-      const sseUrl = new URL(
-        `${baseUrl}/v1/agent/tasks/${encodeURIComponent(taskId)}/output/stream`,
-      )
-      if (session?.accessToken) {
-        sseUrl.searchParams.set('access_token', session.accessToken)
-      }
-      const source = new EventSource(sseUrl.toString())
-      let closedByClient = false
-
-      streamRef.current = { workerId, taskId, source, assistantMessageId }
-
-      source.addEventListener('output', (rawEvent) => {
-        const event = rawEvent as MessageEvent<string>
-        if (!event.data) return
-
-        let text = ''
-        try {
-          text = extractOutputText(JSON.parse(event.data))
-        } catch {
-          text = event.data
+      const controller = new AbortController()
+      streamRef.current = { workerId, taskId, controller, assistantMessageId }
+      const isCurrent = () => !controller.signal.aborted &&
+        streamRef.current?.controller === controller
+      let doneStatus: string | undefined
+      let streamError: string | null = null
+      try {
+        await watchTaskOutput({
+          apiUrl: resolvedApiUrl,
+          taskId,
+          signal: controller.signal,
+          getHeaders: (): Record<string, string> => tokenRef.current
+            ? { Authorization: `Bearer ${tokenRef.current}` }
+            : {},
+          onConnection: () => {},
+          onError: (message) => {
+            if (!isCurrent()) return
+            streamError = message
+          },
+          onOutput: (output) => {
+            if (!isCurrent()) return
+            const text = extractOutputText(output)
+            if (!text) return
+            patchMessage(workerId, assistantMessageId, (current) => ({
+              ...current,
+              content: current.content + text,
+              status: 'streaming',
+            }))
+          },
+          onDone: (status) => { doneStatus = status },
+        })
+        if (!isCurrent()) return
+        if (!doneStatus) {
+          // A permanent authorization or protocol error cannot prove completion.
+          patchMessage(workerId, assistantMessageId, (current) => ({
+            ...current,
+            content: current.content || streamError || 'Task output unavailable.',
+            status: 'error',
+          }))
+          return
         }
-        if (!text.trim()) return
-
-        patchMessage(workerId, assistantMessageId, (current) => ({
-          ...current,
-          content: current.content ? `${current.content}${text}` : text,
-          status: 'streaming',
-        }))
-      })
-
-      source.addEventListener('done', async (rawEvent) => {
-        closedByClient = true
-        source.close()
-        if (streamRef.current?.taskId === taskId) {
-          streamRef.current = null
-        }
-
-        let doneStatus = 'completed'
-        const event = rawEvent as MessageEvent<string>
-        if (event.data) {
-          try {
-            const parsed = JSON.parse(event.data) as { status?: string }
-            if (typeof parsed.status === 'string') {
-              doneStatus = parsed.status
-            }
-          } catch {
-            // ignore malformed done payloads
-          }
-        }
-
-        const final = await fetchTaskFinalResult(taskId)
+        const final = await finalResultRef.current(taskId)
+        if (!isCurrent()) return
         patchMessage(workerId, assistantMessageId, (current) => {
-          const hasContent = current.content.trim().length > 0
-          const fallbackText = final.result?.trim() || ''
-          const content = hasContent ? current.content : fallbackText
-          if (doneStatus === 'failed' || final.error) {
-            const errorText = final.error || 'Task failed'
+          const content = current.content || final.result?.trim() || ''
+          if (doneStatus === 'failed' || doneStatus === 'cancelled' || final.error) {
             return {
               ...current,
-              content: content || errorText,
+              content: content || final.error || `Task ${doneStatus}`,
               status: 'error',
             }
           }
@@ -566,47 +562,14 @@ export default function WorkersPage() {
             status: 'complete',
           }
         })
-        clearPendingForWorker(workerId)
-      })
-
-      source.onerror = async () => {
-        if (closedByClient) return
-        closedByClient = true
-        source.close()
-        if (streamRef.current?.taskId === taskId) {
+      } finally {
+        if (isCurrent()) {
           streamRef.current = null
+          clearPendingForWorker(workerId)
         }
-
-        const final = await fetchTaskFinalResult(taskId)
-        patchMessage(workerId, assistantMessageId, (current) => {
-          if (current.content.trim()) {
-            return { ...current, status: 'complete' }
-          }
-          if (final.result?.trim()) {
-            return {
-              ...current,
-              content: final.result.trim(),
-              status: 'complete',
-            }
-          }
-          return {
-            ...current,
-            content:
-              final.error ||
-              'Live stream disconnected before any response was received.',
-            status: 'error',
-          }
-        })
-        clearPendingForWorker(workerId)
       }
     },
-    [
-      clearPendingForWorker,
-      closeActiveStream,
-      fetchTaskFinalResult,
-      patchMessage,
-      resolvedApiUrl,
-    ],
+    [clearPendingForWorker, closeActiveStream, patchMessage, resolvedApiUrl],
   )
 
   const fetchData = useCallback(async () => {
@@ -783,10 +746,10 @@ export default function WorkersPage() {
 
   useEffect(() => {
     return () => closeActiveStream()
-  }, [closeActiveStream])
+  }, [closeActiveStream, session?.user?.email, session?.tenantId])
 
   useEffect(() => {
-    if (!chatWorkerId) {
+    if (streamRef.current && streamRef.current.workerId !== chatWorkerId) {
       closeActiveStream()
     }
   }, [chatWorkerId, closeActiveStream])

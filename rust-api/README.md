@@ -46,9 +46,9 @@ before every frame and keep-alive. Access loss closes the connection without a
 `done` event. Terminal tasks emit `done` only after replaying remaining output.
 Streams poll idle tasks once per second and close after 15 minutes; reconnect
 with the last cursor. Each frame is limited to 2 MiB. Authentication uses request
-headers; URL tokens are not accepted. The workers dashboard still uses a URL
-token and must switch to the existing authenticated fetch-stream helper before
-application cutover.
+headers; URL tokens are not accepted. The workers dashboard uses the shared
+authenticated fetch-stream helper, refreshes bearer headers on reconnect, and
+requires a verified terminal event before displaying completion.
 
 The agent captures the claim's run ID when it creates text and structured-event
 callbacks. Its sender includes that ID, requires a successful durable cursor
