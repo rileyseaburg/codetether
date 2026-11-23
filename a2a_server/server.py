@@ -314,25 +314,6 @@ class A2AServer:
             except Exception:
                 pass
 
-        # Start cron scheduler for scheduled tasks
-        @self.app.on_event('startup')
-        async def start_cron_scheduler():
-            try:
-                from .cron_scheduler import start_cron_scheduler
-
-                await start_cron_scheduler()
-            except Exception as e:
-                logger.warning(f'Failed to start cron scheduler: {e}')
-
-        @self.app.on_event('shutdown')
-        async def stop_cron_scheduler():
-            try:
-                from .cron_scheduler import stop_cron_scheduler
-
-                await stop_cron_scheduler()
-            except Exception:
-                pass
-
         # Start GitHub progress reporter for fire-and-forget task comments
         @self.app.on_event('startup')
         async def start_github_progress():

@@ -1553,3 +1553,29 @@ starts are rejected. Status includes reconciliation/failure counts, cursor,
 halt reason, and the affected job ID when a page halts. Stop and runtime shutdown
 wake the polling interval and join the thread. This completes the lifecycle API;
 executable configuration of the cluster gateway is still pending.
+
+To enable tenant-scoped Knative reconciliation at API startup:
+
+```sh
+export CRON_DRIVER=knative KNATIVE_ENABLED=true
+export CODETETHER_CRON_RECONCILE_ENABLED=true
+export CODETETHER_SERVICE_TOKEN_FILE=/absolute/path/to/service-token
+export CODETETHER_KUBE_GATEWAY_ADDR=127.0.0.1:8444
+export CODETETHER_KUBE_GATEWAY_NAMESPACES=default
+# Supply CODETETHER_KUBE_GATEWAY_TOKEN and CRON_INTERNAL_TOKEN securely.
+export CRON_TRIGGER_BASE_URL=http://your-internal-trigger-service:8000
+```
+
+The configured local gateway must authenticate and verify TLS to Kubernetes.
+Its namespace allowlist accepts up to 64 unique comma-separated names; normal
+cron tenant/default namespace selection still applies inside that boundary.
+The reconciler checks the service token on each page and polls every 30 seconds.
+Gateway credentials are loaded at startup. Invalid settings or denied service
+identity fail startup; later gateway errors halt the worker. Internal trigger
+requests still require the Python endpoint pending its migration. This does not
+configure or deploy a gateway, nor verify a live cluster's TLS setup.
+
+The Python `cron_scheduler.py` and its server startup/shutdown hooks are now
+removed. Configure scheduling in the Rust API explicitly using the app or
+Knative settings above. Python still owns the internal trigger handler and
+Knative create/update/delete paths until their replacements are complete.

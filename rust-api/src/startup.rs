@@ -11,7 +11,14 @@ use codetether_api::{
 };
 use std::{path::Path, sync::Arc};
 
+struct CronReconciliation {
+    token: std::path::PathBuf,
+    options: codetether_api::postgres::cron_reconcile_worker::Options,
+    cluster: codetether_api::cron::cluster_http::LocalCluster,
+}
+
 pub struct Application {
+    reconciliation: Option<CronReconciliation>,
     issuer: TrustedIssuer,
     spiffe: Option<codetether_api::identity::spiffe_bundle_file::BundleFile>,
     roles: RoleConfig,
@@ -99,6 +106,36 @@ impl Application {
         let health_scope = optional("CODETETHER_HEALTH_WORKSPACES")?;
         let loop_scope = optional("CODETETHER_LOOP_WORKSPACES")?;
         let token = optional("CODETETHER_SERVICE_TOKEN_FILE")?;
+        let reconciliation = match optional("CODETETHER_CRON_RECONCILE_ENABLED")?.as_deref() {
+            None | Some("false") => None,
+            Some("true") => {
+                let backend = codetether_api::cron::Runtime::from_lookup("default",
+                    optional("KNATIVE_ENABLED")?.is_some_and(|v| v.eq_ignore_ascii_case("true")),
+                    |key| std::env::var(key).ok());
+                if backend.active(true, true) != Ok(codetether_api::cron::Driver::Knative) {
+                    return Err("cron reconciliation requires the enabled Knative backend".into());
+                }
+                let (path, namespaces) = workspace_configuration(
+                    Some(required("CODETETHER_KUBE_GATEWAY_NAMESPACES")?), token.clone())?
+                    .ok_or("missing reconciliation configuration")?;
+                let address = required("CODETETHER_KUBE_GATEWAY_ADDR")?.parse::<std::net::SocketAddr>()
+                    .map_err(|_| "invalid CODETETHER_KUBE_GATEWAY_ADDR")?;
+                if address.port() == 0 { return Err("gateway port must be nonzero".into()); }
+                let client = codetether_api::http::client::LocalClient::new(address, std::time::Duration::from_secs(5))
+                    .map_err(|_| "Kubernetes gateway must be loopback")?
+                    .with_bearer(&required("CODETETHER_KUBE_GATEWAY_TOKEN")?)
+                    .map_err(|_| "invalid Kubernetes gateway credential")?;
+                let cluster = codetether_api::cron::cluster_http::LocalCluster::new(client,namespaces.into_iter().collect())
+                    .map_err(|_| "invalid Kubernetes gateway namespaces")?;
+                required("CRON_TRIGGER_BASE_URL")?;
+                let config = codetether_api::cron::Config::from_lookup(|key| std::env::var(key).ok())
+                    .map_err(|_| "invalid cron resource configuration")?;
+                Some(CronReconciliation {token:path,cluster,options:codetether_api::postgres::cron_reconcile_worker::Options {
+                    backend,config,interval:std::time::Duration::from_secs(30),page_size:100,
+                }})
+            }
+            _ => return Err("CODETETHER_CRON_RECONCILE_ENABLED must be true or false".into()),
+        };
         let cronjobs = if cronjob_scope.is_some() {
             if codetether_api::postgres::cronjob_read::configured_driver()
                 != codetether_api::cron::Driver::App {
@@ -127,7 +164,7 @@ impl Application {
             _ => return Err("CODETETHER_RECOVERY_ENABLED must be true or false".into()),
         };
         let cron = if cron_scope.is_some()
-            || (health_scope.is_none() && recovery.is_none() && loops.is_none() && cronjobs.is_none())
+            || (health_scope.is_none() && recovery.is_none() && loops.is_none() && cronjobs.is_none() && reconciliation.is_none())
         {
             workspace_configuration(cron_scope, token.clone())?
         } else {
@@ -160,6 +197,7 @@ impl Application {
             None
         };
         Ok(Self {
+            reconciliation,
             issuer,
             spiffe,
             roles,
@@ -212,6 +250,14 @@ impl Application {
             client
                 .ping()
                 .map_err(|_| "health event Redis connection failed")?;
+        }
+        if let Some(config) = self.reconciliation {
+            let identity = Arc::new(codetether_api::postgres::keycloak_service::ServiceIdentity::new(
+                runtime.authentication.users.clone(), config.token,
+            ).map_err(|_| "background service credential verification failed")?);
+            runtime.start_cron_reconcile_worker(identity, config.options, config.cluster)
+                .map_err(|_| "background cron reconciliation startup failed")?;
+            eprintln!("Started authorized cron reconciliation poller");
         }
         if let Some(path) = self.recovery {
             let identity = Arc::new(
