@@ -107,15 +107,17 @@ pub fn handle(
     request: &Request,
     identity: &impl IdentityVerifier,
     services: Services<'_>,
+    now: &crate::timestamp::Timestamp,
 ) -> Option<Response> {
     let route = route(request.path())?;
-    Some(handle_route(request, identity, services, route))
+    Some(handle_route(request, identity, services, route, now))
 }
 fn handle_route(
     request: &Request,
     identity: &impl IdentityVerifier,
     services: Services<'_>,
     route: Route,
+    now: &crate::timestamp::Timestamp,
 ) -> Response {
     let user = match identity.verify() {
         Ok(u) => u,
@@ -151,7 +153,7 @@ fn handle_route(
     if matches!(request.method.as_str(), "PUT" | "DELETE")
         && let Route::Detail(id) = &route
     {
-        return super::rule_mutation::handle(request, &user, services, id);
+        return super::rule_mutation::handle(request, &user, services, id, now);
     }
     if request.method != "GET" {
         let mut response = failure(405, "method_not_allowed");

@@ -78,6 +78,7 @@ pub(super) fn handle(
     user: &Object,
     services: Services<'_>,
     id: &str,
+    now: &crate::timestamp::Timestamp,
 ) -> Response {
     if request.target.contains('?') || (request.method == "DELETE" && !request.body.is_empty()) {
         return failure(422, "invalid_rule_request");
@@ -166,11 +167,22 @@ pub(super) fn handle(
             };
             one(&mut connection,"SELECT jsonb_build_object('id',id) FROM health_checks WHERE id=$1 AND tenant_id=$2 FOR SHARE",&[Some(check),Some(tenant)])?.ok_or(Error::Forbidden)?;
         }
+        let next_run = if request.method == "PUT"
+            && text(&current, "trigger_type")? == Some("cron")
+            && (patch.get("trigger_config").is_some() || patch.get("enabled") == Some(&Value::Bool(true)))
+        {
+            let Value::Object(trigger) = patch.get("trigger_config")
+                .or_else(|| current.get("trigger_config")).ok_or(Error::Invalid)? else {
+                    return Err(Error::Invalid);
+                };
+            Some(crate::cron::configuration::next_run(trigger, now)
+                .map_err(|_| Error::Invalid)?.isoformat())
+        } else { None };
         let row=if request.method=="DELETE"{
             one(&mut connection,"WITH removed AS (DELETE FROM agent_rules WHERE id=$1 AND tenant_id=$2 RETURNING id) SELECT to_jsonb(removed) FROM removed",&[Some(id),Some(tenant)])?
         }else{
             one(&mut connection,include_str!("../../sql/update_rule.sql"),&[
-                Some(id),Some(tenant),fields[0].as_deref(),fields[1].as_deref(),fields[2].as_deref(),fields[3].as_deref(),fields[4].as_deref(),fields[5].as_deref(),
+                Some(id),Some(tenant),fields[0].as_deref(),fields[1].as_deref(),fields[2].as_deref(),fields[3].as_deref(),fields[4].as_deref(),fields[5].as_deref(),next_run.as_deref(),
             ])?
         }.ok_or(Error::Unavailable)?;
         let value = Value::Object(row);

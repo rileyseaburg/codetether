@@ -168,3 +168,5 @@ pub mod schedule;
 pub mod timezone;
 
 mod timezone_posix;
+
+pub mod configuration;

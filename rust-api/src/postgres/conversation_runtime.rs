@@ -141,7 +141,7 @@ impl<A: Authenticate> Runtime<A> {
         if rules {
             return super::rule_http::handle(request,&identity,super::loop_http::Services {
                 database:&self.database,opa:&self.opa,roles:&self.roles,
-            });
+            },now);
         }
         if health_config {
             return super::health_http::handle(request,&identity,super::loop_http::Services {

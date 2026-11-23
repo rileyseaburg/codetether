@@ -1,4 +1,4 @@
-//! Atomic event/health rule dispatch under a verified workspace grant.
+//! Atomic event/health/cron rule dispatch under a verified workspace grant.
 use super::{
     Session, Transaction,
     decision_audit::{self, Decision},
@@ -17,6 +17,8 @@ use crate::{
 };
 #[derive(Clone, Copy)]
 pub enum Trigger<'a> {
+    /// Due time is rechecked under the rule lock using trusted server time.
+    Cron,
     /// Tenant must come from the authenticated event source, not event data.
     Event {
         tenant: &'a str,
@@ -97,6 +99,23 @@ pub fn dispatch<P: Publisher>(
         "SELECT jsonb_build_object('id',id) FROM workspaces WHERE id=$1 AND tenant_id=$2 AND path=$3 FOR SHARE",
         &[Some(workspace.id()),Some(tenant),Some(workspace.path())])?.ok_or(Error::Forbidden)?;
     let payload = match trigger {
+        Trigger::Cron => {
+            if text(&row, "trigger_type")? != Some("cron") {
+                return Ok(None);
+            }
+            if let Some(value) = row.get("next_run_at").filter(|v| **v != Value::Null) {
+                let due = Timestamp::from_value(value).map_err(|_| Error::Invalid)?;
+                if now.elapsed_utc_micros(&due) < 0 { return Ok(None); }
+            }
+            let next = crate::cron::configuration::next_run(rule_config, now)
+                .map_err(|_| Error::Invalid)?;
+            // Advance with the task/run/audit transaction, including a deliberate
+            // cooldown skip. Any failed task creation rolls this update back.
+            one(&mut connection,
+                "WITH updated AS (UPDATE agent_rules SET next_run_at=$2::timestamptz,updated_at=$3::timestamptz WHERE id=$1 RETURNING id) SELECT to_jsonb(updated) FROM updated",
+                &[Some(rule_id),Some(&next.isoformat()),Some(&now.isoformat())])?.ok_or(Error::Unavailable)?;
+            Value::Object(Object::from([("trigger".into(), Value::String("cron".into()))]))
+        }
         Trigger::Event { kind, data, .. } => {
             if text(&row, "trigger_type")? != Some("event") {
                 return Ok(None);

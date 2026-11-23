@@ -1,4 +1,4 @@
-//! Bounded event/health rule discovery in an authorized workspace.
+//! Bounded event/health/cron rule discovery in an authorized workspace.
 use super::{
     Session, Transaction,
     execution_claim::{Error, command, one, rows, text},
@@ -54,6 +54,7 @@ pub fn evaluate<P: Publisher>(
         return Err(Error::Invalid);
     }
     let (kind, key) = match trigger {
+        Trigger::Cron => ("cron", ""),
         Trigger::Event { tenant, kind, data } => {
             if tenant != workspace.tenant_id() {
                 return Err(Error::Forbidden);
@@ -90,7 +91,7 @@ pub fn evaluate<P: Publisher>(
     }
     let mut candidates = rows(
         &mut connection,
-        "SELECT jsonb_build_object('id',id) FROM agent_rules WHERE tenant_id=$1 AND action->>'codebase_id'=$2 AND enabled AND trigger_type=$3 AND (($3='event' AND trigger_config->>'event_type'=$4) OR ($3='threshold' AND trigger_config->>'health_check_id'=$4)) AND ($5::text IS NULL OR id>$5) ORDER BY id LIMIT $6::integer",
+        "SELECT jsonb_build_object('id',id) FROM agent_rules WHERE tenant_id=$1 AND action->>'codebase_id'=$2 AND enabled AND trigger_type=$3 AND (($3='cron' AND (next_run_at IS NULL OR next_run_at<=$7::timestamptz)) OR ($3='event' AND trigger_config->>'event_type'=$4) OR ($3='threshold' AND trigger_config->>'health_check_id'=$4)) AND ($5::text IS NULL OR id>$5) ORDER BY id LIMIT $6::integer",
         &[
             Some(workspace.tenant_id()),
             Some(workspace.id()),
@@ -98,6 +99,7 @@ pub fn evaluate<P: Publisher>(
             Some(key),
             after,
             Some(&(limit + 1).to_string()),
+            Some(&now.isoformat()),
         ],
     )?;
     command(&mut connection, "ROLLBACK", Transaction::Idle)?;

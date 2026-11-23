@@ -4899,6 +4899,7 @@ fn exercise_rule_dispatch(db:&Database,workspace:&codetether_api::conversations:
     let payload=probe.query("SELECT trigger_payload->>'check_status',trigger_payload->'check_result'->>'stuck_tasks' FROM agent_rule_runs WHERE id='health-rule-task-run'",&[]).unwrap().rows;
     assert_eq!(payload,vec![vec![Some("failed".into()),Some("2".into())]]);
     assert_eq!(probe.query("SELECT trigger_count::text FROM agent_rules WHERE id='native-rule-event'",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+    exercise_cron_rules(db,workspace,now);
 }
 
 fn exercise_rule_scan(db:&Database,workspace:&codetether_api::conversations::access::WorkspaceBinding,read_only:&codetether_api::conversations::access::WorkspaceBinding,now:&codetether_api::timestamp::Timestamp){
@@ -5243,14 +5244,34 @@ fn exercise_rule_mutations(db:&Database,address:std::net::SocketAddr){
     let Value::Object(updated)=json::parse(std::str::from_utf8(&updated.body).unwrap()).unwrap() else{panic!("rule");};
     assert_eq!(updated["enabled"],Value::Bool(false));
     assert_eq!(updated["trigger_count"],7_i64.into());
-    assert_eq!(probe.query("SELECT (last_triggered_at='2026-01-01'::timestamptz)::text,(next_run_at='2026-01-02'::timestamptz)::text FROM agent_rules WHERE id='edit-rule'",&[]).unwrap().rows,vec![vec![Some("true".into()),Some("true".into())]]);
+    assert_eq!(probe.query("SELECT (last_triggered_at='2026-01-01'::timestamptz)::text,(next_run_at='2026-01-03T00:10:00Z'::timestamptz)::text FROM agent_rules WHERE id='edit-rule'",&[]).unwrap().rows,vec![vec![Some("true".into()),Some("true".into())]]);
+    for body in [
+        r#"{"trigger_config":{}}"#,
+        r#"{"trigger_config":{"cron_expression":"not cron"}}"#,
+        r#"{"trigger_config":{"cron_expression":"0 0 30 feb *"}}"#,
+        r#"{"trigger_config":{"cron_expression":"* * * * *","timezone":"Missing/Zone"}}"#,
+        r#"{"trigger_config":{"cron_expression":"* * * * *","timezone":"../etc/passwd"}}"#,
+        r#"{"trigger_config":{"cron_expression":"* * * * *","timezone":null}}"#,
+        r#"{"trigger_config":{"cron_expression":"* * * * *","typo":true}}"#,
+    ] {
+        assert_eq!(send("PUT",path,body).status,422,"{body}");
+    }
+    assert_eq!(probe.query("SELECT (next_run_at='2026-01-03T00:10:00Z'::timestamptz)::text,trigger_config->>'cron_expression' FROM agent_rules WHERE id='edit-rule'",&[]).unwrap().rows,vec![vec![Some("true".into()),Some("*/10 * * * *".into())]]);
+    assert_eq!(send("PUT",path,r#"{"trigger_config":{"cron_expression":"0 0 * * *","timezone":"Asia/Kathmandu"}}"#).status,200);
+    assert_eq!(probe.query("SELECT (next_run_at='2026-01-03T18:15:00Z'::timestamptz)::text FROM agent_rules WHERE id='edit-rule'",&[]).unwrap().rows,vec![vec![Some("true".into())]]);
+    probe.batch("UPDATE agent_rules SET next_run_at='2026-01-01' WHERE id='edit-rule';").unwrap();
+    assert_eq!(send("PUT",path,r#"{"enabled":true}"#).status,200);
+    assert_eq!(probe.query("SELECT enabled::text,(next_run_at='2026-01-03T18:15:00Z'::timestamptz)::text FROM agent_rules WHERE id='edit-rule'",&[]).unwrap().rows,vec![vec![Some("true".into()),Some("true".into())]]);
+    assert_eq!(send("PUT",path,r#"{"description":"Metadata only"}"#).status,200);
+    assert_eq!(probe.query("SELECT (next_run_at='2026-01-03T18:15:00Z'::timestamptz)::text FROM agent_rules WHERE id='edit-rule'",&[]).unwrap().rows,vec![vec![Some("true".into())]]);
     probe.batch("CREATE FUNCTION reject_rule_edit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.id='edit-rule' THEN RAISE EXCEPTION 'test'; END IF; RETURN OLD; END $$; CREATE CONSTRAINT TRIGGER reject_rule_edit AFTER UPDATE OR DELETE ON agent_rules DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_rule_edit();").unwrap();
-    let failed=send("PUT",path,r#"{"name":"Lost"}"#);
+    let failed=send("PUT",path,r#"{"name":"Lost","trigger_config":{"cron_expression":"* * * * *"}}"#);
     assert_eq!(failed.status,503);
     let Value::Object(failed)=json::parse(std::str::from_utf8(&failed.body).unwrap()).unwrap() else{panic!("error");};
     assert_eq!(failed["rule_id"],Value::String("edit-rule".into()));
     assert_eq!(send("DELETE",path,"").status,503);
     assert_eq!(probe.query("SELECT name FROM agent_rules WHERE id='edit-rule'",&[]).unwrap().rows,vec![vec![Some("After".into())]]);
+    assert_eq!(probe.query("SELECT (next_run_at='2026-01-03T18:15:00Z'::timestamptz)::text,trigger_config->>'timezone' FROM agent_rules WHERE id='edit-rule'",&[]).unwrap().rows,vec![vec![Some("true".into()),Some("Asia/Kathmandu".into())]]);
     assert_eq!(probe.query("SELECT count(*)::text FROM agent_rule_runs WHERE id='edit-run'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
     probe.batch("DROP TRIGGER reject_rule_edit ON agent_rules; DROP FUNCTION reject_rule_edit();").unwrap();
     assert_eq!(send("DELETE",path,"").status,204);
@@ -5259,4 +5280,52 @@ fn exercise_rule_mutations(db:&Database,address:std::net::SocketAddr){
     assert_eq!(probe.query("SELECT count(*)::text FROM agent_rule_runs WHERE id='edit-run'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     assert_eq!(probe.query("SELECT status FROM tasks WHERE id='edit-task'",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
     assert_eq!(probe.query("SELECT count(*)::text FROM autonomous_decisions WHERE id='edit-decision'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+}
+
+fn exercise_cron_rules(db:&Database,workspace:&codetether_api::conversations::access::WorkspaceBinding,now:&codetether_api::timestamp::Timestamp) {
+    use codetether_api::{execution::AgentTask,postgres::{usage::Config,rule_dispatch::{dispatch,Request,Trigger},rule_scan::{evaluate,Evaluation},execution_claim::Error},routing};
+    let config=Config{socket:db.dir.join(".s.PGSQL.5432"),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    let mut probe=db.connect();
+    probe.batch(r#"INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action,cooldown_seconds) VALUES
+        ('cron-test-main','t1','Cron','cron','{"cron_expression":"* * * * *"}','{"codebase_id":"create-workspace","prompt":"Cron work"}',0);
+        CREATE FUNCTION reject_cron_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.source='rule_engine' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$;
+        CREATE CONSTRAINT TRIGGER reject_cron_audit AFTER INSERT ON autonomous_decisions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_cron_audit();"#).unwrap();
+    let calls=std::sync::atomic::AtomicUsize::new(0);
+    let publish=|task:&AgentTask| {
+        let mut conn=db.connect();
+        assert_eq!(conn.query("SELECT (r.next_run_at>$1::timestamptz)::text FROM agent_rules r JOIN agent_rule_runs run ON run.rule_id=r.id WHERE run.task_id=$2",&[Some(&now.isoformat()),Some(task.id())]).unwrap().rows,vec![vec![Some("true".into())]]);
+        calls.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+        Ok::<(),()>(())
+    };
+    let run=|task:&str| dispatch(&config,&routing::Config::default(),Request{workspace,rule_id:"cron-test-main",run_id:&format!("{task}-run"),task_id:task,now,trigger:Trigger::Cron},&publish);
+    assert!(matches!(run("cron-test-rollback"),Err(Error::OutcomeUnknown)));
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst),0);
+    assert_eq!(probe.query("SELECT (next_run_at IS NULL)::text,trigger_count::text FROM agent_rules WHERE id='cron-test-main'",&[]).unwrap().rows,vec![vec![Some("true".into()),Some("0".into())]]);
+    assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE id='cron-test-rollback'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    probe.batch("DROP TRIGGER reject_cron_audit ON autonomous_decisions; DROP FUNCTION reject_cron_audit();").unwrap();
+    let count=std::thread::scope(|scope| {
+        let a=scope.spawn(||run("cron-test-race-a").unwrap().is_some());
+        let b=scope.spawn(||run("cron-test-race-b").unwrap().is_some());
+        usize::from(a.join().unwrap())+usize::from(b.join().unwrap())
+    });
+    assert_eq!(count,1);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst),1);
+    assert!(run("cron-test-not-due").unwrap().is_none());
+    assert_eq!(probe.query("SELECT (next_run_at=$1::timestamptz+interval '1 minute')::text,trigger_count::text FROM agent_rules WHERE id='cron-test-main'",&[Some(&now.isoformat())]).unwrap().rows,vec![vec![Some("true".into()),Some("1".into())]]);
+    probe.query("UPDATE agent_rules SET next_run_at=$1::timestamptz,cooldown_seconds=300 WHERE id='cron-test-main'",&[Some(&now.isoformat())]).unwrap();
+    assert!(run("cron-test-cooldown").unwrap().is_none());
+    assert_eq!(probe.query("SELECT status FROM agent_rule_runs WHERE id='cron-test-cooldown-run'",&[]).unwrap().rows,vec![vec![Some("cooldown_skipped".into())]]);
+    assert_eq!(probe.query("SELECT (next_run_at>$1::timestamptz)::text FROM agent_rules WHERE id='cron-test-main'",&[Some(&now.isoformat())]).unwrap().rows,vec![vec![Some("true".into())]]);
+    probe.batch(r#"INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action,cooldown_seconds,next_run_at) VALUES
+        ('cron-test-a-invalid','t1','Invalid','cron','{"cron_expression":"bad"}','{"codebase_id":"create-workspace","prompt":"Invalid"}',0,NULL),
+        ('cron-test-b-valid','t1','Valid','cron','{"cron_expression":"0 0 * * *","timezone":"Asia/Kathmandu"}','{"codebase_id":"create-workspace","prompt":"Valid"}',0,NULL),
+        ('cron-test-c-foreign','t2','Foreign','cron','{"cron_expression":"* * * * *"}','{"codebase_id":"create-workspace","prompt":"Foreign"}',0,NULL);"#).unwrap();
+    let report=evaluate(&config,&routing::Config::default(),Evaluation{workspace,trigger:Trigger::Cron,after:None,limit:100,now},&publish).unwrap();
+    assert_eq!(report.dispatched,1);
+    assert_eq!(report.failed_rules,vec!["cron-test-a-invalid"]);
+    assert!(report.uncertain.is_none());
+    assert_eq!(probe.query("SELECT (next_run_at='2026-01-03T18:15:00Z'::timestamptz)::text FROM agent_rules WHERE id='cron-test-b-valid'",&[]).unwrap().rows,vec![vec![Some("true".into())]]);
+    assert_eq!(probe.query("SELECT count(*)::text FROM agent_rule_runs WHERE rule_id IN ('cron-test-a-invalid','cron-test-c-foreign')",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst),2);
+    probe.batch("DELETE FROM autonomous_decisions WHERE task_id IN (SELECT id FROM tasks WHERE metadata->>'rule_id' LIKE 'cron-test-%'); DELETE FROM agent_rules WHERE id LIKE 'cron-test-%'; DELETE FROM tasks WHERE metadata->>'rule_id' LIKE 'cron-test-%';").unwrap();
 }

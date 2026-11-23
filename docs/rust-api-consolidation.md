@@ -15,7 +15,7 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
-## Native UTC cron evaluation (2026-11-23)
+## Native cron evaluation and dispatch (2026-11-23)
 
 The dependency-free cron::schedule module parses five-field deterministic
 schedules and calculates the first UTC minute strictly after a timestamp.
@@ -31,11 +31,29 @@ impossible calendars return explicit errors. Random ranges, command fields,
 @reboot, seconds/year fields, and croniter-specific L/#/? extensions are not
 silently reinterpreted.
 
-Five focused tests pass, covering ranges/steps/names, day-field semantics,
-minute/year/offset boundaries, pre-epoch timestamps, leap days across 2100,
-impossible dates, and invalid syntax. Strict all-target Clippy also passes.
-This is the UTC scheduling primitive; named timezones, DST, API creation/edit
-integration, and scheduled dispatch still remain to be implemented.
+Named zones and recurring DST are supported through the system TZif reader
+described below. Cron configuration requires an explicit cron_expression and
+an optional timezone (UTC by default); unknown keys, invalid zones, and
+impossible schedules are rejected.
+
+The shared runtime's rule edits validate this configuration and atomically
+recalculate next_run_at when the configuration changes or the rule is enabled.
+Metadata-only edits preserve the existing deadline.
+
+Cron triggers also enter the existing authorized rule-page/dispatch path.
+Discovery filters due rules by tenant and workspace. Dispatch rechecks the due
+time under the rule lock and advances it in the same transaction as the task,
+rule run, counters, and pending decision audit. Concurrent pollers cannot create
+two tasks for one occurrence, even with zero cooldown. A cooldown skip advances
+the schedule with its skip record; task/billing failure rolls the transaction
+back so the occurrence remains eligible. Missed occurrences coalesce into one
+dispatch, with the next occurrence calculated after trusted server time.
+
+The isolated PostgreSQL fixture covers HTTP validation, schedule rollback,
+re-enable behavior, concurrent cron dispatch, deferred commit failure,
+cooldown advancement, malformed-rule isolation, and tenant-scoped discovery.
+An owned periodic cron poller, rule creation, and standalone runtime cutover
+remain unfinished.
 
 ## Rule editing and deletion (2026-11-23)
 
@@ -50,11 +68,11 @@ Changing an action requires an explicit codebase_id, tasks:write permission,
 and authorized workspace access; durable tenant/path ownership is checked
 again inside the transaction. Changing a threshold target requires an owned
 health check. The dispatcher still validates conditions and action semantics
-when executing. As in the Python update endpoint, cron configuration edits
-preserve next_run_at; native cron validation/recalculation remains unfinished.
+when executing. Cron changes use the native evaluator and store a new UTC
+deadline atomically, as described above.
 
-Updates serialize with rule dispatch and preserve counters/timestamps except
-updated_at. Deletion cascades the rule's run rows but preserves dispatched tasks
+Updates serialize with rule dispatch and preserve execution counters and
+last_triggered_at. Schedule changes also update next_run_at. Deletion cascades the rule's run rows but preserves dispatched tasks
 and autonomous decision records. Success follows confirmed commit; uncertain
 commit responses retain the rule ID for inspection.
 
@@ -78,8 +96,8 @@ parameters are rejected. Foreign and missing IDs both return 404.
 
 PostgreSQL HTTP coverage checks authentication, scoped detail/list/history
 reads, mismatched parent/child tenants, filtering, pagination, input rejection,
-and aggregate response limits. Rule creation and cron scheduling are still pending; updates and deletion are
-covered by the mutation routes above.
+and aggregate response limits. Rule creation and the owned cron polling loop
+remain pending; updates and deletion are covered by the mutation routes above.
 The running Python routes remain until standalone application cutover.
 
 ## Owned health/rule scheduler (2026-11-23)
@@ -1521,7 +1539,7 @@ cross-year transitions, all-year daylight time, invalid syntax, and agreement
 between direct UTC and named UTC evaluation. The 17 cron/timezone tests and
 strict all-target Clippy pass.
 
-This replaces the earlier timezone-reader limitation. API creation/update
-validation and durable scheduled dispatch still need wiring to these methods.
-The API entry point and development command also still require cutover; these
-helpers do not retire a Python service by themselves.
+This replaces the earlier timezone-reader limitation. Rule updates and durable
+cron dispatch now use these methods. Rule creation, an owned periodic cron
+poller, the API entry point, and the development command still require work
+before the Python services can be retired.
