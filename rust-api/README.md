@@ -8294,3 +8294,21 @@ helper have been removed. Other Python credential operations still await migrati
 
 Protocol references: [Vault health API](https://developer.hashicorp.com/vault/api-docs/system/health)
 and [token lookup API](https://developer.hashicorp.com/vault/api-docs/auth/token).
+
+### Vault credential discovery primitives
+
+The dependency-free Vault client now supports bounded, immediate-child metadata
+listing and resolving a key's current version. Both recheck authorization after
+the upstream response. Listings accept at most 1,024 entries, validate names,
+deduplicate and sort leaf keys, and do not recursively traverse directories.
+Missing paths return empty/none; permission failures remain errors.
+
+Current-version discovery returns an immutable version reference, including when
+that version is soft-deleted. Callers use this version for a pinned secret read
+or a compare-and-set update; they must not replace a failed read with an older
+version or retry an uncertain write as a blind update. The isolated real-Vault
+test covers listing, current-version resolution, stale-write rejection, and a
+new version written after soft deletion. These are storage primitives; they do
+not yet replace the Python provider-credential HTTP routes.
+
+Reference: [Vault KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2).

@@ -152,6 +152,93 @@ impl Store {
             ("authorization_checked".into(), Value::Bool(false)),
         ]))
     }
+    /// List immediate leaf keys only. Directory entries are validated but not
+    /// traversed. A missing directory is empty; authorization errors are not.
+    pub fn list(
+        &self,
+        directory: &str,
+        mut authorize: impl FnMut() -> bool,
+    ) -> Result<Vec<String>, Error> {
+        if !path(directory) {
+            return Err(Error::Invalid);
+        }
+        if !authorize() {
+            return Err(Error::Forbidden);
+        }
+        let response = self
+            .client
+            .vault_json(
+                "GET",
+                &format!("/v1/{}/metadata/{directory}?list=true", self.mount),
+                &[],
+                &self.token,
+            )
+            .map_err(|_| Error::Unknown)?;
+        if !authorize() {
+            return Err(Error::Forbidden);
+        }
+        if response.status == 404 {
+            return Ok(Vec::new());
+        }
+        let value = body(response)?;
+        let data = object(object(&value)?.get("data").ok_or(Error::Unknown)?)?;
+        let Some(Value::Array(keys)) = data.get("keys") else {
+            return Err(Error::Unknown);
+        };
+        if keys.len() > 1024 {
+            return Err(Error::Unknown);
+        }
+        let mut found = std::collections::BTreeSet::new();
+        for key in keys {
+            let Value::String(key) = key else {
+                return Err(Error::Unknown);
+            };
+            let leaf = key.strip_suffix('/').unwrap_or(key);
+            if !segment(leaf) || !path(&format!("{directory}/{leaf}")) {
+                return Err(Error::Unknown);
+            }
+            if !key.ends_with('/') {
+                found.insert(key.clone());
+            }
+        }
+        Ok(found.into_iter().collect())
+    }
+    /// Resolve the current version once. Even a soft-deleted latest version is
+    /// returned, allowing CAS updates without guessing zero or reviving old data.
+    /// Secret reads still use `read` with this exact immutable version.
+    pub fn current(
+        &self,
+        key: &str,
+        mut authorize: impl FnMut() -> bool,
+    ) -> Result<Option<Version>, Error> {
+        if !path(key) {
+            return Err(Error::Invalid);
+        }
+        if !authorize() {
+            return Err(Error::Forbidden);
+        }
+        let response = self
+            .client
+            .vault_json(
+                "GET",
+                &format!("/v1/{}/metadata/{key}", self.mount),
+                &[],
+                &self.token,
+            )
+            .map_err(|_| Error::Unknown)?;
+        if !authorize() {
+            return Err(Error::Forbidden);
+        }
+        if response.status == 404 {
+            return Ok(None);
+        }
+        let value = body(response)?;
+        let data = object(object(&value)?.get("data").ok_or(Error::Unknown)?)?;
+        let number = number(data.get("current_version"))?;
+        self.version(key, number)
+            .map(Some)
+            .map_err(|_| Error::Unknown)
+    }
     pub fn version(&self, key: &str, number: u64) -> Result<Version, Error> {
         if !path(key) || number == 0 || number > i64::MAX as u64 {
             return Err(Error::Invalid);

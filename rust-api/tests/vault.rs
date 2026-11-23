@@ -216,6 +216,12 @@ fn real_vault_preserves_versions_rejects_stale_writes_and_deletes_only_selected_
         std::thread::sleep(Duration::from_millis(50));
     }
     let store = store(http);
+    assert!(store.list("signup", || true).unwrap().is_empty());
+    assert_eq!(store.current("signup/test", || true).unwrap(), None);
+    assert_eq!(
+        store.status(|| true).unwrap()["authenticated"],
+        Value::Bool(true)
+    );
     let first = store
         .write("signup/test", &secret("first"), 0, || true)
         .unwrap();
@@ -224,6 +230,12 @@ fn real_vault_preserves_versions_rejects_stale_writes_and_deletes_only_selected_
         .write("signup/test", &secret("second"), 1, || true)
         .unwrap();
     assert_eq!(second.number(), 2);
+    assert_eq!(store.list("signup", || true).unwrap(), vec!["test"]);
+    assert_eq!(
+        store.current("signup/test", || true).unwrap(),
+        Some(second.clone())
+    );
+
     assert_eq!(
         store.read(&first, || true).unwrap().unwrap().data(),
         &secret("first")
@@ -248,6 +260,17 @@ fn real_vault_preserves_versions_rejects_stale_writes_and_deletes_only_selected_
         store.read(&second, || true).unwrap().unwrap().data(),
         &secret("second")
     );
+    store.delete(&second, || true).unwrap();
+    assert_eq!(
+        store.current("signup/test", || true).unwrap(),
+        Some(second.clone())
+    );
+    assert!(store.read(&second, || true).unwrap().is_none());
+    let third = store
+        .write("signup/test", &secret("third"), second.number(), || true)
+        .unwrap();
+    assert_eq!(third.number(), 3);
+    assert_eq!(store.current("signup/test", || true).unwrap(), Some(third));
     use codetether_api::tenant_signup::{Input, storage};
     let attempt = Input::parse(br#"{"org_name":"Signup Example","admin_email":"owner@example.test","admin_password":"synthetic-password","plan":"enterprise"}"#).unwrap().new_attempt().unwrap();
     let expected = storage::reference(&store, &attempt).unwrap();
@@ -381,5 +404,174 @@ fn diagnostic_revocation_prevents_token_probe() {
         }),
         Err(Error::Forbidden)
     );
+    server.join().unwrap();
+}
+
+#[test]
+fn metadata_reads_are_bounded_validated_and_reauthorized() {
+    for (listing, status, body, revoke, expected_error) in [
+        (
+            true,
+            200,
+            r#"{"data":{"keys":["z","nested/","a","a"]}}"#,
+            false,
+            None,
+        ),
+        (
+            true,
+            200,
+            r#"{"data":{"keys":["../escape"]}}"#,
+            false,
+            Some(Error::Unknown),
+        ),
+        (
+            true,
+            200,
+            r#"{"data":{"keys":["nested//"]}}"#,
+            false,
+            Some(Error::Unknown),
+        ),
+        (
+            true,
+            200,
+            r#"{"data":{"keys":[7]}}"#,
+            false,
+            Some(Error::Unknown),
+        ),
+        (
+            true,
+            200,
+            r#"{"data":{"keys":["a"]}}"#,
+            true,
+            Some(Error::Forbidden),
+        ),
+        (true, 404, "", false, None),
+        (true, 403, "", false, Some(Error::Rejected(403))),
+        (true, 302, "", false, Some(Error::Unknown)),
+        (false, 200, r#"{"data":{"current_version":2}}"#, false, None),
+        (
+            false,
+            200,
+            r#"{"data":{"current_version":0}}"#,
+            false,
+            Some(Error::Unknown),
+        ),
+        (
+            false,
+            200,
+            r#"{"data":{"current_version":"2"}}"#,
+            false,
+            Some(Error::Unknown),
+        ),
+        (
+            false,
+            200,
+            r#"{"data":{"current_version":9223372036854775808}}"#,
+            false,
+            Some(Error::Unknown),
+        ),
+        (
+            false,
+            200,
+            r#"{"data":{"current_version":2}}"#,
+            true,
+            Some(Error::Forbidden),
+        ),
+        (false, 404, "", false, None),
+        (false, 403, "", false, Some(Error::Rejected(403))),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let store = store(client(listener.local_addr().unwrap()));
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let req = http::read_request(&mut BufReader::new(&mut stream)).unwrap();
+            assert_eq!(req.method, "GET");
+            assert_eq!(
+                req.target,
+                if listing {
+                    "/v1/secret/metadata/owner/keys?list=true"
+                } else {
+                    "/v1/secret/metadata/owner/keys/a"
+                }
+            );
+            assert!(req.body.is_empty());
+            assert!(
+                req.headers
+                    .iter()
+                    .any(|h| h.name.eq_ignore_ascii_case("x-vault-token")
+                        && h.value == b"synthetic-vault-token")
+            );
+            write!(
+                stream,
+                "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let mut calls = 0;
+        let permit = || {
+            calls += 1;
+            !revoke || calls == 1
+        };
+        let result = if listing {
+            store.list("owner/keys", permit).map(|keys| {
+                if status == 404 {
+                    assert!(keys.is_empty());
+                } else {
+                    assert_eq!(keys, vec!["a", "z"]);
+                }
+            })
+        } else {
+            store.current("owner/keys/a", permit).map(|version| {
+                if status == 404 {
+                    assert!(version.is_none());
+                } else {
+                    assert_eq!(version.unwrap().number(), 2);
+                }
+            })
+        };
+        assert_eq!(result.err(), expected_error);
+        server.join().unwrap();
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let store = store(client(listener.local_addr().unwrap()));
+    for invalid in ["", "../owner", "owner//keys", "/owner", "owner?list=true"] {
+        assert_eq!(store.list(invalid, || panic!()), Err(Error::Invalid));
+        assert_eq!(store.current(invalid, || panic!()), Err(Error::Invalid));
+    }
+    assert_eq!(store.list("owner/keys", || false), Err(Error::Forbidden));
+    assert_eq!(
+        store.current("owner/keys/a", || false),
+        Err(Error::Forbidden)
+    );
+    assert!(listener.accept().is_err());
+}
+
+#[test]
+fn metadata_listing_rejects_excessive_entries() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let store = store(client(listener.local_addr().unwrap()));
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        http::read_request(&mut BufReader::new(&mut stream)).unwrap();
+        let keys = (0..1025)
+            .map(|i| Value::String(format!("key-{i}")))
+            .collect();
+        let body = json::encode(&Value::Object(Object::from([(
+            "data".into(),
+            Value::Object(Object::from([("keys".into(), Value::Array(keys))])),
+        )])));
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    assert_eq!(store.list("owner/keys", || true), Err(Error::Unknown));
     server.join().unwrap();
 }
