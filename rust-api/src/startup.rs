@@ -67,6 +67,7 @@ pub struct Application {
     roles: RoleConfig,
     opa: Opa,
     cronjobs: Option<(std::path::PathBuf, Vec<String>)>,
+    events: Option<(std::path::PathBuf, Vec<String>)>,
     ralph: Option<(std::path::PathBuf, Vec<String>)>,
     cron: Option<(std::path::PathBuf, Vec<String>)>,
     loops: Option<(std::path::PathBuf, Vec<String>)>,
@@ -149,6 +150,7 @@ impl Application {
         let ralph_scope = optional("CODETETHER_RALPH_WORKSPACES")?;
         let cron_scope = optional("CODETETHER_CRON_WORKSPACES")?;
         let health_scope = optional("CODETETHER_HEALTH_WORKSPACES")?;
+        let event_scope = optional("CODETETHER_EVENT_WORKSPACES")?;
         let loop_scope = optional("CODETETHER_LOOP_WORKSPACES")?;
         let token = optional("CODETETHER_SERVICE_TOKEN_FILE")?;
         let enabled=|name:&str|->Result<bool,String>{match optional(name)?.as_deref(){None|Some("false")=>Ok(false),Some("true")=>Ok(true),_=>Err(format!("{name} must be true or false"))}};
@@ -320,7 +322,7 @@ impl Application {
             _ => return Err("CODETETHER_RECOVERY_ENABLED must be true or false".into()),
         };
         let cron = if cron_scope.is_some()
-            || (health_scope.is_none() && recovery.is_none() && loops.is_none() && cronjobs.is_none() && ralph.is_none() && reconciliation.is_none() && funnel.is_none() && billing.is_none())
+            || (event_scope.is_none() && health_scope.is_none() && recovery.is_none() && loops.is_none() && cronjobs.is_none() && ralph.is_none() && reconciliation.is_none() && funnel.is_none() && billing.is_none())
         {
             workspace_configuration(cron_scope, token.clone())?
         } else {
@@ -336,6 +338,7 @@ impl Application {
             options.validate().map_err(|_|"invalid marketing loop limits")?;
             Some((workspace,options))
         }else{None};
+        let events = if event_scope.is_some() { workspace_configuration(event_scope, token.clone())? } else { None };
         let health = if health_scope.is_some() {
             let (path, workspaces) = workspace_configuration(health_scope, token)?
                 .ok_or("missing health service configuration")?;
@@ -382,6 +385,7 @@ impl Application {
             _ => return Err("invalid CODETETHER_TENANT_RECONCILIATION_ENABLED".into()),
         };
         Ok(Self {
+            events,
             password_reset,
             tenant_reconciliation,
             signup,
@@ -521,6 +525,13 @@ impl Application {
                 .start_tenant_maintenance(identity, std::time::Duration::from_secs(30), 100)
                 .map_err(|_| "background recovery startup failed")?;
             eprintln!("Started authorized tenant recovery poller");
+        }
+        if let Some((path, workspaces)) = self.events {
+            let identity=Arc::new(codetether_api::postgres::keycloak_service::ServiceIdentity::new(runtime.authentication.users.clone(),path).map_err(|_|"background service credential verification failed")?);
+            for workspace in &workspaces {
+                runtime.start_event_worker(identity.clone(),workspace.clone(),std::time::Duration::from_secs(5)).map_err(|_|"background event startup failed")?;
+            }
+            eprintln!("Started {} authorized event recovery poller(s)",workspaces.len());
         }
         if let Some((path, workspaces, client)) = self.health {
             let identity = Arc::new(

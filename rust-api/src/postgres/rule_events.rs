@@ -19,7 +19,7 @@ pub struct Event<'a> {
     pub kind: &'a str,
     pub data: &'a Value,
 }
-fn owner(identity: &impl IdentityVerifier) -> Result<String, Error> {
+pub(super) fn owner(identity: &impl IdentityVerifier) -> Result<String, Error> {
     let user = identity.verify().map_err(|_| Error::Forbidden)?;
     match user.get("user_id") {
         Some(Value::String(id))
@@ -222,5 +222,50 @@ impl<A> Runtime<A> {
             ("processed_rules".into(), Value::from(position as u64)),
             ("total_rules".into(), Value::from(rules.len() as u64)),
         ]))
+    }
+}
+
+impl<A> Runtime<A> {
+    /// Resume one page for this authenticated producer only. Stored event payloads
+    /// do not grant permission to impersonate a different producer.
+    pub fn resume_rule_event(
+        &self,
+        identity: &impl IdentityVerifier,
+        workspace: &str,
+        now: &Timestamp,
+    ) -> Result<bool, Error> {
+        let actor = owner(identity)?;
+        let binding = self.authorize_rule_workspace(identity, workspace)?;
+        if !binding.may_write() {
+            return Err(Error::Forbidden);
+        }
+        let mut conn = self.database.connect().map_err(|_| Error::Unavailable)?;
+        command(&mut conn, "BEGIN", Transaction::InTransaction)?;
+        let row = one(
+            &mut conn,
+            "SELECT jsonb_build_object('id',event_id,'kind',event_type,'data',event_data) FROM rule_event_inbox WHERE tenant_id=$1 AND owner_id=$2 AND workspace_id=$3 AND position<jsonb_array_length(rule_ids) ORDER BY updated_at,event_id LIMIT 1",
+            &[Some(binding.tenant_id()), Some(&actor), Some(workspace)],
+        )?;
+        command(&mut conn, "ROLLBACK", Transaction::Idle)?;
+        let Some(row) = row else {
+            return Ok(false);
+        };
+        let id = text(&row, "id")?.ok_or(Error::Unavailable)?;
+        let kind = text(&row, "kind")?.ok_or(Error::Unavailable)?;
+        let data = row.get("data").ok_or(Error::Unavailable)?;
+        if owner(identity)? != actor {
+            return Err(Error::Forbidden);
+        }
+        self.submit_rule_event(
+            identity,
+            Event {
+                id,
+                workspace,
+                kind,
+                data,
+            },
+            now,
+        )?;
+        Ok(true)
     }
 }

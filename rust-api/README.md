@@ -9950,7 +9950,34 @@ notification and durable pending-task polling; a failed live notification does
 not erase the task.
 
 This is an executable event-rule entry point, not a replacement for all broker
-publication. It does not forward raw Redis events or automatically resume an
-abandoned pending event. The Python broker callbacks and their producers remain
-until they can use authenticated native event ingestion; no global Redis
+publication. It does not forward raw Redis events. Automatic recovery of an
+abandoned pending event requires the producer-scoped worker described below.
+The Python broker callbacks and their producers remain until they can use
+authenticated native event ingestion; no global Redis
 payload is treated as tenant authority.
+
+### Producer-scoped event recovery
+
+Set `CODETETHER_EVENT_WORKSPACES` to a comma-separated list of workspace IDs
+and `CODETETHER_SERVICE_TOKEN_FILE` to the absolute path of a current service
+bearer token. Native startup creates an owned recovery worker for each
+authorized workspace.
+
+Each worker resumes one pending event page every five seconds, starting
+immediately. It reads events whose tenant, owner, and workspace match the
+authenticated producer and configured scope. Submit events using that same
+producer identity if they need automatic recovery. Events belonging to another
+user remain available to that user through `publish_event`; this worker does
+not impersonate them.
+
+The worker pins its initial tenant and user ID. Refreshing the token for that
+same identity is supported; expiration, revocation, changed identity, or lost
+workspace permissions halt the worker. Other operation failures also halt it
+with a bounded error log, retaining the durable cursor for inspection and
+restart. Existing receipts protect against repeated task creation after a
+lost progress commit.
+
+Workers stop on runtime shutdown, finishing at most their in-flight page.
+`Services::event_status` exposes completed ticks, resumed pages, and a halted
+error, while proactive rule-engine status includes live event-worker handles.
+This recovery worker does not yet migrate legacy Python broker publishers.

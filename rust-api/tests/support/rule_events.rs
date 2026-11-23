@@ -88,7 +88,7 @@ pub fn exercise() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(20));
     }
-    let runtime = Runtime {
+    let mut runtime = Runtime {
         signup: None,
         tenant_billing: None,
         billing_portal: None,
@@ -199,4 +199,111 @@ pub fn exercise() {
     };
     let response = mcp_events::invoke(&runtime, &actor, args, &now).unwrap();
     assert_eq!(response["isError"], Value::Bool(false));
+    // Simulate an admitted event whose submitting process exited before draining.
+    let Value::String(source) = &result["source"] else {
+        panic!()
+    };
+    conn.query("INSERT INTO rule_event_inbox(source,event_id,tenant_id,owner_id,workspace_id,event_type,event_data,rule_ids) VALUES ($1,'worker','event-a','event-user','event-space','build.finished',$2::jsonb,'[\"event-new\"]'),('other-source','other','event-a','other-user','event-space','build.finished',$2::jsonb,'[\"event-new\"]')",&[Some(source),Some(&json::encode(&data))]).unwrap();
+    struct Live {
+        user: Object,
+        changed: std::sync::atomic::AtomicBool,
+    }
+    impl IdentityVerifier for Live {
+        fn verify(&self) -> Result<Object, AccessError> {
+            let mut user = self.user.clone();
+            if self.changed.load(std::sync::atomic::Ordering::SeqCst) {
+                user.insert("user_id".into(), Value::String("different-user".into()));
+            }
+            Ok(user)
+        }
+    }
+    let live = Arc::new(Live {
+        user: actor.user.clone(),
+        changed: std::sync::atomic::AtomicBool::new(false),
+    });
+    runtime
+        .start_event_worker(
+            live.clone(),
+            "event-space".into(),
+            Duration::from_millis(10),
+        )
+        .unwrap();
+    assert!(matches!(
+        runtime.start_event_worker(
+            live.clone(),
+            "event-space".into(),
+            Duration::from_millis(10)
+        ),
+        Err(Error::Conflict)
+    ));
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        if runtime
+            .loops
+            .event_status("event-space")
+            .unwrap()
+            .unwrap()
+            .resumed_pages
+            > 0
+        {
+            break;
+        }
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        conn.query(
+            "SELECT position::text FROM rule_event_inbox WHERE event_id='worker'",
+            &[]
+        )
+        .unwrap()
+        .rows,
+        vec![vec![Some("1".into())]]
+    );
+    assert_eq!(
+        conn.query(
+            "SELECT position::text FROM rule_event_inbox WHERE event_id='other'",
+            &[]
+        )
+        .unwrap()
+        .rows,
+        vec![vec![Some("0".into())]]
+    );
+    assert_eq!(
+        conn.query(
+            "SELECT count(*)::text FROM tasks WHERE tenant_id='event-a'",
+            &[]
+        )
+        .unwrap()
+        .rows,
+        vec![vec![Some("102".into())]]
+    );
+    live.changed
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        if runtime
+            .loops
+            .event_status("event-space")
+            .unwrap()
+            .unwrap()
+            .halted
+            .is_some()
+        {
+            break;
+        }
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        runtime
+            .loops
+            .event_status("event-space")
+            .unwrap()
+            .unwrap()
+            .halted,
+        Some(Error::Forbidden)
+    );
+    runtime.loops.stop_events("event-space").unwrap();
+    assert!(runtime.loops.event_status("event-space").unwrap().is_none());
 }

@@ -23,6 +23,7 @@ struct Service {
 }
 #[derive(Default)]
 pub struct Services {
+    events: BTreeMap<String,super::rule_event_worker::Worker>,
     password_reset: Option<super::password_reset_worker::Worker>,
     tenant_reconciliation: Option<super::signup_runtime::worker::Worker>,
     ralph: BTreeMap<String,super::ralph_worker::Worker>,
@@ -44,6 +45,9 @@ pub struct Status {
     pub delivery: Delivery,
 }
 impl Services {
+    pub fn event_status(&self,workspace:&str)->Result<Option<super::rule_event_worker::Status>,Error>{self.events.get(workspace).map(|w|w.status()).transpose()}
+    pub fn stop_events(&mut self,workspace:&str)->Result<(),Error>{if let Some(mut worker)=self.events.remove(workspace){worker.shutdown()?;}Ok(())}
+
     pub fn password_reset_running(&self)->bool{self.password_reset.as_ref().is_some_and(|worker|worker.is_running())}
     pub fn password_reset_status(&self)->Result<Option<super::password_reset_worker::Status>,Error>{self.password_reset.as_ref().map(|w|w.status()).transpose()}
     pub fn stop_password_reset(&mut self)->Result<(),Error>{if let Some(mut worker)=self.password_reset.take(){worker.shutdown()?;}Ok(())}
@@ -74,16 +78,17 @@ impl Services {
     }
 
     pub(super) fn tracked_workspaces(&self) -> Vec<String> {
-        self.cron.keys().chain(self.entries.keys()).cloned().collect()
+        self.cron.keys().chain(self.entries.keys()).chain(self.events.keys()).cloned().collect()
     }
     /// Only pass workspaces whose current ownership has been verified for tenant.
     pub fn proactive_health(&self, tenant: &str, workspaces: &[String]) -> Object {
         let health_rules = self.health_rules.get(tenant).is_some_and(|w| w.is_running());
+        let events = workspaces.iter().any(|id|self.events.get(id).is_some_and(|w|w.is_running()));
         let cron = workspaces.iter().any(|id| self.cron.get(id).is_some_and(|w| w.is_running()));
         let loops = workspaces.iter().any(|id| self.entries.get(id).is_some_and(|s| s.worker.is_running()));
         let health = health_rules || self.health.get(tenant).is_some_and(|w| w.is_running());
         let mut result = Object::new();
-        for (name,running) in [("rule_engine",cron || health_rules),("health_monitor",health),("perpetual_loops",loops)] {
+        for (name,running) in [("rule_engine",cron || health_rules || events),("health_monitor",health),("perpetual_loops",loops)] {
             result.insert(name.into(),Value::Object(Object::from([("running".into(),Value::Bool(running))])));
         }
         for name in ["marketing_automation","conversion_tracker","marketing_orchestrator"] {
@@ -202,6 +207,7 @@ impl Services {
     }
     pub fn shutdown(&mut self) -> Result<(), Error> {
         let mut failed = self.stop_password_reset().is_err();
+        for (_,mut worker) in std::mem::take(&mut self.events){failed |= worker.shutdown().is_err();}
         failed |= self.stop_tenant_reconciliation().is_err();
         if let Some(mut worker)=self.marketing.take(){failed |= worker.shutdown().is_err();}
         if let Some(mut worker)=self.billing.take(){failed |= worker.shutdown().is_err();}
@@ -615,6 +621,16 @@ impl<A> Runtime<A> {
         let settings=self.signup.clone().ok_or(Error::Invalid)?;
         let worker=super::signup_runtime::worker::Worker::start(settings,self.database.clone(),self.opa.clone(),self.roles.clone(),identity,options)?;
         self.loops.tenant_reconciliation=Some(worker);
+        Ok(())
+    }
+}
+
+impl<A> Runtime<A> {
+    pub fn start_event_worker<I:IdentityVerifier+Send+Sync+'static>(&mut self,identity:Arc<I>,workspace:String,interval:std::time::Duration)->Result<(),Error>{
+        if self.loops.events.contains_key(&workspace){return Err(Error::Conflict)}
+        let context=Runtime {signup:None,tenant_billing:None,billing_portal:None,execution_publisher:self.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:self.database.clone(),opa:self.opa.clone(),roles:self.roles.clone(),workers:self.workers.clone(),routing:self.routing.clone(),local_bearer:None,local_runtime:None};
+        let worker=super::rule_event_worker::Worker::start(context,identity,workspace.clone(),interval)?;
+        self.loops.events.insert(workspace,worker);
         Ok(())
     }
 }
