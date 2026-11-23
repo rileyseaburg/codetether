@@ -2918,8 +2918,18 @@ fn exercise_conversation_runtime(
         let invalid = format!(r#"{{"run_id":"{run_id}",{checkpoint}}}"#);
         assert_eq!(client.post_json(renew_path, invalid.as_bytes()).unwrap().status, 422);
     }
-    let newer = format!(r#"{{"run_id":"{run_id}","checkpoint_seq":2,"checkpoint":{{"cursor":9}}}}"#);
-    assert_eq!(client.post_json(renew_path, newer.as_bytes()).unwrap().status, 200);
+    let heartbeat_path = "/v1/worker/tasks/heartbeat-extended";
+    let heartbeat = format!(r#"{{"task_id":"http-claim","run_id":"{run_id}","worker_id":"worker-two","lease_extension_seconds":600,"checkpoint_seq":2,"checkpoint":{{"cursor":9}}}}"#);
+    assert_eq!(anonymous.post_json(heartbeat_path, heartbeat.as_bytes()).unwrap().status, 401);
+    assert_eq!(client.get_json(heartbeat_path).unwrap().status, 405);
+    assert_eq!(client.post_json(heartbeat_path, br#"{"task_id":"http-claim"}"#).unwrap().status, 422);
+    assert_eq!(client.post_json(heartbeat_path, heartbeat.replace("worker-two", "forged").as_bytes()).unwrap().status, 403);
+    assert_eq!(client.post_json(heartbeat_path, heartbeat.replace("http-claim", "http-claim-foreign").as_bytes()).unwrap().status, 403);
+    assert_eq!(client.post_json(heartbeat_path, heartbeat.replace(&run_id, "stale-run").as_bytes()).unwrap().status, 409);
+    assert_eq!(client.post_json("/v1/agent/tasks/wrong/renew", heartbeat.as_bytes()).unwrap().status, 422);
+    assert_eq!(client.post_json(heartbeat_path, heartbeat.replace("600", "600,\"lease_seconds\":600").as_bytes()).unwrap().status, 422);
+    assert_eq!(client.post_json(heartbeat_path, heartbeat.as_bytes()).unwrap().status, 200);
+    assert_eq!(client.post_json(heartbeat_path, heartbeat.as_bytes()).unwrap().status, 409);
     assert_eq!(client.post_json(renew_path, renewal.as_bytes()).unwrap().status, 409);
     assert_eq!(heartbeat_probe.query("SELECT (lease_expires_at-last_heartbeat_at = interval '600 seconds')::text FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, vec![vec![Some("true".into())]]);
     let short_renewal = format!(r#"{{"run_id":"{run_id}","lease_seconds":1}}"#);
@@ -6647,6 +6657,17 @@ fn executable_spiffe_resolves_durable_authority_and_worker_ownership() {
     let claimed=client.post_json("/v1/worker/tasks/claim",br#"{"task_id":"bound-task"}"#).unwrap();
     assert_eq!(claimed.status,200,"{}",String::from_utf8_lossy(&claimed.body));
     assert_eq!(setup.query("SELECT worker_id FROM tasks WHERE id='bound-task'",&[]).unwrap().rows[0][0].as_deref(),Some("bound-worker"));
+    let Value::Object(receipt) = json::parse(std::str::from_utf8(&claimed.body).unwrap()).unwrap() else { panic!("claim receipt") };
+    let run = json::encode(&receipt["run_id"]);
+    let heartbeat = format!(r#"{{"task_id":"bound-task","run_id":{run},"checkpoint_seq":1,"checkpoint":{{"elapsed_secs":1}},"lease_extension_seconds":600}}"#);
+    let renewed = client.post_json("/v1/worker/tasks/heartbeat-extended",heartbeat.as_bytes()).unwrap();
+    assert_eq!(renewed.status,200,"{}",String::from_utf8_lossy(&renewed.body));
+    assert_eq!(setup.query("SELECT checkpoint_seq::text FROM task_runs WHERE task_id='bound-task'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+    let release = format!(r#"{{"task_id":"bound-task","run_id":{run},"status":"completed","result":"done"}}"#);
+    let released = client.post_json("/v1/worker/tasks/release",release.as_bytes()).unwrap();
+    assert_eq!(released.status,200,"{}",String::from_utf8_lossy(&released.body));
+    assert_eq!(setup.query("SELECT status FROM tasks WHERE id='bound-task'",&[]).unwrap().rows[0][0].as_deref(),Some("completed"));
+
     setup.query("UPDATE workers SET status='inactive' WHERE worker_id='bound-worker'",&[]).unwrap();
     assert_eq!(client.post_json("/v1/worker/tasks/claim",br#"{"task_id":"bound-task"}"#).unwrap().status,403);
     setup.query("UPDATE tenants SET realm_name='moved' WHERE id='bound-tenant'",&[]).unwrap();

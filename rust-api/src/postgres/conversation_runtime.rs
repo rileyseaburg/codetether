@@ -116,7 +116,7 @@ impl<A: Authenticate> Runtime<A> {
         let execution = super::execution_rest::route(path).is_some();
         let claim = super::execution_claim_http::recognizes(path);
         let finish = super::execution_finish_http::recognizes(path);
-        let renew = super::execution_renew_http::route(path).is_some();
+        let renew = super::execution_renew_http::recognizes(path);
         let worker_run = super::worker_run::route(path).is_some();
         let worker_input = super::worker_input::route(path).is_some();
         let pending = path == super::worker_pending::PATH;

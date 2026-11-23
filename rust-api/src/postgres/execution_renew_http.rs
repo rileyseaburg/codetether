@@ -6,6 +6,10 @@ use crate::{
     json::{self, Object, Value},
     timestamp::Timestamp,
 };
+pub const WORKER_PATH: &str = "/v1/worker/tasks/heartbeat-extended";
+pub fn recognizes(path: &str) -> bool {
+    path == WORKER_PATH || route(path).is_some()
+}
 pub fn route(path: &str) -> Option<String> {
     crate::conversations::worker_sync_http::segment(
         path.strip_prefix("/v1/agent/tasks/")?
@@ -18,7 +22,10 @@ pub fn handle(
     database: &Config,
     now: &Timestamp,
 ) -> Option<Response> {
-    let task = route(request.path())?;
+    if !recognizes(request.path()) {
+        return None;
+    }
+    let path_task = route(request.path());
     let worker = match identity.verify_worker() {
         Ok(worker) if !worker.id.is_empty() && !worker.tenant.is_empty() => worker,
         Ok(_) | Err(worker_sync::Error::Unauthenticated) => {
@@ -31,6 +38,18 @@ pub fn handle(
         let mut response = failure(405, "method_not_allowed");
         response.headers.push(("Allow".into(), "POST".into()));
         return Some(response);
+    }
+    if request.target.contains('?') {
+        return Some(failure(422, "unexpected_renewal_parameters"));
+    }
+    let mut asserted = request.header_values("x-worker-id");
+    if let Some(id) = asserted.next() {
+        if asserted.next().is_some() || std::str::from_utf8(id).is_err() {
+            return Some(failure(422, "invalid_worker_header"));
+        }
+        if id != worker.id.as_bytes() {
+            return Some(failure(403, "worker_mismatch"));
+        }
     }
     if request.body.len() > 1024 * 1024 {
         return Some(failure(413, "renewal_too_large"));
@@ -65,7 +84,28 @@ pub fn handle(
     {
         return Some(failure(403, "worker_mismatch"));
     }
-    let lease = match body.get("lease_seconds") {
+    let body_task = match body.get("task_id") {
+        None => None,
+        Some(Value::String(task)) => Some(task.as_str()),
+        _ => return Some(failure(422, "invalid_task_id")),
+    };
+    if path_task
+        .as_deref()
+        .zip(body_task)
+        .is_some_and(|(path, body)| path != body)
+    {
+        return Some(failure(422, "task_id_mismatch"));
+    }
+    let Some(task) = path_task.as_deref().or(body_task) else {
+        return Some(failure(422, "task_id_required"));
+    };
+    if body.contains_key("lease_seconds") && body.contains_key("lease_extension_seconds") {
+        return Some(failure(422, "ambiguous_lease"));
+    }
+    let lease = match body
+        .get("lease_seconds")
+        .or_else(|| body.get("lease_extension_seconds"))
+    {
         None => 600,
         Some(Value::Number(raw)) => match raw.as_str().parse::<u32>() {
             Ok(seconds) if (1..=3600).contains(&seconds) => seconds,
@@ -90,7 +130,7 @@ pub fn handle(
         match execution_renew::renew_with_checkpoint(
             database,
             &worker,
-            &task,
+            task,
             run,
             lease,
             now,

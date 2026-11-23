@@ -13,9 +13,15 @@ and current durable lease authorize release; body or header worker IDs are only
 assertions and cannot override that identity. The task-specific release route
 uses the same implementation, including retry and loop feedback.
 
-The agent now retains the claim's run ID in its task timeline and includes it
-in release requests. Extended heartbeat compatibility remains unfinished;
-this release change alone does not enable a complete worker lifecycle.
+The agent retains the claim's run ID in its task timeline and includes it in
+release requests and extended heartbeats. `POST /v1/worker/tasks/heartbeat-extended`
+accepts `task_id`, `run_id`, `checkpoint_seq`, an object `checkpoint`, and
+`lease_extension_seconds` (1–3600). Renewal checks the current worker lease and
+requires each checkpoint sequence to increase. Agent progress snapshots share
+a per-run counter; the count of task checkpoints is informational only.
+Missing/stale run IDs, stale checkpoint sequences, and mismatched worker/task
+assertions fail without renewing a lease. This implements claim, renewal, and
+release transport; other worker lifecycle and application cutover work remains.
 
 ## Checks
 
