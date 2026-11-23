@@ -15,6 +15,26 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
+## Proactive summary in shared Rust runtime (2026-11-23)
+
+The authenticated GET /v1/proactive/status route now returns database counts
+scoped to the verified tenant after OPA proactive:read authorization. A single
+SQL statement gives a consistent snapshot; daily counters use midnight UTC.
+Rule-run counts require both the run and its parent rule to belong to the
+tenant, and iteration counts require tenant ownership of the parent loop.
+Unknown query parameters (including tenant overrides) and request bodies are
+rejected. Database/policy failures are reported as service errors, not empty
+counts. The response currently contains only counts: process/service health
+fields are not inferred from database rows and remain to be integrated.
+This shared route is not a standalone server cutover and does not retire the
+still-active Python route. The existing audit source constraint excludes both
+marketing source names queried by the legacy counter, so that counter remains
+zero with the bundled schema; expanding audit sources needs its own migration.
+
+Targeted PostgreSQL HTTP coverage checks authentication, method/query rejection,
+foreign records, mismatched parent ownership, old versus current-day triggers,
+and counter changes. Strict all-target Clippy also passes.
+
 ## Loop lifecycle integration checkpoint (2026-11-23)
 
 At implementation commit `3b7311e3`, both reproducible full check commands pass:

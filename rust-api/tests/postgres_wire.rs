@@ -4492,6 +4492,7 @@ fn exercise_loop_http(db: &Database, address: std::net::SocketAddr) {
     assert_eq!(client.get_json(&format!("{history}?limit=1")).unwrap().status,200);
     exercise_loop_crud(db,address);
     exercise_decision_history(db,address);
+    exercise_proactive_status(db,address);
 
 }
 
@@ -4578,4 +4579,33 @@ fn exercise_decision_history(db:&Database,address:std::net::SocketAddr) {
     probe.batch("UPDATE autonomous_decisions SET decision_data=jsonb_build_object('payload',repeat('x',600000)) WHERE id IN ('audit-query-b','audit-query-c');").unwrap();
     assert_eq!(client.get_json(base).unwrap().status,413);
     assert_eq!(client.get_json(&format!("{base}&limit=1")).unwrap().status,200);
+}
+
+fn exercise_proactive_status(db:&Database,address:std::net::SocketAddr) {
+    use codetether_api::{http::client::LocalClient,json::{self,Value}};
+    let client=LocalClient::new(address,Duration::from_secs(5)).unwrap().with_bearer("synthetic-test-credential").unwrap();
+    let path="/v1/proactive/status";
+    assert_eq!(LocalClient::new(address,Duration::from_secs(5)).unwrap().get_json(path).unwrap().status,401);
+    assert_eq!(client.post_json(path,b"{}").unwrap().status,405);
+    assert_eq!(client.get_json(&format!("{path}?tenant_id=t2")).unwrap().status,422);
+    let counts=|| {
+        let response=client.get_json(path).unwrap();
+        assert_eq!(response.status,200);
+        let Value::Object(data)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else {panic!("object");};
+        let Value::Object(counts)=data["counts"].clone() else {panic!("counts");};
+        counts
+    };
+    let before=counts();
+    let mut probe=db.connect();
+    probe.batch("INSERT INTO agent_rules(id,tenant_id,name,trigger_type) VALUES ('status-foreign','t2','foreign','event'); INSERT INTO health_checks(id,tenant_id,name,check_type,last_status) VALUES ('status-foreign','t2','foreign','http','failed'); INSERT INTO agent_rule_runs(id,rule_id,tenant_id,status) VALUES ('status-foreign','status-foreign','t2','task_created'),('status-mismatched','status-foreign','t1','task_created'); INSERT INTO autonomous_decisions(id,tenant_id,source,decision_type) VALUES ('status-foreign','t2','perpetual_loop','test');").unwrap();
+    assert_eq!(counts(),before,"foreign rows and mismatched parents must not alter any count");
+    probe.batch("INSERT INTO agent_rules(id,tenant_id,name,trigger_type) VALUES ('status-own','t1','own','event'); INSERT INTO agent_rule_runs(id,rule_id,tenant_id,status,started_at) VALUES ('status-old','status-own','t1','task_created','2000-01-01'),('status-now','status-own','t1','task_created',CURRENT_TIMESTAMP);").unwrap();
+    let after=counts();
+    for key in ["active_rules","rule_triggers_today"] {
+        let old=json::encode(&before[key]).parse::<u64>().unwrap();
+        assert_eq!(json::encode(&after[key]).parse::<u64>().unwrap(),old+1);
+    }
+    for key in ["active_health_checks","failed_health_checks","running_loops","loop_iterations_today","marketing_decisions_today"] {
+        assert_eq!(after[key],before[key]);
+    }
 }
