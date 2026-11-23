@@ -7362,3 +7362,32 @@ The six Python association routes are retired. Their former process-local
 association state is not imported; clients can recreate associations through the
 native API. Agent-session and authentication sync routes remain separate migration
 work.
+
+## User agent-session tracking
+
+The native API stores user agent-session records in PostgreSQL (migration 138):
+
+- GET/POST `/v1/auth/user/{user_id}/agent-sessions`
+- GET/DELETE `/v1/auth/agent-sessions/{session_id}`
+- GET/DELETE `/v1/auth/user/{user_id}/agent-sessions/{session_id}`
+
+POST retains the query parameters `workspace_id` (or `codebase_id`),
+`agent_type` (default `build`), and optional `device_id`. Conflicting aliases or
+repeated query keys are rejected. The response includes both workspace and
+codebase IDs. Each create request creates one new tracking record; clients must
+not automatically retry an uncertain create response.
+
+These records track a user's selected workspace and device. Creating one does
+not start an agent or allocate a worker conversation. The original tracking API
+returned `agent_session_id: null` and `message_count: 0` for newly created records;
+those fields retain that meaning. Actual execution and conversation history use
+the native worker/conversation APIs. Closing a tracking record does not cancel a
+worker task.
+
+Read, create and close require `sessions:read`, `sessions:write` and
+`sessions:delete`, respectively, through OPA and applicable API-key scopes. All
+operations enforce active user ownership and current workspace tenant ownership;
+authority is rechecked before commit. Records survive server restart. The Python
+tracking routes in both auth and monitor modules, and the duplicate monitor
+workspace-association routes, are removed. Legacy Python authentication sync
+remains to be migrated and does not aggregate these new durable records yet.

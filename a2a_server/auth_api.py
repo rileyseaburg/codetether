@@ -20,7 +20,6 @@ from .keycloak_auth import (
     get_current_user,
     require_auth,
     UserSession,
-    UserAgentSession,
 )
 
 logger = logging.getLogger(__name__)
@@ -72,18 +71,6 @@ class AuthStatusResponse(BaseModel):
     keycloak_url: str
     realm: str
     client_id: str
-
-
-class AgentSessionRequest(BaseModel):
-    workspace_id: str
-    # Accept both workspace_id and codebase_id during transition
-    codebase_id: Optional[str] = None  # Legacy alias for workspace_id
-    agent_type: str = 'build'
-    device_id: Optional[str] = None
-    
-    def get_workspace_id(self) -> str:
-        """Get workspace_id, supporting legacy codebase_id parameter."""
-        return self.workspace_id or self.codebase_id or ''
 
 
 # Endpoints
@@ -201,68 +188,6 @@ async def get_sync_state(
 
 
 # User workspace associations are served by the native Rust API.
-
-
-# Agent Sessions
-
-
-@router.get('/user/{user_id}/agent-sessions')
-async def get_user_agent_sessions(
-    user_id: str,
-    user: Optional[UserSession] = Depends(get_current_user),
-) -> List[Dict[str, Any]]:
-    """Get all agent sessions for a user."""
-    if user and user.user_id != user_id:
-        raise HTTPException(
-            status_code=403, detail="Cannot access other user's sessions"
-        )
-
-    sessions = keycloak_auth.get_user_agent_sessions(user_id)
-    return [s.to_dict() for s in sessions]
-
-
-@router.post('/user/{user_id}/agent-sessions')
-async def create_agent_session(
-    user_id: str,
-    workspace_id: str = Query(...),
-    codebase_id: Optional[str] = Query(None),  # Legacy parameter
-    agent_type: str = Query('build'),
-    device_id: Optional[str] = Query(None),
-    user: UserSession = Depends(require_auth),
-):
-    """Create a new agent session for a user."""
-    if user.user_id != user_id:
-        raise HTTPException(
-            status_code=403, detail='Cannot create session for other user'
-        )
-
-    # Support both workspace_id and codebase_id during transition
-    resolved_workspace_id = workspace_id or codebase_id or ''
-    
-    session = keycloak_auth.create_agent_session(
-        user_id=user_id,
-        workspace_id=resolved_workspace_id,
-        agent_type=agent_type,
-        device_id=device_id,
-    )
-
-    return {'success': True, 'session': session.to_dict()}
-
-
-@router.delete('/user/{user_id}/agent-sessions/{session_id}')
-async def close_agent_session(
-    user_id: str,
-    session_id: str,
-    user: UserSession = Depends(require_auth),
-):
-    """Close an agent session."""
-    if user.user_id != user_id:
-        raise HTTPException(
-            status_code=403, detail="Cannot close other user's session"
-        )
-
-    keycloak_auth.close_agent_session(session_id)
-    return {'success': True}
 
 
 # Session management

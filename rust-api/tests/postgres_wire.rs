@@ -20218,6 +20218,7 @@ fn native_user_profile_checks_owner_tenant_and_live_authority() {
     assert_eq!(call("GET",user_profile::PATH,&identity("profile-tenant",false)).status,404);
     exercise_user_api_keys(&db,&config,&opa);
     exercise_user_workspaces(&db,&config,&opa);
+    exercise_user_agent_sessions(&db,&config,&opa);
     exercise_local_password(&db,&config);
     exercise_local_login(&db,&config,&opa);
     exercise_atomic_password_reset(&db,&config);
@@ -20543,4 +20544,36 @@ fn exercise_user_workspaces(db:&Database,config:&codetether_api::postgres::usage
     let deleted=call("DELETE","/v1/auth/user/profile-user/codebases/assoc-owned","",&identity(false));assert_eq!(deleted.status,200);assert_eq!(json::parse(std::str::from_utf8(&deleted.body).unwrap()).unwrap(),json::parse(r#"{"success":true}"#).unwrap());
     assert_eq!(call("GET",path,"",&identity(false)).body,b"[]");
     c.batch("DELETE FROM workspaces WHERE id IN ('assoc-owned','assoc-foreign')").unwrap();
+}
+
+fn exercise_user_agent_sessions(db:&Database,config:&codetether_api::postgres::usage::Config,opa:&codetether_api::policy::Opa){
+    use codetether_api::{http::Request,json::{self,Object,Value},policy::{access::IdentityVerifier,input::RoleConfig},postgres::{user_agent_sessions,loop_http::Services},protocol::rpc::tasks::AccessError};
+    use std::cell::Cell;
+    struct Identity{context:Object,calls:Cell<u32>,revoke:bool}
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{self.calls.set(self.calls.get()+1);if self.revoke&&self.calls.get()>1{Err(AccessError::Forbidden)}else{Ok(self.context.clone())}}}
+    let identity=|revoke|{let Value::Object(context)=json::parse(r#"{"user_id":"profile-user","tenant_id":"profile-tenant","auth_source":"keycloak","roles":["admin"],"scopes":[]}"#).unwrap()else{panic!()};Identity{context,calls:Cell::new(0),revoke}};
+    let call=|method:&str,target:&str,id:&Identity|user_agent_sessions::handle(&Request{method:method.into(),target:target.into(),headers:vec![],trailers:vec![],body:vec![]},id,Services{database:config,opa,roles:&RoleConfig::default()});
+    let path="/v1/auth/user/profile-user/agent-sessions";
+    let create=format!("{path}?workspace_id=session-owned&device_id=web+browser");
+    let mut c=db.connect();c.batch("INSERT INTO workspaces(id,tenant_id,name,path) VALUES('session-owned','profile-tenant','Owned','/owned'),('session-foreign','foreign-tenant','Foreign','/private')").unwrap();
+    assert_eq!(call("POST",&format!("{path}?workspace_id=session-foreign"),&identity(false)).status,404);
+    assert_eq!(call("POST",&create,&identity(true)).status,403);
+    assert_eq!(c.query("SELECT count(*) FROM user_agent_sessions",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    let made=call("POST",&create,&identity(false));assert_eq!(made.status,200,"{}",String::from_utf8_lossy(&made.body));
+    let Value::Object(made)=json::parse(std::str::from_utf8(&made.body).unwrap()).unwrap()else{panic!()};let Value::Object(session)=&made["session"]else{panic!()};let Value::String(id)=&session["session_id"]else{panic!()};
+    assert_eq!(session["device_id"],Value::String("web browser".into()));assert_eq!(session["agent_type"],Value::String("build".into()));
+    let item=format!("/v1/auth/agent-sessions/{id}");let owned_item=format!("{path}/{id}");
+    assert_eq!(call("GET",&item,&identity(false)).status,200);assert_eq!(call("GET",&owned_item,&identity(false)).status,200);
+    let listed=call("GET",path,&identity(false));assert_eq!(listed.status,200);let Value::Array(listed)=json::parse(std::str::from_utf8(&listed.body).unwrap()).unwrap()else{panic!()};assert_eq!(listed.len(),1);
+    assert_eq!(db.connect().query("SELECT count(*) FROM user_agent_sessions",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+    assert_eq!(call("GET","/v1/auth/user/other/agent-sessions",&identity(false)).status,403);
+    let mut other=identity(false);other.context.insert("user_id".into(),Value::String("other-key-owner".into()));assert_eq!(call("GET",&item,&other).status,404);assert_eq!(call("DELETE",&item,&other).status,404);
+    let mut api=identity(false);api.context.insert("auth_source".into(),Value::String("api_key".into()));assert_eq!(call("GET",path,&api).status,403);api.context.insert("scopes".into(),Value::Array(vec![Value::String("sessions:read".into())]));assert_eq!(call("GET",path,&api).status,200);assert_eq!(call("POST",&create,&api).status,403);
+    assert_eq!(call("POST",&format!("{path}?workspace_id=session-owned&workspace_id=session-foreign"),&identity(false)).status,422);
+    assert_eq!(call("POST",&format!("{path}?workspace_id=session-owned&codebase_id=session-foreign"),&identity(false)).status,422);
+    c.batch("UPDATE workspaces SET tenant_id='foreign-tenant' WHERE id='session-owned'").unwrap();assert_eq!(call("GET",path,&identity(false)).body,b"[]");assert_eq!(call("DELETE",&item,&identity(false)).status,404);
+    c.batch("UPDATE workspaces SET tenant_id='profile-tenant' WHERE id='session-owned'").unwrap();
+    assert_eq!(call("DELETE",&owned_item,&identity(true)).status,403);assert_eq!(call("GET",&item,&identity(false)).status,200);
+    assert_eq!(call("DELETE",&owned_item,&identity(false)).status,200);assert_eq!(call("GET",&item,&identity(false)).status,404);assert_eq!(call("GET",path,&identity(false)).body,b"[]");
+    c.batch("DELETE FROM workspaces WHERE id IN ('session-owned','session-foreign')").unwrap();
 }

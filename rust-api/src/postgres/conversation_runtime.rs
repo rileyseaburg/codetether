@@ -262,6 +262,7 @@ impl<A: Authenticate> Runtime<A> {
         let token_credits = path == super::token_credits::PATH;
         let billing_portal = matches!(path, super::billing_portal_http::PATH | super::billing_portal_http::CHECKOUT_PATH | super::tenant_portal::PATH | super::tenant_checkout::PATH);
         let user_profile = path == super::user_profile::PATH;
+        let user_agent_sessions=super::user_agent_sessions::route(path).is_some();
         let user_workspaces=super::user_workspaces::route(path).is_some();
         let user_api_keys = super::user_api_keys::recognizes(path);
         let user_billing_status = path == super::user_billing_status::PATH;
@@ -358,6 +359,7 @@ impl<A: Authenticate> Runtime<A> {
             && !token_credits
             && !billing_portal
             && !user_profile
+            && !user_agent_sessions
             && !user_workspaces
             && !user_api_keys
             && !user_billing_status
@@ -426,6 +428,7 @@ impl<A: Authenticate> Runtime<A> {
         if user_api_keys {
             return Some(super::user_api_keys::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));
         }
+        if user_agent_sessions {return Some(super::user_agent_sessions::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));}
         if user_workspaces {return Some(super::user_workspaces::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));}
         if user_profile {
             return Some(super::user_profile::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));
