@@ -3437,27 +3437,6 @@ async def interrupt_agent(workspace_id: str):
     return {'success': success}
 
 
-@agent_router_alias.post('/workspaces/{workspace_id}/stop')
-async def stop_agent(workspace_id: str):
-    """Stop the CodeTether agent for a workspace."""
-    bridge = get_agent_bridge()
-    if bridge is None:
-        raise HTTPException(
-            status_code=503, detail='Agent bridge not available'
-        )
-
-    success = await bridge.stop_agent(workspace_id)
-
-    if success:
-        workspace = bridge.get_workspace(workspace_id)
-        await monitoring_service.log_message(
-            agent_name='CodeTether Agent',
-            content=f'Stopped agent for {workspace.name if workspace else workspace_id}',
-            message_type='system',
-            metadata={'workspace_id': workspace_id},
-        )
-
-    return {'success': success}
 
 
 def _parse_agent_output_line(

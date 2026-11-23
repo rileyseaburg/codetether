@@ -38,6 +38,7 @@ struct MarketingAutomation {
 }
 
 pub struct Application {
+    local_agent: Option<codetether_api::postgres::agent_runtime_config::Settings>,
     marketing_loop: Option<(String,codetether_api::postgres::marketing_loop::Options)>,
     marketing_automation: Option<MarketingAutomation>,
     tenant_billing: Option<codetether_api::http::client::LocalClient>,
@@ -315,7 +316,9 @@ impl Application {
         } else {
             None
         };
+        let local_agent=optional("CODETETHER_LOCAL_AGENT_CONFIG")?.map(|path|codetether_api::postgres::agent_runtime_config::Settings::load(Path::new(&path))).transpose().map_err(str::to_owned)?;
         Ok(Self {
+            local_agent,
             marketing_loop,
             tenant_billing,
             billing_portal,
@@ -338,6 +341,7 @@ impl Application {
         self,
         database: Config,
     ) -> Result<Runtime<codetether_api::postgres::authentication::Authentication>, String> {
+        let local_runtime=self.local_agent.map(|settings|codetether_api::postgres::agent_runtime::Runtime::new(settings.into_config(database.clone()))).transpose().map_err(|_|"local agent runtime initialization failed")?;
         let mut runtime = Runtime {
             tenant_billing:self.tenant_billing,
             billing_portal: self.billing_portal,
@@ -370,7 +374,7 @@ impl Application {
                 .expect("fixed registry limits"),
             routing: Default::default(),
             local_bearer: None,
-            local_runtime: None,
+            local_runtime,
         };
         // Verify the event transport before any background task starts.
         if let Some((_, _, client)) = &self.health {

@@ -888,21 +888,21 @@ fn exercise_runtime_authentication(tcp: bool, scram: bool) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
-        let runtime = agent_runtime::Runtime::new(agent_runtime::Config {
-            executable: db.dir.join("agent-fixture"),
-            environment: std::collections::BTreeMap::from([
-                ("EXPECTED_DIRECTORY".into(), db.dir.to_str().unwrap().into()),
-                ("FIXTURE_MODE".into(), "serve".into()),
-            ]),
-            bearer: "synthetic-process-token".into(),
-            first_port: port,
-            last_port: port,
-            database: codetether_api::postgres::usage::Config {
-                password: db.password(), endpoint: db.endpoint(), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(60),
-            },
-            startup_timeout: Duration::from_secs(3),
-        })
-        .unwrap();
+        let credential=db.dir.join("local-agent-token");std::fs::write(&credential,"synthetic-process-token\n").unwrap();
+        let config_file=db.dir.join("local-agent-config.json");
+        let mut settings=Object::from([
+            ("executable".into(),Value::String(db.dir.join("agent-fixture").to_str().unwrap().into())),
+            ("bearer_file".into(),Value::String(credential.to_str().unwrap().into())),
+            ("environment".into(),Value::Object(Object::from([("EXPECTED_DIRECTORY".into(),Value::String(db.dir.to_str().unwrap().into())),("FIXTURE_MODE".into(),Value::String("serve".into()))]))),
+            ("first_port".into(),Value::from(port as u64)),("last_port".into(),Value::from(port as u64)),("startup_timeout_seconds".into(),Value::from(3_u64))
+        ]);
+        std::fs::write(&config_file,codetether_api::json::encode(&Value::Object(settings.clone()))).unwrap();
+        let configured=codetether_api::postgres::agent_runtime_config::Settings::load(&config_file).unwrap();
+        settings.insert("first_port".into(),Value::from(u64::MAX));
+        std::fs::write(&config_file,codetether_api::json::encode(&Value::Object(settings))).unwrap();
+        assert!(codetether_api::postgres::agent_runtime_config::Settings::load(&config_file).is_err());
+        let database=codetether_api::postgres::usage::Config {password:db.password(),endpoint:db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(60)};
+        let runtime=agent_runtime::Runtime::new(configured.into_config(database.clone())).unwrap();
         let reads = Conversations::connect(
             &db.dir.join(".s.PGSQL.5432"),
             "postgres",
@@ -938,7 +938,15 @@ fn exercise_runtime_authentication(tcp: bool, scram: bool) {
         assert_eq!(before[0][2].as_deref(), Some("s1"));
         assert_eq!(endpoint.handle(&request, &now).unwrap().status, 200);
         assert_eq!(setup.query("SELECT agent_port::text, agent_generation::text, session_id FROM workspaces WHERE id='w1'", &[]).unwrap().rows, before, "existing agent must not be relaunched");
-        assert_eq!(runtime.stop(&launch_workspace).unwrap(), Some(true));
+        let stop=|request:&Request|codetether_api::postgres::agent_stop::handle(request,&identity,codetether_api::postgres::loop_http::Services{database:&database,opa:&opa,roles:&roles},Some(&runtime));
+        let mut stop_request=Request{method:"GET".into(),target:"/v1/agent/workspaces/w1/stop".into(),headers:vec![],body:vec![],trailers:vec![]};
+        assert_eq!(stop(&stop_request).status,405);
+        stop_request.method="POST".into();stop_request.target="/v1/agent/workspaces/w2/stop".into();
+        assert_eq!(stop(&stop_request).status,403);
+        assert_eq!(setup.query("SELECT agent_port::text FROM workspaces WHERE id='w1'",&[]).unwrap().rows,vec![vec![Some(port.to_string())]]);
+        stop_request.target="/v1/agent/workspaces/w1/stop".into();let stopped=stop(&stop_request);assert_eq!(stopped.status,200);assert!(String::from_utf8(stopped.body).unwrap().contains("\"success\":true"));
+        let repeated=stop(&stop_request);assert_eq!(repeated.status,200);assert!(String::from_utf8(repeated.body).unwrap().contains("\"process_stopped\":false"));
+
         assert_eq!(
             setup
                 .query("SELECT agent_port::text FROM workspaces WHERE id='w1'", &[])

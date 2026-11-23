@@ -722,3 +722,6 @@ pub mod agent_trigger_queue;
 pub mod workspace_agent_status;
 
 pub mod workspace_watch;
+
+pub mod agent_runtime_config;
+pub mod agent_stop;

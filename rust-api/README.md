@@ -3209,3 +3209,42 @@ these controls consolidate execution through registered workers and do not yet
 replace that local process launcher.
 The Python watch-status route has been removed. Python start/stop and its local
 watch execution code remain until local process supervision is migrated too.
+
+To enable the existing Rust local-agent supervisor at API startup, set
+`CODETETHER_LOCAL_AGENT_CONFIG` to an absolute JSON file path:
+
+```json
+{
+  "executable": "/opt/codetether/bin/codetether",
+  "bearer_file": "/run/secrets/local-agent-token",
+  "first_port": 4096,
+  "last_port": 4127,
+  "startup_timeout_seconds": 10,
+  "environment": {
+    "HOME": "/var/lib/codetether",
+    "PATH": "/usr/local/bin:/usr/bin:/bin"
+  }
+}
+```
+
+The JSON file is limited to 64 KiB. Executable and credential paths must be
+absolute. The port range may contain at most 1024 ports; startup timeout is
+1–60 seconds. Unknown keys and invalid values stop API startup. Credentials are
+loaded once, never accepted in HTTP request bodies, and not included in error
+messages. The child inherits only the configured environment plus the supervisor's
+`CODETETHER_AUTH_TOKEN` and `NO_COLOR`; include any necessary provider configuration
+explicitly. Omitting the setting leaves local process startup disabled.
+
+A local session resume can now start the configured binary through the existing
+`serve --hostname 127.0.0.1 --port ...` contract. Workspace/port reservations,
+readiness checks, monitoring, and cleanup stay with the Rust supervisor.
+`POST /v1/agent/workspaces/{workspace_id}/stop` requires workspace-write authority
+and stops only this runtime's owned child. It never kills a PID loaded from the
+database or adopts a process owned by another API replica. `process_stopped`
+distinguishes stopping a child from an already-stopped/not-owned result;
+`success` also requires successful ownership-checked database cleanup.
+
+This activates local session-resume supervision; the legacy local watch loop
+still needs its task polling and execution moved onto the Rust runtime.
+The superseded Python workspace stop route has been removed; bridge shutdown
+cleanup remains until its other Python callers are migrated.
