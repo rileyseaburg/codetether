@@ -100,6 +100,10 @@ pub fn build(
     plan.metadata
         .insert("fix_attempt".into(), Value::from(attempt));
     plan.metadata.remove("post_review_task");
+    plan.metadata.insert(
+        "base_branch".into(),
+        Value::String(proof.base_branch.clone()),
+    );
     let mut end = summary.len().min(16_000);
     while !summary.is_char_boundary(end) {
         end -= 1;

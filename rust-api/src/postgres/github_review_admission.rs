@@ -35,7 +35,7 @@ pub fn admit(
     let plan = review_plan::build(
         &Context {
             repository: binding.repository,
-            issue: expected.number,
+            issue: expected.issue,
             installation: binding.installation,
             parent_task: &expected.task,
             workspace: binding.workspace,

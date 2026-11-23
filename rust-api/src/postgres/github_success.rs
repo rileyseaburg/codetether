@@ -14,6 +14,7 @@ pub struct Candidate {
     pub task: String,
     pub run: String,
     pub number: u64,
+    pub issue: u64,
     pub pull_request: bool,
     pub branch: String,
     pub base_branch: String,
@@ -99,6 +100,30 @@ pub(super) fn candidate(row: &Object, binding: &Binding<'_>) -> Result<Candidate
     {
         return Err(Error::Conflict);
     }
+    if text(row, "kind")? == Some("fix") {
+        let task = required(row, "id")?;
+        if task.len() > 200 || task.chars().any(char::is_control) {
+            return Err(Error::Invalid);
+        }
+        if text(plan, "workflow_stage")? != Some("fix")
+            || number(plan, "pr_number")? != number(row, "pr_number")?
+            || text(plan, "pr_head_sha")? != text(row, "original_head")?
+        {
+            return Err(Error::Conflict);
+        }
+        return Ok(Candidate {
+            task,
+            run: required(row, "run_id")?,
+            number: number(row, "pr_number")?,
+            issue: number(plan, "issue_number")?,
+            pull_request: true,
+            branch: required(plan, "branch_name")?,
+            base_branch: required(plan, "base_branch")?,
+            original_head: required(row, "original_head")?,
+            result: text(row, "result")?.unwrap_or("").into(),
+            actor: text(plan, "trigger_actor_login")?.unwrap_or("").into(),
+        });
+    }
     let context = object(row, "context")?;
     let item = number(context, "issue_number")?;
     let pull_request = match context.get("pr_number") {
@@ -131,6 +156,7 @@ pub(super) fn candidate(row: &Object, binding: &Binding<'_>) -> Result<Candidate
         task,
         run: required(row, "run_id")?,
         number: item,
+        issue: item,
         pull_request,
         branch: required(
             followup,

@@ -16920,6 +16920,7 @@ fn exercise_github_fix_runtime<A:codetether_api::postgres::conversation_runtime:
     let Outcome::Admitted(replay)=runtime.admit_github_fix(binding,&gateway,&completed.task,credential).unwrap() else {panic!("replayed")};assert!(!replay.created);assert_eq!(replay.task,admitted.task);assert_eq!(replay.run,admitted.run);
     server.join().unwrap();
     exercise_github_fix_failure(runtime,binding,token,credential,&admitted);
+    exercise_github_fix_success(runtime,binding,token,credential,&admitted);
     c.query("DELETE FROM task_runs WHERE id=$1",&[Some(&admitted.run)]).unwrap();c.query("DELETE FROM tasks WHERE id=$1",&[Some(&admitted.task)]).unwrap();c.batch("DELETE FROM github_fix_admissions").unwrap();
 }
 
@@ -16953,4 +16954,51 @@ fn exercise_github_fix_failure<A:codetether_api::postgres::conversation_runtime:
     assert_eq!(runtime.report_github_failure(binding,&gateway,credential).unwrap(),Outcome::Reported(admitted.task.clone()));
     server.join().unwrap();
     assert_eq!(runtime.report_github_failure(binding,&gateway,credential).unwrap(),Outcome::Idle);
+}
+
+fn exercise_github_fix_success<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,binding:&codetether_api::postgres::github_inbox::Binding<'_>,
+    token:&codetether_api::github::installation_token::Token,credential:&codetether_api::http::Request,
+    admitted:&codetether_api::postgres::github_admission::Admitted,
+) {
+    use codetether_api::{json::{self,Value},postgres::{github_publish::Gateway,github_success,github_success_runtime::Outcome}};
+    use std::io::BufRead;
+    let head="d".repeat(40);
+    let snapshot=|sha:&str|format!(r#"{{"number":55,"title":"Fix","state":"open","merged":false,"head":{{"ref":"codetether/issue-42","sha":"{sha}","repo":{{"full_name":"owner/repo"}}}},"base":{{"ref":"main","sha":"cccccccccccccccccccccccccccccccccccccccc","repo":{{"full_name":"owner/repo"}}}}}}"#);
+    let body=format!("## CodeTether\n\nVerified task `{}` pushed commit `{head}` to `codetether/issue-42`.\n\nPR #55: https://github.com/owner/repo/pull/55\n\nRepaired",admitted.task);
+    let receipt=json::encode(&Value::Object([
+        ("id".into(),Value::from(939u64)),("body".into(),Value::String(body.clone())),
+        ("issue_url".into(),Value::String("https://api.github.com/repos/owner/repo/issues/55".into())),
+        ("html_url".into(),Value::String("https://github.com/owner/repo/pull/55#issuecomment-939".into())),
+    ].into()));
+    let replies=vec![("GET /repos/owner/repo/pulls/55",snapshot(&"b".repeat(40)),200),("GET /repos/owner/repo/pulls/55",snapshot(&head),200),
+        ("GET /repos/owner/repo/git/ref/heads/codetether%2Fissue-42",format!(r#"{{"ref":"refs/heads/codetether/issue-42","object":{{"type":"commit","sha":"{head}"}}}}"#),200),
+        ("POST /repos/owner/repo/issues/55/comments",receipt,201)];
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    let server=std::thread::spawn(move||{
+        for (path,response,status) in replies {
+            let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();assert_eq!(line,format!("{path} HTTP/1.1\r\n"));
+            let mut length=0;loop{line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}
+                if let Some(n)=line.strip_prefix("Content-Length: "){length=n.trim().parse::<usize>().unwrap();}}
+            let mut bytes=vec![0;length];reader.read_exact(&mut bytes).unwrap();
+            if path.starts_with("POST") {assert_eq!(json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap(),Value::Object([("body".into(),Value::String(body.clone()))].into()));}
+            write!(stream,"HTTP/1.1 {status} Response\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",response.len()).unwrap();
+        }
+    });
+    let mut c=runtime.database.connect().unwrap();let gateway=Gateway{address,token};
+    c.query("DELETE FROM github_comment_publications WHERE operation=$1",&[Some(&format!("terminal:{}",admitted.task))]).unwrap();
+    c.query("UPDATE tasks SET status='completed',result='Repaired',error=NULL WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+    assert_eq!(runtime.report_github_success(binding,&gateway,credential).unwrap(),Outcome::Idle);
+    c.query("UPDATE task_runs SET status='completed' WHERE id=$1",&[Some(&admitted.run)]).unwrap();
+    let candidate=github_success::next(&runtime.database,binding,|_|Ok(())).unwrap().unwrap();
+    assert_eq!(candidate.task,admitted.task);assert_eq!(candidate.issue,42);assert_eq!(candidate.number,55);assert_eq!(candidate.original_head,"b".repeat(40));assert_eq!(candidate.base_branch,"main");
+    assert_eq!(runtime.report_github_success(binding,&gateway,credential).unwrap(),Outcome::Rejected{task:admitted.task.clone(),reason:"unchanged-head"});
+    c.query("UPDATE tasks SET status='completed',error=NULL WHERE id=$1",&[Some(&admitted.task)]).unwrap();c.query("UPDATE task_runs SET status='completed',last_error=NULL WHERE id=$1",&[Some(&admitted.run)]).unwrap();
+    assert!(matches!(runtime.report_github_success(binding,&gateway,credential).unwrap(),Outcome::Reported{task,proof} if task==admitted.task && proof.head==head));
+    server.join().unwrap();
+    assert_eq!(runtime.report_github_success(binding,&gateway,credential).unwrap(),Outcome::Idle);
+    let review=c.query("SELECT task_id,run_id,metadata->>'issue_number',metadata->>'pr_head_sha' FROM github_review_admissions WHERE parent_task_id=$1",&[Some(&admitted.task)]).unwrap();
+    assert_eq!(review.rows.len(),1);assert_eq!(review.rows[0][2].as_deref(),Some("42"));assert_eq!(review.rows[0][3].as_deref(),Some(head.as_str()));
+    c.query("DELETE FROM task_runs WHERE id=$1",&[review.rows[0][1].as_deref()]).unwrap();c.query("DELETE FROM tasks WHERE id=$1",&[review.rows[0][0].as_deref()]).unwrap();c.query("DELETE FROM github_review_admissions WHERE parent_task_id=$1",&[Some(&admitted.task)]).unwrap();
 }

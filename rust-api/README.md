@@ -167,7 +167,7 @@ inconsistent snapshots, and revoked authorization produce no proof. The result
 contains the verified PR number, canonical URL, and commit. The runtime uses this proof for durable successful-task reporting; review
 admission now runs before the success comment.
 
-`Runtime::report_github_success` discovers completed native build continuations
+`Runtime::report_github_success` discovers completed native build continuations and fix tasks
 whose recorded run also completed. It reconstructs verification inputs from the
 immutable inbox admission plan, including branch/base names and the original
 commit; mutable worker metadata cannot change those inputs. It checks that the
@@ -177,6 +177,14 @@ inconsistent proof returns an unverified outcome and sends no success comment.
 Confirmed publications leave pending discovery. Missing-PR and unchanged-head outcomes now atomically fail the task and its
 recorded run with the same explanatory error. Other unverified outcomes leave
 status unchanged; merge admission and background scheduling remain unfinished.
+
+Fix completion reconstructs the branch, base branch, and original commit from
+the immutable fix admission, not worker-edited metadata. New fix plans persist
+the base branch for this check. The completion proof must show a changed PR head
+and matching branch reference; unchanged heads atomically fail the task/run.
+A verified fix admits another review before its success comment, preserving the
+original issue number separately from the PR number. The same durable admission
+and terminal-publication records prevent duplicate reviews and comments.
 
 Completion rejection rechecks the exact admitted candidate, including its run
 and result, while holding task/run locks. Revoked access or a failed commit rolls
