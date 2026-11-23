@@ -60,6 +60,12 @@ function supervise(apiCommand, apiArgs, uiCommand, uiArgs, options = {}) {
                 if (Number(match[2]) < 1 || Number(match[2]) > 65535) return finish(1);
                 clearTimeout(timer);
                 log(`API listening at ${match[1]}; starting UI.\n`);
+                if (options.worker) {
+                    start(options.worker.command, [
+                        'worker', '--server', match[1], '--codebases', '.',
+                        '--auto-approve', 'safe', '--name', options.worker.name,
+                    ], env, 'inherit');
+                }
                 ui = start(uiCommand, uiArgs, {
                     ...env,
                     API_URL: match[1],
@@ -75,6 +81,20 @@ function supervise(apiCommand, apiArgs, uiCommand, uiArgs, options = {}) {
 }
 
 async function main() {
+    const args = process.argv.slice(2);
+    const withWorker = args.includes('--with-worker');
+    const portArgs = args.filter(arg => arg !== '--with-worker');
+    if (portArgs.length > 1 || (portArgs[0] && !/^\d+$/.test(portArgs[0]))) {
+        throw new Error('Usage: node scripts/dev-rust.cjs [UI_PORT] [--with-worker]');
+    }
+    let worker;
+    if (withWorker) {
+        const command = path.resolve(root, process.env.CODETETHER_RUST_BIN || 'codetether-agent/target/debug/codetether');
+        const fs = require('node:fs');
+        try { fs.accessSync(command, fs.constants.X_OK); }
+        catch { throw new Error('Set CODETETHER_RUST_BIN to an executable CodeTether worker binary.'); }
+        worker = { command, name: process.env.WORKER_NAME || 'local-worker' };
+    }
     // Validate configuration before spending time compiling or opening the UI.
     for (const name of ['KEYCLOAK_ISSUER', 'KEYCLOAK_REALM', 'KEYCLOAK_AUDIENCE',
         'CODETETHER_JWKS_FILE', 'CODETETHER_JWKS_VALID_UNTIL']) {
@@ -92,7 +112,8 @@ async function main() {
     });
     if (status) return status;
     return supervise(path.join(target, 'debug/codetether-api'), ['--listen', '127.0.0.1:0'],
-        process.execPath, [path.join(root, 'scripts/dev-web.cjs'), process.argv[2] || '3001'], {
+        process.execPath, [path.join(root, 'scripts/dev-web.cjs'), portArgs[0] || '3001'], {
+            worker,
             env: { ...process.env, CODETETHER_POLICY_DATA_FILE: process.env.CODETETHER_POLICY_DATA_FILE || path.join(root, 'policies/data.json') },
         });
 }

@@ -510,130 +510,14 @@ dev: ## Prepare PostgreSQL, then start the Rust API and web UI
 	node scripts/dev-database.cjs
 	$(MAKE) dev-no-worker
 
+.PHONY: dev-with-worker
+dev-with-worker: ## Prepare PostgreSQL, then start the Rust API, UI, and worker
+	node scripts/dev-database.cjs
+	$(MAKE) run-all
+
 .PHONY: run-all
-run-all: ## Run Python server (MCP integrated on same port), React (Next.js) dev server, and Rust codetether-agent worker
-	@echo "🚀 Starting Python server, React dev server, and Rust codetether-agent worker..."
-	@echo "   (MCP is now integrated on port $(PORT) at /mcp/*)"
-	@SERVER_PORT_SELECTED="$(PORT)"; \
-	if ss -ltn "( sport = :$$SERVER_PORT_SELECTED )" | tail -n +2 | grep -q LISTEN; then \
-		for candidate in $$(seq $$(( $(PORT) + 1 )) $$(( $(PORT) + 20 ))); do \
-			if ! ss -ltn "( sport = :$$candidate )" | tail -n +2 | grep -q LISTEN; then \
-				SERVER_PORT_SELECTED="$$candidate"; \
-				break; \
-			fi; \
-		done; \
-	fi; \
-	if ss -ltn "( sport = :$$SERVER_PORT_SELECTED )" | tail -n +2 | grep -q LISTEN; then \
-		echo "❌ No free backend port found starting at $(PORT)."; \
-		ss -ltnp "( sport = :$(PORT) )" || true; \
-		exit 1; \
-	fi; \
-	if [ "$$SERVER_PORT_SELECTED" != "$(PORT)" ]; then \
-		echo "ℹ Port $(PORT) is busy; using $$SERVER_PORT_SELECTED for the A2A server."; \
-	fi; \
-	MARKETING_PORT_SELECTED="$(MARKETING_PORT)"; \
-	if lsof -tiTCP:$$MARKETING_PORT_SELECTED -sTCP:LISTEN >/dev/null 2>&1; then \
-		for candidate in $$(seq $$(( $(MARKETING_PORT) + 1 )) $$(( $(MARKETING_PORT) + 20 ))); do \
-			if ! lsof -tiTCP:$$candidate -sTCP:LISTEN >/dev/null 2>&1; then \
-				MARKETING_PORT_SELECTED="$$candidate"; \
-				break; \
-			fi; \
-		done; \
-	fi; \
-	if lsof -tiTCP:$$MARKETING_PORT_SELECTED -sTCP:LISTEN >/dev/null 2>&1; then \
-		echo "❌ No free marketing dev port found starting at $(MARKETING_PORT)."; \
-		exit 1; \
-	fi; \
-	if [ "$$MARKETING_PORT_SELECTED" != "$(MARKETING_PORT)" ]; then \
-		echo "ℹ Port $(MARKETING_PORT) is busy; using $$MARKETING_PORT_SELECTED for web."; \
-	fi; \
-	trap 'kill 0' EXIT; \
-	SERVER_BASE_URL="http://localhost:$$SERVER_PORT_SELECTED"; \
-	MARKETING_BASE_URL="https://localhost:$$MARKETING_PORT_SELECTED"; \
-	export A2A_SERVER_URL="$$SERVER_BASE_URL"; \
-	export A2A_AGENT_URL="$$SERVER_BASE_URL"; \
-	export MARKETING_SITE_URL="$$MARKETING_BASE_URL"; \
-	export MARKETING_SITE_URL_CANDIDATES="$$MARKETING_BASE_URL,http://localhost:$$MARKETING_PORT_SELECTED,http://localhost:3000"; \
-	if [ "$(RELOAD)" = "1" ]; then \
-		echo "🔄 Server auto-reload enabled"; \
-		$(PYTHON) -m watchdog.watchmedo auto-restart --directory=./a2a_server --directory=. --pattern="*.py" --recursive -- $(PYTHON) run_server.py run --host 0.0.0.0 --port $$SERVER_PORT_SELECTED & \
-	else \
-		$(PYTHON) run_server.py run --host 0.0.0.0 --port $$SERVER_PORT_SELECTED & \
-	fi; \
-	PYTHON_PID=$$!; \
-	(echo "⏳ Waiting for Python server to be ready..."; \
-		for i in $$(seq 1 30); do \
-			if ! kill -0 $$PYTHON_PID >/dev/null 2>&1; then \
-				echo "❌ Python server exited before becoming ready."; \
-				exit 1; \
-			fi; \
-			LISTENER_PID=$$(lsof -tiTCP:$$SERVER_PORT_SELECTED -sTCP:LISTEN 2>/dev/null | head -n 1 || true); \
-			if [ "$$LISTENER_PID" = "$$PYTHON_PID" ] && curl -s http://localhost:$$SERVER_PORT_SELECTED/openapi.json > /dev/null 2>&1; then \
-				echo "✅ Python server ready"; \
-				break; \
-			fi; \
-			sleep 1; \
-		done; \
-		if ! kill -0 $$PYTHON_PID >/dev/null 2>&1; then \
-			echo "❌ Python server exited during startup."; \
-			exit 1; \
-		fi; \
-		LISTENER_PID=$$(lsof -tiTCP:$$SERVER_PORT_SELECTED -sTCP:LISTEN 2>/dev/null | head -n 1 || true); \
-		if [ "$$LISTENER_PID" != "$$PYTHON_PID" ]; then \
-			echo "❌ Timed out waiting for Python server to claim port $$SERVER_PORT_SELECTED."; \
-			if [ -n "$$LISTENER_PID" ]; then \
-				echo "   Current listener on $$SERVER_PORT_SELECTED:"; \
-				lsof -nP -iTCP:$$SERVER_PORT_SELECTED -sTCP:LISTEN; \
-			fi; \
-			exit 1; \
-		fi; \
-		echo "🔄 Regenerating TypeScript API SDK from local server..."; \
-		cd web && OPENAPI_URL="$$SERVER_BASE_URL/openapi.json" npm run generate:api:local; \
-		echo "✅ API SDK regenerated"; \
-		MARKETING_PORT=$$MARKETING_PORT_SELECTED NEXTAUTH_URL="$$MARKETING_BASE_URL" AUTH_URL="$$MARKETING_BASE_URL" API_URL="$$SERVER_BASE_URL" NEXT_PUBLIC_API_URL="$$SERVER_BASE_URL" npm run dev \
-	) & \
-	(if [ "$(RELOAD)" = "1" ]; then \
-		echo "🔄 API SDK hot-reload enabled (watching Python files)"; \
-		sleep 10; \
-		$(PYTHON) -m watchdog.watchmedo shell-command --patterns="*.py" --recursive --wait --drop --command="echo '🔄 Python changed, waiting for server restart...'; sleep 3; cd web && OPENAPI_URL=$$SERVER_BASE_URL/openapi.json npm run generate:api:local && echo '✅ API SDK regenerated'" ./a2a_server; \
-	fi) & \
-	(echo "⏳ Waiting for MCP endpoint to be ready..."; \
-		for i in $$(seq 1 30); do \
-			if curl -s $$SERVER_BASE_URL/mcp > /dev/null 2>&1; then \
-				echo "✅ MCP endpoint ready"; \
-				break; \
-			fi; \
-			sleep 1; \
-		done; \
-		echo "🧹 Stopping existing local dev worker processes for $$SERVER_BASE_URL (if any)..."; \
-		for pid in $$(pgrep -x codetether 2>/dev/null || true); do \
-			args=$$(ps -o args= -p $$pid 2>/dev/null || true); \
-			if printf '%s\n' "$$args" | grep -Fq -- " worker " \
-				&& printf '%s\n' "$$args" | grep -Fq -- "--server $$SERVER_BASE_URL" \
-				&& printf '%s\n' "$$args" | grep -Fq -- "--name $(WORKER_NAME)"; then \
-				echo "   stopping worker pid=$$pid"; \
-				kill $$pid >/dev/null 2>&1 || true; \
-			fi; \
-		done; \
-		if [ -x "$(CODETETHER_RUST_BIN)" ]; then \
-			CODETETHER_CMD="$(CODETETHER_RUST_BIN)"; \
-			echo "✅ Using Rust codetether binary: $$CODETETHER_CMD"; \
-		elif command -v codetether > /dev/null 2>&1; then \
-			CODETETHER_CMD="$$(command -v codetether)"; \
-			echo "✅ Using codetether from PATH: $$CODETETHER_CMD"; \
-		elif command -v cargo > /dev/null 2>&1; then \
-			echo "🔧 Rust codetether binary not found. Building debug binary via cargo..."; \
-			cargo build --manifest-path codetether-agent/Cargo.toml; \
-			CODETETHER_CMD="$(CODETETHER_RUST_BIN)"; \
-		else \
-			echo "❌ Rust codetether binary not found and cargo is unavailable."; \
-			echo "   Install/start codetether-agent (Rust) and re-run make dev."; \
-			exit 1; \
-		fi; \
-		echo "🚀 Starting Rust codetether A2A worker ($(WORKER_NAME))..."; \
-		"$$CODETETHER_CMD" worker --server "$$SERVER_BASE_URL" --codebases . --auto-approve safe --name "$(WORKER_NAME)"; \
-	) & \
-	wait
+run-all: ## Start the Rust API, UI, and configured Rust worker
+	node scripts/dev-rust.cjs $(WEB_PORT) --with-worker
 
 .PHONY: dev-no-worker
 dev-no-worker: ## Start the Rust API and web UI with the configured database

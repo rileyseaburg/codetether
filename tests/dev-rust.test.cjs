@@ -43,3 +43,31 @@ test('startup timeout terminates API without launching UI', async () => {
     assert.equal(launched.length, 1);
     assert.equal(children[0].signalCode, 'SIGTERM');
 });
+
+for (const failing of ['worker', 'ui']) {
+    test(`${failing} failure stops every child in combined startup`, async () => {
+        const children = [];
+        let workerArgs;
+        const result = await supervise(process.execPath, ['-e', ready + alive],
+            process.execPath, ['-e', failing === 'ui' ? 'setTimeout(() => process.exit(7), 200);' : alive], {
+                worker: { command: 'test-worker', name: 'test worker' },
+                timeout: 3000, log: () => {},
+                spawn(command, args, options) {
+                    if (command === 'test-worker') {
+                        workerArgs = args;
+                        command = process.execPath;
+                        args = ['-e', failing === 'worker' ? 'setTimeout(() => process.exit(8), 200);' : alive];
+                    }
+                    const child = spawn(command, args, options);
+                    children.push(child);
+                    return child;
+                },
+            });
+        assert.equal(result, failing === 'worker' ? 8 : 7);
+        assert.deepEqual(workerArgs, ['worker', '--server', 'http://127.0.0.1:41234',
+            '--codebases', '.', '--auto-approve', 'safe', '--name', 'test worker']);
+        assert.equal(children.length, 3);
+        assert.equal(children[0].signalCode, 'SIGTERM');
+        assert.equal(children[failing === 'worker' ? 2 : 1].signalCode, 'SIGTERM');
+    });
+}

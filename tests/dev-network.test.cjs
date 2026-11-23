@@ -64,16 +64,6 @@ test('development cache isolation leaves production output unchanged', () => {
     }
 });
 
-test('startup cleanup terminates its API job when the UI fails', () => {
-    const makefile = fs.readFileSync('makefile', 'utf8');
-    const cleanup = makefile.match(/\ttrap 'kill .* EXIT;/)[0].trim().replaceAll('$$', '$');
-    const wait = makefile.match(/\twait \$\$UI_PID; STATUS=\$\$\?; exit \$\$STATUS/)[0].trim().replaceAll('$$', '$');
-    const result = spawnSync('bash', ['-c', `${cleanup}\nsleep 60 &\necho $!\n(exit 7) &\nUI_PID=$!\n${wait}`], { encoding: 'utf8', timeout: 3000 });
-    assert.equal(result.status, 7);
-    const pid = Number(result.stdout.trim());
-    assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
-});
-
 test('Next allows only the selected LAN development host', () => {
     const script = 'console.log(JSON.stringify(require("./web/next.config.js").allowedDevOrigins))';
     for (const [mode, expected] of [['development', ['192.168.50.101']], ['production', []]]) {
