@@ -1097,3 +1097,5 @@ pub mod rule_events;
 pub mod mcp_events;
 
 pub mod rule_event_worker;
+
+pub mod github_host;

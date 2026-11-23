@@ -53,6 +53,32 @@ fn fields(o: &Object, keys: &[&str]) -> Result<(), Error> {
     }
 }
 impl Config {
+    pub(crate) fn into_worker(
+        self,
+        repository: crate::postgres::github_worker::Repository,
+        interval: Duration,
+        workflow: crate::postgres::github_workflow::Options,
+    ) -> Result<(crate::postgres::github_worker::Options, Signer), Error> {
+        if !self.repositories.iter().any(|r| {
+            r.tenant == repository.tenant
+                && r.workspace == repository.workspace
+                && r.repository == repository.repository
+                && r.installation == repository.installation
+        }) {
+            return Err(Error::Forbidden);
+        }
+        Ok((
+            crate::postgres::github_worker::Options {
+                interval,
+                repository,
+                address: self.address,
+                client_id: self.client_id,
+                public_key: self.key,
+                workflow,
+            },
+            self.signer,
+        ))
+    }
     pub fn from_env() -> Result<Option<Self>, Error> {
         let Some(file) = std::env::var_os("CODETETHER_GITHUB_CREDENTIAL_FILE") else {
             return Ok(None);
@@ -64,7 +90,7 @@ impl Config {
         })
         .map(Some)
     }
-    fn parse(
+    pub(crate) fn parse(
         raw: &str,
         mut read: impl FnMut(&Path) -> Result<String, Error>,
     ) -> Result<Self, Error> {

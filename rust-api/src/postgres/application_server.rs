@@ -91,7 +91,14 @@ impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
                 tenant: job.tenant.clone(), repository: job.repository.clone(), workspace: job.workspace.clone(),
             }).collect()
         });
+        let github = super::github_host::Config::from_env()
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
         let runtime = Arc::new(self);
+        let mut github_workers = match github {
+            Some(config) => config.start(runtime.clone())
+                .map_err(|_| io::Error::other("GitHub worker startup failed"))?,
+            None => Vec::new(),
+        };
         let mut worker = publication
             .map(|config| super::forgejo_worker::Worker::start(Arc::downgrade(&runtime), config))
             .transpose()
@@ -128,11 +135,17 @@ impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
         for worker in &notifications {
             worker.request_stop();
         }
+        for worker in &github_workers {
+            worker.request_stop();
+        }
         if let Some(worker) = &mut worker {
             worker.shutdown();
         }
         for worker in &mut notifications {
             worker.shutdown();
+        }
+        for worker in &mut github_workers {
+            worker.shutdown().map_err(|_| io::Error::other("GitHub worker shutdown failed"))?;
         }
         result
     }

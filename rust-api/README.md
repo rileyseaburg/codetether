@@ -475,10 +475,10 @@ Every cycle still performs the workflow's live workspace and policy checks.
 Configuration is validated before spawning; a cycle-level
 failure halts the worker with its phase and error, while the latest completed
 report remains available. Shutdown wakes interval waits and joins an in-flight
-cycle. The binary startup path does not yet instantiate this worker. Vault
-Transit signing exists in the native credential path, but wiring repository
-configuration, signing, and owned worker startup remains necessary before
-retiring the Python progress service.
+cycle. The API can own these workers through `CODETETHER_GITHUB_WORKER_FILE`,
+using Vault Transit signing and the explicit configuration described below.
+Full configured-workflow verification is still required before retiring the
+Python progress service.
 
 `github::progress_comment` formats the separate periodic issue-comment view
 from stored run progress: a 20-cell bar, UTC elapsed time, resume count, and the
@@ -10017,3 +10017,46 @@ Workers stop on runtime shutdown, finishing at most their in-flight page.
 `Services::event_status` exposes completed ticks, resumed pages, and a halted
 error, while proactive rule-engine status includes live event-worker handles.
 This recovery worker does not yet migrate legacy Python broker publishers.
+
+### Native GitHub workflow startup
+
+Set `CODETETHER_GITHUB_WORKER_FILE` to an absolute JSON configuration path:
+
+```json
+{
+  "webhook_file": "/etc/codetether/github-webhook.json",
+  "credential_file": "/etc/codetether/github-credentials.json",
+  "interval_seconds": 30,
+  "batch_size": 8,
+  "auto_merge": false,
+  "publisher": "checks",
+  "progress_interval_seconds": 300
+}
+```
+
+The referenced files use the existing GitHub webhook and GitHub App workspace
+credential schemas. Configure the same webhook file for HTTP intake. The
+credential file supplies the explicit loopback GitHub gateway, App client ID,
+public JWK, Vault Transit endpoint/key/version, token file, and enrolled
+repositories. Private keys stay in Vault; returned signatures are verified
+against the configured public key.
+
+Every webhook repository must match a credential enrollment by tenant,
+workspace, repository, and installation ID. At most 16 repositories run in one
+host. Configuration is captured at startup; repository changes and Vault token
+rotation require restart. Service-token files are reread each cycle and may
+rotate for the pinned principal. An invalid configuration prevents HTTP serving;
+a credential or workflow failure halts that worker and logs its phase and error.
+Correct the cause and restart to resume durable work.
+
+All seven fields are required. Poll intervals are 1–3600 seconds, batch sizes
+1–32, and progress intervals 60–3600 seconds or `null` to disable progress
+comments. Publisher values are exactly `checks`, `statuses`, or `off`.
+The worker runs the full admitted repository workflow, including progress,
+review and completion handling; `auto_merge` must explicitly enable merges.
+Shutdown signals every worker before joining its in-flight cycle.
+
+The host configuration and denied-identity lifecycle are tested. A complete
+configured workflow through Vault and the GitHub gateway still needs end-to-end
+verification before the remaining Python progress service is removed. Do not
+enable both progress publishers for the same work.

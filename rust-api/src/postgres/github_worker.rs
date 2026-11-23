@@ -203,11 +203,16 @@ impl Worker {
     pub fn is_running(&self) -> bool {
         self.thread.as_ref().is_some_and(|t| !t.is_finished())
     }
-    /// Wakes the interval wait. An already-running cycle finishes its bounded I/O.
-    pub fn shutdown(&mut self) -> Result<(), Error> {
-        if let Some(stop) = self.stop.take() {
+    /// Signal all owned workers before joining any in-flight cycles.
+    pub fn request_stop(&self) {
+        if let Some(stop) = &self.stop {
             let _ = stop.send(());
         }
+    }
+    /// Wakes the interval wait. An already-running cycle finishes its bounded I/O.
+    pub fn shutdown(&mut self) -> Result<(), Error> {
+        self.request_stop();
+        self.stop.take();
         if let Some(thread) = self.thread.take() {
             thread.join().map_err(|_| Error::Unavailable)?;
         }
@@ -239,6 +244,7 @@ fn run(
                 state.report = Some(report);
             }
             Err(failure) => {
+                eprintln!("GitHub worker halted: {} {:?}", failure.phase, failure.cause);
                 state.status.halted = Some((failure.phase, failure.cause));
                 return;
             }

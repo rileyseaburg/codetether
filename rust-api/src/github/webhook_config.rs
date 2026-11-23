@@ -39,7 +39,7 @@ impl Config {
             .and_then(|s| Self::parse(&s))
             .map_err(|_| "invalid GitHub webhook configuration".into())
     }
-    fn parse(source: &str) -> Result<Self, ()> {
+    pub(crate) fn parse(source: &str) -> Result<Self, ()> {
         let Value::Object(root) = json::parse(source).map_err(|_| ())? else {
             return Err(());
         };
