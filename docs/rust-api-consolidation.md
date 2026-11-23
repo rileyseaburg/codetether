@@ -1668,3 +1668,20 @@ PostgreSQL conversation/runtime test was also run explicitly and passed,
 covering rule CRUD, scheduling, authorization, and transaction failures.
 This is not a claim that all 12 isolated PostgreSQL tests were rerun or that
 the standalone executable has replaced the Python runtime.
+
+### Full PostgreSQL and executable checkpoint (2026-11-23)
+
+After persona assignment, the current worktree passed all 12 isolated PostgreSQL
+tests: five schema tests and seven wire/runtime tests. This includes copied
+binary migration startup, migration rollback, execution and billing transaction
+behavior, and the expanded shared-runtime HTTP/scheduler/persona tests. The
+dependency guard passed. Output was captured in
+`/tmp/rust-persona-full-postgres.log` for this session.
+
+The compiled executable's help and live probe behavior were checked separately:
+`/health/live` returned 200, `/health/ready` and `/v1/a2a` returned 503, and
+`/v1/agent/worker-profiles` returned 404. Those observations confirm the shared
+runtime has not been activated in the executable. The Rust README now describes
+that distinction and current run/check commands instead of retaining stale
+incremental implementation notes. The system-service/tool boundary for
+production TLS and credential verification is still awaiting clarification.
