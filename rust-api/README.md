@@ -4489,3 +4489,23 @@ global admission lock remains held. Only `Admission::New` permits submission;
 intent. The old unchecked `prepare` method has been replaced by this admission
 entry point. Runtime launch orchestration and scheduler/cleanup integration
 remain outstanding.
+
+`Runtime::launch_task_job` now connects authenticated finite-Job planning,
+capacity admission and Kubernetes creation. It pins the caller, tenant,
+workspace and configured Forgejo repository, checks task/workspace permissions,
+and revalidates routing metadata before admitting a launch. Coding workspace
+preparation reads the repository and PR head from Forgejo; forks, closed PRs and
+changed expected heads are rejected. Missing ordinary branches start from the
+default branch while retaining the requested target branch. Other API failures
+stop launch rather than being treated as missing branches. Repository inputs
+are observed again immediately before the creation request.
+
+A durable existing intent only permits Job lookup and receipt reconciliation,
+never another POST. A matching observation atomically records the Job UID and
+task checkpoint. A Job without a journal entry is reported as `Untracked`, and
+an absent Job with an existing entry remains `Unresolved`. These cases require
+reconciliation rather than speculative recreation. Tests cover a lost creation
+response, recovery without duplicate submission, revoked tenant ownership,
+head mismatch before admission and preservation of SPIRE initialization.
+Scheduler wiring, terminal observation/cleanup and controller cutover remain
+unfinished; the Python finite-Job controller is still active.

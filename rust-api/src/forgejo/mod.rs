@@ -35,3 +35,5 @@ pub mod recovery_progress;
 pub mod merge_gate;
 pub mod merge_observation;
 pub mod merge_transport;
+
+pub mod job_environment;

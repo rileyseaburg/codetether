@@ -157,7 +157,7 @@ pub(super) fn number(value: &Value) -> Option<u64> {
         _ => None,
     }
 }
-fn segment(value: &str) -> String {
+pub(super) fn segment(value: &str) -> String {
     let mut result = String::new();
     for b in value.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
