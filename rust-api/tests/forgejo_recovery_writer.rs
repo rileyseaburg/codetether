@@ -14,6 +14,9 @@ const PR: &str = r#"{"number":9,"state":"open","head":{"sha":"aaaaaaaaaaaaaaaaaa
 const TASK: &str =
     r#"{"id":7,"issue_index":3,"operation":"fix","status":"completed","branch":"repair"}"#;
 fn server(replies: Vec<String>) -> (Client, thread::JoinHandle<()>) {
+    server_at(replies, false)
+}
+fn server_at(replies: Vec<String>, native_only: bool) -> (Client, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
     let client = Client::new(listener.local_addr().unwrap(), "synthetic", "org/repo", 7).unwrap();
@@ -41,7 +44,7 @@ fn server(replies: Vec<String>) -> (Client, thread::JoinHandle<()>) {
             assert_eq!(request.method, "GET");
             assert_eq!(
                 request.target,
-                if i == 1 {
+                if native_only || i == 1 {
                     "/api/v1/repos/org/repo/agent/tasks/7"
                 } else {
                     "/api/v1/repos/org/repo/pulls/9"
@@ -157,4 +160,44 @@ fn authorization_is_rechecked_before_reading_the_native_task() {
     ));
     handle.join().unwrap();
     assert_eq!(checks, 2);
+}
+
+#[test]
+fn native_cancellation_is_observable_without_an_old_head_snapshot() {
+    for status in [
+        "pending",
+        "accepted",
+        "running",
+        "completed",
+        "failed",
+        "cancelled",
+    ] {
+        let body = TASK.replace("completed", status);
+        let (client, handle) = server_at(vec![body.clone()], true);
+        let mut checks = 0;
+        let observed = client
+            .read_recovery_request(3, "repair", || {
+                checks += 1;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(observed, row(&body));
+        assert_eq!(checks, 1);
+        handle.join().unwrap();
+    }
+    for body in [
+        TASK.replace("completed", "unknown"),
+        TASK.replace("repair", "other"),
+        TASK.replace("\"id\":7", "\"id\":8"),
+        TASK.replace("\"issue_index\":3", "\"issue_index\":4"),
+        TASK.replace("fix", "review"),
+    ] {
+        let (client, handle) = server_at(vec![body], true);
+        assert!(
+            client
+                .read_recovery_request(3, "repair", || Ok(()))
+                .is_err()
+        );
+        handle.join().unwrap();
+    }
 }

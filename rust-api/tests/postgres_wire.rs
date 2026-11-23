@@ -14885,10 +14885,11 @@ fn forgejo_recovery_admission_is_atomic_and_replayable() {
     let options=Options{user:"admission-user",model:"provider:model",api_base:"https://forgejo.example"};
     let now=Timestamp::now_naive_utc().unwrap();
     assert!(matches!(admission::admit(&config,&scope,&options,&writer,&now,|subject|{
-        if let Subject::Task(task)=subject {
-            if let Some(Value::Object(meta))=task.get("metadata") {
-                if meta.get("workflow_stage")==Some(&Value::String("review_recovery".into())) {return Err(Error::Forbidden)}
-            }
+        if let Subject::Task(task)=subject
+            && let Some(Value::Object(meta))=task.get("metadata")
+            && meta.get("workflow_stage")==Some(&Value::String("review_recovery".into()))
+        {
+            return Err(Error::Forbidden);
         }
         Ok(())
     }),Err(Error::Forbidden)));
