@@ -8634,3 +8634,24 @@ and temporary data on completion. No production storage or credentials are used.
 This verifies the presigner and HEAD transport against MinIO. PostgreSQL route
 integration is tested separately in `postgres_wire`; an installed production TLS
 gateway, browser CORS, and AWS S3 deployment are not covered by this test.
+
+### Retired Python profile and agent-definition routes
+
+Worker profile list/detail/create/update/delete, worker profile assignment, and
+agent-definition list/detail/create/update/delete are served by the Rust
+`profile_http`, `profile_mutation`, `profile_assignment`,
+`agent_definition_http`, and `agent_definition_mutation` modules. The duplicate
+Python routes, request models, and ten unused database helpers have been removed.
+Worker registration still has Python database helpers until its remaining
+callers are migrated.
+
+Ownership comes from the authenticated tenant. Profile reads include explicitly
+shared builtin profiles; builtin profiles and native agent definitions cannot
+be modified through custom-definition routes. Caller-supplied tenant ownership
+is rejected. Catalogs use bounded pagination, and writes return transaction
+failures instead of reporting a successful in-memory change.
+
+The `native_conversation_reads_and_writes_recheck_tenant_ownership` integration
+test exercises these HTTP routes against PostgreSQL, including tenant isolation,
+CRUD, profile assignment, protected builtins, invalid fields, response limits,
+and rollback when database commits fail.
