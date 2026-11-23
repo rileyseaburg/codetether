@@ -13,7 +13,6 @@ import {
   subscriptionPlan,
 } from '@/lib/billing-display'
 import {
-  listProvidersV1AgentProvidersGet,
   vaultStatusV1AgentVaultStatusGet,
   listApiKeysV1AgentApiKeysGet,
   createOrUpdateApiKeyV1AgentApiKeysPost,
@@ -183,7 +182,7 @@ export default function SettingsPage() {
       // Billing failures must not discard the provider form or its draft.
       void loadBillingSummary()
       const [providersRes, vaultRes, keysRes] = await Promise.all([
-        listProvidersV1AgentProvidersGet(),
+        client.get({ url: '/v1/agent/providers' }),
         token
           ? vaultStatusV1AgentVaultStatusGet({ headers })
           : vaultStatusV1AgentVaultStatusGet(),

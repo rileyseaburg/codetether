@@ -16,7 +16,6 @@ jest.mock('next/navigation', () => ({
   useSearchParams: () => new URLSearchParams(),
 }))
 jest.mock('@/lib/api', () => ({
-  listProvidersV1AgentProvidersGet: jest.fn(),
   vaultStatusV1AgentVaultStatusGet: jest.fn(),
   listApiKeysV1AgentApiKeysGet: jest.fn(),
   createOrUpdateApiKeyV1AgentApiKeysPost: jest.fn(),
@@ -26,7 +25,7 @@ jest.mock('@/lib/api', () => ({
   getUsageV1BillingUsageGet: jest.fn(),
   createCheckoutV1BillingCheckoutPost: jest.fn(),
   createPortalV1BillingPortalPost: jest.fn(),
-  client: {},
+  client: { get: jest.fn() },
 }))
 const api = require('@/lib/api')
 const Settings = require('@/app/(dashboard)/dashboard/settings/page').default
@@ -47,7 +46,7 @@ beforeEach(() => {
     data: { accessToken: 'fixture' },
   })
   global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 503 })
-  api.listProvidersV1AgentProvidersGet.mockResolvedValue({
+  api.client.get.mockResolvedValue({
     data: [
       { id: 'openai', name: 'OpenAI' },
       {
@@ -449,7 +448,7 @@ test('settings rejected usage can retry without losing the provider draft', asyn
   ).not.toBeInTheDocument()
   expect(screen.getByLabelText('API Key')).toHaveValue(' entered-fixture-key ')
   expect(screen.getByLabelText('Provider')).toHaveValue('openai')
-  expect(api.listProvidersV1AgentProvidersGet).toHaveBeenCalledTimes(1)
+  expect(api.client.get).toHaveBeenCalledTimes(1)
   expect(api.getUsageV1BillingUsageGet).toHaveBeenCalledTimes(2)
 })
 
