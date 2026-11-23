@@ -42,6 +42,7 @@ pub struct Status {
     pub delivery: Delivery,
 }
 impl Services {
+    pub fn ralph_running(&self,workspace:&str)->bool{self.ralph.get(workspace).is_some_and(|w|w.is_running()&&w.status().is_ok_and(|s|s.halted.is_none()))}
     pub fn ralph_status(&self,workspace:&str)->Result<Option<super::ralph_worker::Status>,Error>{self.ralph.get(workspace).map(|w|w.status()).transpose()}
     pub fn stop_ralph(&mut self,workspace:&str)->Result<Option<super::ralph_worker::Status>,Error>{let Some(mut worker)=self.ralph.remove(workspace)else{return Ok(None)};worker.shutdown()?;worker.status().map(Some)}
     pub fn reaper_health(&self,tenant:&str)->Result<Option<Object>,Error>{self.reapers.get(tenant).map(|w|w.health()).transpose()}

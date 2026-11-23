@@ -5399,7 +5399,7 @@ work and before commit. Only confirmed commits publish worker notifications.
 Concurrent ticks and restart reconciliation reuse recorded tasks; a missing or
 unbound active attempt fails closed rather than dispatching a duplicate.
 
-Native run creation and cancellation still need wiring before the remaining
+Native cancellation and deletion still need wiring before the remaining
 Python execution loop can be removed. Startup can now run the managed worker
 for explicitly configured workspaces, as described below.
 
@@ -5415,7 +5415,7 @@ Invalid/conflicting run records are counted and skipped; identity, ownership,
 storage or uncertain-commit failures halt the worker. Restarting reconciles the
 stored child IDs before dispatch. Every page and commit rechecks live authority;
 budget admission runs before the transaction. Committed tasks use the shared
-worker notifier and event publisher. The creation/control endpoints still need
+worker notifier and event publisher. The remaining control endpoints still need
 wiring before full Python execution retirement.
 
 ### Ralph startup recovery
@@ -5442,3 +5442,25 @@ Run the executable startup/expiry/permissions check with:
 ```sh
 cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test postgres_wire executable_ralph_uses_live_signed_service_identity -- --ignored --exact
 ```
+
+### Creating Ralph runs
+
+`POST /v1/ralph/runs` now creates a durable run in Rust and returns the existing
+200 JSON run response. Send `application/json` with `codebase_id` naming an
+owned workspace and a `prd` object containing `project`, `branchName`,
+`description`, and `userStories`. Story objects contain `id`, `title`, and
+`description`, plus optional `acceptanceCriteria` and `priority`. The snake-case
+PRD aliases remain accepted. Optional run settings are `model`,
+`max_iterations` (1–50, default 10), `run_mode` (sequential/parallel), and
+`max_parallel` (1–10, default 3).
+
+Creation requires a running managed Ralph worker for that workspace and live
+Ralph/task/automation/workspace write authority. An unconfigured or halted worker
+returns 503 without admitting a run. A valid run is stored as pending under the
+verified tenant; the worker dispatches it on a subsequent sweep. There is no
+implicit global-workspace fallback. Request bodies are limited to 256 KiB,
+story IDs must be unique, and unknown top-level fields are rejected.
+
+Creation is not automatically retried. If commit acknowledgement is uncertain,
+the 503 response contains `error: run_commit_unknown` and the generated
+`run_id`; reconcile it with the run-detail endpoint before submitting again.

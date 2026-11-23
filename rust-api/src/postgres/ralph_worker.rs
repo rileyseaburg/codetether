@@ -143,6 +143,9 @@ impl Worker {
             state,
         })
     }
+    pub fn is_running(&self) -> bool {
+        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    }
     pub fn status(&self) -> Result<Status, Error> {
         self.state
             .lock()

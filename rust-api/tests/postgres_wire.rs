@@ -7344,11 +7344,41 @@ fn exercise_executable_service(mode: &str) {
     assert!(receive.recv_timeout(Duration::from_secs(10)).unwrap().starts_with("Database migrations complete:"));
     let started=receive.recv_timeout(Duration::from_secs(10)).unwrap();
     assert!(started.starts_with(if ralph {"Started 1 authorized Ralph"} else if billing {"Started authorized billing inbox worker"} else if funnel {"Started authorized funnel snapshot poller"} else if reconcile {"Started authorized cron reconciliation poller"} else if health {"Started authorized health and rule poller"} else if recovery {"Started authorized tenant recovery poller"} else if loops {"Started 1 authorized loop"} else {"Started 1 authorized cron"}),"{started}");
-    assert!(receive.recv_timeout(Duration::from_secs(10)).unwrap().starts_with("Rust API listening"));
+    let listening=receive.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(listening.starts_with("Rust API listening"));
+    let mut ralph_client=None;
+    if ralph {
+        let addr=listening.strip_prefix("Rust API listening on http://").unwrap().split(';').next().unwrap().parse().unwrap();
+        let client=codetether_api::http::client::LocalClient::new(addr,Duration::from_secs(5)).unwrap();
+        let payload=br#"{"codebase_id":"cron-space","prd":{"project":"HTTP","branchName":"main","description":"Create","userStories":[{"id":"one","title":"One","description":"Implement"}]}}"#;
+        assert_eq!(client.post_json("/v1/ralph/runs",payload).unwrap().status,401);
+        let viewer=client.clone().with_bearer(token("viewer")).unwrap();
+        assert_eq!(viewer.post_json("/v1/ralph/runs",payload).unwrap().status,403);
+        let client=client.with_bearer(token("valid")).unwrap();
+        assert_eq!(client.post_json("/v1/ralph/runs",b"{}").unwrap().status,422);
+        setup.batch("INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('ralph-disabled','Disabled','/disabled','cron-tenant')").unwrap();
+        let disabled=String::from_utf8(payload.to_vec()).unwrap().replace("cron-space","ralph-disabled");
+        assert_eq!(client.post_json("/v1/ralph/runs",disabled.as_bytes()).unwrap().status,503);
+        setup.batch("CREATE FUNCTION fail_ralph_admit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER fail_ralph_admit AFTER INSERT ON ralph_runs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_ralph_admit()").unwrap();
+        let failed=client.post_json("/v1/ralph/runs",payload).unwrap();
+        assert_eq!(failed.status,503);
+        let Value::Object(body)=json::parse(std::str::from_utf8(&failed.body).unwrap()).unwrap()else{panic!()};
+        assert_eq!(body["error"],Value::String("run_commit_unknown".into()));
+        let Value::String(id)=&body["run_id"]else{panic!()};
+        assert_eq!(setup.query("SELECT count(*)::text FROM ralph_runs WHERE id=$1",&[Some(id)]).unwrap().rows[0][0].as_deref(),Some("0"));
+        setup.batch("DROP TRIGGER fail_ralph_admit ON ralph_runs; DROP FUNCTION fail_ralph_admit()").unwrap();
+        let created=client.post_json("/v1/ralph/runs",payload).unwrap();assert_eq!(created.status,200,"{}",String::from_utf8_lossy(&created.body));
+        let Value::Object(body)=json::parse(std::str::from_utf8(&created.body).unwrap()).unwrap()else{panic!()};
+        assert_eq!(body["status"],Value::String("pending".into()));
+        assert_eq!(body["codebase_id"],Value::String("cron-space".into()));
+        let Value::String(id)=&body["id"]else{panic!()};
+        assert_eq!(setup.query("SELECT tenant_id FROM ralph_runs WHERE id=$1",&[Some(id)]).unwrap().rows[0][0].as_deref(),Some("cron-tenant"));
+        ralph_client=Some(client);
+    }
     let deadline=Instant::now()+Duration::from_secs(10);
     loop {
         let rows=setup.query(if billing {"SELECT count(*)::text FROM stripe_webhook_inbox WHERE event_id='evt_startup' AND status='completed' AND EXISTS(SELECT 1 FROM conversion_events WHERE google_forwarded)"} else if funnel {"SELECT count(*)::text FROM funnel_state_snapshots"} else if reconcile {"SELECT count(*)::text FROM cronjobs WHERE tenant_id='cron-tenant' AND scheduler_last_synced_at IS NOT NULL"} else if recovery {"SELECT count(*)::text FROM tasks WHERE id='expired-startup' AND status='failed'"} else {"SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'"},&[]).unwrap().rows;
-        if rows[0][0].as_deref()==Some(if health {"2"} else {"1"}) {break;}
+        if rows[0][0].as_deref()==Some(if health || ralph {"2"} else {"1"}) {break;}
         assert!(Instant::now()<deadline,"{rows:?}");
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -7386,12 +7416,15 @@ fn exercise_executable_service(mode: &str) {
         setup.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('blocked-recovery','cron-tenant','Blocked','Blocked','running'); INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('blocked-recovery-run','blocked-recovery','cron-tenant','running','2000-01-01',60);").unwrap();
     }
     assert_eq!(receive.recv_timeout(Duration::from_secs(40)).unwrap(),if ralph {"Ralph background worker halted: Forbidden"} else if billing {"Billing inbox worker halted: Forbidden"} else if funnel {"Funnel snapshot worker halted: Forbidden"} else if reconcile {"Cron reconciliation worker halted: Forbidden"} else if health {"Health background worker halted: Forbidden"} else if recovery {"Recovery background worker halted: authorization unavailable or denied"} else if loops {"Loop background worker halted: Forbidden"} else if cronjobs {"Cronjob background worker halted: Forbidden"} else {"Cron background worker halted: Forbidden"});
-    assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some(if reconcile || funnel || billing {"0"} else if health || recovery {"2"} else {"1"}));
+    assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some(if reconcile || funnel || billing {"0"} else if health || recovery || ralph {"2"} else {"1"}));
     if recovery {
         assert_eq!(setup.query("SELECT status FROM tasks WHERE id='blocked-recovery'",&[]).unwrap().rows[0][0].as_deref(),Some("running"));
     }
     if loops {
         assert_eq!(setup.query("SELECT count(*)::text FROM perpetual_loop_iterations WHERE loop_id='blocked-loop'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    }
+    if let Some(client)=ralph_client {
+        assert_eq!(client.post_json("/v1/ralph/runs",br#"{"codebase_id":"cron-space","prd":{"project":"HTTP","branchName":"main","description":"Create","userStories":[]}}"#).unwrap().status,503);
     }
     drop(server); reader.join().unwrap();
     // Invalid credentials fail startup rather than opening a listener.

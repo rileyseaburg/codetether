@@ -15,7 +15,7 @@ from typing import List, Dict, Any, Optional
 from datetime import datetime, timezone
 from dataclasses import dataclass, asdict, field
 from enum import Enum
-from fastapi import APIRouter, HTTPException, BackgroundTasks
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from . import database as db
@@ -73,19 +73,6 @@ class PRD(BaseModel):
 
     class Config:
         populate_by_name = True
-
-
-class RalphRunCreate(BaseModel):
-    """Request to create a new Ralph run."""
-
-    prd: PRD
-    codebase_id: Optional[str] = None
-    model: Optional[str] = None
-    max_iterations: int = Field(default=10, ge=1, le=50)
-    run_mode: str = Field(
-        default='sequential', pattern='^(sequential|parallel)$'
-    )
-    max_parallel: int = Field(default=3, ge=1, le=10)
 
 
 class StoryResult(BaseModel):
@@ -866,65 +853,6 @@ async def recover_stuck_runs():
 # ============================================================================
 # API Endpoints
 # ============================================================================
-
-
-@ralph_router.post('/runs', response_model=RalphRun)
-async def create_ralph_run(
-    request: RalphRunCreate,
-    background_tasks: BackgroundTasks,
-):
-    """Create and start a new Ralph run.
-
-    This starts a background task that will:
-    1. Parse the PRD and extract user stories
-    2. Create A2A tasks for each story
-    3. Monitor task completion
-    4. Retry failed stories up to max_iterations
-
-    Returns immediately with the run ID. Poll GET /v1/ralph/runs/{run_id}
-    for status updates.
-    """
-    run_id = generate_uuid()
-
-    # Convert PRD to dict for database storage
-    prd_dict = {
-        'project': request.prd.project,
-        'branchName': request.prd.branch_name,
-        'description': request.prd.description,
-        'userStories': [
-            {
-                'id': s.id,
-                'title': s.title,
-                'description': s.description,
-                'acceptanceCriteria': s.acceptance_criteria,
-                'priority': s.priority,
-            }
-            for s in request.prd.user_stories
-        ],
-    }
-
-    # Create run in database
-    db_run = await db.db_create_ralph_run(
-        run_id=run_id,
-        prd=prd_dict,
-        codebase_id=request.codebase_id,
-        model=request.model,
-        max_iterations=request.max_iterations,
-        run_mode=request.run_mode,
-        max_parallel=request.max_parallel,
-    )
-
-    if not db_run:
-        raise HTTPException(
-            status_code=500, detail='Failed to create Ralph run in database'
-        )
-
-    # Start background task
-    task = asyncio.create_task(run_ralph(run_id))
-    _ralph_tasks[run_id] = task
-
-    # Convert to response model
-    return db_run_to_model(db_run)
 
 
 @ralph_router.post('/recover')
