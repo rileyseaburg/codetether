@@ -1,35 +1,32 @@
-# Task-output PostgreSQL storage contracts
+# Native task-output storage checks
 
-These Node/native `psql` tests extract literal SQL from
-`a2a_server/task_output.py` without executing Python and apply
-`rust-api/migrations/038_task_output_replay.sql` to isolated fixture tables.
-Use a dedicated local or CI test database, never a production database.
+These entry points run the real Rust implementation against fresh test-owned
+PostgreSQL Docker containers. They no longer extract SQL from Python or connect
+to a database supplied through `PGHOST`/`DATABASE_URL`.
 
-Prerequisites: Node 22+, native `psql`, and PostgreSQL 16+. Set connection
-variables explicitly; provide credentials through libpq (`.pgpass` or the CI
-environment), not command arguments or checked-in files.
+Prerequisites: Node, Rust/Cargo, Docker, and the local `postgres:16-alpine` image.
+The Rust crate has no third-party dependencies; Cargo runs locked and offline.
 
 ```sh
-export PGHOST=127.0.0.1 PGPORT=5432 PGDATABASE=task_output_contract PGUSER=postgres
-export TASK_OUTPUT_TEST_DATABASE=1
-node scripts/check_task_output_postgres.cjs
+docker pull postgres:16-alpine
+TASK_OUTPUT_TEST_DATABASE=1 node scripts/check_task_output_postgres.cjs
+TASK_OUTPUT_RECOVERY_DOCKER=1 node scripts/check_task_output_recovery.cjs
 ```
 
-The runner refuses to start without the explicit test-database acknowledgement.
-Each test creates a randomly named `output_contract_*` schema and preserves it,
-including on failure. The TAP report records schema names, source SHA-256 hashes,
-and PostgreSQL version. Reports are retained beneath
-`artifacts/task-output/postgres-contract/`; `TASK_OUTPUT_REPORT_DIR` can select
-another evidence directory. Failed tests return a nonzero runner exit status.
+The storage runner covers full-schema migration reapplication and rollback,
+concurrent cursor allocation, run/tenant authorization, terminal-transition lock
+ordering, consistent output/status reads, pagination, cursor constraints,
+cascade deletion and atomic transcript projection. The recovery runner kills
+an isolated PostgreSQL backend while the native append waits inside COMMIT,
+then checks crash recovery, committed replay and continued cursor allocation.
+It does not simulate host power failure or storage loss.
 
-Coverage: migration reapplication and constraints, concurrent cursor allocation,
-rollback, exclusive pagination and task separation across fresh connections,
-terminal-transition lock ordering, and repeatable-read output/status consistency.
-Terminal rejection with HTTP 409 is Python behavior, not a SQL constraint; the
-lock test checks what a waiting writer observes, not execution of that handler.
+Both runners retain per-test logs and a JSON result with source hashes under
+`artifacts/task-output/`. Set `TASK_OUTPUT_REPORT_DIR` to change the output
+location. Missing acknowledgement exits 2; a failed, missing or timed-out test
+exits 1. Success requires exactly one passing test for each requested name.
+Test-owned databases are cleaned up; old scripts' preserved schemas/containers
+are no longer produced. Evidence is local/native, not deployed-system proof.
 
-**Evidence level: static/local** for direct local runs; **focused CI-like** for
-the dedicated CI job. These tests do not execute Python helpers, HTTP/SSE, OPA,
-tenant authentication, SPIFFE authorization, full schema migrations or RLS.
-They do not prove database-restart recovery, deployed replica behavior, worker
-execution, Rust parity, or live deployment.
+HTTP/SSE and OPA integration remain covered by the separate
+`native_conversation_reads_and_writes_recheck_tenant_ownership` integration test.

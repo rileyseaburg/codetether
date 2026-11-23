@@ -18166,3 +18166,149 @@ fn native_output_survives_backend_crash_during_commit() {
     assert!(log.contains("all server processes terminated; reinitializing"));
     assert!(log.contains("database system was interrupted"));
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image"]
+fn task_output_lock_ordering_and_snapshot_consistency() {
+    use codetether_api::{
+        conversations::worker_sync::WorkerIdentity,
+        json::Value,
+        postgres::{
+            execution_claim,
+            task_output::{self, Chunk},
+            usage,
+        },
+        timestamp::Timestamp,
+    };
+    fn waits_for(c: &mut Session, pid: &str) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            c.query("SELECT pg_stat_clear_snapshot()", &[]).unwrap();
+            let rows=c.query("SELECT count(*)::text FROM pg_stat_activity WHERE $1::integer=ANY(pg_blocking_pids(pid))",&[Some(pid)]).unwrap().rows;
+            if rows[0][0].as_deref() != Some("0") {
+                return;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "expected native output lock wait"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let db = Database::start_transport(true);
+    let config = usage::Config {
+        endpoint: db.endpoint(),
+        password: None,
+        user: "postgres".into(),
+        database: "postgres".into(),
+        timeout: Duration::from_secs(15),
+    };
+    codetether_api::migrations::run(
+        codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),
+        &codetether_api::migrations::bundled(),
+    )
+    .unwrap();
+    let mut setup = db.connect();
+    setup.batch("INSERT INTO tenants(id,realm_name) VALUES('lock-tenant','lock'); INSERT INTO workers(worker_id,name,tenant_id,status) VALUES('lock-worker','Worker','lock-tenant','active'); INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES('lock-task','lock-tenant','Output','Prompt','pending')").unwrap();
+    let worker = WorkerIdentity {
+        id: "lock-worker".into(),
+        tenant: "lock-tenant".into(),
+    };
+    let now = Timestamp::now_naive_utc().unwrap();
+    let claim = execution_claim::claim(&config, &worker, "lock-task", 600, &now).unwrap();
+    let Value::String(run) = &claim["run_id"] else {
+        panic!()
+    };
+    let append = || {
+        task_output::append(
+            &config,
+            &worker,
+            "lock-task",
+            Chunk {
+                run,
+                output: "chunk",
+                event: None,
+            },
+            &now,
+        )
+    };
+    let pid = setup
+        .query("SELECT pg_backend_pid()::text", &[])
+        .unwrap()
+        .rows[0][0]
+        .clone()
+        .unwrap();
+    // A writer waiting behind completion must recheck terminal state.
+    setup
+        .batch("BEGIN; UPDATE tasks SET status='completed' WHERE id='lock-task'")
+        .unwrap();
+    std::thread::scope(|s| {
+        let writer = s.spawn(append);
+        waits_for(&mut setup, &pid);
+        setup.batch("COMMIT").unwrap();
+        assert_eq!(
+            writer.join().unwrap(),
+            Err(execution_claim::Error::Conflict)
+        );
+    });
+    setup.batch("UPDATE tasks SET status='running' WHERE id='lock-task'; SELECT pg_advisory_lock(424243); CREATE FUNCTION hold_output_lock() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(424243); RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER hold_output_lock AFTER INSERT ON task_output_chunks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION hold_output_lock()").unwrap();
+    // Conversely, completion waits behind an append until its commit is durable.
+    std::thread::scope(|s| {
+        let writer = s.spawn(append);
+        waits_for(&mut setup, &pid);
+        let writer_pid=setup.query("SELECT pid::text FROM pg_locks WHERE locktype='advisory' AND objid=424243 AND NOT granted",&[]).unwrap().rows[0][0].clone().unwrap();
+        let terminal = s.spawn(|| {
+            config
+                .connect()
+                .unwrap()
+                .batch("UPDATE tasks SET status='completed' WHERE id='lock-task'")
+                .unwrap()
+        });
+        waits_for(&mut setup, &writer_pid);
+        setup.batch("SELECT pg_advisory_unlock(424243)").unwrap();
+        assert_eq!(writer.join().unwrap().unwrap()["cursor"], Value::from(1i64));
+        terminal.join().unwrap();
+    });
+    setup.batch("DROP TRIGGER hold_output_lock ON task_output_chunks; DROP FUNCTION hold_output_lock(); UPDATE tasks SET status='running' WHERE id='lock-task'").unwrap();
+    // The read's shared task lock prevents a mixed status/output snapshot.
+    std::thread::scope(|s| {
+        let (start_tx, start_rx) = std::sync::mpsc::channel();
+        let append_ref = &append;
+        let writer = s.spawn(move || {
+            start_rx.recv().unwrap();
+            append_ref()
+        });
+        let page=task_output::read(&config,"lock-tenant","lock-task",0,|_|{
+            start_tx.send(()).unwrap();
+            let deadline=Instant::now()+Duration::from_secs(5);
+            loop {
+                let rows=setup.query("SELECT count(*)::text FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid))>0",&[]).unwrap().rows;
+                if rows[0][0].as_deref()!=Some("0"){break;}
+                assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(20));
+            }
+            Ok(())
+        }).unwrap().unwrap();
+        assert_eq!(page["next_cursor"], Value::from(1i64));
+        assert_eq!(page["status"], Value::String("running".into()));
+        assert_eq!(writer.join().unwrap().unwrap()["cursor"], Value::from(2i64));
+    });
+    for (task, cursor, code) in [
+        ("lock-task", 0, b"23514"),
+        ("lock-task", 1, b"23505"),
+        ("missing-task", 1, b"23503"),
+    ] {
+        assert!(
+            matches!(config.connect().unwrap().query("INSERT INTO task_output_chunks(task_id,cursor,worker_id,output,timestamp) VALUES($1,$2::bigint,'lock-worker','bad','timestamp')",&[Some(task),Some(&cursor.to_string())]),Err(Error::Server(actual)) if &actual==code)
+        );
+    }
+    setup
+        .batch("DELETE FROM tasks WHERE id='lock-task'")
+        .unwrap();
+    assert_eq!(
+        setup
+            .query("SELECT count(*)::text FROM task_output_chunks", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some("0".into())]]
+    );
+}
