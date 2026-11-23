@@ -3,6 +3,7 @@
 mod chunked;
 pub mod client;
 pub mod events;
+pub mod event_decoder;
 mod fields;
 pub mod replay;
 mod request;

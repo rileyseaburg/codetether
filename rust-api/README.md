@@ -9164,3 +9164,21 @@ handler currently covers durable worker/task events. Live local-agent `/event`
 proxying and the remaining Python stream retirement are still outstanding;
 the Python routes have not yet been deleted. This does not complete the overall
 application cutover.
+
+### Incremental upstream SSE decoding
+
+`http::event_decoder` parses decoded HTTP response-body bytes incrementally,
+following the [WHATWG SSE event format](https://html.spec.whatwg.org/multipage/server-sent-events.html#parsing-an-event-stream).
+It accepts CR, LF, and CRLF, removes one leading UTF-8 BOM, replaces malformed
+UTF-8, joins data fields with newlines, tracks event names and committed IDs,
+and records representable unsigned retry hints. Comments and unknown fields do
+not dispatch events. EOF discards incomplete events. Callers can stop after any
+returned message to apply backpressure; no internal message queue is built.
+
+The configured bound applies to individual raw lines and accumulated data,
+with an upper limit of 2 MiB; event names and IDs are limited to 128 and 512 bytes.
+Exceeding a bound closes the decoder with an error. Retry values outside `u64`
+are ignored. These explicit resource limits supplement the event grammar.
+The decoder does not open connections, follow redirects, reconnect, authorize
+messages, or generate outbound `Last-Event-ID` headers. HTTP body framing and
+local-agent stream connection wiring are the next layer still to implement.
