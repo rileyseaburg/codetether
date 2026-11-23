@@ -103,6 +103,10 @@ impl LocalClient {
     pub fn merge_patch_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         self.request_typed("PATCH", path, body, &[], "application/merge-patch+json")
     }
+    /// Kubernetes built-in resources: merge keyed container lists by name.
+    pub fn strategic_patch_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
+        self.request_typed("PATCH", path, body, &[], "application/strategic-merge-patch+json")
+    }
     pub fn delete_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         self.request("DELETE", path, body, &[])
     }

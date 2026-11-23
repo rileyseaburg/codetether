@@ -46,3 +46,4 @@ pub mod job_bootstrap;
 pub mod job_supervisor;
 
 pub mod marketing;
+pub mod instance_scaling;

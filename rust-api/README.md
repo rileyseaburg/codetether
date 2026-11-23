@@ -1932,3 +1932,16 @@ of the final completion commit leaves earlier stage receipts intact for retry.
 An owner linked only after overall completion does not replay an old event.
 This remains a service entry point; the periodic worker and runtime configuration
 still need to be connected before enabling automatic inbox consumption.
+
+`instance_scaling` provides the native Kubernetes deployment adapter for instance
+scale/suspend actions. It preserves free/pro/agency/enterprise CPU, memory, and
+replica settings from Python. It lists bounded `apps/v1` pages before mutation,
+validates namespace and deployment names, and sends resourceVersion-conditional
+[strategic merge patches](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/update-api-object-kubectl-patch/)
+so the `a2a-server` resource update preserves images and sidecars. Scaling rejects
+deployments without that container. Suspension sets replicas to zero; a missing
+namespace is already suspended. Responses must confirm object identity and the
+requested settings. Partial failures remain errors and may be reconciled by
+re-listing current state; this is desired-state reconciliation, not an exactly-once
+remote operation. The gateway must authenticate Kubernetes TLS and credentials.
+The billing action queue and worker are not yet connected to this adapter.
