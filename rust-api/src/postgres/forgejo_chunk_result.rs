@@ -55,25 +55,9 @@ pub fn observe(
         .checked_sub(1)
         .and_then(|i| snapshot.chunks.get(i))
         .ok_or(Error::Conflict)?;
+    let output = validated_output(scope, attempt, chunk, &task)?;
     let Some(Value::Object(meta)) = task.get("metadata") else {
         return Err(Error::Invalid);
-    };
-    if text(meta, "repo")? != Some(scope.repository)
-        || text(meta, "pr_head_sha")? != Some(scope.head)
-        || meta.get("pr_number") != Some(&scope.number.into())
-        || text(meta, "source")? != Some("forgejo-webhook")
-        || text(meta, "workflow_stage")? != Some("review_chunk")
-        || text(meta, "review_owner_id")? != Some(scope.owner)
-        || text(meta, "review_chunk_sha256")? != Some(chunk.sha256.as_str())
-        || meta.get("review_attempt") != Some(&attempt.into())
-        || meta.get("review_chunk_index") != Some(&(index as u64).into())
-    {
-        return Err(Error::Conflict);
-    }
-    let output = if text(&task, "status")? == Some("completed") {
-        review_evidence::parse_result(text(&task, "result")?.unwrap_or(""), &chunk.sha256).ok()
-    } else {
-        None
     };
     let state = match (
         text(&task, "status")?,
@@ -103,4 +87,33 @@ pub fn observe(
     authorize(&owner, &task)?;
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(state)
+}
+
+pub(super) fn validated_output(
+    scope: &Scope<'_>,
+    attempt: u64,
+    chunk: &review_evidence::Chunk,
+    task: &Object,
+) -> Result<Option<Object>, Error> {
+    let index = chunk.index;
+    let Some(Value::Object(meta)) = task.get("metadata") else {
+        return Err(Error::Invalid);
+    };
+    if text(meta, "repo")? != Some(scope.repository)
+        || text(meta, "pr_head_sha")? != Some(scope.head)
+        || meta.get("pr_number") != Some(&scope.number.into())
+        || text(meta, "source")? != Some("forgejo-webhook")
+        || text(meta, "workflow_stage")? != Some("review_chunk")
+        || text(meta, "review_owner_id")? != Some(scope.owner)
+        || text(meta, "review_chunk_sha256")? != Some(chunk.sha256.as_str())
+        || meta.get("review_attempt") != Some(&attempt.into())
+        || meta.get("review_chunk_index") != Some(&(index as u64).into())
+    {
+        return Err(Error::Conflict);
+    }
+    Ok(if text(task, "status")? == Some("completed") {
+        review_evidence::parse_result(text(task, "result")?.unwrap_or(""), &chunk.sha256).ok()
+    } else {
+        None
+    })
 }

@@ -772,3 +772,5 @@ pub mod forgejo_chunk_admission;
 pub mod forgejo_owner_runtime;
 
 pub mod forgejo_chunk_result;
+
+pub mod forgejo_review_aggregate;

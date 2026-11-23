@@ -13841,6 +13841,27 @@ fn forgejo_review_snapshots_are_atomic_scoped_and_complete() {
     assert!(chunks::admit(&config,&scope,&third,&now,|_,_|Ok(())).unwrap().created);
     let stale=Options{attempt:2,..options};
     assert!(matches!(chunks::admit(&config,&scope,&stale,&now,|_,_|Ok(())),Err(Error::Conflict)));
+    use codetether_api::postgres::forgejo_review_aggregate as aggregate;
+    assert_eq!(aggregate::evaluate(&config,&scope,1,|_|Ok(())).unwrap().verdict,"BLOCKED");
+    let complete="UPDATE tasks SET status='completed',result=jsonb_build_object('reviewed_chunk_sha256',metadata->>'review_chunk_sha256','summary','Evidence','verdict','APPROVED','findings','[]'::jsonb)::text WHERE metadata->>'review_owner_id'='owner'";
+    c.batch(complete).unwrap();
+    for index in 4..=snapshot.chunks.len() {
+        let next=Options{index,..options};
+        chunks::admit(&config,&scope,&next,&now,|_,_|Ok(())).unwrap();
+        c.batch(complete).unwrap();
+    }
+    let report=aggregate::evaluate(&config,&scope,1,|_|Ok(())).unwrap();
+    assert_eq!(report.verdict,"APPROVED");assert_eq!(report.task_ids.len(),snapshot.chunks.len());
+    assert!(report.detail.contains(&review_evidence::digest(data.as_bytes())));
+    c.query("UPDATE tasks SET result=jsonb_build_object('reviewed_chunk_sha256',metadata->>'review_chunk_sha256','summary','Fix bounds','verdict','CHANGES_REQUESTED','findings','[{\"severity\":\"blocking\",\"file\":\"src/main.rs\",\"description\":\"Missing bounds check\"}]'::jsonb)::text WHERE id=$1",&[Some(admitted[0].task.id())]).unwrap();
+    let report=aggregate::evaluate(&config,&scope,1,|_|Ok(())).unwrap();
+    assert_eq!(report.verdict,"CHANGES_REQUESTED");assert_eq!(report.findings.len(),1);
+    c.batch("UPDATE tasks SET result=jsonb_build_object('reviewed_chunk_sha256',metadata->>'review_chunk_sha256','summary','Missing evidence','verdict','BLOCKED','findings','[]'::jsonb)::text WHERE id=(SELECT task_id FROM forgejo_review_chunk_admissions WHERE owner_task_id='owner' AND chunk_index=2)").unwrap();
+    assert_eq!(aggregate::evaluate(&config,&scope,1,|_|Ok(())).unwrap().verdict,"BLOCKED");
+    c.batch(complete).unwrap();
+    c.query("UPDATE tasks SET result='invalid',metadata=metadata || '{\"review_validated_output\":{\"verdict\":\"APPROVED\"}}'::jsonb WHERE id=$1",&[Some(admitted[0].task.id())]).unwrap();
+    assert_eq!(aggregate::evaluate(&config,&scope,1,|_|Ok(())).unwrap().verdict,"BLOCKED");
+    assert!(matches!(aggregate::evaluate(&config,&scope,1,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
     let foreign=Scope{tenant:"foreign",..scope};
     assert!(matches!(snapshots::load(&config,&foreign,|_|Ok(())),Err(Error::Forbidden)));
     let mut altered=loaded;

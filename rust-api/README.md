@@ -3825,3 +3825,14 @@ transactionally, and stale cached output is removed when the current result no
 longer validates. The runtime entry point also checks the live PR head, operator
 holds, and permissions on both owner and chunk. Aggregate review completion and
 owner scheduling still remain to be connected.
+
+Native aggregate evaluation now derives the required chunk set from the immutable
+snapshot and current-attempt admission journal. It locks the owner and each
+child while reauthorizing access, checks ordered complete coverage, and reparses
+live results against the stored hashes. Missing, unfinished, or invalid results
+produce BLOCKED; cached output cannot supply approval. Valid BLOCKED verdicts
+take precedence over CHANGES_REQUESTED, which takes precedence over APPROVED.
+The report includes the covered task IDs, complete diff hash, and findings.
+Oversized aggregate findings block the report instead of being silently dropped.
+This evaluates evidence only; owner finalization and remote aggregate publication
+remain separate work.
