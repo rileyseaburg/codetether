@@ -2385,6 +2385,7 @@ fn exercise_conversation_runtime(
     exercise_dispatch_reads(db,&runtime,now);
     exercise_dispatch_journal(db,&runtime,now);
     exercise_dispatch_post(db,&runtime,now);
+    exercise_stuck_tasks(db,&runtime,now);
     exercise_knative_cleanup(db,&runtime,now);
     exercise_knative_cleanup_cycle(db,&mut runtime,now);
     exercise_agent_trigger_journal(db,&runtime);
@@ -13119,4 +13120,22 @@ fn exercise_knative_cleanup_cycle<A>(db:&Database,runtime:&mut codetether_api::p
  let status=runtime.loops.cleanup_status().unwrap().unwrap();assert_eq!(status.error,None);assert_eq!(status.last.unwrap().considered,0);
  runtime.loops.stop_cleanup().unwrap();assert!(runtime.loops.cleanup_status().unwrap().is_none());
  c.batch("DELETE FROM knative_cleanup_operations WHERE workspace_id='cycle-workspace'; DELETE FROM agent_trigger_operations WHERE task_id='cycle-task'; DELETE FROM workspaces WHERE id='cycle-workspace'").unwrap();
+}
+
+fn exercise_stuck_tasks<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+ use codetether_api::{http::Request,json::{self,Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{stuck_tasks,loop_http::Services}};
+ struct Identity(&'static str);
+ impl IdentityVerifier for Identity {fn verify(&self)->Result<Object,AccessError>{Ok(Object::from([("user_id".into(),Value::String("inspection-user".into())),("tenant_id".into(),Value::String(self.0.into())),("roles".into(),Value::Array(vec![Value::String("viewer".into())])),("auth_source".into(),Value::String("keycloak".into()))]))}}
+ let mut c=db.connect();
+ c.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status,started_at,metadata) VALUES('stuck-a','t1','First','Hidden prompt','running','1900-01-01','{\"attempts\":2}'),('stuck-b','t1','Second','Hidden prompt','running','1900-01-01','{\"attempts\":\"bad\"}'),('stuck-foreign','t2','Foreign','Hidden prompt','running','1899-01-01','{}'),('stuck-done','t1','Completed','Hidden prompt','completed','1898-01-01','{}')").unwrap();
+ let request=|query:&str|Request{method:"GET".into(),target:format!("{}{query}",stuck_tasks::PATH),headers:vec![],body:vec![],trailers:vec![]};
+ assert_eq!(runtime.handle(&request(""),now).unwrap().status,401);
+ let call=|query:&str|stuck_tasks::handle(&request(query),&Identity("t1"),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},now);
+ let decode=|r:codetether_api::http::Response| {assert_eq!(r.status,200,"{}",String::from_utf8_lossy(&r.body));let Value::Object(v)=json::parse(std::str::from_utf8(&r.body).unwrap()).unwrap()else{panic!()};v};
+ let first=decode(call("?limit=1"));assert_eq!(first["count"],Value::from(1_u64));assert_eq!(first["has_more"],Value::Bool(true));
+ let Value::Array(tasks)=&first["tasks"]else{panic!()};let Value::Object(task)=&tasks[0]else{panic!()};assert_eq!(task["id"],Value::String("stuck-a".into()));assert_eq!(task["attempts"],Value::from(2_u64));assert!(!task.contains_key("prompt"));
+ let second=decode(call("?limit=1&offset=1"));let Value::Array(tasks)=&second["tasks"]else{panic!()};let Value::Object(task)=&tasks[0]else{panic!()};assert_eq!(task["id"],Value::String("stuck-b".into()));assert_eq!(task["attempts"],Value::from(1_u64));
+ for query in ["?tenant_id=t2","?limit=0","?timeout_seconds=0","?timeout_seconds=604801","?limit=1&limit=2"]{assert_eq!(call(query).status,422);}
+ c.batch("UPDATE tasks SET error=repeat('x',70000) WHERE id='stuck-a'").unwrap();assert_eq!(call("?limit=1").status,413);
+ c.batch("DELETE FROM tasks WHERE id IN ('stuck-a','stuck-b','stuck-foreign','stuck-done')").unwrap();
 }

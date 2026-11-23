@@ -5949,51 +5949,6 @@ async def cancel_task_streaming_route(task_id: str):
 # ========================================
 
 
-@agent_router_alias.get('/tasks/stuck')
-async def get_stuck_tasks(
-    timeout_seconds: int = 300,
-):
-    """
-    Get list of tasks that appear to be stuck.
-
-    A task is considered stuck if:
-    - Status is 'running'
-    - started_at is older than timeout_seconds
-
-    Args:
-        timeout_seconds: How long before a task is considered stuck (default: 300)
-    """
-    from datetime import timedelta
-
-    pool = await db.get_pool()
-    if not pool:
-        raise HTTPException(status_code=503, detail='Database not available')
-
-    cutoff = datetime.utcnow() - timedelta(seconds=timeout_seconds)
-
-    async with pool.acquire() as conn:
-        stuck_tasks = await conn.fetch(
-            """
-            SELECT id, workspace_id, title, status, priority, worker_id,
-                   started_at, created_at,
-                   EXTRACT(EPOCH FROM (NOW() - started_at))::int as stuck_seconds,
-                   COALESCE((metadata->>'attempts')::int, 1) as attempts,
-                   error
-            FROM tasks
-            WHERE status = 'running'
-              AND started_at < $1
-            ORDER BY started_at ASC
-            """,
-            cutoff,
-        )
-
-    return {
-        'timeout_seconds': timeout_seconds,
-        'count': len(stuck_tasks),
-        'tasks': [dict(t) for t in stuck_tasks],
-    }
-
-
 @agent_router_alias.post('/tasks/stuck/recover')
 async def recover_stuck_tasks():
     """

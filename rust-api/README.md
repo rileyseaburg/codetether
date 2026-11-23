@@ -3441,3 +3441,17 @@ Because absent rows cannot be row-locked, each orphan admission/execution stage
 acquires `SHARE ROW EXCLUSIVE` locks on `workspaces` and `sessions`, with a
 five-second acquisition timeout. Ordinary reads continue; writes to those
 tables wait during the bounded stage. Orphan completion updates only the journal.
+
+`GET /v1/agent/tasks/stuck` now runs in Rust with verified tenant scope and OPA
+`tasks:read`. It lists running tasks whose `started_at` precedes the request
+snapshot by `timeout_seconds` (default 300, range 1–604800). This is an inspection
+view, not evidence that a worker has stopped heartbeating, and does not mutate
+or requeue tasks. The Python listing endpoint is removed; manual recovery,
+manual requeue, and the Python task-reaper lifecycle remain under migration.
+
+Responses retain `timeout_seconds`, `count`, and `tasks`, and add `limit`,
+`offset`, and `has_more`. Pagination defaults to 100, allows at most 200 rows,
+and uses `started_at,id` ordering. Offset is bounded to 1,000,000. Unknown,
+duplicate, or invalid query parameters return 422; oversized rows/pages return
+413. Stored malformed attempt counts fall back to 1 instead of breaking the
+whole listing. Results exclude prompts and return `Cache-Control: no-store`.
