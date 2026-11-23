@@ -39,9 +39,12 @@ exclusive cursor, with `outputs`, `next_cursor`, `total`, `has_more`, and task
 Pages contain at most 100 chunks and 2 MiB of encoded chunk data. An oversized
 legacy chunk fails without skipping it. Completed tasks remain readable.
 
-The agent output sender still needs to include its run ID. Output SSE and
-Forgejo transcript publication are not connected yet, so the Python output
-implementation remains until those replacements are verified.
+The agent captures the claim's run ID when it creates text and structured-event
+callbacks. Its sender includes that ID, requires a successful durable cursor
+receipt, and reports delivery failures without automatic retries. Output
+callbacks still dispatch asynchronously and are not drained before release.
+Output SSE and Forgejo transcript publication are not connected yet, so the
+Python output implementation remains until those replacements are verified.
 
 ## Checks
 

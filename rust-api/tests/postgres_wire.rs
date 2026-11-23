@@ -6674,6 +6674,11 @@ fn executable_spiffe_resolves_durable_authority_and_worker_ownership() {
     assert_eq!(setup.query("SELECT worker_id FROM tasks WHERE id='bound-task'",&[]).unwrap().rows[0][0].as_deref(),Some("bound-worker"));
     let Value::Object(receipt) = json::parse(std::str::from_utf8(&claimed.body).unwrap()).unwrap() else { panic!("claim receipt") };
     let run = json::encode(&receipt["run_id"]);
+    let output = format!(r#"{{"worker_id":"bound-worker","run_id":{run},"output":"live narration","event":{{"type":"tool.call"}}}}"#);
+    let written = client.post_json("/v1/agent/tasks/bound-task/output",output.as_bytes()).unwrap();
+    assert_eq!(written.status,200,"{}",String::from_utf8_lossy(&written.body));
+    assert_eq!(setup.query("SELECT output,event->>'type' FROM task_output_chunks WHERE task_id='bound-task'",&[]).unwrap().rows,vec![vec![Some("live narration".into()),Some("tool.call".into())]]);
+
     let heartbeat = format!(r#"{{"task_id":"bound-task","run_id":{run},"checkpoint_seq":1,"checkpoint":{{"elapsed_secs":1}},"lease_extension_seconds":600}}"#);
     let renewed = client.post_json("/v1/worker/tasks/heartbeat-extended",heartbeat.as_bytes()).unwrap();
     assert_eq!(renewed.status,200,"{}",String::from_utf8_lossy(&renewed.body));
@@ -6682,6 +6687,7 @@ fn executable_spiffe_resolves_durable_authority_and_worker_ownership() {
     let released = client.post_json("/v1/worker/tasks/release",release.as_bytes()).unwrap();
     assert_eq!(released.status,200,"{}",String::from_utf8_lossy(&released.body));
     assert_eq!(setup.query("SELECT status FROM tasks WHERE id='bound-task'",&[]).unwrap().rows[0][0].as_deref(),Some("completed"));
+    assert_eq!(client.post_json("/v1/agent/tasks/bound-task/output",output.as_bytes()).unwrap().status,409);
 
     setup.query("UPDATE workers SET status='inactive' WHERE worker_id='bound-worker'",&[]).unwrap();
     assert_eq!(client.post_json("/v1/worker/tasks/claim",br#"{"task_id":"bound-task"}"#).unwrap().status,403);
