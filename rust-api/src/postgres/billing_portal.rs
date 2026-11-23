@@ -21,8 +21,15 @@ pub(super) fn subject(
     services: &Services<'_>,
     identity: &impl IdentityVerifier,
 ) -> Result<(String, String), Error> {
+    subject_for(services, identity, "billing:write")
+}
+pub(super) fn subject_for(
+    services: &Services<'_>,
+    identity: &impl IdentityVerifier,
+    permission: &str,
+) -> Result<(String, String), Error> {
     let user = identity.verify().map_err(|_| Error::Forbidden)?;
-    let input = build_input(&user, "billing:write", &Object::new(), services.roles)
+    let input = build_input(&user, permission, &Object::new(), services.roles)
         .map_err(|_| Error::Forbidden)?;
     let Some(Value::Object(who)) = input.get("user") else {
         return Err(Error::Forbidden);
@@ -38,8 +45,8 @@ pub(super) fn subject(
         ("owner_id".into(), Value::String(uid.into())),
         ("tenant_id".into(), Value::String(tenant.into())),
     ]);
-    let input = build_input(&user, "billing:write", &resource, services.roles)
-        .map_err(|_| Error::Forbidden)?;
+    let input =
+        build_input(&user, permission, &resource, services.roles).map_err(|_| Error::Forbidden)?;
     if !services
         .opa
         .evaluate(Rule::Access, &input)

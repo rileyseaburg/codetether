@@ -8,3 +8,6 @@ test_self_billing_foreign_tenant_denied if { not access.allow with input as obje
 test_self_billing_unscoped_key_denied if { not access.allow with input as object.union(billing_input,{"user":object.union(billing_input.user,{"auth_source":"api_key"})}) }
 test_self_billing_scoped_key if { access.allow with input as object.union(billing_input,{"user":object.union(billing_input.user,{"auth_source":"api_key","scopes":["billing:write"]})}) }
 test_self_billing_workload_denied if { not access.allow with input as object.union(billing_input,{"user":object.union(billing_input.user,{"auth_source":"spiffe"})}) }
+
+test_self_billing_read if { access.allow with input as object.union(billing_input,{"action":"billing:read"}) }
+test_self_billing_read_key_scopes if { not access.allow with input as object.union(billing_input,{"action":"billing:read","user":object.union(billing_input.user,{"auth_source":"api_key","scopes":["billing:write"]})}) }

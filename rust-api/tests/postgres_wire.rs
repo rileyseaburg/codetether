@@ -2328,6 +2328,7 @@ fn exercise_conversation_runtime(
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_billing_portal(db, &runtime, now);
     exercise_billing_checkout(db, &runtime, now);
+    exercise_user_billing_status(db, &runtime);
     {
         let request=codetether_api::http::Request{method:"POST".into(),target:codetether_api::postgres::billing_portal_http::PATH.into(),headers:vec![],trailers:vec![],body:br#"{"return_url":"https://app.example/account"}"#.to_vec()};
         assert_eq!(runtime.handle(&request,now).unwrap().status,401);
@@ -10559,4 +10560,28 @@ fn exercise_billing_checkout<A>(db:&Database,runtime:&codetether_api::postgres::
         req.target=billing_portal_http::PATH.into();req.body=br#"{"return_url":"https://app.example/account"}"#.to_vec();assert_eq!(run(&req).status,503);
     }
     c.batch("DELETE FROM stripe_creation_operations WHERE user_id='checkout-native'; DELETE FROM users WHERE id='checkout-native'").unwrap();
+}
+
+fn exercise_user_billing_status<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+    use codetether_api::{json::{self,Object,Value},http::Request,policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{user_billing_status::{handle,PATH},loop_http::Services}};
+    struct Identity(&'static str,&'static str,&'static str);
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{
+        let Value::Object(mut o)=json::parse(r#"{"user_id":"billing-status-user","tenant_id":"t1","auth_source":"keycloak","roles":["viewer"],"scopes":[]}"#).unwrap() else{panic!()};
+        o.insert("tenant_id".into(),Value::String(self.0.into()));o.insert("auth_source".into(),Value::String(self.1.into()));o.insert("scopes".into(),Value::Array(vec![Value::String(self.2.into())]));Ok(o)
+    }}
+    let mut c=db.connect();c.batch("INSERT INTO users(id,email,password_hash,tenant_id,status,tier_id,tasks_used_this_month,tasks_limit,concurrency_limit,max_runtime_seconds,stripe_subscription_status,stripe_current_period_end) VALUES ('billing-status-user','status@example.invalid','unused','t1','active','pro',12,99,7,3600,'active','2026-11-23T10:20:30.123456+02:00')").unwrap();
+    let mut req=Request{method:"GET".into(),target:PATH.into(),headers:vec![],trailers:vec![],body:vec![]};
+    let run=|req:&Request,identity:&Identity|handle(req,identity,Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles});
+    let response=run(&req,&Identity("t1","keycloak",""));assert_eq!(response.status,200);
+    let Value::Object(result)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else{panic!()};
+    assert_eq!(result.len(),8);assert_eq!(result.get("tier"),Some(&Value::String("pro".into())));assert_eq!(result.get("tasks_used"),Some(&Value::from(12_u64)));assert_eq!(result.get("tasks_limit"),Some(&Value::from(99_u64)));assert_eq!(result.get("current_period_end"),Some(&Value::String("2026-11-23T08:20:30.123456+00:00".into())));
+    assert_eq!(run(&req,&Identity("t1","api_key","billing:read")).status,200);
+    assert_eq!(run(&req,&Identity("t1","api_key","billing:write")).status,403);
+    assert_eq!(run(&req,&Identity("t2","keycloak","")).status,404);
+    req.target.push_str("?user_id=somebody-else");assert_eq!(run(&req,&Identity("t1","keycloak","")).status,422);req.target=PATH.into();
+    req.method="POST".into();assert_eq!(run(&req,&Identity("t1","keycloak","")).status,405);req.method="GET".into();
+    c.batch("UPDATE users SET tier_id=NULL,tasks_used_this_month=0,tasks_limit=0,concurrency_limit=0,max_runtime_seconds=0,stripe_subscription_status=NULL,stripe_current_period_end=NULL WHERE id='billing-status-user'").unwrap();
+    let response=run(&req,&Identity("t1","keycloak",""));assert_eq!(response.status,200);
+    assert_eq!(json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap(),json::parse(r#"{"tier":"free","tier_name":"Free","stripe_subscription_status":null,"current_period_end":null,"tasks_used":0,"tasks_limit":10,"concurrency_limit":1,"max_runtime_seconds":600}"#).unwrap());
+    c.batch("DELETE FROM users WHERE id='billing-status-user'").unwrap();
 }

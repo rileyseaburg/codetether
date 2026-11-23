@@ -2137,6 +2137,15 @@ conflict, unknown-outcome, and no-store behavior match the portal route.
 The Python user checkout route and its request/response models are removed.
 `a2a_server/user_billing.py` is removed after its last caller migrated; its two
 unused task-limit helpers had no remaining callers. Active task-limit enforcement
-still uses the database functions. The user billing-status route and separate
-tenant billing API remain to be migrated. Route both native user billing paths
+still uses the database functions. The separate tenant billing API remains to be migrated. Route both native user billing paths
 to the Rust listener when deploying these changes.
+
+
+`GET /v1/users/billing/status` is now native; its Python route and response model
+are removed. It requires a live identity and the self-billing `billing:read`
+permission, reads only that active user's row in the verified tenant, and rejects
+caller-supplied user selectors. It returns the existing eight fields, including
+legacy zero/null defaults and `datetime.isoformat()`-compatible UTC timestamps.
+This read-only route needs PostgreSQL and OPA, but no Stripe gateway or billing
+worker enable flag. Responses disable caching. The separate tenant billing API
+remains in Python.

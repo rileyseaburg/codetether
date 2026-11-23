@@ -163,6 +163,7 @@ impl<A: Authenticate> Runtime<A> {
         let token_pricing = path == super::token_pricing::PATH;
         let token_credits = path == super::token_credits::PATH;
         let billing_portal = matches!(path, super::billing_portal_http::PATH | super::billing_portal_http::CHECKOUT_PATH);
+        let user_billing_status = path == super::user_billing_status::PATH;
         let billing_usage = path == super::billing_usage::PATH;
         let token_budget = path == super::token_budget::PATH;
         let transcript_ingest = super::transcript_ingest::route(path).is_some();
@@ -227,6 +228,7 @@ impl<A: Authenticate> Runtime<A> {
             && !token_pricing
             && !token_credits
             && !billing_portal
+            && !user_billing_status
             && !billing_usage
             && !token_budget
             && !transcript_ingest
@@ -284,6 +286,9 @@ impl<A: Authenticate> Runtime<A> {
         }
         if billing_portal {
             return Some(super::billing_portal_http::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},now,self.billing_portal.as_ref()));
+        }
+        if user_billing_status {
+            return Some(super::user_billing_status::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));
         }
         if billing_usage {
             return Some(super::billing_usage::handle(request, &identity, super::loop_http::Services {

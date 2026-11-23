@@ -634,3 +634,5 @@ pub mod billing_portal;
 pub mod billing_portal_http;
 
 pub mod billing_checkout;
+
+pub mod user_billing_status;

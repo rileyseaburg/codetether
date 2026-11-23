@@ -76,7 +76,7 @@ reasons contains reason if {
 # A verified user may manage their own subscription without a platform billing
 # administrator role. API keys remain subject to api_keys scope enforcement.
 self_billing if {
-    input.action == "billing:write"
+    input.action in {"billing:read", "billing:write"}
     input.resource.type == "user_billing"
     input.resource.owner_id == input.user.user_id
     input.user.user_id != ""
