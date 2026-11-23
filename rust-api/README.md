@@ -4529,3 +4529,19 @@ Legacy audits retain their stricter exact-tip rule. Reads check authorization
 before and after HTTP requests; API failures do not become proof of durability.
 These components do not yet run the cleanup loop: Pod transport, transactional
 evidence storage, TTL patching and scheduler integration remain outstanding.
+
+The Kubernetes adapter now reads complete Pod snapshots for a bound Job and
+schedules TTL cleanup with a conditional merge patch. Pod pages use the same
+bounded, consistent-snapshot checks as Job listings; each Pod must have exactly
+one controlling owner matching the Job's name and UID. Partial lists, changed
+collection versions and Pods from a replacement Job cannot prove absence.
+
+Cleanup requires a terminal Job observation and includes that Job's UID and
+resource version in the patch, following Kubernetes'
+[conditional update contract](https://kubernetes.io/docs/reference/using-api/api-concepts/).
+The adapter verifies the returned identity and TTL. Failed or lost responses,
+conflicts and authorization revocation after submission remain outcome-unknown
+and are never retried by this method. Callers must persist terminal evidence
+and cleanup eligibility first; runtime persistence and scheduler wiring remain
+outstanding. Tests exercise Pod pagination/ownership, expired snapshots,
+conditional patch contents, replacement identities and uncertain outcomes.

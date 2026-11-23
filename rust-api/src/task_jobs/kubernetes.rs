@@ -140,7 +140,26 @@ impl Client {
     /// Return the complete consistent collection, or no collection at all.
     /// A 410, changed resourceVersion, duplicate name/UID or continuation cycle
     /// invalidates the scan; admission must wait for a fresh scan.
-    pub fn list(&self, mut authorize: impl FnMut() -> bool) -> Result<Vec<Object>, Error> {
+    pub fn list(&self, authorize: impl FnMut() -> bool) -> Result<Vec<Object>, Error> {
+        self.collection(
+            &format!(
+                "{}?labelSelector=codetether.io%2Ftask-job%3Dtrue&limit=100",
+                self.root()
+            ),
+            "batch/v1",
+            "JobList",
+            |job| self.validate_job(job),
+            authorize,
+        )
+    }
+    fn collection(
+        &self,
+        root: &str,
+        api: &str,
+        kind: &str,
+        validate: impl Fn(&Object) -> Result<(), Error>,
+        mut authorize: impl FnMut() -> bool,
+    ) -> Result<Vec<Object>, Error> {
         let started = Instant::now();
         let mut cursor = String::new();
         let mut cursors = BTreeSet::new();
@@ -153,10 +172,7 @@ impl Client {
             if started.elapsed() >= Duration::from_secs(30) {
                 return Err(Error::Unavailable);
             }
-            let mut path = format!(
-                "{}?labelSelector=codetether.io%2Ftask-job%3Dtrue&limit=100",
-                self.root()
-            );
+            let mut path = root.to_owned();
             if !cursor.is_empty() {
                 path.push_str("&continue=");
                 path.push_str(&encode(&cursor));
@@ -172,7 +188,7 @@ impl Client {
                 return Err(Error::Unavailable);
             }
             let page = parse(&response.body)?;
-            if text(&page, "apiVersion")? != "batch/v1" || text(&page, "kind")? != "JobList" {
+            if text(&page, "apiVersion")? != api || text(&page, "kind")? != kind {
                 return Err(Error::Binding);
             }
             let meta = object(&page, "metadata")?;
@@ -208,7 +224,7 @@ impl Client {
                 let Value::Object(job) = item else {
                     return Err(Error::Unavailable);
                 };
-                self.validate_job(job)?;
+                validate(job)?;
                 let meta = object(job, "metadata")?;
                 if !names.insert(text(meta, "name")?.to_owned())
                     || !uids.insert(text(meta, "uid")?.to_owned())
@@ -354,5 +370,113 @@ impl Client {
             Ok(current)
         })();
         observed.map_err(|_| Error::OutcomeUnknown)
+    }
+}
+
+impl Client {
+    /// Complete snapshot of Pods controlled by this exact Job UID. A name
+    /// selector alone cannot distinguish a deleted Job from its replacement.
+    pub fn pods(
+        &self,
+        scope: &Scope<'_>,
+        job: &Object,
+        authorize: impl FnMut() -> bool,
+    ) -> Result<Vec<Object>, Error> {
+        if !scope_valid(scope) {
+            return Err(Error::Invalid);
+        }
+        self.bound(job, scope)?;
+        let uid = text(object(job, "metadata")?, "uid")?;
+        self.collection(
+            &format!("/api/v1/namespaces/{}/pods?labelSelector=batch.kubernetes.io%2Fjob-name%3D{}&limit=100", self.namespace, encode(scope.name)),
+            "v1", "PodList", |pod| {
+                let meta = object(pod, "metadata")?;
+                if text(pod, "apiVersion")? != "v1" || text(pod, "kind")? != "Pod"
+                    || text(meta, "namespace")? != self.namespace
+                    || !opaque(text(meta, "name")?) || !opaque(text(meta, "uid")?)
+                    || !opaque(text(meta, "resourceVersion")?) {
+                    return Err(Error::Binding)
+                }
+                let Some(Value::Array(owners)) = meta.get("ownerReferences") else { return Err(Error::Binding) };
+                let mut controllers = 0;
+                for owner in owners {
+                    let Value::Object(owner) = owner else { return Err(Error::Binding) };
+                    if owner.get("controller") == Some(&Value::Bool(true)) {
+                        controllers += 1;
+                        if text(owner, "apiVersion")? != "batch/v1" || text(owner, "kind")? != "Job"
+                            || text(owner, "name")? != scope.name || text(owner, "uid")? != uid {
+                            return Err(Error::Binding)
+                        }
+                    }
+                }
+                if controllers != 1 { return Err(Error::Binding) }
+                Ok(())
+            }, authorize,
+        )
+    }
+    /// Caller must have durably recorded terminal evidence and cleanup
+    /// eligibility. UID and resourceVersion prevent patching replacement or
+    /// concurrently changed work. An uncertain response is never retried here.
+    pub fn schedule_cleanup(
+        &self,
+        scope: &Scope<'_>,
+        job: &Object,
+        ttl: u32,
+        mut authorize: impl FnMut() -> bool,
+    ) -> Result<Object, Error> {
+        if !scope_valid(scope) || ttl > i32::MAX as u32 {
+            return Err(Error::Invalid);
+        }
+        self.bound(job, scope)?;
+        let Some(Value::Array(conditions)) = object(job, "status")?.get("conditions") else {
+            return Err(Error::Invalid);
+        };
+        if !conditions.iter().any(|c| matches!(c, Value::Object(c) if matches!(text(c,"type"), Ok("Complete" | "Failed")) && text(c,"status") == Ok("True"))) {
+            return Err(Error::Invalid)
+        }
+        let meta = object(job, "metadata")?;
+        let uid = text(meta, "uid")?;
+        let rv = text(meta, "resourceVersion")?;
+        let patch = Value::Object(Object::from([
+            (
+                "metadata".into(),
+                Value::Object(Object::from([
+                    ("uid".into(), Value::String(uid.into())),
+                    ("resourceVersion".into(), Value::String(rv.into())),
+                ])),
+            ),
+            (
+                "spec".into(),
+                Value::Object(Object::from([(
+                    "ttlSecondsAfterFinished".into(),
+                    Value::from(u64::from(ttl)),
+                )])),
+            ),
+        ]));
+        authorized(&mut authorize)?;
+        let response = self
+            .http
+            .merge_patch_json(
+                &format!("{}/{}", self.root(), scope.name),
+                json::encode(&patch).as_bytes(),
+            )
+            .map_err(|_| Error::OutcomeUnknown)?;
+        // Even rejection responses are conservatively reconciled by lookup.
+        if response.status != 200 {
+            return Err(Error::OutcomeUnknown);
+        }
+        let result = (|| {
+            authorized(&mut authorize)?;
+            let updated = parse(&response.body)?;
+            self.bound(&updated, scope)?;
+            if text(object(&updated, "metadata")?, "uid")? != uid
+                || object(&updated, "spec")?.get("ttlSecondsAfterFinished")
+                    != Some(&Value::from(u64::from(ttl)))
+            {
+                return Err(Error::Binding);
+            }
+            Ok(updated)
+        })();
+        result.map_err(|_| Error::OutcomeUnknown)
     }
 }

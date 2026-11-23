@@ -301,3 +301,172 @@ fn template_is_scoped_and_pre_authorization_does_not_contact_the_gateway() {
     );
     assert!(listener.accept().is_err());
 }
+
+fn pod(uid: &str, owner: &str) -> Object {
+    let Value::Object(pod) = json::parse(&format!(r#"{{"apiVersion":"v1","kind":"Pod","metadata":{{"name":"pod-{uid}","namespace":"test","uid":"{uid}","resourceVersion":"9","ownerReferences":[{{"apiVersion":"batch/v1","kind":"Job","name":"ct-task-test","uid":"{owner}","controller":true}}]}}}}"#)).unwrap() else {panic!()};
+    pod
+}
+fn pod_page(version: &str, next: &str, pods: Vec<Object>) -> String {
+    let Value::Object(mut page) = json::parse(&page(version, next, pods)).unwrap() else {
+        panic!()
+    };
+    page.insert("apiVersion".into(), Value::String("v1".into()));
+    page.insert("kind".into(), Value::String("PodList".into()));
+    encoded(page)
+}
+const PODS: &str = "/api/v1/namespaces/test/pods?labelSelector=batch.kubernetes.io%2Fjob-name%3Dct-task-test&limit=100";
+#[test]
+fn pods_require_complete_snapshot_and_exact_controller_uid() {
+    let (client, handle) = server(vec![
+        reply(
+            "GET",
+            PODS,
+            200,
+            pod_page("10", "next+page", vec![pod("1", "uid-1")]),
+        ),
+        reply(
+            "GET",
+            format!("{PODS}&continue=next%2Bpage"),
+            200,
+            pod_page("10", "", vec![pod("2", "uid-1")]),
+        ),
+    ]);
+    assert_eq!(client.pods(&scope(), &job(), || true).unwrap().len(), 2);
+    assert_eq!(handle.join().unwrap().len(), 2);
+    let (client, handle) = server(vec![reply(
+        "GET",
+        PODS,
+        200,
+        pod_page("10", "", vec![pod("1", "replacement-job")]),
+    )]);
+    assert_eq!(client.pods(&scope(), &job(), || true), Err(Error::Binding));
+    handle.join().unwrap();
+}
+#[test]
+fn partial_or_changed_pod_snapshots_cannot_prove_absence() {
+    for second in [
+        reply("GET", format!("{PODS}&continue=next"), 410, "{}"),
+        reply(
+            "GET",
+            format!("{PODS}&continue=next"),
+            200,
+            pod_page("11", "", vec![]),
+        ),
+    ] {
+        let (client, handle) = server(vec![
+            reply("GET", PODS, 200, pod_page("10", "next", vec![])),
+            second,
+        ]);
+        assert_eq!(
+            client.pods(&scope(), &job(), || true),
+            Err(Error::Unavailable)
+        );
+        handle.join().unwrap();
+    }
+    let (client, handle) = server(vec![reply("GET", PODS, 200, pod_page("10", "", vec![]))]);
+    let mut calls = 0;
+    assert_eq!(
+        client.pods(&scope(), &job(), || {
+            calls += 1;
+            calls == 1
+        }),
+        Err(Error::Forbidden)
+    );
+    handle.join().unwrap();
+}
+fn finished_job() -> Object {
+    let mut j = job();
+    j.insert(
+        "status".into(),
+        json::parse(r#"{"conditions":[{"type":"Complete","status":"True"}]}"#).unwrap(),
+    );
+    j
+}
+fn cleaned_job() -> Object {
+    let mut j = finished_job();
+    let Some(Value::Object(mut spec)) = j.remove("spec") else {
+        panic!()
+    };
+    spec.insert("ttlSecondsAfterFinished".into(), Value::from(900_u64));
+    j.insert("spec".into(), Value::Object(spec));
+    j
+}
+#[test]
+fn cleanup_patch_pins_uid_and_resource_version_and_uses_merge_patch() {
+    let (client, handle) = server(vec![reply(
+        "PATCH",
+        format!("{ROOT}/ct-task-test"),
+        200,
+        encoded(cleaned_job()),
+    )]);
+    assert_eq!(
+        client
+            .schedule_cleanup(&scope(), &finished_job(), 900, || true)
+            .unwrap(),
+        cleaned_job()
+    );
+    let requests = handle.join().unwrap();
+    assert_eq!(requests.len(), 1);
+    let request = &requests[0];
+    assert!(
+        request
+            .headers
+            .iter()
+            .any(|h| h.name.eq_ignore_ascii_case("content-type")
+                && h.value == b"application/merge-patch+json")
+    );
+    assert_eq!(json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap(),json::parse(r#"{"metadata":{"uid":"uid-1","resourceVersion":"7"},"spec":{"ttlSecondsAfterFinished":900}}"#).unwrap());
+}
+#[test]
+fn cleanup_never_retries_uncertain_response_or_accepts_replacement() {
+    let (client, handle) = server(vec![reply(
+        "PATCH",
+        format!("{ROOT}/ct-task-test"),
+        200,
+        encoded(cleaned_job()),
+    )]);
+    let mut checks = 0;
+    assert_eq!(
+        client.schedule_cleanup(&scope(), &finished_job(), 900, || {
+            checks += 1;
+            checks == 1
+        }),
+        Err(Error::OutcomeUnknown)
+    );
+    assert_eq!(handle.join().unwrap().len(), 1);
+    let mut replaced = cleaned_job();
+    let Some(Value::Object(mut meta)) = replaced.remove("metadata") else {
+        panic!()
+    };
+    meta.insert("uid".into(), Value::String("replacement".into()));
+    replaced.insert("metadata".into(), Value::Object(meta));
+    for (status, body) in [
+        (0, String::new()),
+        (409, "{}".into()),
+        (200, encoded(replaced)),
+        (200, encoded(finished_job())),
+    ] {
+        let (client, handle) = server(vec![reply(
+            "PATCH",
+            format!("{ROOT}/ct-task-test"),
+            status,
+            body,
+        )]);
+        assert_eq!(
+            client.schedule_cleanup(&scope(), &finished_job(), 900, || true),
+            Err(Error::OutcomeUnknown)
+        );
+        assert_eq!(handle.join().unwrap().len(), 1);
+    }
+    let (client, handle) = server(vec![]);
+    assert!(
+        client
+            .schedule_cleanup(&scope(), &job(), 900, || true)
+            .is_err()
+    );
+    assert_eq!(
+        client.schedule_cleanup(&scope(), &finished_job(), 900, || false),
+        Err(Error::Forbidden)
+    );
+    assert_eq!(handle.join().unwrap().len(), 0);
+}
