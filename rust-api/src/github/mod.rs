@@ -50,3 +50,5 @@ pub mod incident;
 pub mod incident_search;
 
 pub mod issue_create;
+
+pub mod workspace_credentials;

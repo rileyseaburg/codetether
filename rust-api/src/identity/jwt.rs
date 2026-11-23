@@ -135,7 +135,7 @@ impl RsaPublicKey {
     pub fn exponent(&self) -> &[u8] {
         &self.exponent
     }
-    fn parse(key: &Object) -> Result<Self, Error> {
+    pub(crate) fn parse(key: &Object) -> Result<Self, Error> {
         Self::parse_use(key, "sig")
     }
     pub(super) fn parse_svid(key: &Object) -> Result<Self, Error> {

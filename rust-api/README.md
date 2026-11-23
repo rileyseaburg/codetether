@@ -8916,10 +8916,10 @@ Authorization is checked through Vault operations and again before returning
 material. Callers must revalidate workload identity, current workspace assignment,
 and the bound remote in that callback.
 
-This storage layer is not yet the HTTP credential endpoint. Native GitHub App
-installation-token minting for workspace credentials and endpoint wiring remain;
-the Python credential path is retained until they are implemented. Real Vault
-tests cover tenant separation, record ownership, repository mismatch, CAS conflicts,
+The HTTP worker delivery and user-management endpoints described below use this
+storage layer. GitHub App credentials use the separately configured minting path.
+The Python credential path remains until legacy import and client cutover finish.
+Real Vault tests cover tenant separation, record ownership, repository mismatch, CAS conflicts,
 revocation, expiry, and deleted-latest-version behavior.
 
 ### Worker Git credential delivery
@@ -8941,8 +8941,8 @@ Authentication, OPA permission, worker activity, workspace assignment, tenant,
 and exact stored remote are rechecked around Vault operations. A remote changed
 while Vault is being read prevents delivery. Missing configuration returns 503;
 missing credentials return 404; expired credentials return 409. GitHub App
-minting, credential management APIs, and legacy credential import remain migration
-work, so the Python credential implementation remains for now.
+minting and credential management are described below. Legacy credential import
+and client cutover remain, so the Python credential implementation is retained.
 
 ### Managing workspace Git tokens
 
@@ -8966,8 +8966,9 @@ POST remains the worker-only credential delivery operation. All responses use
 `Cache-Control: no-store`; management responses never include a stored token.
 Uncertain writes or authority changes after mutation return 503 and require
 reconciliation through version metadata. No automatic write retry is performed.
-Use `CODETETHER_GIT_VAULT_FILE` for the dedicated Vault connection. Native GitHub
-App token minting and legacy unscoped credential import remain outstanding.
+Use `CODETETHER_GIT_VAULT_FILE` for the dedicated Vault connection. GitHub App
+minting uses the separate configuration below; legacy unscoped import remains
+outstanding.
 
 ### GitHub App signing backend
 
@@ -8981,10 +8982,51 @@ Responses must carry the same version and a canonical Base64 RSA signature.
 Compose this adapter with `github::session::Session`, which verifies returned
 signatures against the configured RSA public key before sending an App JWT to
 GitHub. The transport alone does not establish signature validity or authorize
-an installation/repository. Workspace GitHub App credential delivery is still
-being wired; PAT/OAuth delivery is already available.
+an installation/repository. Workspace GitHub App credential delivery below
+composes this signer with the verified session and explicit repository bindings.
 
 Tests verify the request/response contract, reject a mismatched version or revoked
 request, and use an isolated real Vault Transit key to sign and verify before and
 after rotation. Test setup uses the Vault/base64 command-line tools; the Rust
 signing adapter invokes no subprocess and has no third-party crate dependency.
+
+### GitHub App workspace credentials
+
+Set `CODETETHER_GITHUB_CREDENTIAL_FILE` to an operator-managed JSON file to enable
+GitHub App delivery on the worker credential endpoint. Required fields are:
+
+```json
+{
+  "github_address": "127.0.0.1:9101",
+  "client_id": "Iv1.example",
+  "public_jwk": {"kty":"RSA","alg":"RS256","use":"sig","n":"PUBLIC_MODULUS","e":"AQAB"},
+  "transit_address": "127.0.0.1:9102",
+  "transit_token_file": "/run/secrets/github-transit-token",
+  "transit_mount": "transit",
+  "transit_key": "github-app",
+  "transit_version": 1,
+  "repositories": [
+    {"tenant_id":"TENANT","workspace_id":"WORKSPACE","repository":"owner/repo","installation_id":7}
+  ]
+}
+```
+
+The addresses must be loopback gateways; the GitHub gateway must verify TLS and
+pin its upstream to GitHub. The transit token needs signing permission for the
+configured key. `public_jwk` is the public key for that pinned Transit version;
+private JWK fields are rejected. Duplicate tenant/workspace bindings are rejected.
+
+For an explicitly bound workspace, its current Git URL must be exactly
+`https://github.com/owner/repo` or the `.git` form, and the helper request must match
+that remote. The API signs through Vault, verifies the App JWT signature locally,
+and requests an installation token restricted to the configured repository.
+Live worker/workspace authorization is repeated across those steps. No App token
+is persisted in task metadata or the PAT store, and each request uses a fresh
+session. Configured App delivery failures do not fall back to a PAT. Unbound
+workspaces continue using the scoped PAT/OAuth store.
+
+Configuration is loaded per request. The Python credential path remains until
+legacy-record import and final client cutover are complete. Tests use a known RSA
+fixture and local fake gateways to cover the combined signing/exchange path,
+invalid signatures, revoked authorization, and wrong repository/tenant bindings;
+they do not call a production GitHub installation.

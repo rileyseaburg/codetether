@@ -62,6 +62,16 @@ pub fn handle(
     services: Services<'_>,
     store: Option<&Store>,
     now: &Timestamp,
+    authenticate: impl FnMut() -> Result<(WorkerIdentity, Object), AccessError>,
+) -> Response {
+    handle_with_github(request, services, store, now, None, authenticate)
+}
+pub fn handle_with_github(
+    request: &Request,
+    services: Services<'_>,
+    store: Option<&Store>,
+    now: &Timestamp,
+    github: Option<&crate::github::workspace_credentials::Config>,
     mut authenticate: impl FnMut() -> Result<(WorkerIdentity, Object), AccessError>,
 ) -> Response {
     let Some(workspace) = route(request.path()) else {
@@ -107,6 +117,30 @@ pub fn handle(
         remote.matches_credential_request(&body).is_err()
     }) {
         return failure(403, "git_remote_mismatch");
+    }
+    if let Some(github) = github.filter(|g| g.bound(&owner.0, &workspace)) {
+        return match github.mint(
+            &owner.0,
+            &workspace,
+            &owner.2,
+            &body,
+            || {
+                authorize(&workspace, &services, &mut authenticate)
+                    .ok()
+                    .as_ref()
+                    == Some(&owner)
+            },
+            || {
+                Timestamp::now_naive_utc()
+                    .map_err(|_| crate::github::installation_token::Error::Unavailable)
+            },
+        ) {
+            Ok(material) => no_store(Response::json(200, &material)),
+            Err(crate::github::installation_token::Error::Forbidden) => {
+                failure(403, "github_credential_forbidden")
+            }
+            Err(_) => failure(503, "github_credential_unavailable"),
+        };
     }
     let Some(store) = store else {
         return failure(503, "git_vault_unavailable");

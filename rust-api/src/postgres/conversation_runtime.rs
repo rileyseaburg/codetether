@@ -214,7 +214,8 @@ impl<A: Authenticate> Runtime<A> {
             if request.method != "POST" {
                 return Some(super::git_credential_management::handle(request,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},store.as_ref(),||self.authentication.authenticate(request)?.verify()));
             }
-            return Some(super::git_credential_http::handle(request,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},store.as_ref(),now,|| {
+            let github=match crate::github::workspace_credentials::Config::from_env(){Ok(v)=>v,Err(_)=>return Some(super::execution_rest::failure(503,"github_credential_configuration_unavailable"))};
+            return Some(super::git_credential_http::handle_with_github(request,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},store.as_ref(),now,github.as_ref(),|| {
                 let identity=self.authentication.authenticate(request)?;
                 let worker=worker_sync::IdentityVerifier::verify_worker(&identity).map_err(|e|match e {
                     worker_sync::Error::Unauthenticated=>AccessError::Unauthenticated,
