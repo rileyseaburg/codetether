@@ -1,6 +1,6 @@
 //! Storage phase of workspace removal. The lifecycle coordinator must tear down
 //! local/remote runtimes before calling this operation; this module does no I/O
-//! outside PostgreSQL and is not yet exposed as a deletion endpoint.
+//! outside PostgreSQL; workspace_remove_http provides the authorized endpoint.
 use super::{
     Transaction,
     execution_claim::{Error, command, one, rows},

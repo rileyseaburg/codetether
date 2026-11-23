@@ -5922,8 +5922,15 @@ operations, and rechecks authorization before commit. It explicitly removes
 tasks, sessions, messages, outputs, run audits, and workspace watch controls.
 An unconfirmed commit returns `OutcomeUnknown`; the caller must reconcile it.
 
-This storage phase is not yet a public DELETE endpoint. Native orchestration
-still needs to stop owned processes, complete remote/VM cleanup, coordinate
-background producers and registry/cache cleanup, and only then invoke storage
-removal. The Python deletion adapter remains until that lifecycle is connected;
-the storage function alone is not evidence that workspace deletion is migrated.
+The native `DELETE /v1/agent/workspaces/{id}` route and MCP `delete_codebase`
+now invoke this storage phase after checking `codebases:delete` and workspace
+write access. They stop a local agent only when the configured runtime owns it.
+Deletion requires an empty body and no query parameters; MCP takes only
+`codebase_id`. Success removes stored history, not source files. Missing or
+foreign bindings fail closed with 403. Active work or recorded runtime resources
+return 409; unknown commits return the workspace ID for reconciliation, including
+in MCP tool errors. There is no forced-deletion flag or automatic retry.
+
+Remote/VM teardown and legacy registry/cache cleanup remain migration gaps.
+The Python deletion adapter remains until that lifecycle is connected. Runtime
+configuration or a Knative service must not be manually cleared to bypass cleanup.

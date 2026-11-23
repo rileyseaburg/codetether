@@ -360,6 +360,16 @@ operation. There is no server-wide active workspace or working-directory fallbac
 The former `set_active_codebase`, `get_active_codebase`, and
 `get_current_codebase` tools have been retired.
 
+### delete_codebase
+
+Pass the explicit `codebase_id` to remove a quiescent workspace registration
+and its stored tasks, execution runs, sessions, and messages. This requires
+workspace delete permission. An owned local agent is stopped; source files
+are not removed. Active work and recorded remote runtimes block removal until
+they are cleaned up. Remote/VM teardown is not yet automatic in the Rust API.
+An uncertain commit includes the workspace ID so clients can check the outcome
+instead of blindly retrying.
+
 ---
 
 ## All Available Tools
@@ -382,6 +392,7 @@ The former `set_active_codebase`, `get_active_codebase`, and
 | `get_agent_card` | Agents | Get server's agent card |
 | `list_codebases` | Codebases | List all codebases |
 | `get_codebase` | Codebases | Read an explicitly selected codebase |
+| `delete_codebase` | Codebases | Remove a quiescent workspace and its stored history |
 | `search_tools` | Discovery | Search available tools |
 | `get_tool_schema` | Discovery | Get tool parameter schema |
 | `ralph_create_run` | Ralph | Start autonomous development |

@@ -9,6 +9,7 @@ use crate::{
 };
 pub fn definitions() -> Vec<Value> {
     let Value::Array(v)=json::parse(r#"[
+ {"name":"delete_codebase","description":"Remove a quiescent workspace registration and its stored tasks, runs, sessions, and messages. Owned local agents are stopped. Returns an error while active work or remote runtime cleanup remains. Does not delete source files.","inputSchema":{"type":"object","properties":{"codebase_id":{"type":"string","minLength":1,"maxLength":512}},"required":["codebase_id"],"additionalProperties":false}},
  {"name":"create_codebase","description":"Request workspace registration. An active worker validates the remote path before activation; optional worker_id selects that worker.","inputSchema":{"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":255},"path":{"type":"string","minLength":1,"maxLength":4096},"description":{"type":"string"},"worker_id":{"type":"string","minLength":1,"maxLength":512}},"required":["name","path"],"additionalProperties":false}},
  {"name":"list_codebases","description":"List all registered workspaces in your tenant.","inputSchema":{"type":"object","properties":{},"additionalProperties":false}},
  {"name":"get_codebase","description":"Read a registered workspace in your tenant.","inputSchema":{"type":"object","properties":{"codebase_id":{"type":"string","minLength":1,"maxLength":512}},"required":["codebase_id"],"additionalProperties":false}}
@@ -46,21 +47,55 @@ pub fn invoke<A>(
         format!("/v1/agent/workspaces/{encoded}")
     };
     let request = Request {
-        method: "GET".into(),
+        method: if name == "delete_codebase" {
+            "DELETE"
+        } else {
+            "GET"
+        }
+        .into(),
         target,
         headers: vec![],
         trailers: vec![],
         body: vec![],
     };
-    let response = super::workspace_http::handle(
-        &request,
-        identity,
-        &runtime.database,
-        &runtime.opa,
-        &runtime.roles,
-        now,
-    )
-    .ok_or(HandlerError::Unavailable)?;
+    let response = if name == "delete_codebase" {
+        super::workspace_remove_http::handle(
+            &request,
+            identity,
+            super::loop_http::Services {
+                database: &runtime.database,
+                opa: &runtime.opa,
+                roles: &runtime.roles,
+            },
+            runtime.local_runtime.as_ref(),
+        )
+    } else {
+        super::workspace_http::handle(
+            &request,
+            identity,
+            &runtime.database,
+            &runtime.opa,
+            &runtime.roles,
+            now,
+        )
+        .ok_or(HandlerError::Unavailable)?
+    };
+    if name == "delete_codebase" {
+        match response.status {
+            401 => return Err(HandlerError::Unauthorized),
+            403 => return Err(HandlerError::Forbidden),
+            422 => return Err(HandlerError::InvalidParams),
+            _ => (),
+        }
+        let mut body = json::parse(
+            std::str::from_utf8(&response.body).map_err(|_| HandlerError::Unavailable)?,
+        )
+        .map_err(|_| HandlerError::Unavailable)?;
+        if let Value::Object(ref mut object) = body {
+            object.insert("codebase_id".into(), args["codebase_id"].clone());
+        }
+        return output(response, body);
+    }
     match response.status {
         401 => return Err(HandlerError::Unauthorized),
         403 => return Err(HandlerError::Forbidden),

@@ -41,6 +41,7 @@ pub fn invoke<A>(
             | "list_codebases"
             | "get_codebase"
             | "create_codebase"
+            | "delete_codebase"
             | "get_queue_stats"
             | "list_task_runs"
             | "search_tools"
@@ -74,7 +75,7 @@ pub fn invoke<A>(
         };
         if matches!(
             name.as_str(),
-            "list_codebases" | "get_codebase" | "create_codebase"
+            "list_codebases" | "get_codebase" | "create_codebase" | "delete_codebase"
         ) {
             return super::mcp_workspaces::invoke(name, args, runtime, &Verified(user), now);
         }

@@ -970,6 +970,17 @@ fn exercise_runtime_authentication(tcp: bool, scram: bool) {
         stop_request.target="/v1/agent/workspaces/w1/interrupt".into();let interrupted=stop(&stop_request);assert_eq!(interrupted.status,200);assert!(String::from_utf8(interrupted.body).unwrap().contains("owned_process_termination"));
         assert!(pending.join().unwrap().is_err(),"interrupt must release the in-flight prompt connection");
         assert_eq!(stop(&stop_request).status,501);
+        setup.query("INSERT INTO workspaces(id,name,path,tenant_id) VALUES('local-remove','Local removal',$1,'t1')",&[Some(db.dir.to_str().unwrap())]).unwrap();
+        let local_remove=access::authorize_workspace("local-remove",&identity,&reads,&opa,&roles).unwrap();
+        runtime.start(&local_remove).unwrap();
+        assert!(std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST,port)).is_ok());
+        let remove_request=Request{method:"DELETE".into(),target:"/v1/agent/workspaces/local-remove".into(),headers:vec![],body:vec![],trailers:vec![]};
+        let removed=codetether_api::postgres::workspace_remove_http::handle(&remove_request,&identity,codetether_api::postgres::loop_http::Services{database:&database,opa:&opa,roles:&roles},Some(&runtime));
+        assert_eq!(removed.status,200,"{}",String::from_utf8_lossy(&removed.body));
+        assert_eq!(runtime.stop(&local_remove).unwrap(),None);
+        assert!(std::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST,port)).is_err());
+        assert_eq!(setup.query("SELECT count(*)::text FROM workspaces WHERE id='local-remove'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+
         assert_eq!(setup.query("SELECT count(*)::text FROM session_messages WHERE session_id='s1' AND content='Native followup'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
 
 
@@ -2803,6 +2814,36 @@ fn exercise_conversation_runtime(
         405
     );
     assert_eq!(calls.load(Ordering::SeqCst), 15);
+    {
+        use codetether_api::json::{self,Value};
+        let mut c=db.connect();
+        c.batch("INSERT INTO workspaces(id,name,path,tenant_id) VALUES('http-remove','Delete','/remove','t1'),('mcp-remove','Delete','/remove','t1'),('busy-remove','Delete','/remove','t1'); INSERT INTO tasks(id,title,prompt,workspace_id,tenant_id,status) VALUES('busy-remove-task','Pending','Prompt','busy-remove','t1','pending')").unwrap();
+        assert_eq!(client.delete_json("/v1/agent/workspaces/w2",b"").unwrap().status,403);
+        assert_eq!(client.delete_json("/v1/agent/workspaces/http-remove?force=true",b"").unwrap().status,422);
+        assert_eq!(client.delete_json("/v1/agent/workspaces/http-remove",b"{}").unwrap().status,422);
+        assert_eq!(client.delete_json("/v1/agent/workspaces/busy-remove",b"").unwrap().status,409);
+        c.batch("UPDATE workspaces SET agent_config='{\"runtime\":\"vm\"}' WHERE id='http-remove'").unwrap();
+        assert_eq!(client.delete_json("/v1/agent/workspaces/http-remove",b"").unwrap().status,409);
+        c.batch("UPDATE workspaces SET agent_config='{}' WHERE id='http-remove'").unwrap();
+        assert_eq!(client.delete_json("/v1/agent/workspaces/http-remove",b"").unwrap().status,200);
+        assert_eq!(client.get_json("/v1/agent/workspaces/http-remove").unwrap().status,404);
+        let args=r#"{"codebase_id":"mcp-remove"}"#;
+        assert_eq!(mcp("tools/call",Some("delete_codebase"),args,false,false).status,401);
+        assert_eq!(mcp("tools/call",Some("delete_codebase"),r#"{"codebase_id":"w2"}"#,true,false).status,403);
+        assert_eq!(mcp("tools/call",Some("delete_codebase"),r#"{"codebase_id":"mcp-remove","force":true}"#,true,false).status,400);
+        c.batch("CREATE FUNCTION fail_mcp_remove() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER fail_mcp_remove AFTER DELETE ON workspaces DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_mcp_remove()").unwrap();
+        let failed=mcp("tools/call",Some("delete_codebase"),args,true,false);assert_eq!(failed.status,200);
+        let failed=String::from_utf8(failed.body).unwrap();assert!(failed.contains("workspace_removal_outcome_unknown"),"{failed}");assert!(failed.contains("mcp-remove"));
+        assert_eq!(c.query("SELECT count(*)::text FROM workspaces WHERE id='mcp-remove'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+        c.batch("DROP TRIGGER fail_mcp_remove ON workspaces; DROP FUNCTION fail_mcp_remove()").unwrap();
+        let removed=mcp("tools/call",Some("delete_codebase"),args,true,false);assert_eq!(removed.status,200);
+        let Value::Object(envelope)=json::parse(std::str::from_utf8(&removed.body).unwrap()).unwrap() else {panic!()};
+        let Value::Object(result)=&envelope["result"] else{panic!()};assert_eq!(result["isError"],Value::Bool(false));
+        let Value::Object(body)=&result["structuredContent"] else{panic!()};assert_eq!(body["codebase_id"],Value::String("mcp-remove".into()));
+        assert_eq!(client.get_json("/v1/agent/workspaces/mcp-remove").unwrap().status,404);
+        c.batch("DELETE FROM workspaces WHERE id='busy-remove'").unwrap();
+    }
+
     {
         use codetether_api::json::{self,Value};
         let args=r#"{"codebase_id":"w1","agent_name":"offline-named-recipient","message":"Named task body","priority":4,"deadline_seconds":60,"notify_email":"submission@example.test"}"#;

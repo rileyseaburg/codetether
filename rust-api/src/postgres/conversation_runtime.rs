@@ -766,6 +766,11 @@ impl<A: Authenticate> Runtime<A> {
                 now,
             );
         }
+        if workspaces && request.method == "DELETE" {
+            return Some(super::workspace_remove_http::handle(request, &identity, super::loop_http::Services {
+                database: &self.database, opa: &self.opa, roles: &self.roles,
+            }, self.local_runtime.as_ref()));
+        }
         if workspaces {
             return super::workspace_http::handle(
                 request,

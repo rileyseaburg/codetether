@@ -976,3 +976,5 @@ mod mcp_send_to_agent;
 mod deadline_recovery;
 
 pub mod workspace_remove;
+
+pub mod workspace_remove_http;
