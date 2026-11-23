@@ -2585,3 +2585,17 @@ number are validated; malformed responses and authorization revocation fail the
 lookup. The query's head parameter is encoded. A later admission transaction must
 still serialize local tasks, and remote state must be checked again before PR
 creation; this read alone cannot prevent concurrent external PR creation.
+
+`github::installation_token::exchange` exchanges an explicitly supplied signed
+app JWT for a repository-scoped installation token through the fixed loopback
+GitHub gateway. It sends the pinned REST version, requires 201, rechecks service
+authorization after the response, and validates expiry against a post-request
+clock sample. Tokens within 30 seconds of expiry are unusable; lifetimes over
+one hour plus clock allowance are rejected. The credential type has no Debug or
+serialization implementation and accepts the newer long installation-token
+format. Tokens must not be stored in task metadata.
+
+Protocol reference: [GitHub installation access tokens](https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app).
+App-JWT signing, trusted credential loading, refresh integration, and background
+inbox consumption remain unfinished. This exchange function alone does not make
+the GitHub workflow operational.
