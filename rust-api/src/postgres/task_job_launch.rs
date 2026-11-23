@@ -438,3 +438,83 @@ impl Journal {
         })
     }
 }
+
+impl Journal {
+    /// Adopt a gateway-observed legacy Job without issuing a creation request.
+    /// The receipt and task checkpoint commit together; adoption never grants
+    /// permission to POST, even if this Job subsequently disappears.
+    pub fn adopt(
+        &mut self,
+        observed: &Object,
+        mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let meta = object(observed, "metadata")?;
+        let uid = text(meta, "uid")?
+            .filter(|s| opaque(s))
+            .ok_or(Error::Invalid)?;
+        let version = text(meta, "resourceVersion")?
+            .filter(|s| opaque(s))
+            .ok_or(Error::Invalid)?;
+        if text(meta, "namespace")? != Some(&self.namespace) {
+            return Err(Error::Conflict);
+        }
+        let mut metadata = meta.clone();
+        for key in [
+            "uid",
+            "resourceVersion",
+            "managedFields",
+            "creationTimestamp",
+            "deletionTimestamp",
+            "deletionGracePeriodSeconds",
+            "generation",
+            "selfLink",
+        ] {
+            metadata.remove(key);
+        }
+        let mut spec = object(observed, "spec")?.clone();
+        spec.remove("ttlSecondsAfterFinished");
+        let manifest = Object::from([
+            (
+                "apiVersion".into(),
+                observed.get("apiVersion").cloned().ok_or(Error::Invalid)?,
+            ),
+            (
+                "kind".into(),
+                observed.get("kind").cloned().ok_or(Error::Invalid)?,
+            ),
+            ("metadata".into(), Value::Object(metadata)),
+            ("spec".into(), Value::Object(spec)),
+        ]);
+        let encoded = json::encode(&Value::Object(manifest.clone()));
+        if encoded.len() > 1_000_000 {
+            return Err(Error::Invalid);
+        }
+        self.transaction(true,|j|{
+            let task=j.task()?;authorize(&task)?;j.manifest(&manifest,&task)?;
+            if j.row()?.is_some()||text(object(&task,"metadata")?,"job_uid")?.is_some_and(|old|old!=uid){return Err(Error::Conflict)}
+            j.connection.query("INSERT INTO task_job_launches(tenant_id,task_id,gateway,namespace,job_name,workspace_id,manifest,state,job_uid,observed_resource_version) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,'created',$8,$9)",
+                &[Some(&j.tenant),Some(&j.task),Some(&j.gateway),Some(&j.namespace),Some(&j.name),Some(&j.workspace),Some(&encoded),Some(uid),Some(version)]).map_err(|_|Error::Unavailable)?;
+            let updated=one(&mut j.connection,"WITH updated AS (UPDATE tasks SET metadata=metadata || jsonb_build_object('job_uid',$3::text,'job_created',true,'job_legacy_adopted',true),updated_at=NOW() WHERE id=$1 AND tenant_id=$2 RETURNING *) SELECT to_jsonb(updated) FROM updated",
+                &[Some(&j.task),Some(&j.tenant),Some(uid)])?.ok_or(Error::Conflict)?;
+            authorize(&updated)?;Ok(())
+        })
+    }
+    /// A fresh scoped 404 may settle a terminal task, except while an earlier
+    /// POST has an unresolved outcome. Active tasks are never marked cleaned.
+    pub fn record_absent(
+        &mut self,
+        mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+    ) -> Result<bool, Error> {
+        self.transaction(true,|j|{
+            let task=j.task()?;authorize(&task)?;
+            let row=j.row()?;
+            if !matches!(text(&task,"status")?,Some("completed"|"failed"|"cancelled"))
+                || row.as_ref().is_some_and(|r|text(r,"state")!=Ok(Some("created"))) {
+                authorize(&task)?;return Ok(false)
+            }
+            let updated=one(&mut j.connection,"WITH updated AS (UPDATE tasks SET metadata=metadata || jsonb_build_object('job_cleanup_scheduled',true,'job_absent_at_reconcile',true),updated_at=NOW() WHERE id=$1 AND tenant_id=$2 RETURNING *) SELECT to_jsonb(updated) FROM updated",
+                &[Some(&j.task),Some(&j.tenant)])?.ok_or(Error::Conflict)?;
+            authorize(&updated)?;Ok(true)
+        })
+    }
+}

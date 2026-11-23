@@ -4502,9 +4502,9 @@ are observed again immediately before the creation request.
 
 A durable existing intent only permits Job lookup and receipt reconciliation,
 never another POST. A matching observation atomically records the Job UID and
-task checkpoint. A Job without a journal entry is reported as `Untracked`, and
-an absent Job with an existing entry remains `Unresolved`. These cases require
-reconciliation rather than speculative recreation. Tests cover a lost creation
+task checkpoint. A matching legacy Job without a journal entry is adopted
+without another POST. An absent Job with an existing launch entry remains
+`Unresolved` during launch rather than being speculatively recreated. Tests cover a lost creation
 response, recovery without duplicate submission, revoked tenant ownership,
 head mismatch before admission and preservation of SPIRE initialization.
 Scheduler wiring, terminal observation/cleanup and controller cutover remain
@@ -4571,11 +4571,13 @@ collection; evidence and eligibility commit before any TTL patch is sent.
 The runtime checks the saved task again around the conditional patch and
 commits the cleanup checkpoint after a matching response. If the response was
 lost, a later observation of the requested TTL confirms cleanup without another
-PATCH. Untracked or absent Jobs and active Jobs return explicit outcomes.
+PATCH. Legacy Jobs are adopted before observation; absent Jobs and active Jobs
+return explicit outcomes. Terminal absence is checkpointed only when no
+unresolved launch intent remains.
 The integration test covers failed evidence persistence preventing all patches,
 lost-response recovery, remote coding audits and tenant revocation preventing
-network access. Controller scheduling, failure notifications and handling of
-absent/legacy Jobs remain to be connected before deleting the Python controller.
+network access. The configured scheduler invokes this runtime. Permanent launch-failure
+handling and completion notifications remain before deleting the Python controller.
 
 The existing `CODETETHER_FORGEJO_PUBLICATION_FILE` worker configuration now
 accepts optional `task_jobs` scopes. Each scope explicitly binds a tenant,
@@ -4616,6 +4618,18 @@ malformed task does not starve later tasks. Discovery is tenant/workspace/repo
 scoped; each launch and cleanup rechecks task permissions. The worker launches
 active tasks and reconciles terminal Jobs through the same tested runtime.
 Tests cover background launch, restart into cleanup, malformed-task isolation,
-foreign-tenant exclusion and credential-file revocation. Legacy/untracked and
-absent Job reconciliation, permanent launch failures and completion
-notifications remain before removal of the Python controller.
+foreign-tenant exclusion and credential-file revocation. Permanent launch
+failures and completion notifications remain before removal of the Python controller.
+
+Legacy adoption validates the existing Job's namespace, task/workspace binding,
+class and UID against the task. It commits a created launch receipt and task
+checkpoint together, so an adopted Job can never authorize another POST.
+The saved manifest excludes server metadata and the mutable TTL field while
+preserving the observed workload specification. A mismatched prior task UID
+or revoked authorization rejects adoption.
+
+After a scoped Kubernetes 404, a terminal task with no launch intent or with a
+confirmed created receipt can record `job_absent_at_reconcile` and stop cleanup
+scans. Active tasks and uncertain posting intents remain unresolved. The
+PostgreSQL tests cover adoption rollback, mismatched UID rejection, terminal
+absence, active/uncertain retention and runtime adoption without a POST.

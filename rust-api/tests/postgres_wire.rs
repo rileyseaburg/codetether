@@ -15494,6 +15494,25 @@ fn task_job_launch_intent_is_atomic_and_restart_safe() {
     let mut journal=Journal::open(&config,&scope,|_|Ok(())).unwrap();
     assert!(matches!(journal.admit(&manifest,&[],&limits,|_|Ok(())),Err(Error::Conflict)));
     assert!(journal.read(|_|Ok(())).unwrap().is_none());
+    assert!(matches!(journal.adopt(&other,|_|Ok(())),Err(Error::Conflict)));
+    let mut checks=0;
+    assert!(matches!(journal.adopt(&observed,|_|{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert!(journal.read(|_|Ok(())).unwrap().is_none());
+    journal.adopt(&observed,|_|Ok(())).unwrap();
+    assert_eq!(journal.read(|_|Ok(())).unwrap().unwrap().get("state"),Some(&Value::String("created".into())));
+    assert!(!journal.confirm(&observed,|_|Ok(())).unwrap());
+    c.batch("UPDATE tasks SET metadata=metadata-'job_cleanup_scheduled'-'job_absent_at_reconcile' WHERE id='job-task'").unwrap();
+    let mut checks=0;
+    assert!(matches!(journal.record_absent(|_|{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT metadata->>'job_absent_at_reconcile' FROM tasks WHERE id='job-task'",&[]).unwrap().rows,vec![vec![None]]);
+    assert!(journal.record_absent(|_|Ok(())).unwrap());
+    c.batch("DELETE FROM task_job_launches; UPDATE tasks SET status='pending',metadata=metadata-'job_cleanup_scheduled'-'job_absent_at_reconcile' WHERE id='job-task'").unwrap();
+    assert!(!journal.record_absent(|_|Ok(())).unwrap());
+    assert_eq!(journal.admit(&manifest,&[],&limits,|_|Ok(())).unwrap(),Admission::New);
+    c.batch("UPDATE tasks SET status='cancelled' WHERE id='job-task'").unwrap();
+    assert!(!journal.record_absent(|_|Ok(())).unwrap(),"an uncertain POST cannot be settled by absence");
+    c.batch("DELETE FROM task_job_launches").unwrap();
+    assert!(journal.record_absent(|_|Ok(())).unwrap(),"a terminal task without a launch can be settled");
     drop(journal);
     c.batch("UPDATE tasks SET workspace_id='job-foreign-workspace',metadata=jsonb_set(metadata,'{job_workspace_id}','\"job-foreign-workspace\"') WHERE id='job-task'").unwrap();
     let foreign_workspace=Scope{workspace:"job-foreign-workspace",..scope};
@@ -15646,7 +15665,9 @@ fn exercise_task_job_runtime<A:codetether_api::postgres::conversation_runtime::A
     assert_eq!(posts.load(Ordering::SeqCst),1);
     assert_eq!(c.query("SELECT metadata->>'job_uid' FROM tasks WHERE id='runtime-job'",&[]).unwrap().rows,vec![vec![Some("runtime-uid".into())]]);
     c.batch("DELETE FROM task_job_launches WHERE task_id='runtime-job'; UPDATE tasks SET metadata=metadata-'job_uid'-'job_created' WHERE id='runtime-job'").unwrap();
-    assert_eq!(runtime.launch_task_job(&scope,&target,"synthetic","synthetic",&credential).unwrap(),Outcome::Untracked);
+    assert_eq!(runtime.launch_task_job(&scope,&target,"synthetic","synthetic",&credential).unwrap(),Outcome::Confirmed{created:true,uid:"runtime-uid".into()});
+    assert_eq!(posts.load(Ordering::SeqCst),1,"legacy adoption must not create a Job");
+    c.batch("DELETE FROM task_job_launches WHERE task_id='runtime-job'; UPDATE tasks SET metadata=metadata-'job_uid'-'job_created' WHERE id='runtime-job'").unwrap();
     *deployed.lock().unwrap()=None;lost.store(false,Ordering::SeqCst);
     assert_eq!(runtime.launch_task_job(&scope,&target,"synthetic","synthetic",&credential).unwrap(),Outcome::Confirmed{created:true,uid:"runtime-uid".into()});
     assert_eq!(posts.load(Ordering::SeqCst),2);
@@ -15689,6 +15710,10 @@ fn exercise_task_job_runtime<A:codetether_api::postgres::conversation_runtime::A
     while !worker.is_finished(){assert!(std::time::Instant::now()<deadline);std::thread::sleep(Duration::from_millis(20));}
     worker.shutdown();fs::remove_dir_all(folder).unwrap();
     c.batch("DELETE FROM tasks WHERE id IN ('aaa-invalid-job','foreign-job')").unwrap();
+    *deployed.lock().unwrap()=None;
+    c.batch("UPDATE tasks SET metadata=metadata-'job_cleanup_scheduled' WHERE id='runtime-job'").unwrap();
+    assert_eq!(runtime.reconcile_task_job(&scope,&target,900,"synthetic","synthetic",&credential).unwrap(),TerminalOutcome::Absent);
+    assert_eq!(c.query("SELECT metadata->>'job_absent_at_reconcile',metadata->>'job_cleanup_scheduled' FROM tasks WHERE id='runtime-job'",&[]).unwrap().rows,vec![vec![Some("true".into()),Some("true".into())]]);
     let before=requests.load(Ordering::SeqCst);
     c.batch("UPDATE tasks SET tenant_id='t2' WHERE id='runtime-job'").unwrap();
     assert!(matches!(runtime.reconcile_task_job(&scope,&target,900,"synthetic","synthetic",&credential),Err(Error::Forbidden)));

@@ -30,7 +30,6 @@ pub struct Target<'a> {
 pub enum Outcome {
     Confirmed { created: bool, uid: String },
     Unresolved,
-    Untracked,
     Busy,
     RetentionFull,
 }
@@ -175,8 +174,14 @@ impl<A: Authenticate> Runtime<A> {
                 Ok(Outcome::Unresolved)
             };
         }
-        if observed.is_some() {
-            return Ok(Outcome::Untracked);
+        if let Some(job) = observed {
+            journal.adopt(&job, authorize)?;
+            return Ok(Outcome::Confirmed {
+                created: true,
+                uid: text(object(&job, "metadata")?, "uid")?
+                    .ok_or(Error::Invalid)?
+                    .into(),
+            });
         }
         let task = read()?;
         authorize(&task)?;
@@ -326,7 +331,6 @@ impl<A: Authenticate> Runtime<A> {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum TerminalOutcome {
-    Untracked,
     Absent,
     Active,
     Observed {
@@ -362,9 +366,7 @@ impl<A: Authenticate> Runtime<A> {
             Ok::<_, Error>(task)
         };
         let mut journal = Journal::open(&self.database, scope, authorize)?;
-        if journal.read(authorize)?.is_none() {
-            return Ok(TerminalOutcome::Untracked);
-        }
+        let existing = journal.read(authorize)?;
         let client =
             Client::new(scope.gateway, kube_token, scope.namespace).map_err(|_| Error::Invalid)?;
         let remote = Remote {
@@ -381,9 +383,14 @@ impl<A: Authenticate> Runtime<A> {
             }
         });
         let Some(job) = mapped(found, denied)? else {
+            journal.record_absent(authorize)?;
             return Ok(TerminalOutcome::Absent);
         };
-        journal.confirm(&job, authorize)?;
+        if existing.is_some() {
+            journal.confirm(&job, authorize)?;
+        } else {
+            journal.adopt(&job, authorize)?;
+        }
         let terminal=match job.get("status") {
             Some(Value::Object(status))=>match status.get("conditions") {
                 Some(Value::Array(conditions))=>conditions.iter().any(|c|matches!(c,Value::Object(c) if matches!(text(c,"type"),Ok(Some("Complete"|"Failed")))&&text(c,"status")==Ok(Some("True")))),
