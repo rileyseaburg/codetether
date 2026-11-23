@@ -38,7 +38,7 @@ pub fn append(
     let mut conn = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut conn, "BEGIN", Transaction::InTransaction)?;
     if one(&mut conn,"SELECT jsonb_build_object('id',worker_id) FROM workers WHERE worker_id=$1 AND tenant_id=$2 AND status='active' FOR SHARE", &[Some(&worker.id),Some(&worker.tenant)])?.is_none() { return Err(Error::Forbidden); }
-    let owned = one(&mut conn,"SELECT jsonb_build_object('worker_id',worker_id,'status',status) FROM tasks WHERE id=$1 AND tenant_id=$2 FOR UPDATE", &[Some(task),Some(&worker.tenant)])?.ok_or(Error::Forbidden)?;
+    let owned = one(&mut conn,include_str!("../../sql/lock_output_task.sql"), &[Some(task),Some(&worker.tenant)])?.ok_or(Error::Forbidden)?;
     if text(&owned, "worker_id")? != Some(&worker.id) {
         return Err(Error::Forbidden);
     }
@@ -59,6 +59,7 @@ pub fn append(
         ],
     )?
     .ok_or(Error::Unavailable)?;
+    super::output_transcript::record(&mut conn, &owned, &chunk, &receipt, &now)?;
     let updated = conn
         .query(
             "UPDATE tasks SET updated_at=GREATEST(updated_at,$2::timestamptz) WHERE id=$1",

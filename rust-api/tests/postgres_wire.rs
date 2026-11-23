@@ -6779,3 +6779,62 @@ fn open_output_stream(address: std::net::SocketAddr,path:&str,last:Option<&str>)
 fn read_output_frame(reader:&mut impl std::io::BufRead)->String {
     let mut frame=String::new();loop{let mut line=String::new();assert!(reader.read_line(&mut line).unwrap()>0);if line=="\n"{return frame;}frame.push_str(&line);}
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; atomic transcript projection"]
+fn output_transcripts_are_atomic_and_tenant_bound() {
+    use codetether_api::{conversations::worker_sync::WorkerIdentity,json::{Object,Value},postgres::{usage,task_output::{self,Chunk},execution_claim},timestamp::Timestamp};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut setup=db.connect();
+    setup.batch(r#"INSERT INTO tenants(id,realm_name) VALUES ('t','test'),('foreign','foreign');
+        INSERT INTO workers(worker_id,name,tenant_id,status) VALUES ('worker','Output','t','active');
+        INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('space','Space','/space','t','worker');
+        INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES
+        ('task','t','space','Output','Prompt','pending','{"source":"forgejo-webhook","forgejo_agent_task_id":1,"model_ref":"test:model"}');"#).unwrap();
+    let worker=WorkerIdentity{id:"worker".into(),tenant:"t".into()};
+    let now=Timestamp::from_value(&Value::String("2026-01-03T00:00:00Z".into())).unwrap();
+    let receipt=execution_claim::claim(&config,&worker,"task",600,&now).unwrap();
+    let Value::String(run)=&receipt["run_id"] else {panic!()};
+    let event=Object::from([
+        ("type".into(),Value::String("agent.reasoning".into())),
+        ("payload".into(),Value::Object(Object::from([("codetether_event_type".into(),Value::String("spoofed".into()))]))),
+    ]);
+    let append=|text:&str,event:Option<&Object>|task_output::append(&config,&worker,"task",Chunk{run,output:text,event},&now);
+    // A late commit failure rolls back output, derived session, task link, and message together.
+    setup.batch("CREATE FUNCTION reject_transcript() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_transcript AFTER INSERT ON session_messages DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_transcript();").unwrap();
+    assert_eq!(append("first",None),Err(execution_claim::Error::OutcomeUnknown));
+    assert_eq!(setup.query("SELECT (SELECT count(*) FROM task_output_chunks)::text,(SELECT count(*) FROM sessions)::text,(SELECT count(*) FROM session_messages)::text,metadata->>'session_id' FROM tasks WHERE id='task'",&[]).unwrap().rows,vec![vec![Some("0".into()),Some("0".into()),Some("0".into()),None]]);
+    setup.batch("DROP TRIGGER reject_transcript ON session_messages; DROP FUNCTION reject_transcript();").unwrap();
+    assert_eq!(append(" first\n",Some(&event)).unwrap()["cursor"],Value::from(1_i64));
+    assert_eq!(setup.query("SELECT s.tenant_id,s.workspace_id,m.role,m.content,m.model,m.tool_calls->0->>'codetether_event_type',t.metadata->>'session_id' FROM sessions s JOIN session_messages m ON m.session_id=s.id JOIN tasks t ON t.id='task'",&[]).unwrap().rows,vec![vec![Some("t".into()),Some("space".into()),Some("reasoning".into()),Some(" first\n".into()),Some("test:model".into()),Some("agent.reasoning".into()),Some("task-task".into())]]);
+    // Event-only chunks must survive; empty keep-alives need no transcript row.
+    append("",Some(&event)).unwrap();append("",None).unwrap();
+    assert_eq!(setup.query("SELECT count(*)::text FROM session_messages",&[]).unwrap().rows[0][0].as_deref(),Some("2"));
+    // Existing session IDs must never give a task access to another tenant.
+    setup.batch("INSERT INTO sessions(id,tenant_id) VALUES ('foreign-session','foreign'); UPDATE tasks SET metadata=jsonb_set(metadata,'{session_id}','\"foreign-session\"') WHERE id='task';").unwrap();
+    assert_eq!(append("forbidden",None),Err(execution_claim::Error::Forbidden));
+    assert_eq!(setup.query("SELECT max(cursor)::text FROM task_output_chunks",&[]).unwrap().rows[0][0].as_deref(),Some("3"));
+    setup.batch("UPDATE tasks SET metadata=jsonb_set(metadata,'{session_id}','\"task-task\"') WHERE id='task';").unwrap();
+    std::thread::scope(|scope| {
+        let jobs:Vec<_>=(0..4).map(|_|scope.spawn(||append("parallel",None))).collect();
+        for job in jobs {job.join().unwrap().unwrap();}
+    });
+    assert_eq!(setup.query("SELECT count(*)::text,count(DISTINCT id)::text FROM session_messages",&[]).unwrap().rows,vec![vec![Some("6".into()),Some("6".into())]]);
+    // Legacy unowned sessions without a verified workspace cannot be adopted.
+    setup.batch("INSERT INTO sessions(id) VALUES ('orphan'); UPDATE tasks SET workspace_id=NULL,metadata=jsonb_set(metadata,'{session_id}','\"orphan\"') WHERE id='task';").unwrap();
+    assert_eq!(append("orphan claim",None),Err(execution_claim::Error::Forbidden));
+    // Legacy sessions can be adopted only through the task's verified workspace.
+    setup.batch(r#"INSERT INTO sessions(id,workspace_id) VALUES ('legacy','space'); UPDATE tasks SET workspace_id='space',metadata='{"source":"forgejo-webhook","forgejo_agent_task_id":"2","session_id":"legacy"}' WHERE id='task';"#).unwrap();
+    append("legacy",None).unwrap();
+    assert_eq!(setup.query("SELECT tenant_id FROM sessions WHERE id='legacy'",&[]).unwrap().rows[0][0].as_deref(),Some("t"));
+    // Tasks without workspaces still create explicitly tenant-owned sessions.
+    setup.batch(r#"UPDATE tasks SET workspace_id=NULL,metadata='{"source":"forgejo-webhook","forgejo_agent_task_id":3,"session_id":"without-workspace"}' WHERE id='task';"#).unwrap();
+    append("no workspace",None).unwrap();
+    assert_eq!(setup.query("SELECT tenant_id,workspace_id FROM sessions WHERE id='without-workspace'",&[]).unwrap().rows,vec![vec![Some("t".into()),None]]);
+    // A non-Forgejo task does not require or create a transcript.
+    setup.batch("UPDATE tasks SET metadata='{}' WHERE id='task';").unwrap();
+    append("ordinary",None).unwrap();
+    assert_eq!(setup.query("SELECT count(*)::text FROM session_messages",&[]).unwrap().rows[0][0].as_deref(),Some("8"));
+}

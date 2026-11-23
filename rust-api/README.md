@@ -60,8 +60,12 @@ completion request; reconcile durable output and run state before retrying.
 Each output request has a 25-second timeout. There may be at most 64 pending
 output requests per run. Late callbacks are rejected after admission closes. The barrier remains on the task timeline even
 when execution times out.
-Forgejo transcript publication is not connected yet, so the Python output
-implementation remains until that replacement is verified.
+For Forgejo-origin tasks, output and the corresponding session transcript are
+committed in the same transaction. Missing sessions receive a stable task-derived
+ID and verified tenant ownership. Typed events are preserved, including events
+without narration; transcript ownership conflicts reject the entire append.
+Remote Forgejo transcript publication is not connected yet, so the Python
+output implementation remains until that replacement is verified.
 
 ## Checks
 
