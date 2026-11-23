@@ -893,3 +893,14 @@ support HTTP/HTTPS, DNS/IPv4/bracketed IPv6, and plain path prefixes; credential
 queries, fragments, escaping, and traversal segments are rejected. This does
 not implement HTTPS transport: the native client transport boundary is still
 unresolved, and the Python supervisor remains active.
+
+`job_supervisor::polling` adds a single-threaded status poller with one queued
+observation, 2-second intervals, and request timeouts capped at 10 seconds or
+the remaining job lifetime. Dropping the poller wakes its interval wait without
+waiting for an in-flight request. Responses received after the deadline are
+discarded; the supervisor must also check its deadline after dequeuing one.
+Status decoding requires the exact task ID and a recognized state, rejects
+duplicate JSON keys, and uses the native parser's 1 MiB response budget.
+`LocalStatusSource` rereads credentials for each request and uses the existing
+literal-loopback HTTP client, without redirects or TLS fallback. Remote/HTTPS
+polling and integration into a complete native supervisor remain outstanding.
