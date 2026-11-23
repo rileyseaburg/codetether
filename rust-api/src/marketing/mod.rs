@@ -180,3 +180,5 @@ mod tests {
         assert!(execute("unknown-playbook", &mut e).is_none());
     }
 }
+
+pub mod http;

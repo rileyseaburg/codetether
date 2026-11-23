@@ -54,6 +54,13 @@ impl LocalClient {
     pub fn post_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         self.request("POST", path, body, &[])
     }
+    /// Explicit internal-service API key, in addition to any gateway bearer.
+    pub fn post_api_key_json(&self, path: &str, body: &[u8], api_key: &str) -> Result<ClientResponse, Error> {
+        if api_key.is_empty() || api_key.len()>4096 || !api_key.bytes().all(|b| (33..=126).contains(&b)) {
+            return Err(Error::BadRequest);
+        }
+        self.request("POST", path, body, &[("X-API-Key",api_key.into())])
+    }
     /// Apply a JSON update without retries or redirect following.
     pub fn patch_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         self.request("PATCH", path, body, &[])

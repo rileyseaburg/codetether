@@ -1752,3 +1752,15 @@ another slot; uncertain commits retain the caller's ID for reconciliation.
 Admitted/interrupted runs consume capacity, so restarts cannot reset the cap.
 This admission primitive still needs connecting to native action execution before
 the Python run endpoint can be retired.
+
+`marketing::http::Actions` implements the existing report, Google Ads sync and
+video-launch HTTP contracts through an explicit loopback client. It sends the
+configured internal API key on writes, independently of the gateway bearer, and
+rejects invalid header values before connecting. Budgets come from trusted
+configuration; video requests retain the existing $25 cap. Report responses must
+contain both report objects. Sync acknowledgements must match the requested mode,
+confirm optimization and contain no per-decision errors. Video acknowledgement
+must identify a completed pipeline, YouTube video and Google campaign. Pending,
+partial, malformed or failed mutation responses are uncertain and are not retried.
+These adapters are not yet exposed through the playbook run endpoint: durable
+step records, live authorization and final run completion still need connecting.
