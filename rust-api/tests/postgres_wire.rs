@@ -16661,6 +16661,21 @@ fn exercise_github_success<A:codetether_api::postgres::conversation_runtime::Aut
     assert!(matches!(reject(&runtime.database,binding,&candidate,Reason::UnchangedHead,|_|Ok(())),Err(Error::Conflict)));
     assert_eq!(c.query("SELECT t.status,r.status,t.agent_type FROM github_review_admissions j JOIN tasks t ON t.id=j.task_id JOIN task_runs r ON r.id=j.run_id",&[]).unwrap().rows,vec![vec![Some("pending".into()),Some("queued".into()),Some("review".into())]]);
     assert_eq!(runtime.report_github_success(binding,&gateway,credential).unwrap(),Outcome::Idle);
+    use codetether_api::postgres::github_review_completed;
+    assert!(github_review_completed::next(&runtime.database,binding,|_|Ok(())).unwrap().is_none());
+    c.query("UPDATE tasks SET status='completed',result='Final verdict: APPROVED',metadata='{\"repo\":\"attacker/other\",\"pr_number\":99}'::jsonb WHERE id=$1",&[Some(&replay.task)]).unwrap();
+    assert!(github_review_completed::next(&runtime.database,binding,|_|Ok(())).unwrap().is_none());
+    c.query("UPDATE task_runs SET status='completed' WHERE id=$1",&[Some(&replay.run)]).unwrap();
+    let completed=github_review_completed::next(&runtime.database,binding,|_|Ok(())).unwrap().unwrap();
+    assert_eq!(completed.task,replay.task);assert_eq!(completed.run,replay.run);assert_eq!(completed.number,55);assert_eq!(completed.head,sha);assert_eq!(completed.publication.event,codetether_api::github::review::Event::Approve);
+    let changed=codetether_api::postgres::github_inbox::Binding{worker:"wrong-worker",..*binding};
+    assert!(matches!(github_review_completed::next(&runtime.database,&changed,|_|Ok(())),Err(Error::Conflict)));
+    assert!(matches!(github_review_completed::next(&runtime.database,binding,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    let operation=format!("review:{}",replay.task);
+    let publication=codetether_api::github::review::Review{number:55,commit:&completed.head,body:&completed.publication.body,event:completed.publication.event};
+    let codetether_api::postgres::github_reviews::Admission::Send(ticket)=codetether_api::postgres::github_reviews::reserve(&runtime.database,binding,&operation,&publication,|_|Ok(())).unwrap() else {panic!("new review")};
+    codetether_api::postgres::github_reviews::finish(&runtime.database,&ticket,codetether_api::postgres::github_reviews::Outcome::Sent(919)).unwrap();
+    assert!(github_review_completed::next(&runtime.database,binding,|_|Ok(())).unwrap().is_none());
 }
 
 #[test]

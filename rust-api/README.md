@@ -33,9 +33,22 @@ pins the caller's tenant and identity, checks the installation token and workspa
 policy during reservation, then checks them again immediately before sending.
 Network I/O runs outside database transactions. It records confirmed, rejected,
 or uncertain results using the private reservation capability; repeated calls
-return the stored state. Review-task discovery, verdict processing, reconciliation,
+return the stored state. Review completion orchestration, reconciliation,
 and runtime scheduling remain to be connected before the Python review publisher
 can be removed.
+
+`github::review_result::build` renders the review verdict and stable task marker,
+using the existing Forgejo/GitHub verdict precedence. It bounds the final body
+to 60,000 UTF-8 bytes without splitting characters and rejects embedded task
+markers. The legacy prose parser is compatibility behavior, not authorization:
+an `APPROVED` result alone must never grant permission to merge.
+
+`postgres::github_review_completed::next` discovers completed review tasks only
+when their recorded run also completed. PR number, head commit, repository, and
+routing come from immutable review admissions, not mutable worker metadata.
+It rechecks workspace policy and omits reviews with confirmed publication
+receipts. This discovery and rendering path still needs remote-head verification
+and connection to the publisher before automatic review completion can run.
 
 ## GitHub comment transport
 
