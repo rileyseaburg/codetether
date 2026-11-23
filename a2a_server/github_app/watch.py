@@ -15,7 +15,7 @@ replaced by the event-driven task lifecycle:
      the task (up to max_attempts). On permanent failure, it posts a comment.
 
 All orchestration is event-driven via task_status_hook.py, which is called from
-worker_sse.py / hosted_worker.py / monitor_api.py when tasks go terminal.
+worker_sse.py / monitor_api.py when tasks go terminal.
 """
 
 import logging

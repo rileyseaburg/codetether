@@ -702,15 +702,6 @@ workerAuth:
 # Legacy inline token, rendered into a chart-managed Secret. Avoid in git.
 workerAuthToken: ""
 
-# ── Sandbox Execution ─────────────────────────────────────────
-# Run agent tasks inside ephemeral Docker containers for isolation.
-sandbox:
-  enabled: false
-  image: "ghcr.io/rileyseaburg/codetether-worker:latest"
-  memoryLimit: "2g"
-  cpuLimit: "2.0"
-  timeout: 600 # seconds
-
 # ── OPA Policy Engine Sidecar ──────────────────────────────────
 # Runs Open Policy Agent alongside the A2A server for centralized
 # authorization decisions. Policies are loaded from the opa-policies

@@ -3050,3 +3050,17 @@ until its producers are migrated. Native local-agent runtime configuration,
 process ownership and model discovery remain authoritative. The independent
 Python hosted worker still requires its own migration; this cleanup does not
 claim its subprocess execution has been removed.
+
+## Retire standalone Python hosted execution
+
+Removed the independently launched Python hosted worker, its sole-use Docker
+sandbox helper and implementation-specific mocked tests. No remaining Python
+application imports either module. Removed their Helm sandbox settings and
+updated the notification and loop cutover instructions. Native registered
+workers own queued execution; local interactive supervision is separate.
+
+The task-run claim SQL regression remains because the stored function and its
+routing columns remain part of the database contract. No stored rows, leases
+or schemas are deleted. Native deployment verification and explicit worker
+isolation remain necessary; this retirement does not claim end-to-end parity
+for the old standalone pool or automatically move its in-flight jobs.

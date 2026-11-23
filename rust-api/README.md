@@ -1353,9 +1353,9 @@ stop the worker before claiming another run. Bounds are the same as the webhook
 binding. Both bindings can run together and their attempt state is independent.
 Configuration changes require restarting the server.
 
-During the lift-and-shift, configure the Rust notification bindings when running
-hosted task execution. The Python hosted worker only commits terminal run state;
-without a configured Rust delivery worker those notifications remain queued.
+Configure the Rust notification bindings for task execution. Without a configured
+Rust delivery worker, terminal-run notifications remain queued. The Python
+hosted worker has been retired.
 
 ### Inbound reply preparation
 
@@ -10140,8 +10140,8 @@ as does `LOOP_DOWNGRADE_THRESHOLD` (default 0.8, finite number 0–1). Invalid
 settings fail startup when loop polling is enabled. `PERPETUAL_LOOPS_ENABLED`
 is retired; omitting `CODETETHER_LOOP_WORKSPACES` disables loop polling.
 Persisted loop budgets, state, iteration records and audit history are retained.
-Python-hosted work must move to native execution for immediate completion
-feedback; recovery reconciles persisted terminal tasks when configured.
+The Python hosted worker has been removed; use registered native workers for
+queued execution. Recovery reconciles persisted terminal tasks when configured.
 
 ### Repository reconciliation cutover
 
@@ -10230,3 +10230,24 @@ an unusable path returns 503. Successful bindings are request-scoped and marked
 `Cache-Control: no-store`; they are not reusable authorization tokens. Session
 operations must still check the requested session's workspace association.
 The Python endpoint is removed.
+
+### Hosted execution cutover
+
+The standalone `python -m a2a_server.hosted_worker` pool and its private Docker
+sandbox wrapper have been removed. Queued tasks use registered Rust workers
+and the claim/lease/completion protocol described in
+[worker execution](../docs/rust-worker-execution.md). The interactive local-agent
+supervisor above does not drain the task queue. End-to-end native worker
+authentication and execution still need deployment verification.
+
+`SANDBOX_ENABLED`, `SANDBOX_IMAGE`, `SANDBOX_MEMORY_LIMIT`, `SANDBOX_CPU_LIMIT`,
+`SANDBOX_TIMEOUT` and `SANDBOX_NETWORK` no longer configure API execution; the
+Helm `sandbox` values have been removed. Configure isolation in the native
+worker deployment. No equivalent Docker isolation is implicitly enabled by
+this retirement. Stop any separately launched legacy worker process before
+starting native workers; removing its source does not terminate running copies.
+
+Existing task runs, leases and `hosted_workers` rows are retained. This change
+does not replay or adopt abandoned runs, or translate legacy hosted-pool
+capacity into registered-worker capacity. Administrative hosted-pool summaries
+remain historical data and are not a measure of native worker availability.

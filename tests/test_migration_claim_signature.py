@@ -1,9 +1,9 @@
-"""Regression tests for hosted worker task-run claim migration."""
+"""Regression tests for the persisted task-run claim contract."""
 
 from pathlib import Path
 
 
-def test_latest_claim_next_task_run_migration_preserves_hosted_worker_signature():
+def test_latest_claim_next_task_run_migration_preserves_routing_signature():
     sql = Path('a2a_server/migrations/019_restore_task_run_routing_claim.sql').read_text()
 
     assert 'CREATE OR REPLACE FUNCTION claim_next_task_run' in sql
@@ -13,7 +13,7 @@ def test_latest_claim_next_task_run_migration_preserves_hosted_worker_signature(
     assert "p_worker_capabilities JSONB DEFAULT '[]'::JSONB" in sql
     assert 'p_worker_models_supported TEXT[] DEFAULT NULL' in sql
 
-    # hosted_worker.py indexes these columns from SELECT * FROM claim_next_task_run(...)
+    # Preserve stored function output columns independently of the retired worker.
     assert 'target_agent_name TEXT' in sql
     assert 'required_capabilities JSONB' in sql
     assert 'model_ref TEXT' in sql
