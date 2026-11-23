@@ -8201,3 +8201,31 @@ compilation was not run because this environment has no Swift toolchain.
 The real-PostgreSQL/OPA suite passed with catalog counts, pagination, preserved
 response shapes, message content, tenant isolation, conflicting tenant rows,
 revocation, and the retired parts route covered. All-target Clippy passed.
+
+### Native agent and database status
+
+`GET /v1/agent/status` and `GET /v1/agent/database/status` now use native,
+tenant-scoped PostgreSQL queries guarded by `agent:read`. They recheck authority
+before responding and disable caching. Agent status retains the `available`,
+`message`, `registered_workspaces`, and nested `runtime` fields. Its message is
+`Agent registry available`: this is catalog availability, not a claim that a
+worker process or binary is installed. `agent_binary` and `storage_path` are
+null, and `auto_start` is false. No filesystem search or process launch occurs.
+
+Database status returns `available`, `message`, and tenant-only worker,
+workspace, task and session counts. It omits the old Python pool statistics.
+Foreign or explicitly mismatched session tenants are excluded; unavailable
+storage produces a 503 response without database-error details.
+
+The duplicate database inspection endpoints for sessions, workspaces and
+workers return authenticated 410 responses pointing to the supported APIs.
+The old `/database/workspaces/deduplicate` endpoint is retired as well: it no
+longer deletes records. Use the regular workspace listing, which groups
+duplicates. The legacy Python startup cleanup remains until its own migration.
+The Swift agent-status request now checks HTTP status before JSON decoding;
+Swift compilation is not available in this environment.
+
+The replaced Python status/inspection routes and unused `db_health_check`
+helper are removed. The real-PostgreSQL/OPA suite verifies scoped counts,
+revocation, invalid methods/queries, explicit 410 responses, and that requesting
+the retired deduplication endpoint leaves workspace records untouched.

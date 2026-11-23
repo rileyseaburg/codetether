@@ -20,7 +20,7 @@ CodeTether exposes REST APIs for management and monitoring.
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| GET | /v1/agent/status | Check CodeTether status (includes runtime info) |
+| GET | /v1/agent/status | Tenant-scoped registry availability and counts |
 | GET | /v1/agent/codebases | List registered codebases |
 | POST | /v1/agent/codebases | Register a codebase |
 | GET | /v1/agent/models | List available AI models |
@@ -53,6 +53,19 @@ Authenticated, tenant-scoped access to registered workspaces and synchronized se
 | GET | /v1/agent/runtime/sessions/{id} | Get session details |
 | GET | /v1/agent/runtime/sessions/{id}/messages | Get session messages |
 | GET | /v1/agent/runtime/sessions/{id}/parts | Retired (410); read content/tool_calls from messages |
+
+## Agent database inspection migration
+
+`GET /v1/agent/database/status` checks PostgreSQL and returns counts for the
+verified tenant. It requires `agent:read`, as does `/v1/agent/status`. Registry
+availability does not claim worker process liveness or local binary installation.
+The native service does not report Python connection-pool fields.
+
+Legacy `/v1/agent/database/sessions`, `/workspaces`, `/workers`, and
+`/workspaces/deduplicate` return authenticated 410 responses. Use
+`/v1/agent/runtime/sessions`, `/v1/agent/workspaces/list`, and `/v1/agent/workers`
+respectively. Workspace listing groups duplicates; the retired deduplication
+route no longer deletes database records.
 
 ## Health
 

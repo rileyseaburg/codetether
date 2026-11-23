@@ -1039,3 +1039,5 @@ pub mod spiffe_service;
 pub mod okr;
 
 pub mod runtime_sessions;
+
+pub mod agent_status;

@@ -2246,48 +2246,6 @@ def _row_to_message(row) -> Dict[str, Any]:
 # ========================================
 
 
-async def db_health_check() -> Dict[str, Any]:
-    """Check database health and return stats."""
-    pool = await get_pool()
-
-    if not pool:
-        return {
-            'available': False,
-            'message': 'PostgreSQL not configured (set DATABASE_URL environment variable)',
-        }
-
-    try:
-        async with pool.acquire() as conn:
-            # Check connectivity
-            await conn.fetchval('SELECT 1')
-
-            # Get counts
-            worker_count = await conn.fetchval('SELECT COUNT(*) FROM workers')
-            workspace_count = await conn.fetchval(
-                'SELECT COUNT(*) FROM workspaces'
-            )
-            task_count = await conn.fetchval('SELECT COUNT(*) FROM tasks')
-            session_count = await conn.fetchval('SELECT COUNT(*) FROM sessions')
-
-            return {
-                'available': True,
-                'message': 'PostgreSQL connected',
-                'stats': {
-                    'workers': worker_count,
-                    'workspaces': workspace_count,
-                    'tasks': task_count,
-                    'sessions': session_count,
-                },
-                'pool_size': pool.get_size(),
-                'pool_idle': pool.get_idle_size(),
-            }
-    except Exception as e:
-        return {
-            'available': False,
-            'message': f'PostgreSQL error: {e}',
-        }
-
-
 # ========================================
 # Monitor/Messages Operations
 # ========================================

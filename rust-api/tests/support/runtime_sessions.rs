@@ -140,5 +140,62 @@ pub(super) fn exercise(db: &Database, config: &Config, opa: &Opa) {
     ] {
         assert_eq!(call(path, "runtime-tenant", false).status, 422);
     }
+    let status_call = |path: &str, method: &str, revoke: bool| {
+        codetether_api::postgres::agent_status::handle(
+            &Request {
+                method: method.into(),
+                target: path.into(),
+                headers: vec![],
+                trailers: vec![],
+                body: vec![],
+            },
+            &Identity {
+                tenant: "runtime-tenant",
+                revoke,
+                calls: Cell::new(0),
+            },
+            Services {
+                database: config,
+                opa,
+                roles: &roles,
+            },
+        )
+    };
+    let response = status_call("/v1/agent/status", "GET", false);
+    assert_eq!(response.status, 200, "{:?}", decode(&response));
+    let status = decode(&response);
+    assert_eq!(status["registered_workspaces"], Value::from(1u64));
+    assert_eq!(status["agent_binary"], Value::Null);
+    assert_eq!(status["auto_start"], Value::Bool(false));
+    let response = status_call("/v1/agent/database/status", "GET", false);
+    assert_eq!(response.status, 200);
+    let status = decode(&response);
+    let Value::Object(stats) = &status["stats"] else {
+        panic!()
+    };
+    assert_eq!(stats["workspaces"], Value::from(1u64));
+    assert_eq!(stats["sessions"], Value::from(2u64));
+    assert!(!status.contains_key("pool_size"));
+    for path in ["/v1/agent/status", "/v1/agent/database/status"] {
+        assert_eq!(status_call(path, "GET", true).status, 403);
+        assert_eq!(status_call(path, "POST", false).status, 405);
+        assert_eq!(
+            status_call(&format!("{path}?x=y"), "GET", false).status,
+            422
+        );
+    }
+    for path in [
+        "/v1/agent/database/sessions",
+        "/v1/agent/database/workspaces",
+        "/v1/agent/database/workers",
+        "/v1/agent/database/workspaces/deduplicate",
+    ] {
+        assert!(codetether_api::postgres::agent_status::recognizes(path));
+        let response = status_call(path, "POST", false);
+        assert_eq!(response.status, 410);
+        assert!(decode(&response).contains_key("replacement"));
+        assert_eq!(status_call(path, "GET", true).status, 403);
+    }
+    assert_eq!(c.query("SELECT count(*)::text FROM workspaces WHERE id IN ('runtime-workspace','runtime-foreign')", &[]).unwrap().rows[0][0].as_deref(), Some("2"));
     c.batch("DELETE FROM workspaces WHERE id IN ('runtime-workspace','runtime-foreign'); DELETE FROM tenants WHERE id IN ('runtime-tenant','runtime-other')").unwrap();
 }

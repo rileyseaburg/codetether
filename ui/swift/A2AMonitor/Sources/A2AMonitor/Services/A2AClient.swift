@@ -258,7 +258,8 @@ class A2AClient: ObservableObject {
     func fetchOpenCodeStatus() async throws -> OpenCodeStatus {
         let url = baseURL.appendingPathComponent("/v1/agent/status")
         let request = authenticatedRequest(for: url)
-        let (data, _) = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request)
+        try checkHTTPResponse(response)
         return try jsonDecoder.decode(OpenCodeStatus.self, from: data)
     }
 
