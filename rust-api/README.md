@@ -52,7 +52,7 @@ its head and branch match the admission. A stale head yields no publication.
 It rechecks the local candidate and authorization around the remote read and
 immediately before the write. The POST names the admitted commit explicitly;
 GitHub does not offer an atomic compare-and-set of PR head for review creation.
-Review scheduling, stale-review recovery, automatic receipt discovery, and fix/merge follow-ups
+Review scheduling, stale-review recovery, and fix/merge follow-ups
 remain unfinished.
 
 `Runtime::reconcile_github_review` can confirm a known review ID against an
@@ -62,7 +62,14 @@ and configured App bot identity; authorization and token expiry are checked
 before and after the fetch. Only then is the reservation marked sent. Repeated
 confirmation of the same ID is safe; rejected attempts and conflicting receipts
 cannot be rewritten. The unique receipt index prevents one remote review from
-confirming multiple operations. Automatic review-ID discovery is still pending.
+confirming multiple operations. `Runtime::discover_github_review` can locate the review ID automatically. It
+scans at most ten pages of 100 reviews using fixed repository/PR paths and
+matches the exact body, commit, event, and configured bot. A unique match is
+fetched again by ID and verified before marking the stored attempt sent.
+Authorization and token expiry are checked around each read. Duplicate matching
+IDs, malformed responses, and an exhausted search bound leave the attempt
+unresolved. No match also leaves it unresolved; absence is never permission to
+repost.
 
 ## GitHub comment transport
 

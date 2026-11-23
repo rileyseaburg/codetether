@@ -143,3 +143,71 @@ impl<A: Authenticate> Runtime<A> {
         Ok(receipt)
     }
 }
+
+impl<A: Authenticate> Runtime<A> {
+    /// No match leaves the durable attempt unresolved and never enables a retry.
+    pub fn discover_github_review(
+        &self,
+        binding: &Binding<'_>,
+        gateway: &Gateway<'_>,
+        message: &Message<'_>,
+        app_slug: &str,
+        credential: &Request,
+    ) -> Result<Option<Receipt>, Error> {
+        let identity = self
+            .authentication
+            .authenticate(credential)
+            .map_err(|_| Error::Forbidden)?;
+        let user = identity.verify().map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?
+            .filter(|s| !s.is_empty())
+            .ok_or(Error::Forbidden)?;
+        if text(&user, "tenant_id")? != Some(binding.tenant) {
+            return Err(Error::Forbidden);
+        }
+        let now = || Timestamp::now_naive_utc().map_err(|_| Error::Unavailable);
+        let authorize = |workspace: &Object| {
+            gateway
+                .token
+                .bearer(&now()?)
+                .map_err(|_| Error::Unavailable)?;
+            self.authorize_github_workspace(binding, credential, subject, workspace)
+        };
+        stored(&self.database, binding, message, None, authorize)?;
+        let client = Client::new(
+            gateway.address,
+            gateway
+                .token
+                .bearer(&now()?)
+                .map_err(|_| Error::Unavailable)?,
+            binding.repository,
+        )
+        .map_err(|_| Error::Invalid)?;
+        let mut gate_error = None;
+        let result = client.find_review(&message.review, app_slug, || {
+            stored(&self.database, binding, message, None, authorize).map_err(|e| {
+                gate_error = Some(e);
+                VerificationError::Forbidden
+            })
+        });
+        if let Some(error) = gate_error {
+            return Err(error);
+        }
+        let found = result.map_err(|e| match e {
+            VerificationError::Invalid => Error::Invalid,
+            VerificationError::Forbidden => Error::Forbidden,
+            VerificationError::Unavailable => Error::Unavailable,
+            VerificationError::Mismatch => Error::Conflict,
+        })?;
+        if let Some(receipt) = &found {
+            stored(
+                &self.database,
+                binding,
+                message,
+                Some(receipt.id),
+                authorize,
+            )?;
+        }
+        Ok(found)
+    }
+}

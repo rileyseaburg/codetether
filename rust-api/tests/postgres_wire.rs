@@ -16808,12 +16808,12 @@ fn exercise_github_review_reconcile<A:codetether_api::postgres::conversation_run
     use codetether_api::postgres::{github_publish::Gateway,github_review_reconcile::Target,github_review_publish::Outcome,execution_claim::Error};
     use std::io::BufRead;
     let good=r#"{"id":20,"body":"Verified review","commit_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","state":"APPROVED","pull_request_url":"https://api.github.com/repos/owner/repo/pulls/55","html_url":"https://github.com/owner/repo/pull/55#pullrequestreview-20","user":{"type":"Bot","login":"codetether[bot]"}}"#;
-    let responses=vec![good.replace("codetether[bot]","other[bot]"),good.replace("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),good.into(),good.into()];
+    let responses=vec![good.replace("codetether[bot]","other[bot]"),good.replace("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),"[]".into(),format!("[{good}]"),good.into(),good.into()];
     let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
     let server=std::thread::spawn(move||{
-        for body in responses {
+        for (index,body) in responses.into_iter().enumerate() {
             let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();assert_eq!(line,"GET /repos/owner/repo/pulls/55/reviews/20 HTTP/1.1\r\n");
+            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();assert_eq!(line,if index==2 || index==3 {"GET /repos/owner/repo/pulls/55/reviews?per_page=100&page=1 HTTP/1.1\r\n"}else{"GET /repos/owner/repo/pulls/55/reviews/20 HTTP/1.1\r\n"});
             loop {line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n" {break}}
             write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
         }
@@ -16823,7 +16823,10 @@ fn exercise_github_review_reconcile<A:codetether_api::postgres::conversation_run
         assert!(matches!(runtime.reconcile_github_review(binding,&gateway,message,&target,credential),Err(Error::Conflict)));
         assert_eq!(runtime.publish_github_review(binding,&gateway,message,credential).unwrap(),Outcome::Existing("unknown".into()));
     }
-    for _ in 0..2 {assert_eq!(runtime.reconcile_github_review(binding,&gateway,message,&target,credential).unwrap().id,20);}
+    assert!(runtime.discover_github_review(binding,&gateway,message,"codetether",credential).unwrap().is_none());
+    assert_eq!(runtime.publish_github_review(binding,&gateway,message,credential).unwrap(),Outcome::Existing("unknown".into()));
+    assert_eq!(runtime.discover_github_review(binding,&gateway,message,"codetether",credential).unwrap().unwrap().id,20);
+    assert_eq!(runtime.reconcile_github_review(binding,&gateway,message,&target,credential).unwrap().id,20);
     server.join().unwrap();
     assert_eq!(runtime.publish_github_review(binding,&gateway,message,credential).unwrap(),Outcome::Existing("sent".into()));
 }
