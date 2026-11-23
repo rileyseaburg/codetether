@@ -2172,6 +2172,7 @@ fn exercise_conversation_runtime(
     exercise_runtime_loops(db,&mut runtime,&loop_identity,now);
     exercise_runtime_maintenance(db,&mut runtime,&loop_identity);
     exercise_runtime_health(db,&mut runtime,&loop_identity);
+    exercise_runtime_rules(db,&runtime,&loop_identity,now);
     published.lock().unwrap().clear();
     let worker_connections = runtime.workers.clone();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -4949,4 +4950,54 @@ fn exercise_rule_scan(db:&Database,workspace:&codetether_api::conversations::acc
     probe.query("UPDATE workspaces SET path=path||'/changed' WHERE id=$1",&[Some(workspace.id())]).unwrap();
     assert!(matches!(page(None,10,event),Err(Error::Forbidden)));
     probe.query("UPDATE workspaces SET path=$2 WHERE id=$1",&[Some(workspace.id()),Some(workspace.path())]).unwrap();
+}
+
+fn exercise_runtime_rules<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,identity:&impl codetether_api::policy::access::IdentityVerifier,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{Object,Value},policy::access::IdentityVerifier,postgres::{execution_claim::Error,rule_runtime::Page,rule_dispatch::Trigger},protocol::rpc::tasks::AccessError,workers::Registration};
+    struct Verified(Object);
+    impl IdentityVerifier for Verified{fn verify(&self)->Result<Object,AccessError>{Ok(self.0.clone())}}
+    let mut claims=identity.verify().unwrap();
+    claims.insert("roles".into(),Value::Array(vec![Value::String("viewer".into())]));
+    let denied=Verified(claims);
+    let mut probe=db.connect();
+    probe.batch(r#"INSERT INTO workers(worker_id,name,tenant_id,status) VALUES ('runtime-rule-worker','runtime-rule-profile','t1','active');
+        INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('runtime-rule-workspace','Rule','/runtime-rule','t1','runtime-rule-worker');
+        INSERT INTO worker_profiles(slug,name,tenant_id,is_builtin,allowed_tools) VALUES ('runtime-rule-profile','Rule profile','t1',false,'["read"]');
+        INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action) VALUES
+        ('runtime-rule-a','t1','First','event','{"event_type":"runtime.test"}','{"codebase_id":"runtime-rule-workspace","prompt":"Investigate","agent_type":"explore","worker_personality":"runtime-rule-profile"}'),
+        ('runtime-rule-b','t1','Second','event','{"event_type":"runtime.test"}','{"codebase_id":"runtime-rule-workspace","prompt":"Investigate second","agent_type":"explore","worker_personality":"runtime-rule-profile"}');"#).unwrap();
+    let (_,stream)=runtime.workers.connect(Registration{
+        tenant:"t1".into(),id:"runtime-rule-worker".into(),agent_name:"runtime-rule-profile".into(),
+        codebases:vec!["runtime-rule-workspace".into()],capabilities:vec![],
+    },now,None).unwrap();
+    let data=Value::Object(Object::new());
+    let page=|after|Page{trigger:Trigger::Event{tenant:"t1",kind:"runtime.test",data:&data},after,limit:1,now};
+    assert!(matches!(runtime.evaluate_rule_page(&denied,"runtime-rule-workspace",page(None)),Err(Error::Forbidden)));
+    assert!(matches!(runtime.evaluate_rule_page(identity,"w2",page(None)),Err(Error::Forbidden)));
+    assert!(matches!(runtime.evaluate_rule_page(identity,"runtime-rule-workspace",Page{trigger:Trigger::Event{tenant:"t2",kind:"runtime.test",data:&data},after:None,limit:1,now}),Err(Error::Forbidden)));
+    let result=runtime.evaluate_rule_page(identity,"runtime-rule-workspace",page(None)).unwrap();
+    assert_eq!(result.evaluation.dispatched,1);
+    assert_eq!(result.evaluation.publication_failed,1);
+    assert_eq!(result.workers_notified,1);
+    assert_eq!(result.notification_failed,0);
+    assert_eq!(result.evaluation.next_cursor.as_deref(),Some("runtime-rule-a"));
+    let stream=stream.with_deadline(std::time::SystemTime::now()+Duration::from_millis(200)).unwrap();
+    let delivered=receive_submission_stream(stream);
+    assert!(delivered.contains("event: task_available"));
+    assert!(delivered.contains("persona_scoping"));
+    assert!(delivered.contains("read"));
+    assert!(matches!(runtime.evaluate_rule_page(&denied,"runtime-rule-workspace",page(result.evaluation.next_cursor.as_deref())),Err(Error::Forbidden)));
+    assert_eq!(probe.query("SELECT trigger_count::text FROM agent_rules WHERE id='runtime-rule-b'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    // A profile becoming foreign denies worker delivery while generic events
+    // and the already committed task remain independently observable.
+    probe.batch("UPDATE worker_profiles SET tenant_id='t2',system_prompt='PRIVATE-RULE-PROMPT' WHERE slug='runtime-rule-profile';").unwrap();
+    let result=runtime.evaluate_rule_page(identity,"runtime-rule-workspace",page(Some("runtime-rule-a"))).unwrap();
+    assert_eq!(result.evaluation.dispatched,1);
+    assert_eq!(result.evaluation.publication_failed,1);
+    assert_eq!(result.notification_failed,1);
+    assert_eq!(result.workers_notified,0);
+    assert!(result.evaluation.next_cursor.is_none());
+    assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE workspace_id='runtime-rule-workspace' AND prompt LIKE '%PRIVATE-RULE-PROMPT%'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    runtime.workers.remove("t1","runtime-rule-worker").unwrap();
+    probe.batch("DELETE FROM autonomous_decisions WHERE decision_data->>'rule_id' IN ('runtime-rule-a','runtime-rule-b'); DELETE FROM agent_rules WHERE id IN ('runtime-rule-a','runtime-rule-b'); DELETE FROM tasks WHERE workspace_id='runtime-rule-workspace'; DELETE FROM workspaces WHERE id='runtime-rule-workspace'; DELETE FROM workers WHERE worker_id='runtime-rule-worker'; DELETE FROM worker_profiles WHERE slug='runtime-rule-profile';").unwrap();
 }

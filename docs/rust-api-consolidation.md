@@ -15,6 +15,29 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
+## Authorized runtime rule evaluation (2026-11-23)
+
+Runtime::evaluate_rule_page now connects native rule discovery and atomic
+dispatch to the shared authorization and delivery paths. Each page verifies
+identity, requires automation:write and tasks:write, and obtains workspace
+write access through the existing sessions policy. Continuation cursors confer
+no authority; permissions and durable workspace scope are checked again.
+
+Committed rule tasks use the existing tenant/persona-scoped worker registry and
+the shared execution-event publisher. Delivery rechecks worker ownership and
+profile visibility. Worker notification counts/errors are reported separately
+from generic publication errors; a notification failure does not suppress the
+generic publisher or undo a committed task.
+
+This is a control-plane method. The caller must independently authenticate the
+event source; arbitrary event JSON does not establish tenant identity. Broker
+subscription ownership and automatic health-result callbacks remain unfinished,
+as does standalone authenticated startup.
+
+Integration coverage checks denied roles, foreign workspaces/event tenants,
+reauthorization of continuation pages, actual SSE delivery with persona scope,
+and foreign-profile rejection while retaining generic publication.
+
 ## Bounded rule discovery (2026-11-23)
 
 The native rule scanner now discovers and dispatches one page of event or health
@@ -58,8 +81,8 @@ Supported comparisons remain field == value and field != value; no code executes
 Cooldown skips are recorded in agent_rule_runs. Created-task audit outcomes begin
 pending and use the existing terminal-task settlement path. Failures roll back
 all creation state; an outer dispatcher still needs to persist separate failure
-attempts if desired. Cron scheduling, bounded rule discovery, and connecting
-health/broker callbacks to this dispatcher remain unfinished. No Python rule
+attempts if desired. Cron scheduling and connecting health/broker callbacks to this dispatcher
+remain unfinished. No Python rule
 engine has been retired yet.
 
 The PostgreSQL integration test and strict all-target Clippy pass. Tests cover
