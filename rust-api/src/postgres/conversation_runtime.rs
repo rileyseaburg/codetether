@@ -40,7 +40,7 @@ pub struct McpConfig {
 }
 
 pub struct Runtime<A> {
-    pub signup: Option<super::signup_runtime::Settings>,
+    pub signup: Option<std::sync::Arc<super::signup_runtime::Settings>>,
     pub tenant_billing: Option<crate::http::client::LocalClient>,
     pub billing_portal: Option<super::billing_portal_http::Config>,
     pub execution_publisher: std::sync::Arc<dyn crate::execution::store::Publisher<Error = ()> + Send + Sync>,
@@ -74,7 +74,7 @@ impl<A: Authenticate> Runtime<A> {
     pub fn handle(&self, request: &Request, now: &Timestamp) -> Option<Response> {
         let path = request.path();
         if path == super::tenant_signup_http::PATH {
-            return Some(super::signup_runtime::handle(request, &self.database, &self.opa, self.signup.as_ref()));
+            return Some(super::signup_runtime::handle(request, &self.database, &self.opa, self.signup.as_deref()));
         }
         if path==super::prd_chat::PATH {
             let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};

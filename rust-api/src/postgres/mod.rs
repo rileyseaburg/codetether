@@ -1007,3 +1007,5 @@ pub mod tenant_instance_resources;
 pub mod tenant_instance_provisioning;
 
 pub mod tenant_instance_reconcile;
+
+pub mod spiffe_service;

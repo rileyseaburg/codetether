@@ -23,6 +23,7 @@ struct Service {
 }
 #[derive(Default)]
 pub struct Services {
+    tenant_reconciliation: Option<super::signup_runtime::worker::Worker>,
     ralph: BTreeMap<String,super::ralph_worker::Worker>,
     reapers:BTreeMap<String,super::reaper_worker::Worker>,
     knative_cleanup: Option<super::knative_cleanup_worker::Worker>,
@@ -42,6 +43,9 @@ pub struct Status {
     pub delivery: Delivery,
 }
 impl Services {
+    pub fn tenant_reconciliation_status(&self)->Result<Option<super::signup_runtime::worker::Status>,Error>{self.tenant_reconciliation.as_ref().map(|w|w.status()).transpose()}
+    pub fn stop_tenant_reconciliation(&mut self)->Result<(),Error>{if let Some(mut worker)=self.tenant_reconciliation.take(){worker.shutdown()?;}Ok(())}
+
     pub fn ralph_running(&self,workspace:&str)->bool{self.ralph.get(workspace).is_some_and(|w|w.is_running()&&w.status().is_ok_and(|s|s.halted.is_none()))}
     pub fn ralph_status(&self,workspace:&str)->Result<Option<super::ralph_worker::Status>,Error>{self.ralph.get(workspace).map(|w|w.status()).transpose()}
     pub fn stop_ralph(&mut self,workspace:&str)->Result<Option<super::ralph_worker::Status>,Error>{let Some(mut worker)=self.ralph.remove(workspace)else{return Ok(None)};worker.shutdown()?;worker.status().map(Some)}
@@ -193,7 +197,7 @@ impl Services {
         }))
     }
     pub fn shutdown(&mut self) -> Result<(), Error> {
-        let mut failed = false;
+        let mut failed = self.stop_tenant_reconciliation().is_err();
         if let Some(mut worker)=self.marketing.take(){failed |= worker.shutdown().is_err();}
         if let Some(mut worker)=self.billing.take(){failed |= worker.shutdown().is_err();}
         if let Some(mut worker)=self.funnel.take() {failed |= worker.shutdown().is_err();}
@@ -593,4 +597,14 @@ impl<A> Runtime<A> {
   })?;
   self.loops.reapers.insert(tenant,worker);Ok(())
  }
+}
+
+impl<A> Runtime<A> {
+    pub fn start_tenant_reconciliation<I:IdentityVerifier+Send+Sync+'static>(&mut self,identity:Arc<I>,options:super::signup_runtime::worker::Options)->Result<(),Error>{
+        if self.loops.tenant_reconciliation.is_some(){return Err(Error::Conflict);}
+        let settings=self.signup.clone().ok_or(Error::Invalid)?;
+        let worker=super::signup_runtime::worker::Worker::start(settings,self.database.clone(),self.opa.clone(),self.roles.clone(),identity,options)?;
+        self.loops.tenant_reconciliation=Some(worker);
+        Ok(())
+    }
 }

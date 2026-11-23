@@ -8157,7 +8157,7 @@ fn executable_spiffe_resolves_durable_authority_and_worker_ownership() {
     let request=|name:&str|Request {method:"GET".into(),target:"/v1/tenants/me".into(),headers:vec![Header{name:"authorization".into(),value:format!("Bearer {}",token(name)).into_bytes()},Header{name:"x-worker-id".into(),value:b"forged-worker".to_vec()}],trailers:vec![],body:vec![]};
     let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
     let deadline=(now+300) as i64;
-    let auth=SpiffeAuthentication::new(TrustedBundle::new("example.org","a2a-server",None,&json::encode(&fixture["bundle"]),deadline).unwrap(),config);
+    let auth=std::sync::Arc::new(SpiffeAuthentication::new(TrustedBundle::new("example.org","a2a-server",None,&json::encode(&fixture["bundle"]),deadline).unwrap(),config.clone()));
     let mut setup=db.connect();
     setup.batch("INSERT INTO tenants(id,realm_name) VALUES ('bound-tenant','test'),('foreign','foreign');").unwrap();
     assert!(auth.authenticate(&request("valid")).is_err());
@@ -8180,8 +8180,37 @@ fn executable_spiffe_resolves_durable_authority_and_worker_ownership() {
     let mut duplicate=request("valid"); duplicate.headers.push(duplicate.headers[0].clone());
     assert!(auth.authenticate(&duplicate).is_err());
     setup.batch("INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('bound-space','Space','/space','bound-tenant','bound-worker'); INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status) VALUES ('bound-task','bound-tenant','bound-space','Task','Prompt','pending'),('foreign-task','foreign',NULL,'Task','Prompt','pending');").unwrap();
+    let svid_path=db.dir.join("controller-svid.jwt");fs::write(&svid_path,format!("{}\n",token("valid"))).unwrap();
+    let service_identity=codetether_api::postgres::spiffe_service::ServiceIdentity::new(auth.clone(),svid_path.clone()).unwrap();
+    assert_eq!(service_identity.verify().unwrap()["tenant_id"],Value::String("bound-tenant".into()));
+    setup.query("UPDATE agent_identity_bindings SET roles=ARRAY['admin'] WHERE spiffe_id=$1",&[Some(subject)]).unwrap();
+    assert_eq!(service_identity.verify().unwrap()["roles"],Value::Array(vec![Value::String("admin".into())]));
+    setup.query("UPDATE agent_identity_bindings SET roles=ARRAY['viewer'] WHERE spiffe_id=$1",&[Some(subject)]).unwrap();
+    fs::write(&svid_path,token("expired")).unwrap();assert!(service_identity.verify().is_err());
+    let next_svid=db.dir.join("next-svid.jwt");fs::write(&next_svid,token("valid")).unwrap();fs::rename(&next_svid,&svid_path).unwrap();assert!(service_identity.verify().is_ok());
+    let policy_listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();policy_listener.set_nonblocking(true).unwrap();
+    let policy_address=policy_listener.local_addr().unwrap();
+    let policy_stop=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));let stop=policy_stop.clone();
+    let scans=std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));let scan_count=scans.clone();
+    let policy_thread=std::thread::spawn(move||{
+        while !stop.load(std::sync::atomic::Ordering::SeqCst){
+            let (mut stream,_)=match policy_listener.accept(){Ok(v)=>v,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{std::thread::sleep(Duration::from_millis(2));continue},Err(e)=>panic!("{e}")};
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let req=codetether_api::http::read_request(&mut std::io::BufReader::new(&mut stream)).unwrap();
+            let body=String::from_utf8(req.body).unwrap();
+            if body.contains("tenant_instance_reconciliation") {assert!(body.contains("tenants:write"));assert!(body.contains("spiffe"));scan_count.fetch_add(1,std::sync::atomic::Ordering::SeqCst);}
+            let body=r#"{"result":true}"#;write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let gateway_token=db.dir.join("gateway-token");fs::write(&gateway_token,"synthetic-token").unwrap();
+    let Value::Object(mut signup)=json::parse(r#"{"vault_address":"127.0.0.1:1","vault_mount":"secret","keycloak_address":"127.0.0.1:1","service_secret_version":"/v1/secret/data/service/keycloak?version=1","service_realm":"master","service_client":"provisioner","domain":"example.test","public_keycloak_origin":"https://auth.example.test","web_redirects":["https://app.example.test/callback"],"web_origins":["https://app.example.test"],"mobile_redirects":["codetether://callback/app"],"allowed_plans":["free"],"requests_per_minute":10}"#).unwrap() else {panic!()};
+    for key in ["vault_token_file","keycloak_gateway_token_file"] {signup.insert(key.into(),Value::String(gateway_token.to_str().unwrap().into()));}
+    let Value::Object(mut instance)=json::parse(r#"{"address":"127.0.0.1:1","cluster":"startup-test","domain":"example.test","port":8000,"pod":{"containers":[{"name":"a2a-server","image":"example/native:test"}]},"routing":{"kind":"gateway","name":"edge","namespace":"network","section":"https","controller":"example.test/controller"}}"#).unwrap() else {panic!()};
+    instance.insert("token_file".into(),Value::String(gateway_token.to_str().unwrap().into()));signup.insert("instance".into(),Value::Object(instance));
+    let signup_path=db.dir.join("signup.json");fs::write(&signup_path,json::encode(&Value::Object(signup))).unwrap();
     let mut command=Command::new(env!("CARGO_BIN_EXE_codetether-api"));
     configure_application(&mut command,&db.dir);
+    command.env("CODETETHER_SIGNUP_CONFIG_FILE",&signup_path).env("CODETETHER_TENANT_RECONCILIATION_ENABLED","true").env("CODETETHER_TENANT_RECONCILIATION_TOKEN_FILE",&svid_path).env("CODETETHER_TENANT_RECONCILIATION_INTERVAL_SECONDS","1").env("OPA_ADDR",policy_address.to_string());
     let bundle_path=db.dir.join("spiffe-bundle.json"); fs::write(&bundle_path,json::encode(&fixture["bundle"])).unwrap();
     command.args(["--listen","127.0.0.1:0"]).env("DATABASE_URL",format!("postgresql://postgres@{}/postgres",db.tcp.unwrap()))
         .env("SPIFFE_BUNDLE_FILE",&bundle_path).env("SPIFFE_BUNDLE_VALID_UNTIL",deadline.to_string())
@@ -8193,6 +8222,10 @@ fn executable_spiffe_resolves_durable_authority_and_worker_ownership() {
     let mut logs=std::io::BufReader::new(server.0.stderr.take().unwrap());let mut line=String::new();
     logs.read_line(&mut line).unwrap();assert!(line.starts_with("Database migrations complete:"),"{line}");
     line.clear();logs.read_line(&mut line).unwrap();
+    assert!(line.contains("Started SPIFFE-authorized tenant instance reconciliation"),"{line}");
+    line.clear();logs.read_line(&mut line).unwrap();
+    let poll_deadline=Instant::now()+Duration::from_secs(5);
+    while scans.load(std::sync::atomic::Ordering::SeqCst)==0 {assert!(Instant::now()<poll_deadline);std::thread::sleep(Duration::from_millis(2));}
     let address=line.strip_prefix("Rust API listening on http://").unwrap().split(';').next().unwrap().parse().unwrap();
     let client=LocalClient::new(address,Duration::from_secs(5)).unwrap().with_bearer(token("valid")).unwrap();
     assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,200);
@@ -8233,9 +8266,12 @@ fn executable_spiffe_resolves_durable_authority_and_worker_ownership() {
     assert_eq!(client.post_json("/v1/worker/tasks/claim",br#"{"task_id":"bound-task"}"#).unwrap().status,403);
     setup.query("UPDATE tenants SET realm_name='moved' WHERE id='bound-tenant'",&[]).unwrap();
     assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,403);
+    assert!(service_identity.verify().is_err());
     setup.query("UPDATE tenants SET realm_name='test' WHERE id='bound-tenant'",&[]).unwrap();
     setup.query("ALTER TABLE agent_identity_bindings RENAME TO unavailable_bindings",&[]).unwrap();
     assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,503);
+    assert!(service_identity.verify().is_err());
+    policy_stop.store(true,std::sync::atomic::Ordering::SeqCst);policy_thread.join().unwrap();
 }
 
 #[test]

@@ -6729,6 +6729,33 @@ Per-tenant provisioning errors remain visible in counters and can be revisited
 in a later polling cycle. The integrated test proves that polling reuses existing
 resources and stops when the workload identity is revoked.
 
-The application still needs to own this worker handle and supply its live
-workload verifier at startup. No background identity or administrative role is
-fabricated when those are absent.
+Application startup can own this worker and supply its live workload verifier
+as described below. No background identity or administrative role is fabricated.
+
+To start tenant reconciliation with the API process, configure the existing
+signup `instance` settings and SPIFFE trust bundle, then set:
+
+```sh
+CODETETHER_TENANT_RECONCILIATION_ENABLED=true
+CODETETHER_TENANT_RECONCILIATION_TOKEN_FILE=/run/spire/controller.jwt
+CODETETHER_TENANT_RECONCILIATION_INTERVAL_SECONDS=30
+CODETETHER_TENANT_RECONCILIATION_PAGE_SIZE=10
+```
+
+The token path must be absolute. Intervals are 1–3600 seconds and pages contain
+1–25 tenants. Enabling this without both signup instance configuration and a
+SPIFFE trust bundle fails startup. The JWT-SVID must have a durable identity
+binding and OPA authority for `tenants:write` on the intended cluster/tenants.
+The operator's identity delivery service owns atomic replacement of the JWT-SVID
+file; the Rust service does not mint credentials or extend their expiration.
+
+`spiffe_service::ServiceIdentity` reloads the token and invokes native SPIFFE
+verification for every check, including trust-bundle reload and current database
+grants. SPIFFE identity, user ID, tenant, and authentication source stay pinned.
+The application runtime owns the worker handle and stops it with its other
+background services. Its status is available through
+`runtime.loops.tenant_reconciliation_status()`; a halted worker can be stopped
+and restarted explicitly. The executable integration test verifies startup and
+an authorized scan with a real signed fixture, credential rotation, expired-token
+rejection, and live grant changes. Provisioning still requires operator-provided
+secret/service-account prerequisites and final public reachability validation.

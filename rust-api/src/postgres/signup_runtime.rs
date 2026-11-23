@@ -217,3 +217,7 @@ fn handle_admitted(
         },
     )
 }
+
+impl Settings {
+    pub fn has_instance(&self) -> bool { self.instance.is_some() }
+}

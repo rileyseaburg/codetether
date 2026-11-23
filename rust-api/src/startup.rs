@@ -43,7 +43,12 @@ struct KnativeCleanup {
     options: codetether_api::postgres::knative_cleanup_worker::Options,
 }
 
+struct TenantReconciliation {
+    token: std::path::PathBuf,
+    options: codetether_api::postgres::signup_runtime::worker::Options,
+}
 pub struct Application {
+    tenant_reconciliation: Option<TenantReconciliation>,
     signup: Option<codetether_api::postgres::signup_runtime::Settings>,
     registry: Option<codetether_api::redis::Client>,
     reaper:Option<(std::path::PathBuf,codetether_api::postgres::reaper_worker::Options)>,
@@ -358,7 +363,23 @@ impl Application {
         };
         let local_agent=optional("CODETETHER_LOCAL_AGENT_CONFIG")?.map(|path|codetether_api::postgres::agent_runtime_config::Settings::load(Path::new(&path))).transpose().map_err(str::to_owned)?;
         let signup = optional("CODETETHER_SIGNUP_CONFIG_FILE")?.map(|path| codetether_api::postgres::signup_runtime::Settings::load(Path::new(&path))).transpose().map_err(str::to_owned)?;
+        let tenant_reconciliation = match optional("CODETETHER_TENANT_RECONCILIATION_ENABLED")?.as_deref() {
+            None | Some("false") | Some("0") => None,
+            Some("true") | Some("1") => {
+                if spiffe.is_none() || !signup.as_ref().is_some_and(|s|s.has_instance()) {
+                    return Err("tenant reconciliation requires SPIFFE bundle and signup instance configuration".into());
+                }
+                let token=std::path::PathBuf::from(required("CODETETHER_TENANT_RECONCILIATION_TOKEN_FILE")?);
+                if !token.is_absolute(){return Err("tenant reconciliation requires an absolute JWT-SVID token path".into());}
+                let interval=optional("CODETETHER_TENANT_RECONCILIATION_INTERVAL_SECONDS")?.unwrap_or_else(||"30".into()).parse::<u64>().map_err(|_|"invalid tenant reconciliation interval")?;
+                let page_size=optional("CODETETHER_TENANT_RECONCILIATION_PAGE_SIZE")?.unwrap_or_else(||"10".into()).parse::<u32>().map_err(|_|"invalid tenant reconciliation page size")?;
+                if !(1..=3600).contains(&interval) || !(1..=25).contains(&page_size){return Err("invalid tenant reconciliation bounds".into());}
+                Some(TenantReconciliation{token,options:codetether_api::postgres::signup_runtime::worker::Options{interval:std::time::Duration::from_secs(interval),page_size}})
+            }
+            _ => return Err("invalid CODETETHER_TENANT_RECONCILIATION_ENABLED".into()),
+        };
         Ok(Self {
+            tenant_reconciliation,
             signup,
             registry: registry_configuration()?,
             reaper,
@@ -388,8 +409,9 @@ impl Application {
         database: Config,
     ) -> Result<Runtime<codetether_api::postgres::authentication::Authentication>, String> {
         let local_runtime=self.local_agent.map(|settings|codetether_api::postgres::agent_runtime::Runtime::new(settings.into_config(database.clone()))).transpose().map_err(|_|"local agent runtime initialization failed")?;
+        let reconciliation_auth = self.tenant_reconciliation.as_ref().and(self.spiffe.as_ref()).map(|bundle|Arc::new(codetether_api::postgres::spiffe_auth::SpiffeAuthentication::from_file(bundle.clone(),database.clone())));
         let mut runtime = Runtime {
-            signup: self.signup,
+            signup: self.signup.map(Arc::new),
             tenant_billing:self.tenant_billing,
             billing_portal: self.billing_portal,
             authentication: codetether_api::postgres::authentication::Authentication {
@@ -432,6 +454,12 @@ impl Application {
             client
                 .ping()
                 .map_err(|_| "health event Redis connection failed")?;
+        }
+        if let Some(config)=self.tenant_reconciliation {
+            let authentication=reconciliation_auth.ok_or("tenant reconciliation requires SPIFFE authentication")?;
+            let identity=Arc::new(codetether_api::postgres::spiffe_service::ServiceIdentity::new(authentication,config.token).map_err(|_|"tenant reconciliation workload credential verification failed")?);
+            runtime.start_tenant_reconciliation(identity,config.options).map_err(|_|"tenant reconciliation startup failed")?;
+            eprintln!("Started SPIFFE-authorized tenant instance reconciliation");
         }
         if let Some((token,options))=self.reaper {
             let identity=Arc::new(codetether_api::postgres::keycloak_service::ServiceIdentity::new(runtime.authentication.users.clone(),token).map_err(|_|"reaper service credential verification failed")?);

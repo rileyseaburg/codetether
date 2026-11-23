@@ -5,6 +5,7 @@ use std::{fs, io::Read, path::PathBuf};
 /// Configuration stays pinned while trusted key material can rotate. The file
 /// must be updated atomically by its trusted owner. No stale keys are retained.
 /// Rotation does not extend the configured deadline or trust a different domain.
+#[derive(Clone)]
 pub struct BundleFile {
     path: PathBuf,
     domain: String,
