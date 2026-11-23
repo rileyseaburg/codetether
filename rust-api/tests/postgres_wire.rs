@@ -14960,6 +14960,7 @@ fn exercise_forgejo_recovery_dispatch<A:codetether_api::postgres::conversation_r
     let Outcome::Dispatched(replay)=runtime.start_forgejo_recovery(&scope,&target,"synthetic",&credential).unwrap() else {panic!()};
     assert!(!replay.created);assert_eq!(first.task_id,replay.task_id);assert_eq!(first.run_id,replay.run_id);
     assert!(!replay.notified);
+    assert_eq!(runtime.watch_forgejo_recovery(&scope,&first.task_id,&target,"synthetic",&credential).unwrap(),None);
     branch_changed.store(true,Ordering::SeqCst);
     assert!(matches!(runtime.start_forgejo_recovery(&scope,&target,"synthetic",&credential),Err(Error::Conflict)));
     branch_changed.store(false,Ordering::SeqCst);
@@ -14967,6 +14968,10 @@ fn exercise_forgejo_recovery_dispatch<A:codetether_api::postgres::conversation_r
     assert!(matches!(runtime.start_forgejo_recovery(&scope,&target,"synthetic",&credential),Err(Error::Unavailable)));
     use codetether_api::postgres::forgejo_owner_runtime::RecoveryStep;
     assert_eq!(runtime.reconcile_forgejo_recovery(&scope,&first.task_id,&target,"synthetic",&[],&credential).unwrap(),RecoveryStep::Waiting);
+    assert_eq!(runtime.watch_forgejo_recovery(&scope,&first.task_id,&target,"synthetic",&credential).unwrap(),Some(false));
+    assert_eq!(c.query("SELECT status,lease_owner FROM task_runs WHERE id=$1",&[Some(&first.run_id)]).unwrap().rows,vec![vec![Some("cancelled".into()),None]]);
+    assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(&first.task_id)]).unwrap().rows,vec![vec![Some("cancelled".into())]]);
+    assert_eq!(runtime.watch_forgejo_recovery(&scope,&first.task_id,&target,"synthetic",&credential).unwrap(),Some(false));
     c.query("UPDATE task_runs SET status='completed' WHERE id=$1",&[Some(&first.run_id)]).unwrap();
     c.query("UPDATE tasks SET status='completed' WHERE id=$1",&[Some(&first.task_id)]).unwrap();
     let RecoveryStep::Recorded{created,outcome}=runtime.reconcile_forgejo_recovery(&scope,&first.task_id,&target,"synthetic",&[],&credential).unwrap() else {panic!()};

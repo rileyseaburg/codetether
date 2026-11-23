@@ -1091,3 +1091,165 @@ fn recovery_number(row: &Object, key: &str) -> Result<u64, Error> {
         .filter(|n| *n > 0 && *n < i64::MAX as u64)
         .ok_or(Error::Invalid)
 }
+
+impl<A: Authenticate> Runtime<A> {
+    /// Observe stop controls for a managed repair and notify only after its task
+    /// and lease cancellation commits. None means no stop condition was found;
+    /// Some(false) means cancellation committed but notification needs retrying.
+    pub fn watch_forgejo_recovery(
+        &self,
+        scope: &Scope<'_>,
+        task_id: &str,
+        target: &super::forgejo_recovery_runtime::Target<'_>,
+        token: &str,
+        credential: &Request,
+    ) -> Result<Option<bool>, Error> {
+        use super::forgejo_recovery_cancel::{self as cancellation, Reason};
+        let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?.to_owned();
+        let read = |id: &str| -> Result<Object, Error> {
+            let mut c = self.database.connect().map_err(|_| Error::Unavailable)?;
+            command(&mut c, "BEGIN", Transaction::InTransaction)?;
+            let row = one(
+                &mut c,
+                "SELECT to_jsonb(t) FROM tasks t WHERE id=$1 AND tenant_id=$2",
+                &[Some(id), Some(scope.tenant)],
+            )?
+            .ok_or(Error::Forbidden)?;
+            command(&mut c, "ROLLBACK", Transaction::Idle)?;
+            Ok(row)
+        };
+        let owner = read(scope.owner)?;
+        let task = read(task_id)?;
+        let meta = recovery_metadata(&task)?;
+        let owner_meta = recovery_metadata(&owner)?;
+        let attempt = recovery_number(meta, "recovery_review_attempt")?;
+        if text(owner_meta, "source")? != Some("forgejo-review-owner")
+            || owner_meta.get("review_owner") != Some(&Value::Bool(true))
+            || text(owner_meta, "repo")? != Some(scope.repository)
+            || text(owner_meta, "pr_head_sha")? != Some(scope.head)
+            || recovery_number(owner_meta, "pr_number")? != scope.number
+            || text(meta, "source")? != Some("forgejo-webhook")
+            || text(meta, "workflow_stage")? != Some("review_recovery")
+            || text(meta, "review_owner_id")? != Some(scope.owner)
+            || text(meta, "repo")? != Some(scope.repository)
+            || text(meta, "pr_head_sha")? != Some(scope.head)
+            || recovery_number(meta, "pr_number")? != scope.number
+        {
+            return Err(Error::Conflict);
+        }
+        let issue = recovery_number(meta, "issue_number")?;
+        let native = recovery_number(meta, "recovery_native_request")?;
+        let branch = text(meta, "branch_name")?.ok_or(Error::Invalid)?;
+        if text(owner_meta, "branch_name")? != Some(branch) {
+            return Err(Error::Conflict);
+        }
+        let client = Client::new(target.address, token, scope.repository, native)
+            .map_err(|_| Error::Invalid)?;
+        let check = |row: &Object| -> Result<(), Error> {
+            let original = match text(row, "id")? {
+                Some(id) if id == scope.owner => &owner,
+                Some(id) if id == task_id => &task,
+                _ => return Err(Error::Conflict),
+            };
+            if row.get("workspace_id") != original.get("workspace_id") {
+                return Err(Error::Conflict);
+            }
+            let m = recovery_metadata(row)?;
+            let old = recovery_metadata(original)?;
+            // Cancellation changes status and diagnostic metadata; the authority
+            // to stop the original native request must remain unchanged.
+            for key in [
+                "source",
+                "workflow_stage",
+                "review_owner",
+                "review_owner_id",
+                "repo",
+                "pr_number",
+                "pr_head_sha",
+                "branch_name",
+                "issue_number",
+                "recovery_native_request",
+                "recovery_review_attempt",
+            ] {
+                if m.get(key) != old.get(key) {
+                    return Err(Error::Conflict);
+                }
+            }
+            let workspace = text(row, "workspace_id")?.ok_or(Error::Forbidden)?;
+            let auth = Authorization {
+                runtime: self,
+                scope,
+                workspace,
+                request: credential,
+                subject: subject.clone(),
+            };
+            auth.check_operation(row, &auth.workspace()?, true)
+        };
+        let local = || -> Result<(), Error> {
+            check(&read(scope.owner)?)?;
+            check(&read(task_id)?)
+        };
+        let observe = || -> Result<Option<Reason>, Error> {
+            local()?;
+            // A committed cancellation is sticky, even if the remote service is
+            // unavailable or the operator subsequently removes a pause.
+            if text(&task, "status")? == Some("cancelled") {
+                return Ok(Some(Reason::NativeRequestCancelled));
+            }
+            let holds = std::env::var("FORGEJO_AUTOMATION_PAUSED_PRS").unwrap_or_default();
+            if paused(&holds, scope.repository, scope.number)
+                || paused(&holds, scope.repository, issue)
+            {
+                return Ok(Some(Reason::AutomationPaused));
+            }
+            let mut denied = None;
+            let mut auth = || {
+                local().map_err(|e| {
+                    denied = Some(e);
+                    crate::forgejo::publisher::Error::Unavailable
+                })
+            };
+            let result: Result<Option<Reason>, crate::forgejo::publisher::Error> = (|| {
+                let pr = client.pull_request(scope.number, &mut auth)?;
+                if !pr.open {
+                    return Ok(Some(Reason::PullRequestClosed));
+                }
+                let request = client.read_recovery_request(issue, branch, &mut auth)?;
+                Ok(
+                    (request.get("status") == Some(&Value::String("cancelled".into())))
+                        .then_some(Reason::NativeRequestCancelled),
+                )
+            })();
+            if let Some(e) = denied {
+                return Err(e);
+            }
+            result.map_err(|_| Error::Unavailable)
+        };
+        let Some(reason) = observe()? else {
+            return Ok(None);
+        };
+        let now = Timestamp::now_naive_utc().map_err(|_| Error::Unavailable)?;
+        let notification = cancellation::cancel(
+            &self.database,
+            scope,
+            task_id,
+            attempt,
+            reason,
+            &now,
+            |row| {
+                check(row)?;
+                if observe()? != Some(reason) {
+                    return Err(Error::Conflict);
+                }
+                Ok(())
+            },
+        )?;
+        if let Some(task) = notification {
+            local()?;
+            Ok(Some(self.execution_publisher.publish(&task).is_ok()))
+        } else {
+            Ok(None)
+        }
+    }
+}

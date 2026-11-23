@@ -4250,4 +4250,8 @@ its active run lease together, settling pending decision audit work before
 commit. Authorization failure rolls back both changes. Already-cancelled tasks
 remain available for notification retries; a completed task with an active run
 is treated as a conflict rather than silently accepting inconsistent state.
-This transaction still needs the runtime cancellation watcher and scheduler hook.
+`Runtime::watch_forgejo_recovery` checks PR closure, native request cancellation,
+and PR/issue automation pauses, with authorization and binding checks throughout
+the transaction. Worker notification follows the commit; cancelled tasks support
+notification retries even when the remote service becomes unavailable. Scheduler
+wiring remains to be connected.
