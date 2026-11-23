@@ -32,3 +32,4 @@ pub mod webhook_config;
 pub mod recovery_plan;
 pub mod recovery_writer;
 pub mod recovery_progress;
+pub mod merge_gate;

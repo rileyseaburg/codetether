@@ -4317,3 +4317,18 @@ snapshot activity. The lookup requires an existing Rust-created owner with a
 tenant, workspace, and matching head/workflow identity; a missing owner is
 retryable and does not create a Python workflow. `FORGEJO_SINGLE_REVIEW_REPOS`
 still selects this lookup for legacy callers, but does not start review workers.
+
+The native `forgejo::merge_gate` now evaluates remote auto-merge prerequisites:
+current open/non-draft PR, same-repository issue branch, default target branch,
+merge-commit support, successful complete CI evidence, the matching native fix
+request, and no outstanding substantive request for changes. Merge policy
+retains CodeTether's required review check; it does not reuse the retry policy
+that excludes self checks. Latest substantive reviews are selected by reviewer
+and review ID, independent of response order.
+
+The resulting plan uses Forgejo's existing head-pinned merge request fields
+(see the [Forgejo merge handler](https://codeberg.org/forgejo/forgejo/src/branch/forgejo/routers/api/v1/repo/pull.go)).
+It disables force merge, deferred merge, and branch deletion. A plan is not an
+execution authorization: the native transport, tenant-owned publication and
+review receipt checks, serialized delivery, and scheduler integration remain to
+be connected. Python auto-merge remains until that replacement is verified.
