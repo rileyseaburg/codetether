@@ -19443,6 +19443,7 @@ fn tenant_provisioning_journals_imports_and_recovers_database_failures() {
     exercise_tenant_provision(&db,&config);
     exercise_tenant_signup(&db,&config);
     exercise_tenant_provisioning_workflow(&db,&config);
+    exercise_stored_signup(&db,&config);
 }
 
 fn exercise_tenant_signup(db:&Database,config:&codetether_api::postgres::usage::Config) {
@@ -19479,4 +19480,71 @@ fn exercise_tenant_signup(db:&Database,config:&codetether_api::postgres::usage::
     c.batch("UPDATE users SET status='active' WHERE id='enroll-one'; UPDATE tenant_provisioning_operations SET signup_enrollment=FALSE WHERE user_id='enroll-one'").unwrap();
     assert_eq!(tenant_signup::prepare(config,&import,request,||true),Err(Error::Conflict));
     c.batch("DELETE FROM tenant_provisioning_operations WHERE user_id='enroll-one'; DELETE FROM users WHERE id='enroll-one'").unwrap();
+}
+
+fn exercise_stored_signup(db:&Database,config:&codetether_api::postgres::usage::Config) {
+    use codetether_api::{http::{self,client::LocalClient},json::{self,Value},tenant_signup::{Input,storage},vault::Store,postgres::{tenant_signup_stored::{self,Realm},tenant_provisioning_secrets::Services,execution_claim::Error}};
+    use std::{io::BufReader,net::TcpListener};
+    let listener=TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
+    let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(3)).unwrap();
+    let store=Store::new(client.clone(),"synthetic-vault-token".into(),"secret".into()).unwrap();
+    let attempt=Input::parse(br#"{"org_name":"Stored Signup","admin_email":"stored-signup@example.test","admin_password":"synthetic-signup-password","plan":"enterprise"}"#).unwrap().new_attempt().unwrap();
+    let version=storage::reference(&store,&attempt).unwrap();
+    let bundle_path=version.reference();
+    let server=std::thread::spawn(move||{
+        let mut bundle=None;let mut imports=Vec::new();let mut writes=0;
+        for _ in 0..10 {
+            let deadline=Instant::now()+Duration::from_secs(20);
+            let mut stream=loop {match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline,"missing stored signup request");std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let req=http::read_request(&mut BufReader::new(&mut stream)).unwrap();
+            let (status,body)=if req.method=="POST" && req.target==bundle_path.trim_end_matches("?version=1") {
+                writes+=1;
+                let Value::Object(o)=json::parse(std::str::from_utf8(&req.body).unwrap()).unwrap() else {panic!()};
+                assert_eq!(o.get("options"),Some(&json::parse(r#"{"cas":0}"#).unwrap()));
+                bundle=Some(json::encode(o.get("data").unwrap()));
+                (200,r#"{"data":{"version":1}}"#.to_owned())
+            } else if req.method=="GET" && req.target==bundle_path {
+                (200,format!(r#"{{"data":{{"data":{},"metadata":{{"version":1,"destroyed":false,"deletion_time":""}}}}}}"#,bundle.as_ref().unwrap()))
+            } else if req.method=="GET" && req.target=="/v1/secret/data/service/keycloak?version=1" {
+                (200,r#"{"data":{"data":{"value":"synthetic-service-secret"},"metadata":{"version":1,"destroyed":false,"deletion_time":""}}}"#.to_owned())
+            } else if req.method=="POST" && req.target=="/realms/master/protocol/openid-connect/token" {
+                assert_eq!(req.body,b"grant_type=client_credentials&client_id=provisioner&client_secret=synthetic-service-secret");
+                (200,r#"{"access_token":"synthetic-access-token","token_type":"Bearer","expires_in":300}"#.to_owned())
+            } else if req.method=="POST" && req.target=="/admin/realms" {
+                assert!(req.headers.iter().any(|h|h.name.eq_ignore_ascii_case("authorization")&&h.value==b"Bearer synthetic-access-token"));
+                imports.push(json::parse(std::str::from_utf8(&req.body).unwrap()).unwrap());
+                (201,String::new())
+            } else {panic!("unexpected signup request {} {}",req.method,req.target)};
+            write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(20));assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+        assert_eq!(writes,1);assert_eq!(imports.len(),1);imports.pop().unwrap()
+    });
+    storage::save(&store,&attempt,||true).unwrap();
+    let service=store.version("service/keycloak",1).unwrap();
+    let services=||Services{database:config,vault:&store,keycloak:&client,service_realm:"master",service_client:"provisioner",service_secret:&service};
+    let realm=Realm{domain:"example.test",web_redirects:&["https://app.example.test/callback"],web_origins:&["https://app.example.test"],mobile_redirects:&["codetether://callback/app"]};
+    assert_eq!(tenant_signup_stored::run(services(),&version,realm,|_|panic!("denied secret"),|_|false),Err(Error::Forbidden));
+    assert_eq!(tenant_signup_stored::run(services(),&version,realm,|_|false,|_|true),Err(Error::Forbidden));
+    let mut c=db.connect();
+    assert_eq!(c.query("SELECT count(*) FROM users WHERE id=$1",&[Some(&attempt.user_id)]).unwrap().rows[0][0].as_deref(),Some("0"));
+    let mut checks=0;
+    let result=tenant_signup_stored::run(services(),&version,realm,|a|{checks+=1;a.operation_id==attempt.operation_id && a.tenant_id==attempt.tenant_id && a.input.plan==attempt.input.plan},|v|v==&version||v==&service).unwrap();
+    assert!(checks>2);assert_eq!(result["phase"],Value::String("completed".into()));
+    assert_eq!(tenant_signup_stored::run(services(),&version,realm,|_|true,|_|true).unwrap()["phase"],Value::String("completed".into()));
+    assert_eq!(tenant_signup_stored::run(services(),&version,Realm{domain:"invalid/domain",..realm},|_|true,|_|true),Err(Error::Invalid));
+    let import=server.join().unwrap();
+    let Value::Object(import)=import else {panic!()};
+    assert_eq!(import["realm"],Value::String(format!("{}.example.test",attempt.slug)));
+    let Value::Array(users)=&import["users"] else {panic!()};
+    let Value::Object(user)=&users[0] else {panic!()};
+    assert_eq!(user["id"],Value::String(attempt.user_id.clone()));assert_eq!(user["emailVerified"],Value::Bool(false));
+    assert_eq!(c.query("SELECT tenant_id FROM users WHERE id=$1",&[Some(&attempt.user_id)]).unwrap().rows[0][0].as_deref(),Some(attempt.tenant_id.as_str()));
+    assert_eq!(c.query("SELECT plan FROM tenants WHERE id=$1",&[Some(&attempt.tenant_id)]).unwrap().rows[0][0].as_deref(),Some("enterprise"));
+    let journal=c.query("SELECT intent::text FROM tenant_provisioning_operations WHERE user_id=$1",&[Some(&attempt.user_id)]).unwrap().rows[0][0].clone().unwrap();
+    assert!(journal.contains(&version.reference()));assert!(!journal.contains(attempt.input.password()));assert!(!journal.contains(attempt.api_secret()));assert!(!journal.contains("synthetic-service-secret"));
+    c.query("DELETE FROM tenant_provisioning_operations WHERE user_id=$1",&[Some(&attempt.user_id)]).unwrap();
+    c.query("DELETE FROM users WHERE id=$1",&[Some(&attempt.user_id)]).unwrap();
+    c.query("DELETE FROM tenants WHERE id=$1",&[Some(&attempt.tenant_id)]).unwrap();
 }

@@ -6340,5 +6340,29 @@ The storage round-trip and lost-response recovery tests are in
 `tests/tenant_signup_storage.rs`; the existing isolated live Vault test also covers
 complete signup bundles, duplicate creation, path substitution, permission
 revocation, and deletion. HTTP intake still needs to retain the reference and
-connect the recovered bundle to the provisioning service before Python signup
-can be removed.
+invoke the stored-attempt provisioning service before Python signup can be
+removed.
+
+### Provisioning a stored signup
+
+`postgres::tenant_signup_stored::run` accepts the retained bundle version,
+operator-owned service configuration, and realm domain/redirect configuration.
+It loads the validated attempt, resolves the pinned Keycloak service credential,
+enrolls the local user, and runs the durable realm/tenant workflow. No new IDs or
+credentials are generated while resuming. The bundle's user ID becomes the
+Keycloak subject ID, the selected plan is retained, and email starts unverified.
+Both password and API-secret references in the journal point to the immutable
+bundle version; their values remain outside the journal.
+
+The secret callback authorizes the exact bundle before loading it. After loading,
+the attempt callback must authorize its full identity, plan, and configured realm.
+Both callbacks are checked throughout subsequent operations, including service
+credential loading and the existing coordinator's commit/network boundaries.
+A denied attempt cannot enroll a user or request a Keycloak token. Missing or
+malformed bundles do not fall back to another version.
+
+The focused PostgreSQL provisioning test exercises bundle creation, loading,
+service-token exchange, realm import, tenant linkage, and replay. It asserts a
+single realm import, preserved subject/plan, denial before enrollment, and no
+credential values in the journal. This completes the stored-attempt service path;
+public HTTP intake and its durable reference storage still need wiring.
