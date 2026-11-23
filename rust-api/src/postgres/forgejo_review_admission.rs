@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     execution::AgentTask,
-    forgejo::{pull_request::PullRequest, review_handoff},
+    forgejo::{fix_handoff, pull_request::PullRequest, review_handoff},
     ids::Uuid,
     json::{self, Object, Value},
     timestamp::Timestamp,
@@ -34,6 +34,27 @@ pub fn admit(
     pr: &PullRequest,
     options: &Options<'_>,
     now: &Timestamp,
+    authorize: impl FnMut(&Object, &Object) -> Result<(), Error>,
+) -> Result<Admitted, Error> {
+    admit_stage(config, scope, pr, options, now, false, authorize)
+}
+pub fn admit_fix(
+    config: &Config,
+    scope: &Scope<'_>,
+    pr: &PullRequest,
+    options: &Options<'_>,
+    now: &Timestamp,
+    authorize: impl FnMut(&Object, &Object) -> Result<(), Error>,
+) -> Result<Admitted, Error> {
+    admit_stage(config, scope, pr, options, now, true, authorize)
+}
+fn admit_stage(
+    config: &Config,
+    scope: &Scope<'_>,
+    pr: &PullRequest,
+    options: &Options<'_>,
+    now: &Timestamp,
+    fix: bool,
     mut authorize: impl FnMut(&Object, &Object) -> Result<(), Error>,
 ) -> Result<Admitted, Error> {
     if options.model.is_empty()
@@ -67,7 +88,54 @@ pub fn admit(
         &[Some(scope.parent), Some(scope.tenant)],
     )?
     .ok_or(Error::Forbidden)?;
-    let draft = review_handoff::prepare(&parent, scope.repository, pr).map_err(|e| match e {
+    let prepared = if fix {
+        // A replay reconstructs the original attempt instead of allocating a
+        // new one. Both the journal and legacy task history are tenant-scoped.
+        let old = one(
+            &mut c,
+            "SELECT to_jsonb(j) FROM forgejo_review_admissions j WHERE tenant_id=$1 AND parent_task_id=$2 AND request->'metadata'->>'workflow_stage'='fix'",
+            &[Some(scope.tenant), Some(scope.parent)],
+        )?;
+        let history = if let Some(old) = old {
+            let Some(Value::Object(request)) = old.get("request") else {
+                return Err(Error::Conflict);
+            };
+            let Some(Value::Object(metadata)) = request.get("metadata") else {
+                return Err(Error::Conflict);
+            };
+            let Some(Value::Number(attempt)) = metadata.get("fix_attempt") else {
+                return Err(Error::Conflict);
+            };
+            let attempt = attempt
+                .as_str()
+                .parse::<u64>()
+                .map_err(|_| Error::Conflict)?;
+            if !(1..=fix_handoff::MAX_ATTEMPTS).contains(&attempt) {
+                return Err(Error::Conflict);
+            }
+            fix_handoff::History {
+                attempts: attempt - 1,
+                active: false,
+                review_already_handled: false,
+            }
+        } else {
+            let row = one(&mut c,
+                "SELECT jsonb_build_object('attempts',count(*)::text,'active',COALESCE(bool_or(status IN ('pending','queued','assigned','running','working')),false),'handled',COALESCE(bool_or(metadata->>'review_task_id'=$5),false)) FROM tasks WHERE tenant_id=$1 AND metadata->>'source'='forgejo-webhook' AND metadata->>'workflow_stage'='fix' AND metadata->>'repo'=$2 AND metadata->>'pr_number'=$3 AND lower(metadata->>'pr_head_sha')=lower($4)",
+                &[Some(scope.tenant),Some(scope.repository),Some(&pr.number.to_string()),Some(&pr.head_sha),Some(scope.parent)])?.ok_or(Error::Unavailable)?;
+            fix_handoff::History {
+                attempts: text(&row, "attempts")?
+                    .ok_or(Error::Unavailable)?
+                    .parse()
+                    .map_err(|_| Error::Unavailable)?,
+                active: row.get("active") == Some(&Value::Bool(true)),
+                review_already_handled: row.get("handled") == Some(&Value::Bool(true)),
+            }
+        };
+        fix_handoff::prepare(&parent, scope.repository, pr, &history)
+    } else {
+        review_handoff::prepare(&parent, scope.repository, pr)
+    };
+    let draft = prepared.map_err(|e| match e {
         review_handoff::Error::Invalid => Error::Invalid,
         review_handoff::Error::NotReady => Error::Conflict,
     })?;
@@ -85,6 +153,15 @@ pub fn admit(
         ("timeout".into(), (options.timeout as u64).into()),
         ("user".into(), Value::String(scope.user.into())),
     ]));
+    let request = if fix {
+        let Value::Object(mut fields) = request else {
+            unreachable!()
+        };
+        fields.insert("prompt".into(), Value::String(draft.prompt.clone()));
+        Value::Object(fields)
+    } else {
+        request
+    };
     if let Some(old) = one(
         &mut c,
         "SELECT to_jsonb(j) FROM forgejo_review_admissions j WHERE tenant_id=$1 AND work_key=$2",
@@ -153,7 +230,7 @@ pub fn admit(
         .map_err(|_| Error::Unavailable)?
         .hyphenated();
     let date = now.isoformat();
-    let task=one(&mut c,"WITH t AS (INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,agent_type,model,priority,metadata,status,created_at,updated_at) VALUES($1,$2,$3,$4,$5,'review',$6,$7::integer,$8::jsonb,'pending',$9::timestamptz,$9::timestamptz) RETURNING *) SELECT to_jsonb(t) FROM t",&[Some(&task_id),Some(scope.tenant),Some(&draft.workspace),Some(&draft.title),Some(&draft.prompt),Some(options.model),Some(&options.priority.to_string()),Some(&json::encode(&Value::Object(draft.metadata.clone()))),Some(&date)])?.ok_or(Error::Unavailable)?;
+    let task=one(&mut c,"WITH t AS (INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,agent_type,model,priority,metadata,status,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$10,$6,$7::integer,$8::jsonb,'pending',$9::timestamptz,$9::timestamptz) RETURNING *) SELECT to_jsonb(t) FROM t",&[Some(&task_id),Some(scope.tenant),Some(&draft.workspace),Some(&draft.title),Some(&draft.prompt),Some(options.model),Some(&options.priority.to_string()),Some(&json::encode(&Value::Object(draft.metadata.clone()))),Some(&date),Some(if fix {"build"} else {"review"})])?.ok_or(Error::Unavailable)?;
     c.query("INSERT INTO task_runs(id,task_id,tenant_id,user_id,status,priority,model_ref,task_timeout_seconds,target_agent_name,required_capabilities,created_at,updated_at) VALUES($1,$2,$3,$4,'queued',$5::integer,$6,$7::integer,$8,$9::jsonb,$10::timestamptz,$10::timestamptz)",&[Some(&run_id),Some(&task_id),Some(scope.tenant),Some(scope.user),Some(&options.priority.to_string()),Some(options.model),Some(&options.timeout.to_string()),target,Some(&json::encode(&capabilities)),Some(&date)]).map_err(|_|Error::Unavailable)?;
     c.query("INSERT INTO forgejo_review_admissions(tenant_id,work_key,parent_task_id,task_id,run_id,request) VALUES($1,$2,$3,$4,$5,$6::jsonb)",&[Some(scope.tenant),Some(&draft.work_key),Some(scope.parent),Some(&task_id),Some(&run_id),Some(&json::encode(&request))]).map_err(|_|Error::Unavailable)?;
     let task = AgentTask::from_row(&task, now).map_err(|_| Error::Unavailable)?;

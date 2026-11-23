@@ -13596,4 +13596,44 @@ fn forgejo_review_admission_is_atomic_scoped_and_deduplicated() {
     assert!(matches!(review::admit(&config,&scope,&pr,&changed,&now,|_,_|Ok(())),Err(Error::Conflict)));
     c.batch("UPDATE workspaces SET tenant_id='foreign' WHERE id='review-w'").unwrap();
     assert!(matches!(review::admit(&config,&scope,&pr,&options,&now,|_,_|Ok(())),Err(Error::Forbidden)));
+    c.batch("UPDATE workspaces SET tenant_id='review-t' WHERE id='review-w'").unwrap();
+    let review_id=results[0].task.id();
+    c.query("UPDATE tasks SET status='completed', result='FINAL VERDICT: CHANGES_REQUESTED' WHERE id=$1",&[Some(review_id)]).unwrap();
+    let fix_scope=Scope{parent:review_id,..scope};
+    // Authorization loss rolls back both the build task and run.
+    let calls=std::cell::Cell::new(0);
+    assert!(matches!(review::admit_fix(&config,&fix_scope,&pr,&options,&now,|_,_|{
+        let n=calls.get();calls.set(n+1);if n==0 {Ok(())}else{Err(Error::Forbidden)}
+    }),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE metadata->>'workflow_stage'='fix'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    // Matching active work in a different tenant does not block this tenant.
+    c.query("INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) SELECT 'foreign-fix','foreign',workspace_id,title,prompt,'running',metadata || '{\"workflow_stage\":\"fix\"}'::jsonb FROM tasks WHERE id=$1",&[Some(review_id)]).unwrap();
+    let fixes=std::thread::scope(|threads|{
+        let jobs:Vec<_>=(0..2).map(|_|threads.spawn(||review::admit_fix(&config,&fix_scope,&pr,&options,&now,|_,_|Ok(())).unwrap())).collect();
+        jobs.into_iter().map(|j|j.join().unwrap()).collect::<Vec<_>>()
+    });
+    assert_eq!(fixes.iter().filter(|r|r.created).count(),1);
+    assert_eq!(fixes[0].task.id(),fixes[1].task.id());
+    assert_eq!(fixes[0].run_id,fixes[1].run_id);
+    assert_eq!(c.query("SELECT t.agent_type,t.metadata->>'fix_attempt',r.status FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(fixes[0].task.id())]).unwrap().rows,vec![vec![Some("build".into()),Some("1".into()),Some("queued".into())]]);
+    // An active fix prevents a different review from creating another attempt.
+    c.query("INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,result,metadata) SELECT 'second-review',tenant_id,workspace_id,title,prompt,status,result,metadata FROM tasks WHERE id=$1",&[Some(review_id)]).unwrap();
+    let second=Scope{parent:"second-review",..fix_scope};
+    assert!(matches!(review::admit_fix(&config,&second,&pr,&options,&now,|_,_|Ok(())),Err(Error::Conflict)));
+    c.query("UPDATE tasks SET status='failed' WHERE id=$1",&[Some(fixes[0].task.id())]).unwrap();
+    let next=review::admit_fix(&config,&second,&pr,&options,&now,|_,_|Ok(())).unwrap();
+    assert!(next.created);
+    assert_eq!(c.query("SELECT metadata->>'fix_attempt' FROM tasks WHERE id=$1",&[Some(next.task.id())]).unwrap().rows,vec![vec![Some("2".into())]]);
+    c.query("UPDATE tasks SET status='failed' WHERE id=$1",&[Some(next.task.id())]).unwrap();
+    c.query("INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,result,metadata) SELECT 'third-review',tenant_id,workspace_id,title,prompt,status,result,metadata FROM tasks WHERE id=$1",&[Some(review_id)]).unwrap();
+    c.query("INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) SELECT 'legacy-fix-' || n,tenant_id,workspace_id,title,prompt,'failed',metadata || '{\"workflow_stage\":\"fix\"}'::jsonb FROM tasks CROSS JOIN generate_series(1,3) n WHERE id=$1",&[Some(review_id)]).unwrap();
+    let third=Scope{parent:"third-review",..fix_scope};
+    assert!(matches!(review::admit_fix(&config,&third,&pr,&options,&now,|_,_|Ok(())),Err(Error::Conflict)));
+    // A retry of the first review returns its original task, even after a later attempt.
+    let replay=review::admit_fix(&config,&fix_scope,&pr,&options,&now,|_,_|Ok(())).unwrap();
+    assert!(!replay.created);
+    assert_eq!(replay.task.id(),fixes[0].task.id());
+    c.query("UPDATE tasks SET result='FINAL VERDICT: CHANGES_REQUESTED: different findings' WHERE id=$1",&[Some(review_id)]).unwrap();
+    assert!(matches!(review::admit_fix(&config,&fix_scope,&pr,&options,&now,|_,_|Ok(())),Err(Error::Conflict)));
+
 }

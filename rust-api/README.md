@@ -3704,6 +3704,13 @@ uses the child's transcript and no longer resets the remote task to the parent.
 The native fix-handoff draft builder preserves the five-attempt-per-head limit,
 requires a completed `CHANGES_REQUESTED` review against the current open PR head,
 and rejects active/duplicate fixes and externally owned workflows. It copies
-only the routing metadata needed by the next task. This builder does not yet
-admit or dispatch fixes: its history input must be read under the same tenant
-admission lock as task creation before it can be connected to the worker.
+only the routing metadata needed by the next task. The native `admit_fix` entry
+point reads that history under the tenant admission lock and creates the build
+task, queued run, and admission receipt in one transaction. It shares billing,
+quota, worker-ownership, and authorization checks with review admission. The
+existing `forgejo_review_admissions` journal stores both kinds of handoff,
+distinguished by workflow stage and work key. Retries return the original
+attempt; altered review evidence or options conflict. Completed legacy fixes
+count toward the five-attempt limit, and active fixes prevent a second review
+from starting overlapping work. Worker dispatch and following the full
+review/fix chain are still pending.
