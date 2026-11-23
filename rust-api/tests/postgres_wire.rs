@@ -16388,6 +16388,7 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
     exercise_github_review_publish(runtime,&binding,&token,&credential);
     exercise_github_status_publish(runtime,&binding,&token,&credential);
     exercise_github_issue_publish(runtime,&binding,&token,&credential);
+    exercise_github_incident_runtime(runtime,&binding,&token,&credential);
     exercise_github_check_publish(runtime,&binding,&token,&credential);
     exercise_github_merge_execute(runtime,&binding,&token,&credential);
     assert_eq!(runtime.process_github_task(&binding,address,&token,&credential).unwrap(),codetether_api::postgres::github_process::Outcome::Idle);
@@ -18035,4 +18036,55 @@ fn exercise_github_incident_plan(config:&codetether_api::postgres::usage::Config
     assert_eq!(resolve(config,binding,&drafted.report_id,Some(&found),|_|Ok(())).unwrap().unwrap(),first);
     c.query("UPDATE github_incident_reports SET plan=jsonb_set(plan,'{existing_issue_url}','\"https://github.com/foreign/repo/issues/42\"') WHERE report_id=$1",&[Some(&comment.report_id)]).unwrap();
     assert!(matches!(resolve(config,binding,&comment.report_id,None,|_|Ok(())),Err(Error::Invalid)));
+}
+
+fn exercise_github_incident_runtime<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,binding:&codetether_api::postgres::github_inbox::Binding<'_>,
+    token:&codetether_api::github::installation_token::Token,credential:&codetether_api::http::Request,
+) {
+    use codetether_api::{json::{self,Value},postgres::{github_publish::{self,Gateway},github_issue_publish,github_incident_runtime::Outcome,github_inbox::Binding,execution_claim::Error}};
+    use std::io::BufRead;
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();let monitor=listener.try_clone().unwrap();
+    let server=std::thread::spawn(move||{
+        for step in 0..5 {
+            let(mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();
+            let expected=match step {2=>"POST /repos/owner/repo/issues HTTP/1.1\r\n",4=>"POST /repos/owner/repo/issues/42/comments HTTP/1.1\r\n",_=>"GET /search/issues?q=repo%3Aowner%2Frepo%20is%3Aissue%20is%3Aopen%20%22rudder-log-fingerprint%3A%20abc%22&per_page=100&page=1 HTTP/1.1\r\n"};
+            assert_eq!(line,expected);
+            let mut length=0;loop{line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}
+                if let Some(n)=line.strip_prefix("Content-Length: "){length=n.trim().parse::<usize>().unwrap();}}
+            let(status,body)=if step==2 || step==4 {
+                let mut bytes=vec![0;length];reader.read_exact(&mut bytes).unwrap();
+                let Value::Object(mut row)=json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap() else{panic!()};
+                let Value::String(body)=&row["body"] else{panic!()};assert!(body.contains("rudder-log-fingerprint: abc"));assert!(!body.contains("hidden-secret"));
+                row.insert("id".into(),Value::from(5500+step as u64));
+                if step==2 {
+                    row.insert("number".into(),Value::from(551u64));row.insert("url".into(),Value::String("https://api.github.com/repos/owner/repo/issues/551".into()));row.insert("html_url".into(),Value::String("https://github.com/owner/repo/issues/551".into()));
+                }else {
+                    row.insert("issue_url".into(),Value::String("https://api.github.com/repos/owner/repo/issues/42".into()));row.insert("html_url".into(),Value::String("https://github.com/owner/repo/issues/42#issuecomment-5504".into()));
+                }
+                (201,json::encode(&Value::Object(row)))
+            }else if step==3 {(200,r#"{"total_count":1,"incomplete_results":false,"items":[{"state":"open","repository_url":"https://api.github.com/repos/owner/repo","html_url":"https://github.com/owner/repo/issues/42","number":42,"body":"<!-- rudder-log-fingerprint: abc -->"}]}"#.into())}
+            else {(200,r#"{"total_count":0,"incomplete_results":false,"items":[]}"#.into())};
+            write!(stream,"HTTP/1.1 {status} Response\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let gateway=Gateway{address,token};
+    let Value::Object(request)=json::parse(r#"{"repo":"owner/repo","installation_id":7,"fingerprint":"abc","namespace":"prod","message":"Pod failed token=hidden-secret"}"#).unwrap() else{panic!()};
+    let wrong=Binding{installation:8,..*binding};
+    assert!(matches!(runtime.reconcile_github_incident(&wrong,&gateway,"draft-fixture",&request,credential),Err(Error::Forbidden)));
+    let draft=runtime.reconcile_github_incident(binding,&gateway,"draft-fixture",&request,credential).unwrap();assert_eq!(draft.outcome,Outcome::Draft);
+    assert_eq!(runtime.reconcile_github_incident(binding,&gateway,"draft-fixture",&request,credential).unwrap(),draft);
+    let mut create=request.clone();create.insert("policy".into(),json::parse(r#"{"auto_create":true}"#).unwrap());
+    let created=runtime.reconcile_github_incident(binding,&gateway,"create-fixture",&create,credential).unwrap();
+    assert!(matches!(&created.outcome,Outcome::Issue(github_issue_publish::Outcome::Sent(r)) if r.number==551));
+    let replay=runtime.reconcile_github_incident(binding,&gateway,"create-fixture",&create,credential).unwrap();assert_eq!(replay.plan,created.plan);assert_eq!(replay.report_id,created.report_id);assert_eq!(replay.outcome,Outcome::Issue(github_issue_publish::Outcome::Existing("sent".into())));
+    let commented=runtime.reconcile_github_incident(binding,&gateway,"comment-fixture",&request,credential).unwrap();
+    assert!(matches!(&commented.outcome,Outcome::Comment(github_publish::Outcome::Sent(r)) if r.id==5504));
+    let replay=runtime.reconcile_github_incident(binding,&gateway,"comment-fixture",&request,credential).unwrap();assert_eq!(replay.plan,commented.plan);assert_eq!(replay.outcome,Outcome::Comment(github_publish::Outcome::Existing("sent".into())));
+    let mut changed=request.clone();changed.insert("message".into(),Value::String("Changed".into()));
+    assert!(matches!(runtime.reconcile_github_incident(binding,&gateway,"draft-fixture",&changed,credential),Err(Error::Conflict)));
+    let revoked=codetether_api::http::Request{method:"POST".into(),target:"/".into(),headers:vec![codetether_api::http::Header{name:"Authorization".into(),value:b"Bearer revoked".to_vec()}],trailers:vec![],body:vec![]};
+    assert!(matches!(runtime.reconcile_github_incident(binding,&gateway,"draft-fixture",&request,&revoked),Err(Error::Forbidden)));
+    server.join().unwrap();monitor.set_nonblocking(true).unwrap();assert!(monitor.accept().is_err());
 }

@@ -4,7 +4,10 @@ use super::{
     client::{self, Client},
     incident::{self, Incident, Plan},
 };
-use crate::{json::Value, timestamp::Timestamp};
+use crate::{
+    json::{Object, Value},
+    timestamp::Timestamp,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -25,6 +28,25 @@ impl Client {
         now: &Timestamp,
         mut authorize: impl FnMut() -> Result<(), Error>,
     ) -> Result<Plan, Error> {
+        let search = self.read_incident_snapshot(incident, &mut authorize)?;
+        let plan = incident.plan(&search, now).map_err(Error::Plan)?;
+        authorize()?;
+        Ok(plan)
+    }
+    pub(crate) fn incident_snapshot(
+        &self,
+        incident: &Incident,
+        mut authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<Object, Error> {
+        let search = self.read_incident_snapshot(incident, &mut authorize)?;
+        authorize()?;
+        Ok(search)
+    }
+    fn read_incident_snapshot(
+        &self,
+        incident: &Incident,
+        authorize: &mut impl FnMut() -> Result<(), Error>,
+    ) -> Result<Object, Error> {
         if incident.repository() != self.repository {
             return Err(Error::Invalid);
         }
@@ -65,9 +87,7 @@ impl Client {
         if total > 100 || total != items.len() {
             return Err(Error::Incomplete);
         }
-        let plan = incident.plan(&search, now).map_err(Error::Plan)?;
-        authorize()?;
-        Ok(plan)
+        Ok(search)
     }
 }
 

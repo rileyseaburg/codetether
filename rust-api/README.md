@@ -539,8 +539,13 @@ title, labels, selected action and target. Concurrent candidates return the
 same committed plan; later search changes cannot turn an existing draft into
 a write or change an issue target. Read-only resolution returns `None` until
 a plan is selected. Permission is rechecked before commit, and malformed stored
-plans fail explicitly. The incident orchestrator still needs to connect
-admission, search, publication and the authenticated HTTP route.
+plans fail explicitly. `Runtime::reconcile_github_incident` now connects admission, search, plan
+selection and publication under a pinned service identity. Drafts return without
+writing; creates and comments use `incident:<report_id>` with their durable
+publication ledgers. Replays skip search and preserve both the plan and operation
+key. The selected plan is rechecked before reservation and immediately before
+sending. The authenticated HTTP route and service-host token integration remain
+to be connected.
 
 ## Agent provenance verifier
 
