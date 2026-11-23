@@ -3349,3 +3349,24 @@ The GC scheduler, durable deletion journal, and database eligibility checks are
 not yet wired to this primitive. The Python garbage collector remains until
 those parts are implemented and verified. No cluster resources are changed by
 the local tests.
+
+Migration 074 adds `knative_cleanup_operations`, retaining the tenant, workspace,
+session, namespace, and exact Service/Trigger UIDs across restarts. Admission
+locks the workspace and checks session ownership, an idle cutoff, unfinished
+workspace tasks, unfinished trigger operations, and existing cleanup. Reusing an
+operation key with changed UIDs or namespace conflicts. A partial unique index
+allows only one unfinished cleanup per tenant/workspace/session.
+
+Native trigger admission takes the same workspace lock and rejects a session
+with unfinished cleanup. The journal advances in order from admitted, to trigger
+deletion, confirmed trigger absence, service deletion, and completion. An
+uncertain attempt keeps the admission block and cannot advance normally. No
+automatic uncertainty-clearing API is provided yet. A retry reads the persisted
+state rather than replacing resource identities. Journal records survive
+session/workspace deletion so that cleanup evidence is not cascaded away.
+
+This journal is not yet connected to the deletion adapter or a running GC loop.
+The future executor must recheck eligibility immediately before external
+operations, enforce the block in other execution entry points, and reconcile
+uncertain attempts before the Python collector can be removed. The idle cutoff
+is supplied by trusted scheduler code; there is no public cleanup endpoint.

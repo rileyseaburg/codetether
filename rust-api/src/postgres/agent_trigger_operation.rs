@@ -84,6 +84,7 @@ pub fn admit(c: &mut Session, p: Plan<'_>) -> Result<Admission, Error> {
     // Admission also writes the current-session pointer; take its write lock
     // before the operation lock so concurrent admissions cannot upgrade shared locks.
     if one(c,"SELECT jsonb_build_object('id',w.id) FROM workspaces w JOIN users u ON u.tenant_id=w.tenant_id WHERE w.id=$1 AND w.tenant_id=$2 AND u.id=$3 FOR UPDATE OF w",&[Some(s.workspace),Some(s.tenant),Some(s.user)])?.is_none(){return Err(Error::Forbidden);}
+    if one(c,"SELECT jsonb_build_object('blocked',true) FROM knative_cleanup_operations WHERE tenant_id=$1 AND workspace_id=$2 AND session_id=$3 AND phase<>'completed' LIMIT 1",&[Some(s.tenant),Some(s.workspace),Some(p.session)])?.is_some(){return Err(Error::Conflict);}
     let inserted=c.query("INSERT INTO agent_trigger_operations(tenant_id,user_id,workspace_id,operation_key,task_id,session_id,intent,plan) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb) ON CONFLICT DO NOTHING",&[Some(s.tenant),Some(s.user),Some(s.workspace),Some(s.key),Some(p.task),Some(p.session),Some(&intent),Some(&plan)]).map_err(|_|Error::Unavailable)?.command=="INSERT 0 1";
     let row=one(c,"SELECT to_jsonb(o) FROM agent_trigger_operations o WHERE tenant_id=$1 AND user_id=$2 AND workspace_id=$3 AND operation_key=$4 FOR UPDATE",&[Some(s.tenant),Some(s.user),Some(s.workspace),Some(s.key)])?.ok_or(Error::Conflict)?;
     if row.get("intent") != Some(&Value::Object(p.intent.clone())) {

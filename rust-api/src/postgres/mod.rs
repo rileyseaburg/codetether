@@ -729,3 +729,5 @@ pub mod agent_stop;
 pub mod workspace_message;
 
 pub mod session_worker_status;
+
+pub mod knative_cleanup;

@@ -2381,6 +2381,7 @@ fn exercise_conversation_runtime(
     exercise_dispatch_reads(db,&runtime,now);
     exercise_dispatch_journal(db,&runtime,now);
     exercise_dispatch_post(db,&runtime,now);
+    exercise_knative_cleanup(db,&runtime,now);
     exercise_agent_trigger_journal(db,&runtime);
     exercise_agent_trigger_admission(db,&runtime,now);
     exercise_user_subscription(db, &runtime.database, now);
@@ -12885,4 +12886,35 @@ fn exercise_session_worker_status<A>(db: &Database, runtime: &codetether_api::po
         let response=call(&request,Ok(Some(&gateway)));server.join().unwrap();assert_eq!(response.status,expected,"{}",String::from_utf8_lossy(&response.body));
         if expected==200 {let Value::Object(v)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else{panic!()};assert_eq!(v["status"],Value::String(expected_state.into()));}
     }
+}
+
+fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+ use codetether_api::{json::{Object,Value},postgres::{knative_cleanup::{self as gc,Scope,Plan,Phase},agent_trigger_operation as trigger,execution_claim::Error}};
+ let mut c=db.connect();
+ c.batch("INSERT INTO users(id,email,password_hash,tenant_id) VALUES('gc-user','gc@example.invalid','unused','t1'); INSERT INTO workspaces(id,name,path,tenant_id) VALUES('gc-workspace','GC','/gc','t1'); INSERT INTO sessions(id,workspace_id,tenant_id,created_at,updated_at,last_activity_at) VALUES('gc-session','gc-workspace','t1','2000-01-01','2000-01-01','2000-01-01')").unwrap();
+ let scope=||Scope{tenant:"t1",workspace:"gc-workspace",session:"gc-session",key:"gc-key"};
+ let plan=||Plan{scope:scope(),namespace:"workers",service_uid:"service-uid",trigger_uid:"trigger-uid",idle_before:now};
+ let empty=Object::new();
+ let trigger_plan=||trigger::Plan{scope:trigger::Scope{tenant:"t1",workspace:"gc-workspace",user:"gc-user",key:"gc-trigger"},task:"gc-task",session:"gc-session",intent:&empty,plan:&empty};
+ c.batch("BEGIN").unwrap();trigger::admit(&mut c,trigger_plan()).unwrap();c.batch("COMMIT").unwrap();
+ assert!(matches!(gc::admit(&runtime.database,plan(),||true),Err(Error::Conflict)));
+ c.batch("DELETE FROM agent_trigger_operations WHERE task_id='gc-task'; UPDATE sessions SET last_activity_at='2999-01-01' WHERE id='gc-session'").unwrap();
+ assert!(matches!(gc::admit(&runtime.database,plan(),||true),Err(Error::Conflict)));
+ c.batch("UPDATE sessions SET last_activity_at='2000-01-01' WHERE id='gc-session'").unwrap();
+ let mut calls=0;assert!(matches!(gc::admit(&runtime.database,plan(),||{calls+=1;calls==1}),Err(Error::Forbidden)));
+ assert_eq!(c.query("SELECT count(*)::text FROM knative_cleanup_operations WHERE workspace_id='gc-workspace'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+ let first=gc::admit(&runtime.database,plan(),||true).unwrap();assert_eq!(first["phase"],Value::String("admitted".into()));
+ assert_eq!(gc::admit(&runtime.database,plan(),||true).unwrap()["service_uid"],Value::String("service-uid".into()));
+ let mut changed=plan();changed.service_uid="replacement";assert!(matches!(gc::admit(&runtime.database,changed,||true),Err(Error::Conflict)));
+ c.batch("BEGIN").unwrap();assert!(matches!(trigger::admit(&mut c,trigger_plan()),Err(Error::Conflict)));c.batch("ROLLBACK").unwrap();
+ assert!(matches!(gc::advance(&runtime.database,scope(),Phase::Admitted,Phase::Completed),Err(Error::Invalid)));
+ gc::advance(&runtime.database,scope(),Phase::Admitted,Phase::TriggerDeleting).unwrap();
+ gc::mark_uncertain(&runtime.database,scope()).unwrap();
+ assert!(matches!(gc::advance(&runtime.database,scope(),Phase::TriggerDeleting,Phase::TriggerAbsent),Err(Error::Conflict)));
+ assert_eq!(gc::admit(&runtime.database,plan(),||true).unwrap()["uncertain"],Value::Bool(true));
+ // Test-only reconciliation, after which each remaining CAS stage is checked.
+ c.batch("UPDATE knative_cleanup_operations SET uncertain=false WHERE workspace_id='gc-workspace'").unwrap();
+ for (a,b) in [(Phase::TriggerDeleting,Phase::TriggerAbsent),(Phase::TriggerAbsent,Phase::ServiceDeleting),(Phase::ServiceDeleting,Phase::Completed)]{gc::advance(&runtime.database,scope(),a,b).unwrap();}
+ c.batch("BEGIN").unwrap();trigger::admit(&mut c,trigger_plan()).unwrap();c.batch("COMMIT").unwrap();
+ c.batch("DELETE FROM knative_cleanup_operations WHERE workspace_id='gc-workspace'; DELETE FROM agent_trigger_operations WHERE task_id='gc-task'; DELETE FROM workspaces WHERE id='gc-workspace'; DELETE FROM users WHERE id='gc-user'").unwrap();
 }
