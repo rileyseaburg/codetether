@@ -9282,3 +9282,35 @@ timeout and a 2-MiB message payload bound; oversized results fail explicitly.
 The old Python routes remain until their SQLite/MinIO messages and producers
 have been migrated. These handlers currently expose messages in PostgreSQL;
 they do not silently merge legacy process-local caches or external stores.
+
+### Import legacy monitoring messages
+
+`codetether-import-monitor` reads the legacy `/v1/monitor/export/json` format
+(or a plain array of message objects) and imports it into the native log:
+
+```sh
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline \
+  --bin codetether-import-monitor -- TENANT monitoring-export.json
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline \
+  --bin codetether-import-monitor -- TENANT monitoring-export.json --apply
+```
+
+The first command previews; the second applies. Run migrations first. The tool
+uses `DATABASE_URL` or `A2A_DATABASE_URL` and the existing native PostgreSQL
+transport (Unix socket or loopback TCP). This is a privileged database operator
+utility: the operator explicitly assigns every message in the file to TENANT.
+It does not infer ownership from message metadata or trust tenant fields in the
+source. Split mixed-tenant exports into verified tenant-specific files first.
+
+Each file must contain 1–1000 messages and fit within 1 MiB. The normal native
+message size limits apply. Input shape and limits are checked before writes;
+the whole file commits atomically. Existing IDs must have identical stored
+fields and tenant ownership, including equivalent normalized timestamps.
+Identical imports are repeatable; conflicts abort the entire file. Unassigned
+historic PostgreSQL rows also conflict and are not silently reassigned. The
+source file is never changed and only counts are printed. Preview checks
+conflicts without inserting records or consuming cursors.
+
+This imports message history only. It does not copy legacy intervention-table
+records, process-local agent registration, or stats outside the message records.
+Keep those sources until their separate migration is complete.

@@ -21167,3 +21167,33 @@ fn exercise_monitor_reads<A:codetether_api::postgres::conversation_runtime::Auth
     c.batch("UPDATE monitor_messages SET content=repeat('x',2200000) WHERE id='monitor-http-a'").unwrap();assert_eq!(runtime.handle(&req("/v1/monitor/messages"),now).unwrap().status,503);
     c.batch("DELETE FROM monitor_messages WHERE id LIKE 'monitor-http-%'").unwrap();
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated monitor import"]
+fn monitor_import_is_atomic_repeatable_and_explicitly_owned() {
+    use codetether_api::{json::{Object,Value},postgres::{usage,monitor_import as import,monitor_messages as log,execution_claim::Error}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name) VALUES ('monitor-import-a','monitor-import-a'),('monitor-import-b','monitor-import-b')").unwrap();
+    let source=r#"{"export_date":"2026-01-01","message_count":1,"messages":[{"id":"imported-monitor","timestamp":"2026-01-01T02:00:00+02:00","type":"human","agent_name":"External Client","content":"legacy payload","metadata":{"topic":"test"},"response_time":0.1,"tokens":3,"error":null}]}"#;
+    let allow=|r:&Object|{assert_eq!(r["tenant_id"],Value::String("monitor-import-a".into()));Ok(())};
+    assert!(import::run(&config,"absent",source,true,|_|panic!("missing tenant")).unwrap().is_none());
+    let preview=import::run(&config,"monitor-import-a",source,false,allow).unwrap().unwrap();assert!(!preview.applied);assert_eq!(preview.inserted,1);assert_eq!(preview.existing,0);
+    assert!(log::page(&config,"monitor-import-a",0,100,|_|Ok(())).unwrap().unwrap().is_empty());
+    let mut checks=0;assert!(matches!(import::run(&config,"monitor-import-a",source,true,|_|{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert!(log::page(&config,"monitor-import-a",0,100,|_|Ok(())).unwrap().unwrap().is_empty());
+    let first=import::run(&config,"monitor-import-a",source,true,allow).unwrap().unwrap();assert!(first.applied);assert_eq!(first.inserted,1);
+    let again=import::run(&config,"monitor-import-a",source,true,allow).unwrap().unwrap();assert_eq!(again.inserted,0);assert_eq!(again.existing,1);
+    let equivalent=source.replace("2026-01-01T02:00:00+02:00","2026-01-01T00:00:00Z");assert_eq!(import::run(&config,"monitor-import-a",&equivalent,true,allow).unwrap().unwrap().existing,1);
+    for apply in [false,true] {assert!(matches!(import::run(&config,"monitor-import-b",source,apply,|_|Ok(())),Err(Error::Conflict)));}
+    let changed=source.replace("legacy payload","different");assert!(matches!(import::run(&config,"monitor-import-a",&changed,true,allow),Err(Error::Conflict)));
+    // A conflict after a new insert rolls back the entire batch.
+    let batch=r#"[{"id":"import-before-conflict","timestamp":"2026-01-01","type":"text","agent_name":"Agent","content":"first"},{"id":"imported-monitor","timestamp":"2026-01-01","type":"text","agent_name":"Agent","content":"conflict"}]"#;
+    assert!(matches!(import::run(&config,"monitor-import-a",batch,true,allow),Err(Error::Conflict)));
+    assert_eq!(log::page(&config,"monitor-import-a",0,100,|_|Ok(())).unwrap().unwrap().len(),1);
+    for invalid in [source.replace("\"tokens\":3","\"tokens\":-1"),source.replace("\"response_time\":0.1","\"response_time\":1e999"),source.replace("\"tokens\":3","\"tenant_id\":\"monitor-import-b\",\"tokens\":3"),source.replace("2026-01-01T02:00:00+02:00","invalid"),format!("[{},{}]",&batch[1..batch.len()-1],&batch[1..batch.len()-1])] {
+        assert!(matches!(import::run(&config,"monitor-import-a",&invalid,true,|_|panic!("invalid data must precede authorization")),Err(Error::Invalid)));
+    }
+    assert!(log::page(&config,"monitor-import-b",0,100,|_|Ok(())).unwrap().unwrap().is_empty());
+}
