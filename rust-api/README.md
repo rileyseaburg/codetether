@@ -201,6 +201,16 @@ already handed to review cannot subsequently be rewritten as a failed proof.
 Review publication, merge continuation, and background scheduling remain
 unfinished.
 
+`github::fix_plan::build` prepares a fix continuation for a review with a
+`CHANGES_REQUESTED` or `BLOCKED` verdict. It requires matching repository,
+workspace, issue, PR, branch, installation, and head from the trusted review
+admission. The generated `github:fix_pr` capability does not permit merge, and
+provenance is checked against the prior session's origin hash and input taints.
+Missing or changed session evidence is denied. The prompt tells the builder to
+edit, validate, commit, and push the existing branch, with a maximum of five
+attempts per head. Database admission must still serialize and enforce the
+attempt count; this pure builder does not dispatch a task.
+
 ## Agent provenance verifier
 
 `provenance::verify` implements the local Agent Provenance Framework checks

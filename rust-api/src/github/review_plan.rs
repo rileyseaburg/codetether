@@ -42,6 +42,14 @@ fn capability(operations: &[&str], depth: u64, fanout: u64, calls: u64) -> Value
     ])
 }
 pub fn build(context: &Context<'_>, proof: &Proof) -> Result<Plan, Error> {
+    build_stage(context, proof, false)
+}
+pub(super) fn build_stage(context: &Context<'_>, proof: &Proof, fix: bool) -> Result<Plan, Error> {
+    let action = if fix {
+        "github:fix_pr"
+    } else {
+        "github:review_pr"
+    };
     checkout::repository(context.repository).map_err(|_| Error::Invalid)?;
     if context.issue == 0
         || context.issue > i64::MAX as u64
@@ -101,7 +109,7 @@ pub fn build(context: &Context<'_>, proof: &Proof) -> Result<Plan, Error> {
                 (
                     "intent",
                     s(format!(
-                        "github:review_pr issue #{} PR #{} in {}",
+                        "{action} issue #{} PR #{} in {}",
                         context.issue, proof.number, context.repository
                     )),
                 ),
@@ -160,8 +168,15 @@ pub fn build(context: &Context<'_>, proof: &Proof) -> Result<Plan, Error> {
                         ),
                     ]),
                     o([
-                        ("actor", s("codetether-reviewer")),
-                        ("capability", capability(&["github:review_pr"], 1, 1, 100)),
+                        (
+                            "actor",
+                            s(if fix {
+                                "codetether-builder"
+                            } else {
+                                "codetether-reviewer"
+                            }),
+                        ),
+                        ("capability", capability(&[action], 1, 1, 100)),
                     ]),
                 ]),
             )]),
@@ -184,7 +199,7 @@ pub fn build(context: &Context<'_>, proof: &Proof) -> Result<Plan, Error> {
                 ("head_sha", s(&head)),
                 ("base_sha", s(base)),
                 ("installation_id", s(context.installation.to_string())),
-                ("action", s("github:review_pr")),
+                ("action", s(action)),
             ]),
         ),
     ]);
@@ -193,7 +208,7 @@ pub fn build(context: &Context<'_>, proof: &Proof) -> Result<Plan, Error> {
     };
     let decision = provenance::verify(
         Some(provenance),
-        "github:review_pr",
+        action,
         &Object::new(),
         &provenance::Policy::default(),
     );
@@ -201,7 +216,7 @@ pub fn build(context: &Context<'_>, proof: &Proof) -> Result<Plan, Error> {
         return Err(Error::Provenance);
     }
     let footer = format!(
-        "\n\n---\nAutomation provenance:\n- CodeTether workflow: `github-issue-review-merge`\n- Action: `github:review_pr`\n- Intent hash: `{intent}`\n- PR: `#{}`\n- Head SHA: `{head}`\n- Personality/avatar: `CodeTether` / `codetether-avatar`",
+        "\n\n---\nAutomation provenance:\n- CodeTether workflow: `github-issue-review-merge`\n- Action: `{action}`\n- Intent hash: `{intent}`\n- PR: `#{}`\n- Head SHA: `{head}`\n- Personality/avatar: `CodeTether` / `codetether-avatar`",
         proof.number
     );
     let issue_url = format!(
@@ -242,7 +257,7 @@ pub fn build(context: &Context<'_>, proof: &Proof) -> Result<Plan, Error> {
             o([
                 ("allowed", Value::Bool(true)),
                 ("provenance", decision.as_json()),
-                ("action", s("github:review_pr")),
+                ("action", s(action)),
             ]),
         ),
         (
