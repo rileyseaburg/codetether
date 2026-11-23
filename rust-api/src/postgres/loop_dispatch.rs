@@ -1,6 +1,7 @@
 //! Atomic loop iteration/task creation under a verified workspace binding.
 use super::{
     Session, Transaction,
+    decision_audit::{self, Decision},
     execution_claim::{Error, command, one, text},
     execution_create::{Created, create_in_transaction},
     usage::Config,
@@ -76,16 +77,40 @@ pub fn dispatch<P: Publisher>(
             _ => Err(Error::Invalid),
         }
     };
+    let user = text(&row, "user_id")?;
     let ceiling = integer("daily_cost_ceiling_cents")?;
     let spent = integer("cost_today_cents")?;
     if ceiling > 0 && spent >= ceiling {
         one(&mut connection,
             "WITH changed AS (UPDATE perpetual_loops SET status='budget_exhausted',updated_at=$2::timestamptz WHERE id=$1 RETURNING id) SELECT to_jsonb(changed) FROM changed",
             &[Some(loop_id),Some(&now.isoformat())])?.ok_or(Error::Unavailable)?;
+        decision_audit::record_loop(
+            &mut connection,
+            workspace.tenant_id(),
+            user,
+            now,
+            Decision {
+                kind: "budget_exhausted",
+                description: &format!("Loop {loop_id} paused at its daily cost ceiling"),
+                trigger: Value::Object(Object::from([
+                    ("loop_id".into(), Value::String(loop_id.into())),
+                    ("spent".into(), spent.into()),
+                    ("ceiling".into(), ceiling.into()),
+                ])),
+                decision: Value::Object(Object::from([
+                    ("action".into(), Value::String("status_change".into())),
+                    (
+                        "new_status".into(),
+                        Value::String("budget_exhausted".into()),
+                    ),
+                ])),
+                task: None,
+                outcome: "success",
+            },
+        )?;
         command(&mut connection, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
         return Ok(None);
     }
-    let user = text(&row, "user_id")?;
     if let Some(user) = user {
         let allowed = one(
             &mut connection,
@@ -164,6 +189,28 @@ pub fn dispatch<P: Publisher>(
     one(&mut connection,
         "WITH changed AS (UPDATE perpetual_loops SET iteration_count=iteration_count+1,iterations_today=iterations_today+1,last_iteration_at=$2::timestamptz,last_heartbeat=$2::timestamptz,updated_at=$2::timestamptz WHERE id=$1 RETURNING id) SELECT to_jsonb(changed) FROM changed",
         &[Some(loop_id),Some(&now.isoformat())])?.ok_or(Error::Unavailable)?;
+    decision_audit::record_loop(
+        &mut connection,
+        workspace.tenant_id(),
+        user,
+        now,
+        Decision {
+            kind: "dispatch_iteration",
+            description: &format!("Loop {prefix}… iter #{number} dispatched"),
+            trigger: Value::Object(Object::from([
+                ("loop_id".into(), Value::String(loop_id.into())),
+                ("iteration".into(), number.into()),
+            ])),
+            decision: Value::Object(Object::from([
+                ("task_id".into(), Value::String(task_id.into())),
+                ("iteration_id".into(), Value::String(iteration_id.into())),
+                ("persona".into(), Value::String(persona.into())),
+                ("routing".into(), prepared.routing.to_value()),
+            ])),
+            task: Some(task_id),
+            outcome: "pending",
+        },
+    )?;
     command(&mut connection, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     drop(connection);
     Ok(Some(Created {

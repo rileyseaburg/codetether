@@ -4173,7 +4173,13 @@ fn exercise_loop_dispatch(db: &Database, workspace: &codetether_api::conversatio
     assert_eq!(calls.get(),0);
     assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE id='loop-task'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     assert_eq!(probe.query("SELECT count(*)::text FROM perpetual_loop_iterations WHERE id='dispatch-iteration'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
-    probe.batch("DROP TRIGGER reject_loop_dispatch ON perpetual_loops; DROP FUNCTION reject_loop_dispatch();").unwrap();
+    assert_eq!(probe.query("SELECT count(*)::text FROM autonomous_decisions WHERE task_id='loop-task'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    probe.batch("DROP TRIGGER reject_loop_dispatch ON perpetual_loops; DROP FUNCTION reject_loop_dispatch(); CREATE FUNCTION reject_loop_audit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.task_id='loop-task' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_loop_audit AFTER INSERT ON autonomous_decisions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_loop_audit();").unwrap();
+    assert!(matches!(attempt(workspace),Err(Error::OutcomeUnknown)));
+    assert_eq!(calls.get(),0);
+    assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE id='loop-task'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(probe.query("SELECT iteration_count::text FROM perpetual_loops WHERE id='dispatch-loop'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    probe.batch("DROP TRIGGER reject_loop_audit ON autonomous_decisions; DROP FUNCTION reject_loop_audit();").unwrap();
     let created=attempt(workspace).unwrap().unwrap();
     assert!(created.publication.is_err());
     assert_eq!(calls.get(),1);
@@ -4182,6 +4188,7 @@ fn exercise_loop_dispatch(db: &Database, workspace: &codetether_api::conversatio
     assert_eq!(probe.query("SELECT iteration_count::text,iterations_today::text FROM perpetual_loops WHERE id='dispatch-loop'",&[]).unwrap().rows,vec![vec![Some("1".into()),Some("1".into())]]);
     assert_eq!(probe.query("SELECT metadata->>'perpetual_loop_id',metadata->>'budget_tier',metadata->'loop_state'->>'previous' FROM tasks WHERE id='loop-task'",&[]).unwrap().rows,vec![vec![Some("dispatch-loop".into()),Some("fast".into()),Some("7".into())]]);
     assert_eq!(probe.query("SELECT task_id FROM perpetual_loop_iterations WHERE id='dispatch-iteration'",&[]).unwrap().rows,vec![vec![Some("loop-task".into())]]);
+    assert_eq!(probe.query("SELECT tenant_id,source,decision_type,outcome,decision_data->>'iteration_id',decision_data->>'persona',trigger_data->>'iteration' FROM autonomous_decisions WHERE task_id='loop-task'",&[]).unwrap().rows,vec![vec![Some("t1".into()),Some("perpetual_loop".into()),Some("dispatch_iteration".into()),Some("pending".into()),Some("dispatch-iteration".into()),Some("test".into()),Some("1".into())]]);
     probe.batch("UPDATE perpetual_loops SET last_iteration_at=NULL,max_iterations_per_day=1 WHERE id='dispatch-loop';").unwrap();
     assert!(attempt(workspace).unwrap().is_none());
     probe.batch("UPDATE perpetual_loops SET max_iterations_per_day=100 WHERE id='dispatch-loop'; UPDATE workspaces SET tenant_id='t2' WHERE id='create-workspace';").unwrap();
@@ -4192,6 +4199,9 @@ fn exercise_loop_dispatch(db: &Database, workspace: &codetether_api::conversatio
     probe.batch("UPDATE perpetual_loops SET user_id=NULL,cost_today_cents=500 WHERE id='dispatch-loop';").unwrap();
     assert!(attempt(workspace).unwrap().is_none());
     assert_eq!(probe.query("SELECT status FROM perpetual_loops WHERE id='dispatch-loop'",&[]).unwrap().rows,vec![vec![Some("budget_exhausted".into())]]);
+    assert!(attempt(workspace).unwrap().is_none());
+    assert_eq!(probe.query("SELECT decision_type,outcome,trigger_data->>'spent',trigger_data->>'ceiling',task_id FROM autonomous_decisions WHERE trigger_data->>'loop_id'='dispatch-loop' AND decision_type='budget_exhausted'",&[]).unwrap().rows,vec![vec![Some("budget_exhausted".into()),Some("success".into()),Some("500".into()),Some("500".into()),None]]);
+    assert_eq!(probe.query("SELECT count(*)::text FROM autonomous_decisions WHERE trigger_data->>'loop_id'='dispatch-loop'",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
 }
 
 fn exercise_loop_worker(db: &Database, workspace: codetether_api::conversations::access::WorkspaceBinding, now: &codetether_api::timestamp::Timestamp) {

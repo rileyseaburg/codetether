@@ -1,0 +1,40 @@
+//! Audit insertion composed into its caller's state-changing transaction.
+use super::{
+    Session,
+    execution_claim::{Error, one},
+};
+use crate::{
+    ids::Uuid,
+    json::{self, Value},
+    timestamp::Timestamp,
+};
+
+pub(super) struct Decision<'a> {
+    pub kind: &'a str,
+    pub description: &'a str,
+    pub trigger: Value,
+    pub decision: Value,
+    pub task: Option<&'a str>,
+    pub outcome: &'a str,
+}
+
+/// The caller supplies tenant/user from its locked loop, never task metadata.
+/// Failure aborts the surrounding operation: no unaudited state transition.
+pub(super) fn record_loop(
+    connection: &mut Session,
+    tenant: &str,
+    user: Option<&str>,
+    now: &Timestamp,
+    event: Decision<'_>,
+) -> Result<(), Error> {
+    let id = Uuid::generate()
+        .map_err(|_| Error::Unavailable)?
+        .hyphenated();
+    one(connection,
+        "WITH inserted AS (INSERT INTO autonomous_decisions(id,tenant_id,user_id,source,decision_type,description,trigger_data,decision_data,task_id,outcome,cost_cents,created_at) VALUES ($1,$2,$3,'perpetual_loop',$4,$5,$6::jsonb,$7::jsonb,$8,$9,0,$10::timestamptz) RETURNING id) SELECT to_jsonb(inserted) FROM inserted",
+        &[Some(&id),Some(tenant),user,Some(event.kind),Some(event.description),
+          Some(&json::encode(&event.trigger)),Some(&json::encode(&event.decision)),
+          event.task,Some(event.outcome),Some(&now.isoformat())])?
+        .ok_or(Error::Unavailable)?;
+    Ok(())
+}

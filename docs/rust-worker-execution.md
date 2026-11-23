@@ -287,7 +287,7 @@ when authorization is revoked.
 The standalone executable still needs authenticated startup and tenant
 maintenance/recovery service wiring before the Python loop manager can be
 retired. Billing lookup errors fail closed; a missing user is denied.
-Full audit-event publication remains unconnected.
+Dispatch and budget-pause audit records are persisted as described below.
 
 ### Interrupted loop iterations
 
@@ -304,3 +304,18 @@ and reports counts only after commit. It can safely run again after restart
 because completed iterations no longer qualify. Worker status exposes
 orphan_iterations_recovered and orphan_recovery_failed separately. An orphan
 recovery failure does not prevent the execution-timeout sweep.
+
+### Loop decision audit
+
+Native loop dispatch writes to the existing autonomous_decisions table inside
+the task/iteration transaction. The record includes trusted tenant/user context,
+loop and iteration IDs, task ID, persona, and the resolved routing decision.
+It starts with a pending outcome. A budget pause records the measured daily
+spend, ceiling, and successful status change in the same transaction as the
+pause, without creating a task.
+
+Audit writes are required for these changes: an insert or commit failure rolls
+back the state change and prevents publication. Re-polling an unchanged,
+not-due or already budget-paused loop does not append another audit record.
+Unlike the Python best-effort logger, this keeps the audit and committed action
+consistent. Audit outcomes are not yet updated by every terminal execution path.
