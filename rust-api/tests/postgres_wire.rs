@@ -18092,10 +18092,10 @@ fn exercise_github_incident_runtime<A:codetether_api::postgres::conversation_run
     let mut create=request.clone();create.insert("policy".into(),json::parse(r#"{"auto_create":true}"#).unwrap());
     let created=runtime.reconcile_github_incident(binding,&gateway,"create-fixture",&create,credential).unwrap();
     assert!(matches!(&created.outcome,Outcome::Issue(github_issue_publish::Outcome::Sent(r)) if r.number==551));
-    let replay=runtime.reconcile_github_incident(binding,&gateway,"create-fixture",&create,credential).unwrap();assert_eq!(replay.plan,created.plan);assert_eq!(replay.report_id,created.report_id);assert_eq!(replay.outcome,Outcome::Issue(github_issue_publish::Outcome::Existing("sent".into())));
+    let replay=runtime.reconcile_github_incident(binding,&gateway,"create-fixture",&create,credential).unwrap();assert_eq!(replay.plan,created.plan);assert_eq!(replay.report_id,created.report_id);assert_eq!(replay.outcome,created.outcome);
     let commented=runtime.reconcile_github_incident(binding,&gateway,"comment-fixture",&request,credential).unwrap();
     assert!(matches!(&commented.outcome,Outcome::Comment(github_publish::Outcome::Sent(r)) if r.id==5504));
-    let replay=runtime.reconcile_github_incident(binding,&gateway,"comment-fixture",&request,credential).unwrap();assert_eq!(replay.plan,commented.plan);assert_eq!(replay.outcome,Outcome::Comment(github_publish::Outcome::Existing("sent".into())));
+    let replay=runtime.reconcile_github_incident(binding,&gateway,"comment-fixture",&request,credential).unwrap();assert_eq!(replay.plan,commented.plan);assert_eq!(replay.outcome,commented.outcome);
     let mut changed=request.clone();changed.insert("message".into(),Value::String("Changed".into()));
     assert!(matches!(runtime.reconcile_github_incident(binding,&gateway,"draft-fixture",&changed,credential),Err(Error::Conflict)));
     let revoked=codetether_api::http::Request{method:"POST".into(),target:"/".into(),headers:vec![codetether_api::http::Header{name:"Authorization".into(),value:b"Bearer revoked".to_vec()}],trailers:vec![],body:vec![]};

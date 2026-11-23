@@ -544,7 +544,10 @@ selection and publication under a pinned service identity. Drafts return without
 writing; creates and comments use `incident:<report_id>` with their durable
 publication ledgers. Replays skip search and preserve both the plan and operation
 key. The selected plan is rechecked before reservation and immediately before
-sending. The authenticated HTTP route and service-host token integration remain
+sending. Confirmed replay receipts are read under live workspace authorization
+and checked against the exact plan, worker/model and repository binding before
+being returned. These receipts describe the historical write; they do not claim
+that the remote issue is unchanged. The authenticated HTTP route and service-host token integration remain
 to be connected.
 
 
@@ -553,8 +556,10 @@ The internal `github_incident_http::handle` adapter accepts
 `Idempotency-Key` header (1–255 characters). It passes the incoming credential
 to the runtime, which checks tenant and workspace authorization. Confirmed
 responses retain `drafted`, `created_issue` and `updated_existing_issue` actions;
-duplicate publications return HTTP 202 with `already_recorded` and their stored
-publication state, without another write. All responses disable caching.
+confirmed retries restore the original issue number and URL from the durable
+receipt and return the same success action, without another search or write.
+Uncertain, reserved or rejected publications return HTTP 202 with
+`already_recorded` and their stored publication state. All responses disable caching.
 `github_incident_http::handle_session` accepts a host-owned installation-token
 session and signing callback. It shares the workflow's repository binding,
 live identity and workspace checks before token refresh. Invalid request

@@ -924,3 +924,5 @@ pub mod github_incident_plan;
 pub mod github_incident_runtime;
 
 pub mod github_incident_http;
+
+mod github_incident_receipt;

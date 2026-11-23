@@ -195,6 +195,21 @@ impl<A: Authenticate> Runtime<A> {
                 check_current,
             )?),
         };
+        let outcome = match outcome {
+            Outcome::Issue(github_issue_publish::Outcome::Existing(ref state))
+            | Outcome::Comment(github_publish::Outcome::Existing(ref state))
+                if state == "sent" =>
+            {
+                super::github_incident_receipt::load(
+                    &self.database,
+                    binding,
+                    &operation,
+                    &plan,
+                    authorize,
+                )?
+            }
+            other => other,
+        };
         Ok(Report {
             report_id,
             plan,
