@@ -2,12 +2,10 @@
 fn run() -> std::process::ExitCode {
     use codetether_api::{
         job_bootstrap::Config,
+        job_supervisor::files::write_result,
         json::{self, Object, Value},
     };
-    use std::{
-        collections::BTreeMap, fs, io::Write, os::unix::fs::OpenOptionsExt, path::PathBuf,
-        process::ExitCode,
-    };
+    use std::{collections::BTreeMap, path::PathBuf, process::ExitCode};
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args == ["--help"] || args == ["-h"] {
         println!(
@@ -43,35 +41,7 @@ fn run() -> std::process::ExitCode {
         std::env::var_os("JOB_BOOTSTRAP_RESULT_PATH")
             .unwrap_or_else(|| "/tmp/job-result.json".into()),
     );
-    let write = || -> std::io::Result<()> {
-        if !path.is_absolute() || path.file_name().is_none() {
-            return Err(std::io::ErrorKind::InvalidInput.into());
-        }
-        let parent = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_err(|_| std::io::ErrorKind::Other)?
-            .as_nanos();
-        let temporary = parent.join(format!(
-            ".codetether-bootstrap-{}-{nonce}",
-            std::process::id()
-        ));
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)?;
-        let written = (|| {
-            writeln!(file, "{}", json::encode(&result))?;
-            file.sync_all()?;
-            fs::rename(&temporary, &path)
-        })();
-        if written.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        written
-    };
-    if write().is_err() {
+    if write_result(&path, &result).is_err() {
         success = false;
         result = failure("workspace_result_write_failed");
     }

@@ -915,7 +915,7 @@ reaping and use default SIGCHLD handling; other policies are rejected. This
 module currently supports x86_64/aarch64 Linux Job hosts. Process groups do not
 contain descendants that deliberately escape their session; Job/container
 isolation remains responsible for that boundary. Full supervisor integration
-and private worker logs remain outstanding.
+remains outstanding.
 
 The native `SignalMonitor` requires launching the supervisor through
 `/usr/bin/env --default-signal=INT,TERM,CHLD --block-signal=INT,TERM`.
@@ -927,3 +927,11 @@ INT or TERM before KILL; the supervisor can preserve exit codes 130/143.
 If both signals are already pending at observation, TERM takes precedence.
 Real-process tests exercise each signal and confirm the worker is reaped.
 This launcher/monitor has not yet replaced the Python supervisor entrypoint.
+
+`job_supervisor::files` creates private Job files in the destination directory.
+The bootstrap uses its atomic JSON result writer, which flushes file data and
+the renamed directory entry. Replacing a result symlink never opens its target.
+`OwnedWorker::spawn_with_log` sends both output streams to a fresh mode-0600 log
+and refuses symlink or special-file log destinations. Existing regular logs are
+atomically replaced, so hard links cannot redirect truncation to another file.
+Without a log path, both worker streams remain disconnected from the console.

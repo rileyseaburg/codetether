@@ -33,10 +33,27 @@ impl OwnedWorker {
         directory: &Path,
         environment: &[(OsString, OsString)],
     ) -> Result<Self, &'static str> {
+        Self::spawn_with_log(executable, arguments, directory, environment, None)
+    }
+
+    pub fn spawn_with_log(
+        executable: &Path,
+        arguments: &[OsString],
+        directory: &Path,
+        environment: &[(OsString, OsString)],
+        log_path: Option<&Path>,
+    ) -> Result<Self, &'static str> {
         if !executable.is_absolute() || !directory.is_absolute() {
             return Err("worker_start_failed");
         }
         check_reaping_policy()?;
+        let (stdout, stderr) = if let Some(path) = log_path {
+            let file = super::files::open_log(path).map_err(|_| "worker_log_unavailable")?;
+            let error_file = file.try_clone().map_err(|_| "worker_log_unavailable")?;
+            (Stdio::from(file), Stdio::from(error_file))
+        } else {
+            (Stdio::null(), Stdio::null())
+        };
         // This child inherits our existing process group, so it is not a group
         // leader. setsid therefore execs without forking. Verify the resulting
         // PID/session/parent before accepting ownership.
@@ -50,8 +67,8 @@ impl OwnedWorker {
             .env_clear()
             .envs(environment.iter().cloned())
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(stdout)
+            .stderr(stderr)
             .spawn()
             .map_err(|_| "worker_start_failed")?;
         let until = Instant::now() + Duration::from_secs(2);
