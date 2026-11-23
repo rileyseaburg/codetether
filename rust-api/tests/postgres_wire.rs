@@ -3462,6 +3462,20 @@ fn exercise_conversation_runtime(
     assert_eq!(heartbeat_probe.query("SELECT count(*)::text FROM tasks WHERE id=$1", &[Some(uncertain_id)]).unwrap().rows, vec![vec![Some("0".into())]]);
     assert!(!published.lock().unwrap().iter().any(|task| task.id() == uncertain_id));
     heartbeat_probe.batch("DROP TRIGGER reject_http_creation ON tasks; DROP FUNCTION reject_http_creation();").unwrap();
+    let scoped = client.post_json("/v1/agent/workspaces/w1/tasks",br#"{"title":"Scoped submission","prompt":"Build in path workspace"}"#).unwrap();
+    assert_eq!(scoped.status,201,"{}",String::from_utf8_lossy(&scoped.body));
+    let codetether_api::json::Value::Object(scoped)=codetether_api::json::parse(std::str::from_utf8(&scoped.body).unwrap()).unwrap() else {panic!()};
+    assert_eq!(scoped["success"],codetether_api::json::Value::Bool(true));
+    let codetether_api::json::Value::Object(scoped_task)=&scoped["task"] else {panic!()};
+    assert_eq!(scoped_task["codebase_id"],codetether_api::json::Value::String("w1".into()));
+    let codetether_api::json::Value::String(scoped_id)=&scoped_task["id"] else {panic!()};
+    assert_eq!(heartbeat_probe.query("SELECT workspace_id,tenant_id FROM tasks WHERE id=$1",&[Some(scoped_id)]).unwrap().rows,vec![vec![Some("w1".into()),Some("t1".into())]]);
+    assert_eq!(anonymous.post_json("/v1/agent/workspaces/w1/tasks",br#"{"title":"Denied","prompt":"No"}"#).unwrap().status,401);
+    assert_eq!(client.post_json("/v1/agent/workspaces/w2/tasks",br#"{"title":"Denied","prompt":"No"}"#).unwrap().status,403);
+    for body in [br#"{"workspace_id":"w2","title":"Mismatch","prompt":"No"}"#.as_slice(),br#"{"title":"Claims","prompt":"No","metadata":{"source":"github-app"}}"#] {
+        assert_eq!(client.post_json("/v1/agent/workspaces/w1/tasks",body).unwrap().status,422);
+    }
+    assert_eq!(client.post_json("/v1/agent/workspaces/w1/tasks?workspace_id=w2",br#"{"title":"Query","prompt":"No"}"#).unwrap().status,422);
     let mut delivered = String::new();
     loop {
         let mut line = String::new();
@@ -3951,7 +3965,7 @@ fn exercise_conversation_runtime(
     assert_eq!(client.get_json("/v1/agent/workspaces/rest-list-other/tasks").unwrap().status,404);
     assert_eq!(client.get_json("/v1/agent/workspaces/rest-list-missing/tasks").unwrap().status,404);
     assert_eq!(anonymous.get_json("/v1/agent/workspaces/rest-list-own/tasks").unwrap().status,401);
-    assert_eq!(client.post_json("/v1/agent/workspaces/rest-list-own/tasks",b"{}").unwrap().status,405);
+    assert_eq!(client.post_json("/v1/agent/workspaces/rest-list-own/tasks",b"{}").unwrap().status,422);
     for query in ["workspace_id=rest-list-other","codebase_id=rest-list-other","%77orkspace_id=rest-list-other","status=invalid","limit=201"] {
         assert_eq!(client.get_json(&format!("/v1/agent/workspaces/rest-list-own/tasks?{query}")).unwrap().status,422);
     }

@@ -849,7 +849,7 @@ impl<A: Authenticate> Runtime<A> {
         if claim {
             return super::execution_claim_http::handle(request, &identity, &self.database, now);
         }
-        if matches!(path, "/v1/agent/tasks" | "/mcp/v1/tasks") && request.method == "POST" {
+        if (matches!(path, "/v1/agent/tasks" | "/mcp/v1/tasks") || matches!(super::execution_rest::route(path), Some(super::execution_rest::Route::WorkspaceList(_)))) && request.method == "POST" {
             return Some(super::execution_create_http::handle(request, &identity,
                 super::execution_create_http::Services {
                     database: &self.database, opa: &self.opa, roles: &self.roles, routing: &self.routing, workers: &self.workers,

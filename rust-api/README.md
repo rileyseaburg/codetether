@@ -8712,3 +8712,21 @@ execution repository's 4096-row catalog bound still applies before filtering.
 
 The Python workspace task-read handler has been removed. Workspace task creation
 is a separate operation and is not introduced by this GET route.
+
+### Workspace task submission
+
+`POST /v1/agent/workspaces/{workspace_id}/tasks` now uses the same native
+submission pipeline as `POST /v1/agent/tasks`. It accepts the typed title, prompt,
+agent, model/routing, priority, deadline, and notification fields supported by
+that endpoint. The path supplies the workspace; a body `workspace_id` may be
+omitted, null, or equal to the path, but cannot select another workspace.
+Submission query parameters are rejected.
+
+Success is HTTP 201 with `{success:true, task:{...}}`, preserving the workspace
+endpoint's response wrapper. Authorization, transactional creation, stable task
+IDs for uncertain outcomes, and post-commit worker notifications use the existing
+Rust implementation. Untrusted automation metadata is rejected.
+
+This covers ordinary user task submission. The Python creation handlers remain
+while their specialized clone dispatch and legacy post-clone follow-up behavior
+are migrated; adding this route does not claim those paths are complete.

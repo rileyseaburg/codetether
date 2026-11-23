@@ -173,6 +173,9 @@ pub fn handle<P: Publisher>(
     {
         return failure(415, "unsupported_media_type");
     }
+    if request.target.contains('?') {
+        return failure(422, "invalid_submission_query");
+    }
     let Some(Value::Object(body)) = std::str::from_utf8(&request.body)
         .ok()
         .and_then(|raw| json::parse(raw).ok())
@@ -180,7 +183,7 @@ pub fn handle<P: Publisher>(
         return failure(422, "invalid_submission");
     };
     let legacy = request.path() == "/mcp/v1/tasks";
-    let body = if legacy {
+    let mut body = if legacy {
         match super::mcp_task_create::normalize(&body) {
             Ok(body) => body,
             Err(()) => return failure(422, "invalid_submission"),
@@ -188,6 +191,18 @@ pub fn handle<P: Publisher>(
     } else {
         body
     };
+    let scoped = match super::execution_rest::route(request.path()) {
+        Some(super::execution_rest::Route::WorkspaceList(id)) => Some(id),
+        _ => None,
+    };
+    if let Some(id) = &scoped {
+        match body.get("workspace_id") {
+            None | Some(Value::Null) => (),
+            Some(Value::String(value)) if value == id => (),
+            _ => return failure(422, "workspace_does_not_match_path"),
+        }
+        body.insert("workspace_id".into(), Value::String(id.clone()));
+    }
     let (workspace, prepared) = match prepare(&body, &user, services.routing) {
         Ok(value) => value,
         Err(()) => return failure(422, "invalid_submission"),
@@ -248,6 +263,11 @@ pub fn handle<P: Publisher>(
                 201,
                 &if legacy {
                     super::mcp_task_create::project(&created.task)
+                } else if scoped.is_some() {
+                    Value::Object(Object::from([
+                        ("success".into(), Value::Bool(true)),
+                        ("task".into(), created.task.to_value()),
+                    ]))
                 } else {
                     created.task.to_value()
                 },
