@@ -1837,3 +1837,13 @@ and falls back to legacy subscription-level periods. This is an internal storage
 primitive, not an authenticated webhook endpoint. Signature verification, stale
 or out-of-order event handling, checkout retrieval and producer wiring remain
 before the Python billing hooks can be removed.
+
+`identity::stripe::Verifier` authenticates raw webhook bytes using Stripe's v1
+HMAC-SHA-256 scheme, trusted endpoint secrets (including rotation), and a
+five-minute timestamp window. It accepts multiple v1 signatures and ignores
+unsigned metadata; duplicate timestamps, tampered bodies, and stale signatures
+are rejected. Inputs and secret counts are bounded. See
+[Stripe's verification contract](https://docs.stripe.com/webhooks#verify-manually).
+This primitive is not yet wired to an HTTP webhook route. Signature freshness
+alone does not provide event ordering or durable deduplication; the subscription
+transaction supplies the latter when invoked by a verified ingress.
