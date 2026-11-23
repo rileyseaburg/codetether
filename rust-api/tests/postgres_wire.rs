@@ -14966,3 +14966,47 @@ fn exercise_forgejo_recovery_dispatch<A:codetether_api::postgres::conversation_r
     c.query("DELETE FROM tasks WHERE id=$1 OR id IN ('runtime-recovery-owner','runtime-recovery-source')",&[Some(&first.task_id)]).unwrap();
     if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; durable recovery outcomes"]
+fn forgejo_recovery_outcome_and_retry_commit_together() {
+    use codetether_api::{postgres::{forgejo_recovery_outcome::record,forgejo_review_snapshot::Scope,usage,execution_claim::Error},forgejo::{recovery_progress::Progress,owner_identity::identities}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('outcome-tenant','outcome');
+        INSERT INTO workspaces(id,tenant_id,name,path) VALUES('outcome-workspace','outcome-tenant','W','/w');
+        INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,completed_at,metadata) VALUES
+        ('outcome-owner','outcome-tenant','outcome-workspace','Review','P','failed',NOW(),'{"source":"forgejo-review-owner","review_owner":true,"repo":"org/repo","pr_number":9,"pr_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","review_attempt":1,"review_verdict":"BLOCKED","recovery_task_id":"outcome-task"}'),
+        ('outcome-task','outcome-tenant','outcome-workspace','Recovery','P','completed',NOW(),'{"source":"forgejo-webhook","workflow_stage":"review_recovery","repo":"org/repo","pr_number":9,"pr_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","review_owner_id":"outcome-owner","recovery_review_attempt":1}');"#).unwrap();
+    let scope=Scope{tenant:"outcome-tenant",owner:"outcome-owner",repository:"org/repo",number:9,head:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"};
+    let progress=Progress::Validation{head:scope.head.into()};
+    let mut calls=0;
+    assert!(matches!(record(&config,&scope,"outcome-task",1,&progress,|_|{calls+=1;if calls==4 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    for table in ["forgejo_recovery_outcomes","forgejo_owner_retries"] {
+        assert_eq!(c.query(&format!("SELECT count(*)::text FROM {table}"),&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    }
+    assert_eq!(c.query("SELECT metadata->>'recovery_reconciled' FROM tasks WHERE id='outcome-task'",&[]).unwrap().rows,vec![vec![None]]);
+    c.batch("UPDATE tasks SET status='cancelled' WHERE id='outcome-owner'").unwrap();
+    assert!(matches!(record(&config,&scope,"outcome-task",1,&progress,|_|Ok(())),Err(Error::Conflict)));
+    c.batch("UPDATE tasks SET status='failed' WHERE id='outcome-owner'").unwrap();
+    assert!(record(&config,&scope,"outcome-task",1,&progress,|_|Ok(())).unwrap());
+    assert!(!record(&config,&scope,"outcome-task",1,&progress,|_|Ok(())).unwrap());
+    assert_eq!(c.query("SELECT requested_epoch::text FROM forgejo_owner_retries",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+    assert_eq!(c.query("SELECT metadata->>'recovery_state' FROM tasks ORDER BY id",&[]).unwrap().rows,vec![vec![Some("validation_review".into())],vec![Some("validation_review".into())]]);
+    assert!(matches!(record(&config,&scope,"outcome-task",1,&Progress::Unverified{reason:"different"},|_|Ok(())),Err(Error::Conflict)));
+    c.batch("DELETE FROM forgejo_recovery_outcomes; DELETE FROM forgejo_owner_retries").unwrap();
+    let head="b".repeat(40);
+    let progress=Progress::NewHead{head:head.clone()};
+    assert!(matches!(record(&config,&scope,"outcome-task",1,&progress,|_|Ok(())),Err(Error::Conflict)));
+    let (id,_)=identities("org/repo",9,&head).unwrap();
+    c.query(r#"INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES($1,'outcome-tenant','outcome-workspace','Next','P','working',jsonb_build_object('source','forgejo-review-owner','review_owner',true,'repo','org/repo','pr_number',9,'pr_head_sha',$2::text))"#,&[Some(&id),Some(&head)]).unwrap();
+    assert!(record(&config,&scope,"outcome-task",1,&progress,|_|Ok(())).unwrap());
+    assert_eq!(c.query("SELECT metadata->>'recovery_next_owner' FROM tasks WHERE id='outcome-task'",&[]).unwrap().rows,vec![vec![Some(id)]]);
+    c.batch("DELETE FROM forgejo_recovery_outcomes; UPDATE tasks SET status='failed' WHERE id='outcome-task'").unwrap();
+    assert!(record(&config,&scope,"outcome-task",1,&progress,|_|Ok(())).unwrap());
+    assert_eq!(c.query("SELECT metadata->>'recovery_state',metadata->>'recovery_blocker' FROM tasks WHERE id='outcome-task'",&[]).unwrap().rows,vec![vec![Some("needs_input".into()),Some("recovery_task_failed".into())]]);
+    assert_eq!(c.query("SELECT metadata->>'recovery_next_owner',metadata->>'recovery_head' FROM tasks WHERE id='outcome-task'",&[]).unwrap().rows,vec![vec![None,None]]);
+
+}

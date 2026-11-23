@@ -4225,3 +4225,16 @@ review's previous CI evidence must differ. CodeTether's own review check is
 excluded. Both paths re-read the same-repository PR and reject a changed branch,
 head, or base during observation. This verifier still needs to be connected to
 durable recovery outcome records and the next-review transition.
+
+Recovery outcomes now have an immutable PostgreSQL receipt keyed by tenant and
+recovery task. Recording the receipt, both owner/task checkpoints, and any
+same-head validation retry happens atomically. Replays return the existing
+receipt; a different outcome cannot overwrite it. Failed or cancelled recovery
+tasks record an operator-input outcome instead of claiming progress, and active
+run leases prevent premature completion.
+
+A verified new-head outcome requires the corresponding deterministic review owner
+to already exist in the same tenant and review workspace. A same-head validation
+outcome queues one next-attempt signal within the existing seven-day retry
+window. Runtime orchestration must still connect remote verification, next-owner
+creation, this transaction, and the recovery watcher.
