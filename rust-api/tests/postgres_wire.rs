@@ -14275,16 +14275,28 @@ fn exercise_forgejo_owner_progress<A: codetether_api::postgres::conversation_run
         }
         assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(&owner)]).unwrap().rows,vec![vec![Some(if verdict=="BLOCKED" {"failed"}else{"completed"}.into())]]);
         }
+        if verdict=="APPROVED" {
+            assert!(matches!(runtime.request_forgejo_retry(&scope,&client,"w1",2,&invalid),Err(Error::Forbidden)));
+            assert_eq!(runtime.request_forgejo_retry(&scope,&client,"w1",2,&credential).unwrap(),2);
+            assert_eq!(runtime.activate_forgejo_retry(&scope,&client,"w1",&credential).unwrap(),None);
+            c.query("UPDATE task_runs SET status='completed' WHERE task_id IN (SELECT task_id FROM forgejo_review_chunk_admissions WHERE owner_task_id=$1)",&[Some(&owner)]).unwrap();
+            assert_eq!(runtime.activate_forgejo_retry(&scope,&client,"w1",&credential).unwrap(),Some(2));
+            assert_eq!(runtime.activate_forgejo_retry(&scope,&client,"w1",&credential).unwrap(),None);
+            let next=StepOptions{attempt:2,..options};
+            assert_eq!(runtime.advance_forgejo_owner(&scope,&client,&next,&credential).unwrap(),Step::Reviewing{completed:0,total:1,active:1});
+            runtime.cancel_forgejo_owner(&scope,"w1",2,false,&credential).unwrap();
+        }
         c.query("DELETE FROM task_runs WHERE task_id IN (SELECT task_id FROM forgejo_review_chunk_admissions WHERE owner_task_id=$1)",&[Some(&owner)]).unwrap();
         c.query("DELETE FROM tasks WHERE metadata->>'review_owner_id'=$1",&[Some(&owner)]).unwrap();
         c.query("DELETE FROM forgejo_review_chunk_admissions WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
         c.query("DELETE FROM forgejo_review_decisions WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
         c.query("DELETE FROM forgejo_owner_pending WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
         c.query("DELETE FROM forgejo_owner_deadlines WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
+        c.query("DELETE FROM forgejo_owner_retries WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
         c.query("DELETE FROM tasks WHERE id=$1",&[Some(&owner)]).unwrap();
     }
     stop.store(true,Ordering::SeqCst);
-    assert_eq!(server.join().unwrap(),(4,3,7));
+    assert_eq!(server.join().unwrap(),(4,3,8));
     c.batch("DELETE FROM workers WHERE worker_id='progress-worker'").unwrap();
     if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
 }
@@ -14414,4 +14426,42 @@ fn forgejo_owner_deadlines_survive_reentry() {
     c.batch("UPDATE forgejo_owner_deadlines SET execution_started_at=execution_started_at-INTERVAL '181 minutes' WHERE owner_task_id='execution-owner'").unwrap();
     assert_eq!(deadlines::touch(&config,&execution,1,true,&now,|_|Ok(())).unwrap(),Deadline::ExecutionExpired);
     assert!(matches!(deadlines::touch(&config,&execution,2,true,&now,|_|Ok(())),Err(Error::Conflict)));
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; durable retry signals"]
+fn forgejo_retry_requests_are_consumed_once() {
+    use codetether_api::postgres::{forgejo_owner_retry as retry,forgejo_owner_progress::{self,Progress},forgejo_review_snapshot::Scope,usage,execution_claim::Error};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('retry-tenant','retry');
+      INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES('retry-owner','retry-tenant','T','P','working','{"source":"forgejo-review-owner","review_owner":true,"repo":"owner/repo","pr_number":9,"pr_head_sha":"1234567890123456789012345678901234567890","review_attempt":1,"review_context":{},"review_safe_worker":"worker","review_verdict":"BLOCKED","review_published":true}');"#).unwrap();
+    let scope=Scope{tenant:"retry-tenant",owner:"retry-owner",repository:"owner/repo",number:9,head:"1234567890123456789012345678901234567890"};
+    let mut calls=0;
+    assert!(matches!(retry::request(&config,&scope,5,|_|{calls+=1;if calls>1 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_owner_retries",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(retry::request(&config,&scope,5,|_|Ok(())).unwrap(),5);
+    assert_eq!(retry::request(&config,&scope,2,|_|Ok(())).unwrap(),5);
+    assert_eq!(retry::activate(&config,&scope,|_|Ok(())).unwrap(),None);
+    c.batch("UPDATE tasks SET status='failed' WHERE id='retry-owner'").unwrap();
+    let mut calls=0;
+    assert!(matches!(retry::activate(&config,&scope,|_|{calls+=1;if calls>1 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT consumed_epoch::text FROM forgejo_owner_retries",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.batch(r#"INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES('retry-child','retry-tenant','T','P','completed','{"review_owner_id":"retry-owner"}'); INSERT INTO task_runs(id,task_id,tenant_id,status) VALUES('retry-run','retry-child','retry-tenant','queued')"#).unwrap();
+    assert_eq!(retry::activate(&config,&scope,|_|Ok(())).unwrap(),None);
+    c.batch("UPDATE task_runs SET status='completed' WHERE id='retry-run'").unwrap();
+    let activated=std::thread::scope(|threads|{
+        let a=threads.spawn(||retry::activate(&config,&scope,|_|Ok(())).unwrap());
+        let b=threads.spawn(||retry::activate(&config,&scope,|_|Ok(())).unwrap());
+        [a.join().unwrap(),b.join().unwrap()]
+    });
+    assert_eq!(activated.iter().filter(|n|**n==Some(2)).count(),1);
+    assert_eq!(c.query("SELECT status,metadata->>'review_attempt',(metadata ? 'review_context')::text,(metadata ? 'review_published')::text FROM tasks WHERE id='retry-owner'",&[]).unwrap().rows,vec![vec![Some("working".into()),Some("2".into()),Some("false".into()),Some("false".into())]]);
+    assert!(matches!(forgejo_owner_progress::load(&config,&scope,2,|_|Ok(())).unwrap(),Progress::Prepare));
+    c.batch("UPDATE tasks SET status='failed' WHERE id='retry-owner'").unwrap();
+    assert_eq!(retry::activate(&config,&scope,|_|Ok(())).unwrap(),None);
+    retry::request(&config,&scope,6,|_|Ok(())).unwrap();
+    assert_eq!(retry::activate(&config,&scope,|_|Ok(())).unwrap(),Some(3));
 }

@@ -82,7 +82,11 @@ pub fn load(
             return Err(Error::Conflict);
         }
         let snapshot = snapshots::stored(&mut c, scope)?;
-        if let Some(snapshot) = snapshot.filter(|_| meta.contains_key("review_attempt")) {
+        if let Some(snapshot) = snapshot.filter(|_| {
+            meta.contains_key("review_attempt")
+                && meta.contains_key("review_context")
+                && meta.contains_key("review_safe_worker")
+        }) {
             let total = snapshot.chunks.len();
             let journal = rows(
                 &mut c,

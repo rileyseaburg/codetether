@@ -788,3 +788,5 @@ pub mod forgejo_owner_create;
 pub mod forgejo_owner_pending;
 
 pub mod forgejo_owner_deadlines;
+
+pub mod forgejo_owner_retry;

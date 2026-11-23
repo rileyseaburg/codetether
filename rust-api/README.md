@@ -3945,3 +3945,16 @@ allowed to finish independently of these execution budgets.
 The deadline records are now enforced by progression, but an automatic scheduler,
 retry-signal handling, older-head cleanup, and cancellation-status publication
 remain unfinished.
+
+Native retry requests now persist a monotonically increasing requested epoch.
+Activation consumes that epoch once and starts the next attempt only after the
+owner is terminal and no child task or run remains active. Concurrent activators
+cannot start duplicate attempts. Previous decisions, receipts, deadlines, chunk
+journals, and the immutable diff snapshot remain intact. The owner returns to
+preparation with completion fields cleared so CI context is refreshed before
+new chunks are admitted.
+
+Both retry runtime entry points verify the current PR head and permissions.
+The progression integration covers a second attempt reusing the original diff.
+Automatic retry signaling from settled CI checks, retry-window scheduling,
+older-head cleanup, and remote cancellation-status publication still remain.

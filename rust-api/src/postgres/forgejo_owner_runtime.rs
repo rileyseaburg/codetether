@@ -121,6 +121,33 @@ impl<A: Authenticate> Authorization<'_, A> {
         command(&mut c, "ROLLBACK", Transaction::Idle)?;
         Ok(workspace)
     }
+    fn retry_head(&self, client: &Client) -> Result<(), Error> {
+        if client.repository() != self.scope.repository {
+            return Err(Error::Invalid);
+        }
+        let mut denied = None;
+        let result = client.bound_review_head(self.scope.number, self.scope.head, || {
+            let checked = (|| {
+                let mut c = self
+                    .runtime
+                    .database
+                    .connect()
+                    .map_err(|_| Error::Unavailable)?;
+                command(&mut c, "BEGIN", Transaction::InTransaction)?;
+                let owner = snapshots::owner(&mut c, self.scope)?;
+                self.check(&owner, &self.workspace()?)?;
+                command(&mut c, "ROLLBACK", Transaction::Idle)
+            })();
+            checked.map_err(|e| {
+                denied = Some(e);
+                crate::forgejo::publisher::Error::Unavailable
+            })
+        });
+        if let Some(e) = denied {
+            return Err(e);
+        }
+        result.map(|_| ()).map_err(|_| Error::Unavailable)
+    }
     fn recheck(&self, attempt: u64) -> Result<(), Error> {
         let mut c = self
             .runtime
@@ -143,6 +170,49 @@ impl<A: Authenticate> Authorization<'_, A> {
     }
 }
 impl<A: Authenticate> Runtime<A> {
+    pub fn request_forgejo_retry(
+        &self,
+        scope: &Scope<'_>,
+        client: &Client,
+        workspace: &str,
+        epoch: u64,
+        credential: &Request,
+    ) -> Result<u64, Error> {
+        let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?.to_owned();
+        let auth = Authorization {
+            runtime: self,
+            scope,
+            workspace,
+            request: credential,
+            subject,
+        };
+        auth.retry_head(client)?;
+        super::forgejo_owner_retry::request(&self.database, scope, epoch, |owner| {
+            auth.check(owner, &auth.workspace()?)
+        })
+    }
+    pub fn activate_forgejo_retry(
+        &self,
+        scope: &Scope<'_>,
+        client: &Client,
+        workspace: &str,
+        credential: &Request,
+    ) -> Result<Option<u64>, Error> {
+        let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?.to_owned();
+        let auth = Authorization {
+            runtime: self,
+            scope,
+            workspace,
+            request: credential,
+            subject,
+        };
+        auth.retry_head(client)?;
+        super::forgejo_owner_retry::activate(&self.database, scope, |owner| {
+            auth.check(owner, &auth.workspace()?)
+        })
+    }
     pub fn publish_forgejo_pending(
         &self,
         scope: &Scope<'_>,
