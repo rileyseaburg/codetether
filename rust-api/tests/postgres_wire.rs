@@ -17818,3 +17818,67 @@ fn exercise_github_progress<A:codetether_api::postgres::conversation_runtime::Au
     c.query("UPDATE task_runs SET status='running',task_progress=NULL,checkpoint=NULL WHERE id=$1",&[Some(&completed.run)]).unwrap();
     monitor.set_nonblocking(true).unwrap();assert!(monitor.accept().is_err());
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image"]
+fn github_issue_publications_are_durable_and_single_attempt() {
+    use codetether_api::{github::issue_create::Issue,postgres::{github_issues::{reserve,finish,Admission,Outcome},github_inbox::Binding,usage,execution_claim::Error}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('issue-tenant','issue'); INSERT INTO workspaces(id,tenant_id,name,path) VALUES('issue-workspace','issue-tenant','Issues','/issues')").unwrap();
+    let binding=Binding{tenant:"issue-tenant",installation:7,repository:"owner/repo",workspace:"issue-workspace",worker:"safe-worker",model:"model"};
+    let labels=vec!["rudder".into()];
+    let issue=Issue{title:"Incident",body:"Details",labels:&labels};
+    let mut checks=0;
+    assert!(matches!(reserve(&config,&binding,"denied",&issue,|_|{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM github_issue_publications",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.batch("CREATE FUNCTION reject_issue_reservation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER reject_issue_reservation AFTER INSERT ON github_issue_publications DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_issue_reservation();").unwrap();
+    assert!(matches!(reserve(&config,&binding,"uncertain",&issue,|_|Ok(())),Err(Error::OutcomeUnknown)));
+    c.batch("DROP TRIGGER reject_issue_reservation ON github_issue_publications; DROP FUNCTION reject_issue_reservation()").unwrap();
+    let attempts=std::thread::scope(|s|{
+        let a=s.spawn(||reserve(&config,&binding,"create:1",&issue,|_|Ok(())).unwrap());
+        let b=s.spawn(||reserve(&config,&binding,"create:1",&issue,|_|Ok(())).unwrap());
+        [a.join().unwrap(),b.join().unwrap()]
+    });
+    let mut sends=0;
+    for attempt in attempts {
+        match attempt {
+            Admission::Send(ticket)=>{
+                sends+=1;
+                finish(&config,&ticket,Outcome::Sent{id:700,number:42}).unwrap();
+                finish(&config,&ticket,Outcome::Sent{id:700,number:42}).unwrap();
+                for outcome in [Outcome::Sent{id:701,number:42},Outcome::Sent{id:700,number:43},Outcome::Unknown,Outcome::Rejected(403)] {
+                    assert!(matches!(finish(&config,&ticket,outcome),Err(Error::Conflict)));
+                }
+            },
+            Admission::Existing(state)=>assert_eq!(state,"reserved"),
+        }
+    }
+    assert_eq!(sends,1);
+    assert!(matches!(reserve(&config,&binding,"create:1",&issue,|_|Ok(())).unwrap(),Admission::Existing(s) if s=="sent"));
+    for changed in [Issue{title:"Different",..issue},Issue{body:"Different",..issue},Issue{labels:&[],..issue}] {
+        assert!(matches!(reserve(&config,&binding,"create:1",&changed,|_|Ok(())),Err(Error::Conflict)));
+    }
+    assert!(matches!(reserve(&config,&Binding{model:"other",..binding},"create:1",&issue,|_|Ok(())),Err(Error::Conflict)));
+    assert!(matches!(reserve(&config,&Binding{tenant:"foreign",..binding},"create:1",&issue,|_|Ok(())),Err(Error::Forbidden)));
+    assert!(matches!(reserve(&config,&Binding{repository:"owner/repo?x",..binding},"create:1",&issue,|_|panic!()),Err(Error::Invalid)));
+    for (operation,outcome) in [("duplicate-id",Outcome::Sent{id:700,number:43}),("duplicate-number",Outcome::Sent{id:701,number:42})] {
+        let Admission::Send(ticket)=reserve(&config,&binding,operation,&issue,|_|Ok(())).unwrap() else{panic!()};
+        assert!(matches!(finish(&config,&ticket,outcome),Err(Error::Unavailable)));
+        assert!(matches!(reserve(&config,&binding,operation,&issue,|_|Ok(())).unwrap(),Admission::Existing(s) if s=="reserved"));
+    }
+    for (operation,outcome,state) in [("lost",Outcome::Unknown,"unknown"),("rejected",Outcome::Rejected(410),"rejected")] {
+        let Admission::Send(ticket)=reserve(&config,&binding,operation,&issue,|_|Ok(())).unwrap() else{panic!()};
+        finish(&config,&ticket,outcome).unwrap();
+        assert!(matches!(reserve(&config,&binding,operation,&issue,|_|Ok(())).unwrap(),Admission::Existing(s) if s==state));
+        assert!(matches!(finish(&config,&ticket,Outcome::Sent{id:702,number:44}),Err(Error::Conflict)));
+    }
+    let Admission::Send(ticket)=reserve(&config,&binding,"crashed",&issue,|_|Ok(())).unwrap() else{panic!()};
+    for outcome in [Outcome::Sent{id:0,number:1},Outcome::Sent{id:1,number:0},Outcome::Rejected(500)] {
+        assert!(matches!(finish(&config,&ticket,outcome),Err(Error::Invalid)));
+    }
+    c.batch("UPDATE github_issue_publications SET created_at=NOW()-INTERVAL '30 days',updated_at=NOW()-INTERVAL '30 days' WHERE operation='crashed'").unwrap();
+    assert!(matches!(reserve(&config,&binding,"crashed",&issue,|_|Ok(())).unwrap(),Admission::Existing(s) if s=="reserved"));
+}

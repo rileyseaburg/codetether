@@ -55,7 +55,7 @@ fn number(o: &Object, expected: u64) -> Result<(), Error> {
         _ => Err(Error::Invalid),
     }
 }
-pub(super) fn repository(name: &str) -> Result<String, Error> {
+pub(crate) fn repository(name: &str) -> Result<String, Error> {
     let parts = name.split('/').collect::<Vec<_>>();
     if parts.len() != 2
         || parts.iter().any(|p| {

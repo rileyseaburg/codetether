@@ -511,7 +511,15 @@ receipts, redirects and server failures remain uncertain outcomes; the client
 does not retry. Callers must persist the intent before invoking it. GitHub can
 silently omit labels when access is insufficient, so a receipt confirms issue
 creation rather than label application. See [GitHub issue creation](https://docs.github.com/en/rest/issues/issues#create-an-issue).
-The durable incident ledger and HTTP route remain to be connected.
+`postgres::github_issues` now records a durable issue-creation reservation before
+network I/O. Migration 121 binds each operation to its tenant, installation,
+repository, workspace, worker, model and exact issue payload. A private ticket
+records the confirmed issue ID/number, rejection, or uncertain outcome.
+Concurrent reservations produce at most one send ticket; old reservations and
+uncertain outcomes never expire into automatic retries. Repeated receipts must
+match both identifiers, and two operations cannot claim the same issue receipt.
+The runtime publication wrapper and authenticated incident HTTP route remain
+to be connected.
 
 ## Agent provenance verifier
 

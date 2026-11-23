@@ -912,3 +912,5 @@ pub mod github_worker;
 pub mod github_progress;
 
 pub mod github_progress_scheduler;
+
+pub mod github_issues;
