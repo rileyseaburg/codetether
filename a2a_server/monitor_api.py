@@ -207,58 +207,6 @@ class PersistentMessageStore:
         except Exception as e:
             logger.debug(f'No existing MinIO data to load: {e}')
 
-    def _save_to_minio(self, message_dict: Dict[str, Any]):
-        """Save a message to MinIO storage."""
-        if not self._minio_client:
-            return
-        try:
-            # Save the message
-            msg_data = json.dumps(message_dict).encode('utf-8')
-            self._minio_client.put_object(
-                MINIO_BUCKET,
-                f'messages/{message_dict["id"]}.json',
-                io.BytesIO(msg_data),
-                len(msg_data),
-                content_type='application/json',
-            )
-
-            # Update index (append message ID)
-            try:
-                response = self._minio_client.get_object(
-                    MINIO_BUCKET, 'messages_index.json'
-                )
-                index_data = json.loads(response.read().decode('utf-8'))
-                response.close()
-                response.release_conn()
-            except Exception:
-                index_data = {'recent_ids': [], 'total_count': 0}
-
-            index_data['recent_ids'].insert(0, message_dict['id'])
-            index_data['recent_ids'] = index_data['recent_ids'][
-                :10000
-            ]  # Keep last 10k
-            index_data['total_count'] = index_data.get('total_count', 0) + 1
-
-            index_bytes = json.dumps(index_data).encode('utf-8')
-            self._minio_client.put_object(
-                MINIO_BUCKET,
-                'messages_index.json',
-                io.BytesIO(index_bytes),
-                len(index_bytes),
-                content_type='application/json',
-            )
-
-            # Update stats
-            stats_bytes = json.dumps(self._in_memory_stats).encode('utf-8')
-            self._minio_client.put_object(
-                MINIO_BUCKET,
-                'stats.json',
-                io.BytesIO(stats_bytes),
-                len(stats_bytes),
-                content_type='application/json',
-            )
-        except Exception as e:
-            logger.error(f'Failed to save message to MinIO: {e}')
 
     def _get_connection(self) -> sqlite3.Connection:
         """Get a thread-local database connection."""
@@ -345,82 +293,6 @@ class PersistentMessageStore:
         conn.commit()
         logger.info(f'Persistent message store initialized at {self.db_path}')
 
-    def save_message(self, message: MonitorMessage):
-        """Save a message to the database or in-memory store."""
-        # Convert message to dict for storage
-        msg_dict = {
-            'id': message.id,
-            'timestamp': message.timestamp.isoformat(),
-            'type': message.type,
-            'agent_name': message.agent_name,
-            'content': message.content,
-            'metadata': message.metadata,
-            'response_time': message.response_time,
-            'tokens': message.tokens,
-            'error': message.error,
-        }
-
-        # Update in-memory stats
-        self._in_memory_stats['total_messages'] += 1
-        if message.type == 'tool':
-            self._in_memory_stats['tool_calls'] += 1
-        if message.error:
-            self._in_memory_stats['errors'] += 1
-        if message.tokens:
-            self._in_memory_stats['tokens'] += message.tokens
-
-        # Store to MinIO if available
-        if self._use_minio:
-            self._in_memory_messages.append(msg_dict)
-            self._save_to_minio(msg_dict)
-            return
-
-        # Store to SQLite if available
-        if self._use_sqlite:
-            conn = self._get_connection()
-            cursor = conn.cursor()
-
-            cursor.execute(
-                """
-                INSERT INTO messages (id, timestamp, type, agent_name, content, metadata, response_time, tokens, error)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-                (
-                    message.id,
-                    message.timestamp.isoformat(),
-                    message.type,
-                    message.agent_name,
-                    message.content,
-                    json.dumps(message.metadata),
-                    message.response_time,
-                    message.tokens,
-                    message.error,
-                ),
-            )
-
-            # Update stats
-            cursor.execute(
-                "UPDATE stats SET value = value + 1 WHERE key = 'total_messages'"
-            )
-            if message.type == 'tool':
-                cursor.execute(
-                    "UPDATE stats SET value = value + 1 WHERE key = 'tool_calls'"
-                )
-            if message.error:
-                cursor.execute(
-                    "UPDATE stats SET value = value + 1 WHERE key = 'errors'"
-                )
-            if message.tokens:
-                cursor.execute(
-                    "UPDATE stats SET value = value + ? WHERE key = 'tokens'",
-                    (message.tokens,),
-                )
-
-            conn.commit()
-            return
-
-        # Fallback to in-memory only
-        self._in_memory_messages.append(msg_dict)
 
     def _get_messages_from_memory(
         self,
@@ -617,77 +489,10 @@ class PersistentMessageStore:
 
         return stats
 
-    def search_messages(
-        self, query: str, limit: int = 100
-    ) -> List[MonitorMessage]:
-        """Full-text search in message content."""
-        # For MinIO (and in-memory fallback), search the in-memory cache.
-        if not self._use_sqlite:
-            query_lower = query.lower()
-            results = []
-            for m in self._in_memory_messages:
-                if isinstance(m, dict):
-                    content = str(m.get('content', '')).lower()
-                    agent = str(m.get('agent_name', '')).lower()
-                    metadata = str(m.get('metadata', '')).lower()
-                    if (
-                        query_lower in content
-                        or query_lower in agent
-                        or query_lower in metadata
-                    ):
-                        results.append(
-                            MonitorMessage(
-                                id=m.get('id', ''),
-                                timestamp=datetime.fromisoformat(m['timestamp'])
-                                if isinstance(m.get('timestamp'), str)
-                                else m.get('timestamp', datetime.now()),
-                                type=m.get('type', ''),
-                                agent_name=m.get('agent_name', ''),
-                                content=m.get('content', ''),
-                                metadata=m.get('metadata', {}),
-                                response_time=m.get('response_time'),
-                                tokens=m.get('tokens'),
-                                error=m.get('error'),
-                            )
-                        )
-            return results[-limit:]
-
-        conn = self._get_connection()
-        cursor = conn.cursor()
-
-        cursor.execute(
-            """
-            SELECT * FROM messages
-            WHERE content LIKE ? OR agent_name LIKE ? OR metadata LIKE ?
-            ORDER BY timestamp DESC
-            LIMIT ?
-        """,
-            (f'%{query}%', f'%{query}%', f'%{query}%', limit),
-        )
-
-        messages = []
-        for row in cursor.fetchall():
-            messages.append(
-                MonitorMessage(
-                    id=row['id'],
-                    timestamp=datetime.fromisoformat(row['timestamp']),
-                    type=row['type'],
-                    agent_name=row['agent_name'],
-                    content=row['content'],
-                    metadata=json.loads(row['metadata'])
-                    if row['metadata']
-                    else {},
-                    response_time=row['response_time'],
-                    tokens=row['tokens'],
-                    error=row['error'],
-                )
-            )
-
-        return messages
 
 
 class MonitoringService:
-    """Service for monitoring agent conversations and enabling human intervention."""
+    """Legacy history archive retained for export during the Rust migration."""
 
     def __init__(self, db_path: Optional[str] = None):
         # Persistent storage
@@ -707,122 +512,15 @@ class MonitoringService:
                 maxlen=100
             )  # Keep recent response times in memory
         }
-        self.subscribers = []
 
         logger.info(
             f'Monitoring service initialized with {len(self.messages)} cached messages'
         )
 
-    async def log_message(
-        self,
-        agent_name: str,
-        content: str,
-        message_type: str = 'agent',
-        metadata: Optional[Dict[str, Any]] = None,
-        response_time: Optional[float] = None,
-        tokens: Optional[int] = None,
-        error: Optional[str] = None,
-    ):
-        """Log a message from an agent or system."""
-        message = MonitorMessage(
-            id=f'{datetime.now().timestamp()}',
-            timestamp=datetime.now(),
-            type=message_type,
-            agent_name=agent_name,
-            content=content,
-            metadata=metadata or {},
-            response_time=response_time,
-            tokens=tokens,
-            error=error,
-        )
 
-        # Save to persistent storage
-        self.store.save_message(message)
 
-        # Add to in-memory cache
-        self.messages.append(message)
 
-        # Track response times in memory for quick avg calculation
-        if response_time:
-            self.stats['response_times'].append(response_time)
 
-        # Broadcast to all subscribers
-        await self.broadcast_message(message)
-
-        logger.info(f'Logged message from {agent_name}: {content[:100]}')
-
-    async def broadcast_message(self, message: MonitorMessage):
-        """Broadcast a message to all SSE subscribers."""
-        data = {
-            'type': message.type,
-            'agent_name': message.agent_name,
-            'content': message.content,
-            'metadata': message.metadata,
-            'response_time': message.response_time,
-            'tokens': message.tokens,
-            'error': message.error,
-            'timestamp': message.timestamp.isoformat(),
-        }
-
-        message_json = json.dumps(data)
-        logger.info(
-            f'Broadcasting message to {len(self.subscribers)} subscribers: {message.agent_name} - {message.content[:50]}'
-        )
-
-        # Send to all active subscribers
-        for queue in self.subscribers:
-            try:
-                await queue.put(f'data: {message_json}\n\n')
-                logger.debug('Message queued successfully')
-            except Exception as e:
-                logger.error(f'Failed to send to subscriber: {e}')
-                pass
-
-    async def broadcast_agent_status(self, agent_id: str, agent_data: dict):
-        """Broadcast agent status update to all SSE subscribers."""
-        data = {
-            'agent_id': agent_id,
-            'name': agent_data.get('name', 'Unknown'),
-            'status': agent_data.get('status', 'active'),
-            'messages_count': agent_data.get('messages_count', 0),
-        }
-        message_json = json.dumps(data)
-        logger.info(
-            f'Broadcasting agent status to {len(self.subscribers)} subscribers: {agent_id} - {data["name"]}'
-        )
-
-        # SSE event format with event type
-        sse_message = f'event: agent_status\ndata: {message_json}\n\n'
-
-        for queue in self.subscribers:
-            try:
-                await queue.put(sse_message)
-            except Exception as e:
-                logger.error(f'Failed to send agent status to subscriber: {e}')
-
-    async def register_agent(self, agent_id: str, agent_name: str):
-        """Register an active agent and broadcast to subscribers."""
-        self.active_agents[agent_id] = {
-            'id': agent_id,
-            'name': agent_name,
-            'status': 'active',
-            'messages_count': 0,
-            'last_seen': datetime.now(),
-        }
-        logger.info(
-            f'Registered agent {agent_name} ({agent_id}), total active: {len(self.active_agents)}'
-        )
-
-        # Broadcast to UI subscribers
-        await self.broadcast_agent_status(
-            agent_id, self.active_agents[agent_id]
-        )
-
-    def update_agent_status(self, agent_id: str, status: str):
-        """Update agent status."""
-        if agent_id in self.active_agents:
-            self.active_agents[agent_id]['status'] = status
-            self.active_agents[agent_id]['last_seen'] = datetime.now()
 
 
     def get_messages(
@@ -867,10 +565,6 @@ class MonitoringService:
             'interventions': db_stats.get('interventions', 0),
         }
 
-    def search_messages(self, query: str, limit: int = 100) -> List[Dict]:
-        """Search messages by content, agent name, or metadata."""
-        messages = self.store.search_messages(query, limit)
-        return [asdict(m) for m in messages]
 
 
 # Global monitoring service instance
@@ -921,100 +615,16 @@ async def serve_monitor_js():
     return HTMLResponse(content='// monitor.js not found', status_code=404)
 
 
-@monitor_router.get('/stream')
-async def monitor_stream(request: Request):
-    """SSE endpoint for real-time message streaming."""
-
-    async def event_generator():
-        # Create a queue for this subscriber
-        queue = asyncio.Queue()
-        monitoring_service.subscribers.append(queue)
-        logger.info(
-            f'New SSE subscriber connected. Total subscribers: {len(monitoring_service.subscribers)}'
-        )
-
-        try:
-            # Send initial connection message
-            yield f'data: {json.dumps({"type": "connected", "timestamp": datetime.now().isoformat()})}\n\n'
-
-            # Keep connection alive and send any queued messages
-            while True:
-                if await request.is_disconnected():
-                    logger.info('SSE client disconnected')
-                    break
-
-                try:
-                    # Wait for messages with a timeout
-                    message = await asyncio.wait_for(queue.get(), timeout=30.0)
-                    logger.debug(
-                        f'Sending message to SSE client: {message[:100]}'
-                    )
-                    yield message
-                except asyncio.TimeoutError:
-                    # Send heartbeat on timeout
-                    yield ': heartbeat\n\n'
-                except asyncio.CancelledError:
-                    logger.info('SSE stream cancelled')
-                    break
-
-        finally:
-            # Cleanup - remove this queue from subscribers
-            if queue in monitoring_service.subscribers:
-                monitoring_service.subscribers.remove(queue)
-                logger.info(
-                    f'SSE subscriber disconnected. Remaining subscribers: {len(monitoring_service.subscribers)}'
-                )
-
-    return StreamingResponse(
-        event_generator(),
-        media_type='text/event-stream',
-        headers={
-            'Cache-Control': 'no-cache',
-            'Connection': 'keep-alive',
-            'X-Accel-Buffering': 'no',
-        },
-    )
 
 
-@monitor_router.get('/agents')
-async def get_active_agents():
-    """Get list of active agents."""
-    return list(monitoring_service.active_agents.values())
 
 
-@monitor_router.get('/messages')
-async def get_messages(
-    limit: int = 100, type: Optional[str] = None, use_cache: bool = True
-):
-    """Get recent messages. Set use_cache=false to query all persistent logs."""
-    return monitoring_service.get_messages(
-        limit=limit, message_type=type, use_cache=use_cache
-    )
 
 
-@monitor_router.get('/messages/search')
-async def search_messages(q: str, limit: int = 100):
-    """Search messages by content, agent name, or metadata."""
-    return {
-        'query': q,
-        'results': monitoring_service.search_messages(q, limit),
-        'count': len(monitoring_service.search_messages(q, limit)),
-    }
 
 
-@monitor_router.get('/messages/count')
-async def get_message_count(type: Optional[str] = None):
-    """Get total message count from persistent storage."""
-    return {
-        'total': monitoring_service.store.get_message_count(type),
-        'type_filter': type,
-    }
 
 
-@monitor_router.get('/stats')
-async def get_stats():
-    """Get monitoring statistics."""
-    return monitoring_service.get_stats()
 
 
 @monitor_router.get('/export/json')
@@ -1644,30 +1254,6 @@ async def _read_local_session_messages(
 
 
 # Helper function to integrate monitoring with existing A2A server
-async def log_agent_message(
-    agent_name: str,
-    content: Optional[str] = None,
-    message: Optional[str] = None,
-    **kwargs,
-):
-    """Helper function to log agent messages.
-
-    Args:
-        agent_name: Name of the agent sending the message
-        content: Message content (preferred parameter name)
-        message: Alternative parameter name for message content
-        **kwargs: Additional metadata (message_type, metadata, etc.)
-    """
-    # Support both 'content' and 'message' parameter names
-    message_content = content or message
-    if not message_content:
-        raise ValueError(
-            "Either 'content' or 'message' parameter must be provided"
-        )
-
-    await monitoring_service.log_message(
-        agent_name=agent_name, content=message_content, **kwargs
-    )
 
 
 # ========================================
@@ -2026,6 +1612,5 @@ __all__ = [
     'agent_router_alias',  # backward-compat alias for agent_router
     'voice_router',
     'monitoring_service',
-    'log_agent_message',
     'get_agent_bridge',
 ]

@@ -51,8 +51,6 @@ from .monitor_api import (
     monitor_router,
     agent_router,
     voice_router,
-    monitoring_service,
-    log_agent_message,
 )
 from .worker_sse import worker_sse_router
 from .forgejo_webhooks import forgejo_webhook_router
@@ -224,18 +222,9 @@ class A2AServer:
         # Active streaming connections
         self._streaming_connections: Dict[str, List[asyncio.Queue]] = {}
 
-        # Store agent info for deferred registration
-        self.agent_id = str(uuid.uuid4())
-        self._agent_name = agent_card.card.name
 
         self._setup_routes()
 
-        # Register agent on startup (async)
-        @self.app.on_event('startup')
-        async def register_with_monitoring():
-            await monitoring_service.register_agent(
-                self.agent_id, self._agent_name
-            )
 
         # Start GitHub progress reporter for fire-and-forget task comments
         @self.app.on_event('startup')
@@ -566,27 +555,12 @@ class A2AServer:
         self, params: Dict[str, Any]
     ) -> Dict[str, Any]:
         """Handle message/send method."""
-        start_time = datetime.now()
 
         try:
             request = SendMessageRequest.model_validate(params)
         except Exception as e:
             raise ValueError(f'Invalid parameters: {e}')
 
-        # Log incoming message to monitoring
-        message_text = ' '.join(
-            [
-                p.text
-                for p in request.message.parts
-                if p.kind == 'text' and p.text
-            ]
-        )
-        await log_agent_message(
-            agent_name='External Client',
-            content=message_text,
-            message_type='human',
-            metadata={'task_id': request.task_id, 'skill_id': request.skill_id},
-        )
 
         # Create or get task
         if request.task_id:
@@ -609,24 +583,7 @@ class A2AServer:
             request.message, request.skill_id
         )
 
-        # Calculate response time
-        response_time = (datetime.now() - start_time).total_seconds() * 1000
 
-        # Log agent response to monitoring
-        response_text = ' '.join(
-            [
-                p.text
-                for p in response_message.parts
-                if p.kind == 'text' and p.text
-            ]
-        )
-        await log_agent_message(
-            agent_name=self.agent_card.card.name,
-            content=response_text,
-            message_type='agent',
-            metadata={'task_id': task.id, 'skill_id': request.skill_id},
-            response_time=response_time,
-        )
 
         # Update task as completed
         await self.task_manager.update_task_status(

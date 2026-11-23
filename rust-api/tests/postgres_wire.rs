@@ -21360,3 +21360,34 @@ fn a2a_submission_monitoring_is_atomic_and_complete() {
     let mut foreign=args("foreign-input-task","secret");foreign[2]=Some("a2a-other".into());let params:Vec<_>=foreign.iter().map(|v|v.as_deref()).collect();assert!(c.query(sql,&params).unwrap().rows.is_empty());
     assert_eq!(c.query("SELECT count(*)::text FROM monitor_messages WHERE tenant_id='a2a-other'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated A2A completion monitoring"]
+fn a2a_completion_monitoring_is_fenced_and_atomic() {
+    use codetether_api::{json::Value,timestamp::Timestamp,conversations::worker_sync::WorkerIdentity,postgres::{usage,execution_claim,execution_finish::{self,Completion}}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name) VALUES ('a2a-result','a2a-result'); INSERT INTO workers(worker_id,tenant_id,name,status,capabilities) VALUES ('a2a-result-worker','a2a-result','Worker','active','[\"build\"]')").unwrap();
+    let now=Timestamp::now_naive_utc().unwrap();let stamp=now.isoformat();
+    let worker=WorkerIdentity{id:"a2a-result-worker".into(),tenant:"a2a-result".into()};
+    let large="🦀".repeat(20000);
+    for (id,result,source) in [("result-task",Some("reject response"),"a2a"),("large-result",Some(large.as_str()),"a2a"),("empty-result",Some(""),"a2a"),("null-result",None,"a2a"),("other-source",Some("not A2A"),"other")] {
+        c.query("INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata,created_at) VALUES ($1,'a2a-result','Task','Prompt','pending',jsonb_build_object('source',$2::text,'a2a_request',jsonb_build_object('message',jsonb_build_object('messageId','original-message'))),$3::timestamptz-interval '2 seconds')",&[Some(id),Some(source),Some(&stamp)]).unwrap();
+        let claim=execution_claim::claim(&config,&worker,id,60,&now).unwrap();let Value::String(run)=&claim["run_id"]else{panic!()};
+        let done=Completion{task:id,run,status:"completed",result,error:None};
+        if id=="result-task" {
+            c.batch("ALTER TABLE monitor_messages ADD CONSTRAINT reject_response_test CHECK(content<>'reject response')").unwrap();
+            assert!(matches!(execution_finish::finish(&config,&worker,&done,&now),Err(execution_claim::Error::Unavailable)));
+            assert_eq!(c.query("SELECT t.status,r.status FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='result-task'",&[]).unwrap().rows,vec![vec![Some("running".into()),Some("running".into())]]);
+            assert_eq!(c.query("SELECT count(*)::text FROM monitor_events",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+            c.batch("ALTER TABLE monitor_messages DROP CONSTRAINT reject_response_test").unwrap();
+        }
+        execution_finish::finish(&config,&worker,&done,&now).unwrap();
+        assert!(matches!(execution_finish::finish(&config,&worker,&done,&now),Err(execution_claim::Error::Conflict)));
+    }
+    assert_eq!(c.query("SELECT content,response_time::integer::text FROM monitor_messages WHERE metadata->>'task_id'='result-task'",&[]).unwrap().rows,vec![vec![Some("reject response".into()),Some("2000".into())]]);
+    assert_eq!(c.query("SELECT string_agg(content,'' ORDER BY (metadata->>'part_index')::integer),max(octet_length(content))::text,count(*)::text,count(response_time)::text FROM monitor_messages WHERE metadata->>'task_id'='large-result'",&[]).unwrap().rows,vec![vec![Some(large),Some("64000".into()),Some("2".into()),Some("1".into())]]);
+    assert_eq!(c.query("SELECT count(*)::text FROM monitor_messages WHERE metadata->>'task_id' IN ('null-result','other-source')",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(c.query("SELECT count(*)::text FROM monitor_events",&[]).unwrap().rows,vec![vec![Some("4".into())]]);
+}

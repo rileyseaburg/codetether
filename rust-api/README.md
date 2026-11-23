@@ -9338,8 +9338,8 @@ Average response time uses the latest 100 nonzero durable samples by insertion
 cursor and retains the producer's units. Unlike the process-local Python deque,
 it survives restarts. All aggregates are computed in one PostgreSQL statement.
 Interventions are counted from their separate table, not inferred from arbitrary
-message metadata. Registration producers, intervention writes/imports, and their
-SSE publication remain to be connected before retiring the old monitor service.
+message metadata. Native registration, intervention writes, and SSE publication are described
+below. Historical intervention imports and full application cutover remain.
 
 The unused Python `database.py` monitor save/list/count/stat helpers and their
 row converter have been removed. Native persistence, reads, import and
@@ -9391,9 +9391,9 @@ The event history is retained; no pruning or retention job is introduced here.
 
 The native intervention endpoint now publishes through this log atomically,
 allowing removal of the Python intervention route/model and unused store/service
-methods. The older Python general stream still serves its remaining Python A2A
-producers until those producers move to the native log. Full application cutover
-and migration of historical intervention-table records remain outstanding.
+methods. The older Python general stream and its producers have since been removed,
+as described below. Full application cutover and migration of historical
+intervention-table records remain outstanding.
 
 ### A2A input monitoring
 
@@ -9416,6 +9416,29 @@ part order restores the complete prompt. This keeps individual monitoring and
 SSE payloads bounded without truncating an accepted A2A input. The native A2A
 prompt's newline-separated text-part convention is preserved.
 
-This covers accepted input, not completed agent responses. The remaining Python
-A2A monitoring producers stay until response logging and their retirement are
-complete.
+Completed-response monitoring and retirement of the Python producers are
+described below.
+
+### A2A response monitoring and Python producer retirement
+
+Successful fenced worker completion now records the A2A text result before the
+completion transaction commits. A monitoring failure rolls back the task/run
+completion and its events, so the worker can reconcile or retry against the
+still-running lease. Repeating an already completed run remains a conflict and
+creates no duplicate response. Non-A2A tasks and absent results create no A2A
+monitoring record; an explicitly empty text result is retained.
+
+Response text uses the same bounded, ordered chunk convention as input text.
+Metadata also includes run and worker IDs. Only the last chunk carries the
+response-time sample: elapsed milliseconds from task creation to completion,
+including queue time. This avoids counting one response multiple times in the
+monitoring average. Completion acquires the tenant lock before worker/task locks
+to match monitoring event publication order.
+
+The Python A2A server's monitoring registration and message logging calls have
+been removed, together with `log_agent_message`, the old monitor stream/read
+routes, and the unused Python message writers, broadcasters, and registry
+methods. Those live monitoring paths are now implemented by the native API.
+The legacy history archive and JSON/CSV export routes remain temporarily for
+migration, along with unrelated bridge and voice functionality. This is not a
+full application cutover or completion of the Python-to-Rust migration.

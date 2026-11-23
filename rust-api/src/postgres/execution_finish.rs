@@ -116,6 +116,9 @@ fn finish_committed(
     let mut connection = config.connect()
     .map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
+    // Monitoring events serialize on this row. Acquire it before worker/task
+    // locks, consistently with A2A admission and monitor writers.
+    one(&mut connection,"SELECT jsonb_build_object('id',id) FROM tenants WHERE id=$1 FOR UPDATE",&[Some(&worker.tenant)])?.ok_or(Error::Forbidden)?;
     let registered = one(
         &mut connection,
         "SELECT to_jsonb(w) FROM workers w WHERE worker_id=$1 AND tenant_id=$2 FOR SHARE",
@@ -233,6 +236,12 @@ fn finish_committed(
             return Err(Error::Unavailable);
         }
         super::prd_completion::record(&mut connection,&task,completion.status,completion.result,&now)?;
+        if completion.status == "completed" {
+            one(&mut connection,include_str!("../../sql/monitor_a2a_completion.sql"),&[
+                Some(completion.task),Some(&worker.tenant),Some(completion.run),Some(&worker.id),Some(&now),
+            ])?.ok_or(Error::Unavailable)?;
+        }
+
         if retry_policy.is_some() {
             receipt.insert("requeued".into(), Value::Bool(false));
         }
