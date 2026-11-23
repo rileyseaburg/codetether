@@ -2778,8 +2778,11 @@ Migration 068 supplies ordered checkpoints and retained artifacts. Concurrent
 admission and changed actor/request/policy/target retries conflict. An exact
 completed replay returns the saved result without external writes. Failures
 retain an `unknown` operation; a process crash can leave it `running`. Both
-states block automatic replay. **Operator reconciliation is currently required
-for incomplete operations; there is no recovery endpoint yet.** Existing
+states block external replay. If the `published` checkpoint already contains the
+Forgejo acknowledgment, the same authorized request can finish locally: the
+stored receipt must match the request, workload, policy, and publication intent,
+and the receipt ID must be valid. No external calls are repeated. Earlier
+incomplete operations still require operator reconciliation. Existing
 external objects and bindings are not rolled back after a later step fails.
 
 Configure all three dedicated authenticated loopback gateways:
@@ -2836,5 +2839,12 @@ or deployment was performed.
 
 The Python provisioning API, orchestration, external clients, and replaced tests
 are removed. The Python binding reader/cache remains for legacy authentication
-until that remaining server path is retired. Other Python application areas and
+until that remaining server path is retired. Its obsolete writer, write SQL,
+receipt conversion helpers, and writer-only test have been removed; native
+binding tests cover insert and replay semantics. Other Python application areas and
 the overall executable cutover remain under migration.
+
+Recovery tests simulate a crash after the publication checkpoint with both
+`running` and `unknown` status, verify authorization and local completion, and
+reject an invalid stored acknowledgment. Failures before an acknowledged
+publication continue to block external retries.

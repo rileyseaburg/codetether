@@ -13,6 +13,7 @@ use crate::{
 pub enum Claim {
     New,
     Cached(Value),
+    Published(Value),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {
@@ -90,6 +91,8 @@ pub fn begin(
                 .cloned()
                 .ok_or(Error::Unavailable)?,
         )
+    } else if text(&row, "phase")? == Some("published") {
+        Claim::Published(row.get("state").cloned().ok_or(Error::Unavailable)?)
     } else {
         return Err(Error::Conflict);
     };
@@ -128,7 +131,7 @@ pub fn finish(config: &Config, id: &str, result: &Value) -> Result<(), Error> {
         return Err(Error::Invalid);
     }
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
-    let updated=c.query("UPDATE agent_identity_operations SET status='completed',result=$2::jsonb,updated_at=NOW() WHERE provisioning_id=$1 AND status='running' AND phase='published'",&[Some(id),Some(&encoded)]).map_err(|_|Error::OutcomeUnknown)?;
+    let updated=c.query("UPDATE agent_identity_operations SET status='completed',result=$2::jsonb,updated_at=NOW() WHERE provisioning_id=$1 AND status IN ('running','unknown') AND phase='published'",&[Some(id),Some(&encoded)]).map_err(|_|Error::OutcomeUnknown)?;
     if updated.command != "UPDATE 1" || updated.transaction != Transaction::Idle {
         return Err(Error::Conflict);
     }

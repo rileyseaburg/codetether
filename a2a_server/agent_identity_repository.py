@@ -1,36 +1,17 @@
-"""Persistence boundary for immutable agent identity bindings."""
+"""Read-only binding access for the remaining Python authentication path."""
 
 from a2a_server.agent_identity_binding import AgentIdentityBinding
 from a2a_server.agent_identity_binding_cache import get as cached
 from a2a_server.agent_identity_binding_cache import put
-from a2a_server.agent_identity_binding_codec import binding, matches, values
-from a2a_server.agent_identity_binding_sql import (
-    INSERT,
-    SELECT_ANY,
-    SELECT_SPIFFE,
-)
-from a2a_server.agent_identity_errors import (
-    IdentityConflictError,
-    IdentityUpstreamError,
-)
+from a2a_server.agent_identity_errors import IdentityUpstreamError
 
 
-async def save_binding(receipt: dict[str, object]) -> AgentIdentityBinding:
-    """Insert an identity binding or verify an exact idempotent replay."""
-    expected = values(receipt)
-    pool = await _database_pool()
-    async with pool.acquire() as connection:
-        await connection.execute(INSERT, *expected)
-        row = await connection.fetchrow(
-            SELECT_ANY, expected[0], expected[2], expected[3]
-        )
-    if row is None or not matches(row, expected):
-        raise IdentityConflictError(
-            'workload authority conflicts with prior binding'
-        )
-    result = binding(row)
-    put(result)
-    return result
+_SELECT_SPIFFE = """
+SELECT provisioning_id, persona_id, spiffe_id, keycloak_subject,
+       keycloak_realm, roles, groups, policy_binding_id, policy_revision,
+       provenance_id, tenant_id
+FROM agent_identity_bindings WHERE spiffe_id = $1
+"""
 
 
 async def get_binding(spiffe_id: str) -> AgentIdentityBinding | None:
@@ -40,8 +21,13 @@ async def get_binding(spiffe_id: str) -> AgentIdentityBinding | None:
         return existing
     pool = await _database_pool()
     async with pool.acquire() as connection:
-        row = await connection.fetchrow(SELECT_SPIFFE, spiffe_id)
-    result = binding(row) if row else None
+        row = await connection.fetchrow(_SELECT_SPIFFE, spiffe_id)
+    result = (
+        AgentIdentityBinding(
+            **{field: row[field] for field in AgentIdentityBinding.__dataclass_fields__}
+        )
+        if row else None
+    )
     if result:
         put(result)
     return result

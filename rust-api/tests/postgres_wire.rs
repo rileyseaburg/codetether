@@ -11514,6 +11514,19 @@ fn exercise_agent_identity_provision<A>(db:&Database,runtime:&codetether_api::po
    let first=call("admin");assert_eq!(first.status,if failed{503}else{201},"{}",String::from_utf8_lossy(&first.body));server.join().unwrap();
    let replay=call("admin");assert_eq!(replay.status,if failed{409}else{201});if !failed{assert_eq!(json::parse(std::str::from_utf8(&first.body).unwrap()).unwrap(),json::parse(std::str::from_utf8(&replay.body).unwrap()).unwrap());}
   });
+  if !failed {
+   let mut recovery_db=db.connect();
+   for status in ["unknown","running"] {
+    recovery_db.query("UPDATE agent_identity_operations SET status=$2,result=NULL WHERE provisioning_id=$1",&[Some(id),Some(status)]).unwrap();
+    assert_eq!(call("viewer").status,403);
+    let recovered=call("admin");assert_eq!(recovered.status,201,"{}",String::from_utf8_lossy(&recovered.body));
+    let Value::Object(recovered)=json::parse(std::str::from_utf8(&recovered.body).unwrap()).unwrap()else{panic!()};assert_eq!(recovered.get("forgejo_identity_id"),Some(&Value::from(73u64)));
+   }
+   recovery_db.query("UPDATE agent_identity_operations SET status='unknown',result=NULL,state=jsonb_set(state,'{published,id}','0') WHERE provisioning_id=$1",&[Some(id)]).unwrap();
+   assert_eq!(call("admin").status,503);
+   recovery_db.query("UPDATE agent_identity_operations SET state=jsonb_set(state,'{published,id}','73') WHERE provisioning_id=$1",&[Some(id)]).unwrap();
+   assert_eq!(call("admin").status,201);
+  }
   let mut c=db.connect();assert_eq!(c.query("SELECT status FROM agent_identity_operations WHERE provisioning_id=$1",&[Some(id)]).unwrap().rows,vec![vec![Some(if failed{"unknown"}else{"completed"}.into())]]);
   c.query("DELETE FROM agent_identity_bindings WHERE provisioning_id=$1",&[Some(id)]).unwrap();c.query("DELETE FROM agent_identity_operations WHERE provisioning_id=$1",&[Some(id)]).unwrap();
  }

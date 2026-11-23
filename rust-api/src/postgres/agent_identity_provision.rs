@@ -130,6 +130,40 @@ pub fn handle(
             &intent,
         )? {
             Claim::Cached(v) => return Ok(v),
+            Claim::Published(Value::Object(state)) => {
+                let receipt = state.get("keycloak").ok_or(Error::Unavailable)?;
+                if state.get("publishing") != Some(receipt) {
+                    return Err(Error::Conflict);
+                }
+                let Value::Object(fields) = receipt else {
+                    return Err(Error::Unavailable);
+                };
+                let subject = text(fields, "keycloak_subject")?.ok_or(Error::Unavailable)?;
+                if r.receipt(&w, subject, &config.catalog)
+                    .map_err(|_| Error::Invalid)?
+                    != *receipt
+                {
+                    return Err(Error::Conflict);
+                }
+                let Some(Value::Object(published)) = state.get("published") else {
+                    return Err(Error::Unavailable);
+                };
+                let Some(Value::Number(number)) = published.get("id") else {
+                    return Err(Error::Unavailable);
+                };
+                let id = number
+                    .as_str()
+                    .parse::<u64>()
+                    .map_err(|_| Error::Unavailable)?;
+                if id == 0 || id > i64::MAX as u64 {
+                    return Err(Error::Unavailable);
+                }
+                let value = response(&r, &w, subject, receipt, id)?;
+                allowed(identity, &services)?;
+                operation::finish(services.database, &r.provisioning_id, &value)?;
+                return Ok(value);
+            }
+            Claim::Published(_) => return Err(Error::Unavailable),
             Claim::New => admitted = Some(r.provisioning_id.clone()),
         }
         let uid = agent_identity::kubernetes::ensure(&config.kubernetes, &w, &r, || {
@@ -243,43 +277,7 @@ pub fn handle(
             Phase::Published,
             &artifact("id", Value::from(id)),
         )?;
-        let Value::Object(receipt) = receipt else {
-            return Err(Error::Invalid);
-        };
-        let value = Value::Object(Object::from([
-            (
-                "provisioning_id".into(),
-                Value::String(r.provisioning_id.clone()),
-            ),
-            ("persona_id".into(), Value::String(r.persona_id)),
-            ("namespace".into(), Value::String(w.namespace)),
-            ("service_account".into(), Value::String(w.service_account)),
-            ("spiffe_id".into(), Value::String(w.spiffe_id)),
-            ("keycloak_subject".into(), Value::String(subject)),
-            (
-                "realm_roles".into(),
-                Value::Array(r.realm_roles.into_iter().map(Value::String).collect()),
-            ),
-            (
-                "groups".into(),
-                Value::Array(r.groups.into_iter().map(Value::String).collect()),
-            ),
-            (
-                "policy_revision".into(),
-                receipt
-                    .get("opa_policy_revision")
-                    .cloned()
-                    .ok_or(Error::Invalid)?,
-            ),
-            (
-                "provenance_id".into(),
-                receipt
-                    .get("provenance_id")
-                    .cloned()
-                    .ok_or(Error::Invalid)?,
-            ),
-            ("forgejo_identity_id".into(), Value::from(id)),
-        ]));
+        let value = response(&r, &w, &subject, &receipt, id)?;
         allowed(identity, &services)?;
         operation::finish(services.database, &r.provisioning_id, &value)?;
         Ok(value)
@@ -319,4 +317,53 @@ pub fn from_environment(
         Ok(c) => handle(request, identity, services, &c),
         Err(_) => failure(503, "identity_provisioning_not_configured"),
     }
+}
+
+fn response(
+    r: &ProvisionRequest,
+    w: &agent_identity::Workload,
+    subject: &str,
+    receipt: &Value,
+    id: u64,
+) -> Result<Value, Error> {
+    let Value::Object(receipt) = receipt else {
+        return Err(Error::Invalid);
+    };
+    Ok(Value::Object(Object::from([
+        (
+            "provisioning_id".into(),
+            Value::String(r.provisioning_id.clone()),
+        ),
+        ("persona_id".into(), Value::String(r.persona_id.clone())),
+        ("namespace".into(), Value::String(w.namespace.clone())),
+        (
+            "service_account".into(),
+            Value::String(w.service_account.clone()),
+        ),
+        ("spiffe_id".into(), Value::String(w.spiffe_id.clone())),
+        ("keycloak_subject".into(), Value::String(subject.into())),
+        (
+            "realm_roles".into(),
+            Value::Array(r.realm_roles.iter().cloned().map(Value::String).collect()),
+        ),
+        (
+            "groups".into(),
+            Value::Array(r.groups.iter().cloned().map(Value::String).collect()),
+        ),
+        (
+            "policy_revision".into(),
+            receipt
+                .get("opa_policy_revision")
+                .cloned()
+                .ok_or(Error::Invalid)?,
+        ),
+        (
+            "provenance_id".into(),
+            receipt
+                .get("provenance_id")
+                .cloned()
+                .ok_or(Error::Invalid)?,
+        ),
+        ("forgejo_identity_id".into(), Value::from(id)),
+    ])))
 }
