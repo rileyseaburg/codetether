@@ -358,6 +358,17 @@ still receives a signing callback; it does not select or implement a private-key
 backend.
 GitHub branch protection remains authoritative.
 
+`github::check_run` implements version-pinned
+[check-run creation and updates](https://docs.github.com/en/rest/checks/runs).
+Typed states cover queued, in-progress, and completed outcomes. Creation binds
+the head and external task ID; updates first GET the check and verify its
+repository, head, name, external ID, and App slug. Authorization runs immediately
+before each write. Success requires a matching receipt including output and
+state; malformed responses and lost connections remain uncertain, with no retry
+or status fallback. This transport accepts prepared output: secret redaction,
+durable publication state, commit-status fallback, and workflow hooks still need
+to be ported before removing the Python check publisher.
+
 ## Agent provenance verifier
 
 `provenance::verify` implements the local Agent Provenance Framework checks

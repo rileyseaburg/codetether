@@ -142,6 +142,12 @@ impl LocalClient {
         client.accept="application/vnd.github+json";
         client.request("PUT",path,body,&[("X-GitHub-Api-Version","2026-03-10".into()),("User-Agent","CodeTether".into())])
     }
+    /// Version-pinned GitHub update without redirects or retries.
+    pub(crate) fn patch_github_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
+        let mut client=self.clone();
+        client.accept="application/vnd.github+json";
+        client.request("PATCH",path,body,&[("X-GitHub-Api-Version","2026-03-10".into()),("User-Agent","CodeTether".into())])
+    }
     /// Sign the exact outgoing body; header names and values cannot be supplied
     /// by untrusted request metadata. Uses the existing CodeTether webhook format.
     pub fn post_signed_json(
