@@ -1461,3 +1461,14 @@ Duplicate run identifiers cannot leave an extra task behind. Uncertain commits
 require reconciliation using the caller-allocated run/task IDs. This is the
 internal dispatch core; HTTP triggers, scheduler lifecycle, and their current
 identity/policy checks still need wiring before retiring Python execution.
+
+Manual `POST /v1/cronjobs/{id}/trigger` now uses the native transactional
+dispatcher. It requires `cronjobs:write`, task/automation write permissions,
+and access to the template workspace. The authenticated triggering user supplies
+task attribution and quota checks; template identity fields cannot override it.
+The tenant spending guard runs before dispatch. Disabled jobs can be triggered
+manually. Successful responses include task/run IDs, routing, next occurrence,
+and `notification_failed` when post-commit delivery fails; delivery failure does
+not erase the committed task. Templates without a workspace return 422.
+The Python manual trigger handler is removed. Internal scheduler triggers and
+background scheduling still require migration.

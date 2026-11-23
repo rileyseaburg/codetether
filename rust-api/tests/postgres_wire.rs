@@ -2308,6 +2308,7 @@ fn exercise_conversation_runtime(
     exercise_funnel_state(db, &runtime, now);
     exercise_cronjob_history(db, &runtime, now);
     exercise_cronjob_create(db, &runtime, now);
+    exercise_cronjob_trigger(db, &runtime, now);
     exercise_workflow_monitor(db, &runtime, now);
     exercise_analytics_reports(db, &runtime, now);
     exercise_crash_reports(db, &runtime, now);
@@ -9271,7 +9272,7 @@ fn exercise_cronjob_dispatch(db:&Database,workspace:&codetether_api::conversatio
         assert_eq!(row,vec![vec![Some("pending".into()),Some("t1".into()),Some(job.into()),None,Some("completed".into())]]);
         calls.set(calls.get()+1);Err::<(),()>(())
     };
-    let run=|workspace,task,run_id,trigger|dispatch(&config,&routing::Config::default(),Request{workspace,job_id:job,run_id,task_id:task,now,trigger},&publish);
+    let run=|workspace,task,run_id,trigger|dispatch(&config,&routing::Config::default(),Request{workspace,job_id:job,run_id,task_id:task,now,trigger,user_id:None},&publish);
     assert!(matches!(run(read_only,"cron-native-readonly","cron-native-r0",Trigger::Manual),Err(Error::Forbidden)));
     let first=run(workspace,"cron-native-first","cron-native-r1",Trigger::Scheduled).unwrap().unwrap();
     assert!(first.publication.is_err());
@@ -9290,4 +9291,34 @@ fn exercise_cronjob_dispatch(db:&Database,workspace:&codetether_api::conversatio
     assert_eq!(conn.query("SELECT run_count::text FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap().rows,vec![vec![Some("2".into())]]);
     conn.query("DELETE FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap();
     conn.batch("DELETE FROM tasks WHERE id LIKE 'cron-native-%';").unwrap();
+}
+
+fn exercise_cronjob_trigger<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{http::{Header,Request},json::{self,Value}};
+    let request=|id:&str|Request{method:"POST".into(),target:format!("/v1/cronjobs/{id}/trigger"),body:vec![],trailers:vec![],headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}]};
+    let job="66666666-6666-4666-8666-666666666666";
+    let mut conn=db.connect();
+    let old=conn.query("SELECT billing_model,monthly_spend_limit_cents::text FROM tenants WHERE id='t1'",&[]).unwrap().rows.remove(0);
+    conn.batch(r#"UPDATE tenants SET billing_model='subscription',monthly_spend_limit_cents=NULL WHERE id='t1'; INSERT INTO users(id,email,password_hash,tenant_id,status,tasks_limit,concurrency_limit) VALUES ('test','cron-test@example.invalid','unused','t1','active',100,100); INSERT INTO cronjobs(id,tenant_id,name,cron_expression,enabled,task_template) VALUES ('66666666-6666-4666-8666-666666666666','t1','HTTP trigger','* * * * *',false,'{"codebase_id":"w1","prompt":"Scheduled task"}');"#).unwrap();
+    let created=runtime.handle(&request(job),now).unwrap();
+    assert_eq!(created.status,200,"{}",String::from_utf8_lossy(&created.body));
+    let Value::Object(row)=json::parse(std::str::from_utf8(&created.body).unwrap()).unwrap()else{panic!()};
+    assert_eq!(row["success"],Value::Bool(true));
+    let Value::String(task)=&row["task_id"]else{panic!()};
+    assert_eq!(conn.query("SELECT metadata->>'user_id',metadata->>'trigger_mode' FROM tasks WHERE id=$1",&[Some(task)]).unwrap().rows,vec![vec![Some("test".into()),Some("manual".into())]]);
+    conn.batch("UPDATE tenants SET monthly_spend_limit_cents=0 WHERE id='t1';").unwrap();
+    assert_eq!(runtime.handle(&request(job),now).unwrap().status,402);
+    conn.batch("UPDATE tenants SET monthly_spend_limit_cents=NULL WHERE id='t1'; UPDATE users SET tasks_limit=0 WHERE id='test';").unwrap();
+    assert_eq!(runtime.handle(&request(job),now).unwrap().status,403);
+    conn.batch("UPDATE users SET tasks_limit=100 WHERE id='test'; UPDATE cronjobs SET tenant_id='t2' WHERE id='66666666-6666-4666-8666-666666666666';").unwrap();
+    assert_eq!(runtime.handle(&request(job),now).unwrap().status,404);
+    conn.batch(r#"UPDATE cronjobs SET tenant_id='t1',task_template='{"codebase_id":"w2"}' WHERE id='66666666-6666-4666-8666-666666666666';"#).unwrap();
+    assert_eq!(runtime.handle(&request(job),now).unwrap().status,403);
+    let mut anonymous=request(job);anonymous.headers.clear();
+    assert_eq!(runtime.handle(&anonymous,now).unwrap().status,401);
+    assert_eq!(conn.query("SELECT run_count::text FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap().rows,vec![vec![Some("1".into())]]);
+    conn.query("DELETE FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap();
+    conn.query("DELETE FROM tasks WHERE id=$1",&[Some(task)]).unwrap();
+    conn.batch("DELETE FROM users WHERE id='test';").unwrap();
+    conn.query("UPDATE tenants SET billing_model=$1,monthly_spend_limit_cents=$2::integer WHERE id='t1'",&[old[0].as_deref(),old[1].as_deref()]).unwrap();
 }

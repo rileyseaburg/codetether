@@ -544,51 +544,6 @@ async def toggle_cronjob(
             )
 
 
-@router.post('/{job_id}/trigger')
-async def trigger_cronjob(
-    job_id: str,
-    current_user: Dict[str, Any] = Depends(require_user),
-):
-    """Manually trigger a cronjob to run immediately."""
-    pool = await db.get_pool()
-    if not pool:
-        raise HTTPException(status_code=500, detail='Database not available')
-
-    async with pool.acquire() as conn:
-        # Get job details
-        job = await conn.fetchrow(
-            'SELECT * FROM cronjobs WHERE id = $1 AND tenant_id = $2',
-            job_id,
-            current_user.get('tenant_id'),
-        )
-
-        if not job:
-            raise HTTPException(status_code=404, detail='Cronjob not found')
-
-        try:
-            result = await _execute_cronjob_run(
-                conn,
-                dict(job),
-                trigger_mode='manual',
-                tenant_id=current_user.get('tenant_id'),
-                user_id=current_user.get('id'),
-            )
-
-            return {
-                'success': True,
-                'message': 'Cronjob triggered successfully',
-                'task_id': result['task_id'],
-                'run_id': result['run_id'],
-                'routing': result['routing'],
-                'next_run_at': result['next_run_at'],
-            }
-
-        except Exception as e:
-            raise HTTPException(
-                status_code=500, detail=f'Failed to trigger cronjob: {e}'
-            )
-
-
 @router.post('/internal/{job_id}/trigger')
 async def trigger_cronjob_internal(
     job_id: str,

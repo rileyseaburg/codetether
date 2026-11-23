@@ -2,7 +2,7 @@
 use super::{
     Transaction,
     execution_claim::{Error, command, one, text},
-    execution_create::{Created, create_in_transaction},
+    execution_create::create_in_transaction,
     usage::Config,
 };
 use crate::{
@@ -19,6 +19,12 @@ pub enum Trigger {
     Manual,
     Scheduled,
 }
+pub struct Dispatched<E> {
+    pub task: crate::execution::AgentTask,
+    pub publication: Result<(), E>,
+    pub next_run_at: Timestamp,
+    pub routing: Value,
+}
 pub struct Request<'a> {
     pub workspace: &'a WorkspaceBinding,
     pub job_id: &'a str,
@@ -26,6 +32,7 @@ pub struct Request<'a> {
     pub task_id: &'a str,
     pub now: &'a Timestamp,
     pub trigger: Trigger,
+    pub user_id: Option<&'a str>,
 }
 /// Caller must authorize cron execution and obtain a fresh workspace write grant.
 /// Stable run/task IDs are allocated before calling; uncertain commits must be
@@ -35,7 +42,7 @@ pub fn dispatch<P: Publisher>(
     routing: &routing::Config,
     request: Request<'_>,
     publisher: &P,
-) -> Result<Option<Created<P::Error>>, Error> {
+) -> Result<Option<Dispatched<P::Error>>, Error> {
     let Request {
         workspace,
         job_id,
@@ -43,6 +50,7 @@ pub fn dispatch<P: Publisher>(
         task_id,
         now,
         trigger,
+        user_id,
     } = request;
     if !workspace.may_write() {
         return Err(Error::Forbidden);
@@ -94,7 +102,11 @@ pub fn dispatch<P: Publisher>(
         }
     }
     template.insert("codebase_id".into(), Value::String(workspace.id().into()));
-    let user = text(&row, "user_id")?;
+    let user = if matches!(trigger, Trigger::Manual) {
+        user_id.or(text(&row, "user_id")?)
+    } else {
+        text(&row, "user_id")?
+    };
     if let Some(user) = user {
         let allowed = one(
             &mut conn,
@@ -147,8 +159,10 @@ pub fn dispatch<P: Publisher>(
     one(&mut conn,"WITH changed AS (UPDATE cronjobs SET run_count=COALESCE(run_count,0)+1,last_run_at=$3::timestamptz,next_run_at=$4::timestamptz,updated_at=$3::timestamptz WHERE id::text=$1 AND tenant_id=$2 RETURNING id) SELECT to_jsonb(changed) FROM changed",&[Some(job_id),Some(tenant),Some(&now.isoformat()),Some(&next.isoformat())])?.ok_or(Error::Unavailable)?;
     command(&mut conn, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     drop(conn);
-    Ok(Some(Created {
+    Ok(Some(Dispatched {
         publication: publisher.publish(&task),
         task,
+        next_run_at: next,
+        routing: prepared.routing.to_value(),
     }))
 }

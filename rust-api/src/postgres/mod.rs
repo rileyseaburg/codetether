@@ -580,3 +580,5 @@ pub mod cronjob_create;
 pub mod cronjob_mutation;
 
 pub mod cronjob_dispatch;
+
+pub mod cronjob_trigger;
