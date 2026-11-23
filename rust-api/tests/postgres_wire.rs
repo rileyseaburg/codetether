@@ -16374,6 +16374,7 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
     assert!(admitted.created);
     let replay=runtime.admit_github_task(&binding,&digest,&checkout,&credential,&now).unwrap();
     assert!(!replay.created);assert_eq!(replay.task,admitted.task);
+    exercise_github_notices(db,runtime,&binding,&token,&credential);
     credential.headers[0].value=b"Bearer revoked".to_vec();
     assert!(matches!(runtime.publish_github_comment(&binding,&gateway,&message,&credential),Err(Error::Forbidden)));
     assert!(matches!(runtime.pending_github_tasks(&binding,&credential,10),Err(Error::Forbidden)));
@@ -16434,4 +16435,54 @@ fn github_comment_publications_are_durable_and_single_attempt() {
     let Admission::Send(_lost_capability)=reserve(&config,&binding,"crashed",42,"result",|_|Ok(())).unwrap() else {panic!("new")};
     c.batch("UPDATE github_comment_publications SET created_at=NOW()-INTERVAL '30 days',updated_at=NOW()-INTERVAL '30 days' WHERE operation='crashed'").unwrap();
     assert!(matches!(reserve(&config,&binding,"crashed",42,"result",|_|Ok(())).unwrap(),Admission::Existing(s) if s=="reserved"));
+}
+
+fn exercise_github_notices<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,
+    binding:&codetether_api::postgres::github_inbox::Binding<'_>,
+    token:&codetether_api::github::installation_token::Token,credential:&codetether_api::http::Request,
+) {
+    use codetether_api::{json::{self,Value},postgres::{github_process::Outcome,execution_claim::Error}};
+    use std::io::BufRead;
+    let guidance="## CodeTether\n\nPlease describe the change you want and ask @codetether to fix or implement it.";
+    let existing="## CodeTether\n\nI found an existing open PR for issue #42: https://github.com/owner/repo/pull/55. Follow progress on that pull request.";
+    let receipt=|body:&str|json::encode(&Value::Object([
+        ("id".into(),Value::from(19u64)),("body".into(),Value::String(body.into())),
+        ("issue_url".into(),Value::String("https://api.github.com/repos/owner/repo/issues/42".into())),
+        ("html_url".into(),Value::String("https://github.com/owner/repo/issues/42#issuecomment-19".into())),
+    ].into()));
+    let replies=vec![
+        ("POST /repos/owner/repo/issues/42/comments",receipt(guidance),201,Some(guidance)),
+        ("GET /repos/owner/repo",r#"{"full_name":"owner/repo","default_branch":"main"}"#.into(),200,None),
+        ("GET /repos/owner/repo/git/ref/heads/main",r#"{"ref":"refs/heads/main","object":{"type":"commit","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#.into(),200,None),
+        ("GET /repos/owner/repo/issues/42",r#"{"number":42,"title":"Fix parser","state":"open"}"#.into(),200,None),
+        ("GET /repos/owner/repo/pulls?head=owner%3Acodetether%2Fissue-42&state=open&per_page=1",r#"[{"number":55,"state":"open","head":{"ref":"codetether/issue-42","repo":{"full_name":"owner/repo"}}}]"#.into(),200,None),
+        ("POST /repos/owner/repo/issues/42/comments",receipt(existing),201,Some(existing)),
+    ];
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    let server=std::thread::spawn(move|| {
+        for (target,body,status,expected) in replies {
+            let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();assert_eq!(line,format!("{target} HTTP/1.1\r\n"));
+            let mut length=0;loop{line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}
+            if let Some(n)=line.strip_prefix("Content-Length: "){length=n.trim().parse::<usize>().unwrap();}}
+            let mut bytes=vec![0;length];reader.read_exact(&mut bytes).unwrap();
+            if let Some(expected)=expected {assert_eq!(json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap(),Value::Object([("body".into(),Value::String(expected.into()))].into()));}
+            write!(stream,"HTTP/1.1 {status} Response\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let mut c=db.connect();
+    let original_tasks=c.query("SELECT count(*)::text FROM tasks",&[]).unwrap().rows;
+    c.batch("INSERT INTO github_mention_inbox(tenant_id,installation_id,repository,payload_digest,event_name,workspace_id,worker,model,context) SELECT tenant_id,installation_id,repository,repeat('b',64),event_name,workspace_id,worker,model,jsonb_set(context,'{fix_requested}','false'::jsonb) FROM github_mention_inbox WHERE tenant_id='t1' LIMIT 1; CREATE FUNCTION reject_notice_ack() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.payload_digest=repeat('b',64) AND NEW.consumed_at IS NOT NULL THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_notice_ack AFTER UPDATE ON github_mention_inbox DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_notice_ack();").unwrap();
+    assert!(matches!(runtime.process_github_task(binding,address,token,credential),Err(Error::OutcomeUnknown)));
+    assert_eq!(c.query("SELECT p.state,(i.consumed_at IS NULL)::text FROM github_comment_publications p JOIN github_mention_inbox i ON p.operation='inbox:'||i.payload_digest WHERE i.payload_digest=repeat('b',64)",&[]).unwrap().rows,vec![vec![Some("sent".into()),Some("true".into())]]);
+    c.batch("DROP TRIGGER reject_notice_ack ON github_mention_inbox; DROP FUNCTION reject_notice_ack()").unwrap();
+    // Must recover the persisted send without contacting the mock again.
+    assert_eq!(runtime.process_github_task(binding,address,token,credential).unwrap(),Outcome::Notified{digest:"b".repeat(64),number:42});
+    assert_eq!(runtime.process_github_task(binding,address,token,credential).unwrap(),Outcome::Idle);
+    c.batch("INSERT INTO github_mention_inbox(tenant_id,installation_id,repository,payload_digest,event_name,workspace_id,worker,model,context) SELECT tenant_id,installation_id,repository,repeat('c',64),event_name,workspace_id,worker,model,jsonb_set(context,'{fix_requested}','true'::jsonb) FROM github_mention_inbox WHERE tenant_id='t1' LIMIT 1").unwrap();
+    assert_eq!(runtime.process_github_task(binding,address,token,credential).unwrap(),Outcome::Notified{digest:"c".repeat(64),number:42});
+    server.join().unwrap();
+    assert_eq!(runtime.process_github_task(binding,address,token,credential).unwrap(),Outcome::Idle);
+    assert_eq!(c.query("SELECT count(*)::text FROM tasks",&[]).unwrap().rows,original_tasks);
 }

@@ -840,3 +840,5 @@ mod github_clone;
 pub mod github_comments;
 
 pub mod github_publish;
+
+mod github_notice;

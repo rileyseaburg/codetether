@@ -41,8 +41,17 @@ comment ID, rejection, or unknown delivery outcome before returning. Existing
 reservations never cause another POST, and failed result recording returns an
 unknown outcome instead of claiming success.
 
-Workflow message generation, remote reconciliation, and startup wiring remain
+Completion message generation, remote reconciliation, and startup wiring remain
 before final-comment handlers can be removed.
+
+`process_github_task` now publishes guidance for non-actionable mentions and an
+existing-PR notice when the issue branch already has an open pull request. Both
+use a stable `inbox:<payload_digest>` publication key. The inbox event is consumed
+only after its matching publication is durably marked sent. If acknowledgement
+fails after sending, the next pass finishes it from the stored receipt without
+another POST or a new PR-state lookup. Pending or uncertain publications prevent
+the event from being turned into duplicate task work. These notices create no
+clone/build task; actionable events without an existing PR still use admission.
 
 ## Worker release contract
 

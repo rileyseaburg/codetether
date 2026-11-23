@@ -5,7 +5,8 @@ use super::{
     execution_claim::{Error, command, one, text},
     github_admission::{self, Admitted},
     github_inbox::Binding,
-    github_pending,
+    github_notice, github_pending,
+    github_publish::{Gateway, Message, Outcome as Publication},
 };
 use crate::{
     github::{
@@ -20,13 +21,12 @@ use std::net::SocketAddr;
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     Idle,
-    NeedsGuidance { digest: String, number: u64 },
-    ExistingPullRequest { digest: String, number: u64 },
+    Notified { digest: String, number: u64 },
     Admitted(Admitted),
 }
 impl<A: Authenticate> Runtime<A> {
     /// Gateway, token and binding are supplied by trusted integration configuration.
-    /// Guidance/existing-PR outcomes remain pending until their notices are handled.
+    /// Guidance/existing-PR notices consume intake only after confirmed publication.
     pub fn process_github_task(
         &self,
         binding: &Binding<'_>,
@@ -51,11 +51,46 @@ impl<A: Authenticate> Runtime<A> {
         let Some(event) = pending.into_iter().next() else {
             return Ok(Outcome::Idle);
         };
+        let settle = || {
+            github_notice::settle(&self.database, binding, &event.digest, |w| {
+                self.authorize_github_workspace(binding, credential, subject, w)
+            })
+        };
+        let notified = || Outcome::Notified {
+            digest: event.digest.clone(),
+            number: event.number,
+        };
+        // Recover confirmed publication before re-evaluating remote PR state.
+        // An uncertain previous POST fences the event against duplicate work.
+        if settle()? {
+            return Ok(notified());
+        }
+        let publish_notice = |body: &str| -> Result<Outcome, Error> {
+            let operation = github_notice::operation(&event.digest);
+            let result = self.publish_github_comment(
+                binding,
+                &Gateway { address, token },
+                &Message {
+                    operation: &operation,
+                    number: event.number,
+                    body,
+                },
+                credential,
+            )?;
+            match result {
+                Publication::Sent(_) => {}
+                Publication::Existing(ref state) if state == "sent" => {}
+                _ => return Err(Error::OutcomeUnknown),
+            }
+            if !settle()? {
+                return Err(Error::Conflict);
+            }
+            Ok(notified())
+        };
         if !event.fix_requested {
-            return Ok(Outcome::NeedsGuidance {
-                digest: event.digest,
-                number: event.number,
-            });
+            return publish_notice(
+                "## CodeTether\n\nPlease describe the change you want and ask @codetether to fix or implement it.",
+            );
         };
         let current = || Timestamp::now_naive_utc().map_err(|_| Error::Unavailable);
         let client = Client::new(
@@ -95,10 +130,10 @@ impl<A: Authenticate> Runtime<A> {
         let checkout = match fetched {
             Ok(checkout) => checkout,
             Err(ClientError::OpenPullRequest(number)) => {
-                return Ok(Outcome::ExistingPullRequest {
-                    digest: event.digest,
-                    number,
-                });
+                return publish_notice(&format!(
+                    "## CodeTether\n\nI found an existing open PR for issue #{}: https://github.com/{}/pull/{number}. Follow progress on that pull request.",
+                    event.number, binding.repository,
+                ));
             }
             Err(ClientError::Invalid) => return Err(Error::Invalid),
             Err(ClientError::Forbidden) => return Err(Error::Forbidden),
