@@ -844,3 +844,5 @@ pub mod github_publish;
 mod github_notice;
 
 pub mod github_reconcile;
+
+pub mod github_failure;

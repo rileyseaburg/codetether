@@ -16376,6 +16376,7 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
     let replay=runtime.admit_github_task(&binding,&digest,&checkout,&credential,&now).unwrap();
     assert!(!replay.created);assert_eq!(replay.task,admitted.task);
     exercise_github_notices(db,runtime,&binding,&token,&credential);
+    exercise_github_failures(db,runtime,&binding,&token,&credential,&admitted);
     credential.headers[0].value=b"Bearer revoked".to_vec();
     assert!(matches!(runtime.publish_github_comment(&binding,&gateway,&message,&credential),Err(Error::Forbidden)));
     assert!(matches!(runtime.pending_github_tasks(&binding,&credential,10),Err(Error::Forbidden)));
@@ -16525,4 +16526,53 @@ fn exercise_github_comment_reconcile<A:codetether_api::postgres::conversation_ru
     assert_eq!(runtime.reconcile_github_comment(binding,&gateway,message,&target,credential).unwrap().id,23);
     server.join().unwrap();
     assert_eq!(c.query("SELECT state,comment_id::text FROM github_comment_publications WHERE operation=$1",&[Some(message.operation)]).unwrap().rows,vec![vec![Some("sent".into()),Some("23".into())]]);
+}
+
+fn exercise_github_failures<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,
+    binding:&codetether_api::postgres::github_inbox::Binding<'_>,token:&codetether_api::github::installation_token::Token,
+    credential:&codetether_api::http::Request,admitted:&codetether_api::postgres::github_admission::Admitted,
+) {
+    use codetether_api::{json::{self,Value},postgres::{github_publish::Gateway,github_failure::{self,Outcome}}};
+    use std::io::BufRead;
+    let child="native-github-build-failed";
+    let messages=[format!("## CodeTether\n\nTask `{}` ended with status `failed`.\n\nClone failed",admitted.task),format!("## CodeTether\n\nTask `{child}` ended with status `cancelled`.\n\nBuild cancelled")];
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    let server=std::thread::spawn(move|| {
+        for (index,body) in messages.into_iter().enumerate() {
+            let id=31+index as u64;
+            let response=json::encode(&Value::Object([
+                ("id".into(),Value::from(id)),("body".into(),Value::String(body.clone())),
+                ("issue_url".into(),Value::String("https://api.github.com/repos/owner/repo/issues/42".into())),
+                ("html_url".into(),Value::String(format!("https://github.com/owner/repo/issues/42#issuecomment-{id}"))),
+            ].into()));
+            let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();
+            assert_eq!(line,"POST /repos/owner/repo/issues/42/comments HTTP/1.1\r\n");
+            let mut length=0;loop {line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}
+                if let Some(n)=line.strip_prefix("Content-Length: "){length=n.trim().parse::<usize>().unwrap();}}
+            let mut bytes=vec![0;length];reader.read_exact(&mut bytes).unwrap();
+            assert_eq!(json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap(),Value::Object([("body".into(),Value::String(body))].into()));
+            write!(stream,"HTTP/1.1 201 Created\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",response.len()).unwrap();
+        }
+    });
+    let gateway=Gateway{address,token};let mut c=db.connect();
+    assert_eq!(runtime.report_github_failure(binding,&gateway,credential).unwrap(),Outcome::Idle);
+    c.query("UPDATE tasks SET status='failed',error='Clone failed',metadata=jsonb_set(metadata,'{repo}','\"attacker/elsewhere\"'::jsonb) WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+    // A queued/running attempt cannot be advertised as a terminal failure.
+    assert_eq!(runtime.report_github_failure(binding,&gateway,credential).unwrap(),Outcome::Idle);
+    c.query("UPDATE task_runs SET status='failed' WHERE id=$1",&[Some(&admitted.run)]).unwrap();
+    assert_eq!(github_failure::next(&runtime.database,binding,|_|Ok(())).unwrap().unwrap().number,42);
+    assert_eq!(runtime.report_github_failure(binding,&gateway,credential).unwrap(),Outcome::Reported(admitted.task.clone()));
+    assert_eq!(runtime.report_github_failure(binding,&gateway,credential).unwrap(),Outcome::Idle);
+    c.query("UPDATE tasks SET status='completed' WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+    c.query("UPDATE task_runs SET status='completed' WHERE id=$1",&[Some(&admitted.run)]).unwrap();
+    c.batch("INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,error) VALUES('native-github-build-failed','t1','w1','Build','Prompt','cancelled','Build cancelled'); INSERT INTO task_runs(id,task_id,tenant_id,status) VALUES('native-github-build-run','native-github-build-failed','t1','cancelled')").unwrap();
+    // Without an authoritative continuation journal this task is not eligible.
+    assert_eq!(runtime.report_github_failure(binding,&gateway,credential).unwrap(),Outcome::Idle);
+    c.query("INSERT INTO post_clone_admissions(tenant_id,parent_task_id,task_id,run_id,workspace_id) VALUES('t1',$1,'native-github-build-failed','native-github-build-run','w1')",&[Some(&admitted.task)]).unwrap();
+    assert_eq!(runtime.report_github_failure(binding,&gateway,credential).unwrap(),Outcome::Reported(child.into()));
+    server.join().unwrap();
+    assert_eq!(runtime.report_github_failure(binding,&gateway,credential).unwrap(),Outcome::Idle);
+    c.batch("DELETE FROM post_clone_admissions WHERE task_id='native-github-build-failed'; DELETE FROM task_runs WHERE id='native-github-build-run'; DELETE FROM tasks WHERE id='native-github-build-failed'").unwrap();
 }

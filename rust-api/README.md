@@ -64,6 +64,17 @@ rejected publications cannot be reclassified this way. Migration 108 prevents
 one remote comment from confirming multiple operations. Automated discovery of
 unknown comment IDs is not yet implemented.
 
+`Runtime::report_github_failure` reports one failed or cancelled native GitHub
+clone/build task per call. Eligibility comes from the intake and post-clone
+journals; the task and recorded run must agree on their terminal status and
+belong to the configured tenant/workspace. Repository and issue routing come
+from the intake record, not editable task metadata. Error text is preferred over
+result text and is bounded at a UTF-8 boundary to keep the comment within its
+size limit. The `terminal:<task_id>` publication key prevents repeat sends.
+Confirmed reports disappear from pending discovery; uncertain sends remain
+fenced for reconciliation. Successful-task proof/review reporting and the
+background startup loop are still pending.
+
 ## Worker release contract
 
 The Rust API accepts `POST /v1/worker/tasks/release` with `task_id`,
