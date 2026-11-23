@@ -8921,3 +8921,25 @@ installation-token minting for workspace credentials and endpoint wiring remain;
 the Python credential path is retained until they are implemented. Real Vault
 tests cover tenant separation, record ownership, repository mismatch, CAS conflicts,
 revocation, expiry, and deleted-latest-version behavior.
+
+### Worker Git credential delivery
+
+`POST /v1/agent/workspaces/{id}/git/credentials` now has a native PAT/OAuth
+implementation. It requires verified workload identity, `codebases:write`
+permission, and an active worker currently assigned to that tenant's workspace.
+The optional `X-Worker-ID` must match the verified identity. Request fields follow
+the strict Git credential scope described above. Responses carrying credentials
+use `Cache-Control: no-store`.
+
+Configure `CODETETHER_GIT_VAULT_FILE` with the same JSON structure as the provider
+Vault file (`address`, `token_file`, `mount`), pointing to the operator-controlled
+loopback Vault gateway. Use Vault policy limited to the intended
+`git-credentials/` paths. The endpoint reads only the new scoped records; it does
+not fall back to legacy unscoped `codetether/git/` keys.
+
+Authentication, OPA permission, worker activity, workspace assignment, tenant,
+and exact stored remote are rechecked around Vault operations. A remote changed
+while Vault is being read prevents delivery. Missing configuration returns 503;
+missing credentials return 404; expired credentials return 409. GitHub App
+minting, credential management APIs, and legacy credential import remain migration
+work, so the Python credential implementation remains for now.

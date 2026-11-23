@@ -20396,6 +20396,7 @@ fn native_user_profile_checks_owner_tenant_and_live_authority() {
     c.batch("UPDATE users SET tenant_id='profile-tenant' WHERE id='profile-user'").unwrap();
     c.batch("UPDATE users SET status='suspended' WHERE id='profile-user'").unwrap();
     assert_eq!(call("GET",user_profile::PATH,&identity("profile-tenant",false)).status,404);
+    exercise_git_credential_http(&db,&config,&opa);
     exercise_user_api_keys(&db,&config,&opa);
     exercise_user_workspaces(&db,&config,&opa);
     exercise_user_agent_sessions(&db,&config,&opa);
@@ -20872,3 +20873,49 @@ mod okr_test;
 
 #[path = "support/runtime_sessions.rs"]
 mod runtime_sessions_test;
+
+fn exercise_git_credential_http(db:&Database,config:&codetether_api::postgres::usage::Config,opa:&codetether_api::policy::Opa) {
+    use codetether_api::{conversations::worker_sync::WorkerIdentity,git_credentials::Binding,http::{self,Header,Request,client::LocalClient},json::{Object,Value},postgres::{git_credential_http,loop_http},timestamp::Timestamp,vault::Store};
+    use std::io::{BufReader,Write};
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('git-http-tenant','git-http'); INSERT INTO workers(worker_id,name,tenant_id,status) VALUES('git-http-worker','Git','git-http-tenant','active'); INSERT INTO workspaces(id,name,path,tenant_id,worker_id,status,git_url) VALUES('git-http-workspace','Git','/git','git-http-tenant','git-http-worker','cloning','https://forgejo.example/owner/repo.git');").unwrap();
+    let now=Timestamp::from_value(&Value::String("2026-01-03T00:00:00Z".into())).unwrap();
+    let mut request=Request{method:"POST".into(),target:"/v1/agent/workspaces/git-http-workspace/git/credentials".into(),headers:vec![Header{name:"content-type".into(),value:b"application/json".to_vec()}],body:br#"{"operation":"get","protocol":"https","host":"forgejo.example","path":"owner/repo.git"}"#.to_vec(),trailers:vec![]};
+    let roles=Default::default();
+    let services=||loop_http::Services{database:config,opa,roles:&roles};
+    let auth=||Ok((WorkerIdentity{id:"git-http-worker".into(),tenant:"git-http-tenant".into()},Object::from([
+        ("tenant_id".into(),Value::String("git-http-tenant".into())),("user_id".into(),Value::String("spiffe://test/worker".into())),
+        ("auth_source".into(),Value::String("spiffe".into())),("roles".into(),Value::Array(vec![Value::String("admin".into())])),
+    ])));
+    assert_eq!(git_credential_http::handle(&request,services(),None,&now,||Err(codetether_api::protocol::rpc::tasks::AccessError::Unauthenticated)).status,401);
+    assert_eq!(git_credential_http::handle(&request,services(),None,&now,auth).status,503);
+    request.headers.push(Header{name:"x-worker-id".into(),value:b"other".to_vec()});
+    assert_eq!(git_credential_http::handle(&request,services(),None,&now,auth).status,403);
+    request.headers.pop();
+    c.batch("UPDATE workspaces SET worker_id=NULL WHERE id='git-http-workspace'").unwrap();
+    assert_eq!(git_credential_http::handle(&request,services(),None,&now,auth).status,403);
+    c.batch("UPDATE workspaces SET worker_id='git-http-worker' WHERE id='git-http-workspace'").unwrap();
+    for revoke in [false,true] {
+        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address=listener.local_addr().unwrap();
+        let key=Binding::new("git-http-tenant","git-http-workspace","https://forgejo.example/owner/repo.git").unwrap().key().to_owned();
+        let mut mutation=db.connect();
+        let server=std::thread::spawn(move||{
+            for index in 0..2 {
+                let (mut socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let request=http::read_request(&mut BufReader::new(&mut socket)).unwrap();assert_eq!(request.method,"GET");
+                assert_eq!(request.target,if index==0{format!("/v1/secret/metadata/{key}")}else{format!("/v1/secret/data/{key}?version=1")});
+                if index==1 && revoke {mutation.batch("UPDATE workspaces SET git_url='https://forgejo.example/changed/repo.git' WHERE id='git-http-workspace'").unwrap();}
+                let body=if index==0{r#"{"data":{"current_version":1}}"#}else{r#"{"data":{"metadata":{"version":1,"destroyed":false,"deletion_time":""},"data":{"tenant_id":"git-http-tenant","workspace_id":"git-http-workspace","git_url":"https://forgejo.example/owner/repo.git","token_type":"pat","token":"synthetic-git-secret"}}}"#};
+                write!(socket,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        let store=Store::new(LocalClient::new(address,Duration::from_secs(5)).unwrap(),"synthetic-vault-token".into(),"secret".into()).unwrap();
+        let result=git_credential_http::handle(&request,services(),Some(&store),&now,auth);
+        assert_eq!(result.status,if revoke{403}else{200});
+        assert_eq!(String::from_utf8_lossy(&result.body).contains("synthetic-git-secret"),!revoke);
+        assert!(result.headers.iter().any(|(k,v)|k.eq_ignore_ascii_case("cache-control") && v=="no-store"));
+        server.join().unwrap();
+    }
+    c.batch("DELETE FROM workspaces WHERE id='git-http-workspace'; DELETE FROM workers WHERE worker_id='git-http-worker'; DELETE FROM tenants WHERE id='git-http-tenant'").unwrap();
+}

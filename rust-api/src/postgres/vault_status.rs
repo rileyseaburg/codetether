@@ -13,7 +13,10 @@ use crate::{
 use std::{path::Path, time::Duration};
 pub const PATH: &str = "/v1/agent/vault/status";
 pub fn configured_store() -> Option<Store> {
-    let file = std::env::var_os("CODETETHER_PROVIDER_VAULT_FILE")?;
+    configured_store_for("CODETETHER_PROVIDER_VAULT_FILE")
+}
+pub fn configured_store_for(variable: &str) -> Option<Store> {
+    let file = std::env::var_os(variable)?;
     let raw = crate::forgejo::config::read(Path::new(&file), 8192).ok()?;
     parse(&raw, |p| crate::forgejo::config::read(p, 4096).ok())
 }

@@ -209,6 +209,18 @@ impl<A: Authenticate> Runtime<A> {
             let config=super::provider_keys::probe::Config::from_env();
             return Some(super::provider_keys::probe::handle(request,&identity,&self.opa,&self.roles,config.as_ref()));
         }
+        if super::git_credential_http::route(path).is_some() {
+            let store=super::vault_status::configured_store_for("CODETETHER_GIT_VAULT_FILE");
+            return Some(super::git_credential_http::handle(request,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},store.as_ref(),now,|| {
+                let identity=self.authentication.authenticate(request)?;
+                let worker=worker_sync::IdentityVerifier::verify_worker(&identity).map_err(|e|match e {
+                    worker_sync::Error::Unauthenticated=>AccessError::Unauthenticated,
+                    worker_sync::Error::Forbidden=>AccessError::Forbidden,
+                    _=>AccessError::Unavailable,
+                })?;
+                Ok((worker,identity.verify()?))
+            }));
+        }
         if super::provider_keys::recognizes(path) {
             let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
             let store=super::vault_status::configured_store();

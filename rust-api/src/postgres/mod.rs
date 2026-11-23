@@ -1052,3 +1052,5 @@ pub mod workspace_sync;
 pub mod workspace_upload;
 
 mod execution_clone;
+
+pub mod git_credential_http;
