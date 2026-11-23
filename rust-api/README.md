@@ -8156,3 +8156,16 @@ listing, statistics, run records, viewer write rejection, foreign-tenant reads
 and writes, malformed requests, revocation rollback, and cascading deletion.
 It also injects a database failure between run insertion and objective status
 update and verifies that no partial run survives.
+
+### OKR dashboard integration
+
+The dashboard now requests `/v1/okr?limit=100&offset=...` and exposes Previous/Next
+navigation, so the native collection limit does not hide older objectives. Its
+summary counts come from `/v1/okr/stats` rather than the current page. Null
+completion rates are omitted. Approve, deny, run-record and delete failures are
+shown to the user instead of being ignored. The run action is labeled
+`Record run` and explains that it does not dispatch a worker.
+
+The dedicated `web/jest.okr.config.cjs` suite is included in `npm run test:ui`.
+Its component tests cover a 101-objective collection across two pages, global
+counts, null rates and failure feedback for all four mutation actions.

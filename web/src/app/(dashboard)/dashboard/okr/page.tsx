@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import Link from 'next/link'
 import { useTenantApi } from '@/hooks/useTenantApi'
 
@@ -24,7 +24,7 @@ interface OKR {
 interface OKRStats {
     total: number
     by_status: Record<string, number>
-    completion_rate?: number
+    completion_rate?: number | null
 }
 
 interface OKRRun {
@@ -73,6 +73,8 @@ function formatTimeAgo(dateString: string) {
     return `${Math.floor(seconds / 86400)}d ago`
 }
 
+const PAGE_SIZE = 100
+
 export default function OKRPage() {
     const [activeTab, setActiveTab] = useState<'okrs' | 'create' | 'stats' | 'guide'>('okrs')
     const { tenantFetch, isAuthenticated, isLoading: authLoading, hasTenant } = useTenantApi()
@@ -82,6 +84,9 @@ export default function OKRPage() {
     const [stats, setStats] = useState<OKRStats | null>(null)
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
+    const [actionError, setActionError] = useState<string | null>(null)
+    const [page, setPage] = useState(0)
+    const listRequest = useRef(0)
     const [expandedOkr, setExpandedOkr] = useState<string | null>(null)
     const [runs, setRuns] = useState<Record<string, OKRRun[]>>({})
 
@@ -93,14 +98,16 @@ export default function OKRPage() {
 
     const fetchOkrs = useCallback(async () => {
         if (!hasTenant) return
-        const { data, error: err } = await tenantFetch<OKR[]>('/v1/okr')
+        const requestId = ++listRequest.current
+        const { data, error: err } = await tenantFetch<OKR[]>(`/v1/okr?limit=${PAGE_SIZE}&offset=${page * PAGE_SIZE}`)
+        if (requestId !== listRequest.current) return
         if (err) {
             setError(err)
             return
         }
         setOkrs(Array.isArray(data) ? data : [])
         setError(null)
-    }, [hasTenant, tenantFetch])
+    }, [hasTenant, page, tenantFetch])
 
     const fetchStats = useCallback(async () => {
         if (!hasTenant) return
@@ -114,7 +121,8 @@ export default function OKRPage() {
 
     const fetchRuns = useCallback(async (okrId: string) => {
         if (!hasTenant) return
-        const { data } = await tenantFetch<OKRRun[]>(`/v1/okr/${encodeURIComponent(okrId)}/runs`)
+        const { data, error: err } = await tenantFetch<OKRRun[]>(`/v1/okr/${encodeURIComponent(okrId)}/runs`)
+        if (err) { setActionError(err); return }
         if (data && Array.isArray(data)) {
             setRuns(prev => ({ ...prev, [okrId]: data }))
         }
@@ -145,34 +153,43 @@ export default function OKRPage() {
 
     const handleApprove = useCallback(async (okrId: string) => {
         if (!hasTenant) return
-        await tenantFetch(`/v1/okr/${encodeURIComponent(okrId)}`, {
+        const { error: err } = await tenantFetch(`/v1/okr/${encodeURIComponent(okrId)}`, {
             method: 'PUT',
             body: JSON.stringify({ status: 'approved' }),
         })
+        if (err) { setActionError(err); return }
+        setActionError(null)
         fetchOkrs()
         fetchStats()
     }, [hasTenant, tenantFetch, fetchOkrs, fetchStats])
 
     const handleDeny = useCallback(async (okrId: string) => {
         if (!hasTenant) return
-        await tenantFetch(`/v1/okr/${encodeURIComponent(okrId)}`, {
+        const { error: err } = await tenantFetch(`/v1/okr/${encodeURIComponent(okrId)}`, {
             method: 'PUT',
             body: JSON.stringify({ status: 'denied' }),
         })
+        if (err) { setActionError(err); return }
+        setActionError(null)
         fetchOkrs()
         fetchStats()
     }, [hasTenant, tenantFetch, fetchOkrs, fetchStats])
 
     const handleStartRun = useCallback(async (okrId: string) => {
         if (!hasTenant) return
-        await tenantFetch(`/v1/okr/${encodeURIComponent(okrId)}/runs`, { method: 'POST' })
+        const { error: err } = await tenantFetch(`/v1/okr/${encodeURIComponent(okrId)}/runs`, { method: 'POST' })
+        if (err) { setActionError(err); return }
+        setActionError(null)
         fetchOkrs()
+        fetchStats()
         fetchRuns(okrId)
-    }, [hasTenant, tenantFetch, fetchOkrs, fetchRuns])
+    }, [hasTenant, tenantFetch, fetchOkrs, fetchRuns, fetchStats])
 
     const handleDelete = useCallback(async (okrId: string) => {
         if (!hasTenant) return
-        await tenantFetch(`/v1/okr/${encodeURIComponent(okrId)}`, { method: 'DELETE' })
+        const { error: err } = await tenantFetch(`/v1/okr/${encodeURIComponent(okrId)}`, { method: 'DELETE' })
+        if (err) { setActionError(err); return }
+        setActionError(null)
         fetchOkrs()
         fetchStats()
     }, [hasTenant, tenantFetch, fetchOkrs, fetchStats])
@@ -185,16 +202,16 @@ export default function OKRPage() {
         setLoading(true)
         Promise.all([fetchOkrs(), fetchStats()]).finally(() => setLoading(false))
         const interval = setInterval(() => { fetchOkrs(); fetchStats() }, 15000)
-        return () => clearInterval(interval)
+        return () => { clearInterval(interval); listRequest.current += 1 }
     }, [isAuthenticated, hasTenant, fetchOkrs, fetchStats])
 
     useEffect(() => {
         if (expandedOkr) fetchRuns(expandedOkr)
     }, [expandedOkr, fetchRuns])
 
-    const draftCount = okrs.filter(o => o.status === 'draft').length
-    const runningCount = okrs.filter(o => o.status === 'running').length
-    const completedCount = okrs.filter(o => o.status === 'completed').length
+    const draftCount = stats?.by_status.draft ?? 0
+    const runningCount = stats?.by_status.running ?? 0
+    const completedCount = stats?.by_status.completed ?? 0
 
     return (
         <div className="space-y-6">
@@ -222,7 +239,7 @@ export default function OKRPage() {
             {isAuthenticated && !authLoading && hasTenant && (
                 <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
                     <div className="bg-white dark:bg-gray-800 rounded-lg p-4 border border-gray-200 dark:border-gray-700">
-                        <div className="text-2xl font-bold text-gray-900 dark:text-white">{okrs.length}</div>
+                        <div className="text-2xl font-bold text-gray-900 dark:text-white">{stats?.total ?? '—'}</div>
                         <div className="text-xs text-gray-500 dark:text-gray-400">Total OKRs</div>
                     </div>
                     <div className="bg-white dark:bg-gray-800 rounded-lg p-4 border border-yellow-200 dark:border-yellow-800">
@@ -237,7 +254,7 @@ export default function OKRPage() {
                         <div className="text-2xl font-bold text-green-600">{completedCount}</div>
                         <div className="text-xs text-gray-500 dark:text-gray-400">Completed</div>
                     </div>
-                    {stats?.completion_rate !== undefined && (
+                    {typeof stats?.completion_rate === 'number' && (
                         <div className="bg-white dark:bg-gray-800 rounded-lg p-4 border border-purple-200 dark:border-purple-800">
                             <div className="text-2xl font-bold text-purple-600">{Math.round(stats.completion_rate * 100)}%</div>
                             <div className="text-xs text-gray-500 dark:text-gray-400">Completion Rate</div>
@@ -254,6 +271,8 @@ export default function OKRPage() {
                     </p>
                 </div>
             )}
+
+            {actionError && <div role="alert" className="rounded-lg border border-red-500/30 p-4 text-sm text-red-400">{actionError}</div>}
 
             {/* Tabs */}
             <div className="border-b border-gray-700">
@@ -329,11 +348,11 @@ export default function OKRPage() {
                                             </>
                                         )}
                                         {okr.status === 'approved' && (
-                                            <button onClick={() => handleStartRun(okr.id)} className="px-3 py-1.5 text-xs font-medium bg-cyan-600 text-white rounded-md hover:bg-cyan-500">
-                                                Start Run
+                                            <button title="Create a run record; this does not dispatch a worker" onClick={() => handleStartRun(okr.id)} className="px-3 py-1.5 text-xs font-medium bg-cyan-600 text-white rounded-md hover:bg-cyan-500">
+                                                Record run
                                             </button>
                                         )}
-                                        <button onClick={() => handleDelete(okr.id)} className="px-2 py-1.5 text-xs text-gray-400 hover:text-red-400">
+                                        <button aria-label={`Delete ${okr.objective}`} onClick={() => handleDelete(okr.id)} className="px-2 py-1.5 text-xs text-gray-400 hover:text-red-400">
                                             <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
                                         </button>
                                         <button onClick={() => setExpandedOkr(expandedOkr === okr.id ? null : okr.id)} className="text-gray-400 hover:text-gray-300">
@@ -390,6 +409,13 @@ export default function OKRPage() {
                                 )}
                             </div>
                         ))
+                    )}
+                    {isAuthenticated && hasTenant && (
+                        <nav aria-label="OKR pages" className="flex items-center justify-between gap-4">
+                            <button disabled={page === 0 || loading} onClick={() => setPage(p => p - 1)} className="rounded border border-gray-600 px-3 py-2 disabled:opacity-40">Previous</button>
+                            <span className="text-sm text-gray-400">Page {page + 1}</span>
+                            <button disabled={loading || okrs.length < PAGE_SIZE} onClick={() => setPage(p => p + 1)} className="rounded border border-gray-600 px-3 py-2 disabled:opacity-40">Next</button>
+                        </nav>
                     )}
                 </div>
             )}
@@ -462,7 +488,7 @@ export default function OKRPage() {
                                     <div className="text-3xl font-bold text-white">{stats.total}</div>
                                     <div className="text-sm text-gray-400 mt-1">Total OKRs</div>
                                 </div>
-                                {stats.completion_rate !== undefined && (
+                                {typeof stats.completion_rate === 'number' && (
                                     <div className="rounded-xl border border-gray-700 bg-gray-800/50 p-6 text-center">
                                         <div className="text-3xl font-bold text-green-400">{Math.round(stats.completion_rate * 100)}%</div>
                                         <div className="text-sm text-gray-400 mt-1">Completion Rate</div>
