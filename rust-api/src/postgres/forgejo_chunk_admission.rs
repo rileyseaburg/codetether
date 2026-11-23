@@ -65,7 +65,9 @@ pub fn admit(
     let Some(Value::Object(meta)) = owner.get("metadata") else {
         return Err(Error::Invalid);
     };
-    if meta.get("review_attempt") != Some(&options.attempt.into()) {
+    if meta.get("review_attempt") != Some(&options.attempt.into())
+        || meta.get("review_chunks_cancelled_attempt") == Some(&options.attempt.into())
+    {
         return Err(Error::Conflict);
     }
     if one(

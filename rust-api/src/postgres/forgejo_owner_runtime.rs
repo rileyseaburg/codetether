@@ -35,8 +35,16 @@ struct Authorization<'a, A> {
 }
 impl<A: Authenticate> Authorization<'_, A> {
     fn check(&self, owner: &Object, workspace: &Object) -> Result<(), Error> {
+        self.check_operation(owner, workspace, false)
+    }
+    fn check_operation(
+        &self,
+        owner: &Object,
+        workspace: &Object,
+        cancelling: bool,
+    ) -> Result<(), Error> {
         let holds = std::env::var("FORGEJO_AUTOMATION_PAUSED_PRS").unwrap_or_default();
-        if paused(&holds, self.scope.repository, self.scope.number) {
+        if !cancelling && paused(&holds, self.scope.repository, self.scope.number) {
             return Err(Error::Forbidden);
         }
         let user = verified(self.runtime, self.request, self.scope.tenant)
@@ -110,6 +118,49 @@ impl<A: Authenticate> Authorization<'_, A> {
     }
 }
 impl<A: Authenticate> Runtime<A> {
+    /// Returns the number of cancelled chunks and whether all notifications succeeded.
+    /// Pausing automation never prevents an authorized cancellation.
+    pub fn cancel_forgejo_owner(
+        &self,
+        scope: &Scope<'_>,
+        workspace: &str,
+        attempt: u64,
+        keep_owner: bool,
+        credential: &Request,
+    ) -> Result<(usize, bool), Error> {
+        let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?.to_owned();
+        let auth = Authorization {
+            runtime: self,
+            scope,
+            workspace,
+            request: credential,
+            subject,
+        };
+        let now = Timestamp::now_naive_utc().map_err(|_| Error::Unavailable)?;
+        let tasks = super::forgejo_owner_cancel::cancel(
+            &self.database,
+            scope,
+            attempt,
+            keep_owner,
+            &now,
+            |task| {
+                if text(task, "id")? != Some(scope.owner)
+                    && text(task, "workspace_id")? != Some(workspace)
+                {
+                    return Err(Error::Forbidden);
+                }
+                auth.check_operation(task, &auth.workspace()?, true)
+            },
+        )?;
+        let mut notified = true;
+        for task in &tasks {
+            if self.execution_publisher.publish(task).is_err() {
+                notified = false;
+            }
+        }
+        Ok((tasks.len(), notified))
+    }
     pub fn finish_forgejo_owner(
         &self,
         scope: &Scope<'_>,

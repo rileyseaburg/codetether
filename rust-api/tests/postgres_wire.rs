@@ -13834,6 +13834,9 @@ fn forgejo_review_snapshots_are_atomic_scoped_and_complete() {
     assert_eq!(admitted[0].task.id(),admitted[1].task.id());
     assert_eq!(c.query("SELECT t.agent_type,t.metadata->>'target_worker_id',r.status,r.task_timeout_seconds::text,r.required_capabilities::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(admitted[0].task.id())]).unwrap().rows,vec![vec![Some("plan".into()),Some("chunk-worker".into()),Some("queued".into()),Some("1800".into()),Some("[\"review-readonly\"]".into())]]);
     let second=Options{index:2,..options};
+    c.batch("UPDATE tasks SET metadata=metadata || '{\"review_chunks_cancelled_attempt\":1}'::jsonb WHERE id='owner'").unwrap();
+    assert!(matches!(chunks::admit(&config,&scope,&second,&now,|_,_|Ok(())),Err(Error::Conflict)));
+    c.batch("UPDATE tasks SET metadata=metadata - 'review_chunks_cancelled_attempt' WHERE id='owner'").unwrap();
     assert!(chunks::admit(&config,&scope,&second,&now,|_,_|Ok(())).unwrap().created);
     let third=Options{index:3,..options};
     assert!(matches!(chunks::admit(&config,&scope,&third,&now,|_,_|Ok(())),Err(Error::Conflict)));
@@ -14015,6 +14018,14 @@ fn exercise_forgejo_review_owner<A: codetether_api::postgres::conversation_runti
     assert_eq!(runtime.finish_forgejo_owner(&scope,&publisher,"w1",1,&credential).unwrap(),93);
     server.join().unwrap();
     assert_eq!(c.query("SELECT status FROM task_runs WHERE id=$1",&[Some(&first.run_id)]).unwrap().rows,vec![vec![Some("queued".into())]]);
+    c.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) SELECT 'runtime-cancel-owner',tenant_id,title,prompt,'working',metadata FROM tasks WHERE id='runtime-owner'").unwrap();
+    c.query("INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) SELECT 'runtime-cancel-chunk',tenant_id,workspace_id,title,prompt,'pending',metadata || '{\"review_owner_id\":\"runtime-cancel-owner\"}'::jsonb FROM tasks WHERE id=$1",&[Some(&first.task_id)]).unwrap();
+    c.batch("INSERT INTO task_runs(id,task_id,tenant_id,status) VALUES('runtime-cancel-run','runtime-cancel-chunk','t1','queued'); INSERT INTO forgejo_review_chunk_admissions(tenant_id,owner_task_id,attempt,chunk_index,task_id,run_id,request) VALUES('t1','runtime-cancel-owner',1,1,'runtime-cancel-chunk','runtime-cancel-run','{}')").unwrap();
+    let cancellation=Scope{owner:"runtime-cancel-owner",..scope};
+    assert!(matches!(runtime.cancel_forgejo_owner(&cancellation,"w1",1,false,&invalid),Err(Error::Forbidden)));
+    assert_eq!(runtime.cancel_forgejo_owner(&cancellation,"w1",1,false,&credential).unwrap(),(1,false));
+    assert_eq!(c.query("SELECT status FROM task_runs WHERE id='runtime-cancel-run'",&[]).unwrap().rows,vec![vec![Some("cancelled".into())]]);
+    c.batch("DELETE FROM forgejo_review_chunk_admissions WHERE owner_task_id='runtime-cancel-owner'; DELETE FROM task_runs WHERE id='runtime-cancel-run'; DELETE FROM tasks WHERE id IN ('runtime-cancel-owner','runtime-cancel-chunk')").unwrap();
     c.query("DELETE FROM task_runs WHERE id=$1",&[Some(&first.run_id)]).unwrap();
     c.query("DELETE FROM tasks WHERE id=$1",&[Some(&first.task_id)]).unwrap();
     c.batch("DELETE FROM forgejo_review_decisions WHERE owner_task_id='runtime-owner'; DELETE FROM forgejo_review_chunk_admissions WHERE owner_task_id='runtime-owner'; DELETE FROM tasks WHERE id='runtime-owner'; DELETE FROM workers WHERE worker_id='runtime-review-worker'").unwrap();
@@ -14144,4 +14155,41 @@ fn forgejo_owner_finishes_only_after_status_receipt() {
         assert_eq!(c.query("SELECT t.status,t.error,t.metadata->>'review_verdict',d.state,d.status_state FROM tasks t JOIN forgejo_review_decisions d ON d.owner_task_id=t.id WHERE t.id=$1",&[Some(verdict)]).unwrap().rows,
             vec![vec![Some(if verdict=="BLOCKED" {"failed"}else{"completed"}.into()),if verdict=="BLOCKED" {Some("review_blocked".into())}else{None},Some(verdict.into()),Some("published".into()),Some("delivered".into())]]);
     }
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; atomic review cancellation"]
+fn forgejo_owner_cancellation_fences_chunk_runs() {
+    use codetether_api::{postgres::{forgejo_owner_cancel as cancel,forgejo_review_snapshot::Scope,usage,execution_claim::Error},timestamp::Timestamp};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('cancel-tenant','cancel');
+      INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES('owner','cancel-tenant','T','P','working','{"source":"forgejo-review-owner","review_owner":true,"repo":"owner/repo","pr_number":9,"pr_head_sha":"1234567890123456789012345678901234567890","review_attempt":1}');
+      INSERT INTO forgejo_review_decisions(tenant_id,owner_task_id,attempt,repository,pr_number,head_sha,decision) VALUES('cancel-tenant','owner',1,'owner/repo',9,'1234567890123456789012345678901234567890','{"verdict":"BLOCKED","detail":"Evidence"}');"#).unwrap();
+    for (index,state) in [(1,"pending"),(2,"running"),(3,"completed")] {
+        let id=format!("chunk-{index}");
+        c.query(r#"INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES($1,'cancel-tenant','T','P',$2,'{"source":"forgejo-webhook","workflow_stage":"review_chunk","review_owner_id":"owner","review_attempt":1,"repo":"owner/repo","pr_number":9,"pr_head_sha":"1234567890123456789012345678901234567890"}')"#,&[Some(&id),Some(state)]).unwrap();
+        c.query("INSERT INTO task_runs(id,task_id,tenant_id,status,lease_owner,lease_expires_at) VALUES($1,$1,'cancel-tenant',$2,'worker',NOW()+INTERVAL '1 hour')",&[Some(&id),Some(if state=="pending" {"queued"}else{state})]).unwrap();
+        c.query("INSERT INTO forgejo_review_chunk_admissions(tenant_id,owner_task_id,attempt,chunk_index,task_id,run_id,request) VALUES('cancel-tenant','owner',1,$1::int,$2,$2,'{}')",&[Some(&index.to_string()),Some(&id)]).unwrap();
+    }
+    let scope=Scope{tenant:"cancel-tenant",owner:"owner",repository:"owner/repo",number:9,head:"1234567890123456789012345678901234567890"};
+    let now=Timestamp::now_naive_utc().unwrap();
+    let mut calls=0;
+    assert!(matches!(cancel::cancel(&config,&scope,1,false,&now,|_|{calls+=1;if calls>4 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT status FROM tasks WHERE id='chunk-1'",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
+    assert_eq!(c.query("SELECT state FROM forgejo_review_decisions",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
+    assert!(matches!(cancel::cancel(&config,&scope,2,false,&now,|_|Ok(())),Err(Error::Conflict)));
+    assert_eq!(cancel::cancel(&config,&scope,1,true,&now,|_|Ok(())).unwrap().len(),2);
+    assert_eq!(c.query("SELECT status,metadata->>'review_chunks_cancelled_attempt' FROM tasks WHERE id='owner'",&[]).unwrap().rows,vec![vec![Some("working".into()),Some("1".into())]]);
+    assert_eq!(c.query("SELECT id,status,lease_owner,lease_expires_at::text FROM task_runs WHERE id!='chunk-3' ORDER BY id",&[]).unwrap().rows,vec![
+        vec![Some("chunk-1".into()),Some("cancelled".into()),None,None],
+        vec![Some("chunk-2".into()),Some("cancelled".into()),None,None],
+    ]);
+    assert_eq!(c.query("SELECT status FROM tasks WHERE id='chunk-3'",&[]).unwrap().rows,vec![vec![Some("completed".into())]]);
+    assert_eq!(cancel::cancel(&config,&scope,1,false,&now,|_|Ok(())).unwrap().len(),2);
+    assert_eq!(cancel::cancel(&config,&scope,1,false,&now,|_|Ok(())).unwrap().len(),2);
+    assert_eq!(c.query("SELECT t.status,t.error,d.state FROM tasks t JOIN forgejo_review_decisions d ON d.owner_task_id=t.id",&[]).unwrap().rows,
+        vec![vec![Some("cancelled".into()),Some("review_cancelled_or_stale".into()),Some("cancelled".into())]]);
 }

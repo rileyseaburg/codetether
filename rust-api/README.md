@@ -3877,3 +3877,18 @@ The status transport follows Forgejo's
 (request `state`, response `status`). Owner activity entry points now cover
 preparation through finalization; scheduling, cancellation, and pending-status
 publication still need integration before removing the Python owner workflow.
+
+Native `cancel_forgejo_owner` now cancels current-attempt chunk tasks from the
+admission journal, rather than trusting caller-supplied IDs. Owner and child
+scope checks, active run cancellation, lease revocation, decision invalidation,
+and the owner transition share one transaction. Completed/failed chunks remain
+unchanged. A keep-owner cancellation leaves the owner available to publish a
+blocked result; both cancellation modes fence further chunk admission for that
+attempt. Full cancellation marks pending decisions cancelled. Published terminal
+owners are not overwritten.
+
+The authenticated runtime checks permissions on the owner, workspace, and every
+chunk. An automation pause does not prevent an authorized cancellation. Task
+notifications happen after commit, and retries can re-send them if publication
+failed. Remote cancellation-status publication and workflow scheduling still
+need integration; local cancellation does not claim a remote status was posted.
