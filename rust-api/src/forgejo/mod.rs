@@ -16,3 +16,5 @@ pub mod fix_handoff;
 pub mod pull_reviews;
 
 pub mod review_evidence;
+
+pub mod review_capture;

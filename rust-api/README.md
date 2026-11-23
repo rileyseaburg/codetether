@@ -3752,5 +3752,13 @@ produced by the Python implementation. Prompts include the exact chunk and
 require its hash in the result. Result validation requires exactly one matching
 acknowledgement, a nonempty summary, a supported verdict, and consistent blocking
 findings. Duplicate JSON keys and excessive malformed-output scanning fail
-closed. Evidence capture, snapshot persistence, and owner orchestration still
+closed. Snapshot persistence, CI context capture, and owner orchestration still
 need to be connected to this module before the Python owner can be removed.
+
+Native diff capture now checks the PR before and after the download, rejecting
+drafts, closed PRs, changed heads, and changed base commits. It returns the
+complete diff hash, byte count, and validated chunks; failures return no partial
+capture. Every request invokes the caller's authorization/pause check. Raw diff
+downloads have an explicit 20 MB ceiling, enforced for content-length, chunked,
+and connection-close response framing. Other local HTTP calls retain the
+existing 1 MiB response ceiling.

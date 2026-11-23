@@ -2,6 +2,9 @@ use super::{Error, Header, MAX_BODY, MAX_HEADERS, fields};
 use std::io::BufRead;
 
 pub(super) fn read<R: BufRead>(reader: &mut R) -> Result<(Vec<u8>, Vec<Header>), Error> {
+    read_limited(reader, MAX_BODY)
+}
+pub(super) fn read_limited<R: BufRead>(reader: &mut R, limit: usize) -> Result<(Vec<u8>, Vec<Header>), Error> {
     let mut body = Vec::new();
     let mut total = 0;
     loop {
@@ -16,7 +19,7 @@ pub(super) fn read<R: BufRead>(reader: &mut R) -> Result<(Vec<u8>, Vec<Header>),
             16,
         )
         .map_err(|_| Error::PayloadTooLarge)?;
-        if size > MAX_BODY - body.len() {
+        if size > limit - body.len() {
             return Err(Error::PayloadTooLarge);
         }
         if size == 0 {

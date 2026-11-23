@@ -18,8 +18,15 @@ impl Client {
     pub fn pull_request(
         &self,
         number: u64,
-        mut authorize: impl FnMut() -> Result<(), Error>,
+        authorize: impl FnMut() -> Result<(), Error>,
     ) -> Result<PullRequest, Error> {
+        PullRequest::parse(self.pull_request_record(number, authorize)?, number)
+    }
+    pub(super) fn pull_request_record(
+        &self,
+        number: u64,
+        mut authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<Object, Error> {
         if number == 0 || number > i64::MAX as u64 {
             return Err(Error::Invalid);
         }
@@ -32,11 +39,11 @@ impl Client {
             .http
             .get_json(&format!("{repo}/pulls/{number}"))
             .map_err(|_| Error::Unavailable)?;
-        PullRequest::parse(object(response).map_err(|_| Error::Unavailable)?, number)
+        object(response).map_err(|_| Error::Unavailable)
     }
 }
 impl PullRequest {
-    fn parse(row: Object, expected: u64) -> Result<Self, Error> {
+    pub(super) fn parse(row: Object, expected: u64) -> Result<Self, Error> {
         let id = row
             .get("number")
             .and_then(number)

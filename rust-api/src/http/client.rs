@@ -12,6 +12,8 @@ pub struct LocalClient {
     timeout: Duration,
     bearer: Option<String>,
     scheme: &'static str,
+    response_limit: usize,
+    accept: &'static str,
 }
 pub struct ClientResponse {
     pub status: u16,
@@ -27,6 +29,8 @@ impl LocalClient {
             timeout,
             bearer: None,
             scheme: "Bearer",
+            response_limit: MAX_BODY,
+            accept: "application/json",
         })
     }
     /// Explicit service credential, never ambient environment or request headers.
@@ -90,6 +94,14 @@ impl LocalClient {
     /// Apply a JSON update without retries or redirect following.
     pub fn patch_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         self.request("PATCH", path, body, &[])
+    }
+    /// Bounded raw downloads for diff evidence; other calls retain the 1 MiB limit.
+    pub fn get_bytes(&self, path: &str, limit: usize) -> Result<ClientResponse, Error> {
+        if limit == 0 || limit > 20_000_000 { return Err(Error::BadRequest); }
+        let mut download = self.clone();
+        download.response_limit = limit;
+        download.accept = "*/*";
+        download.request("GET", path, &[], &[])
     }
     /// Read a JSON resource using the same bounded transport and no redirects.
     pub fn get_json(&self, path: &str) -> Result<ClientResponse, Error> {
@@ -165,8 +177,9 @@ impl LocalClient {
         let mut stream = Timed { stream, deadline };
         write!(
             stream,
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: {content_type}\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Length: {}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: {content_type}\r\nAccept: {}\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Length: {}\r\n",
             self.address,
+            self.accept,
             body.len()
         )?;
         if let Some(token) = &self.bearer {
@@ -177,7 +190,7 @@ impl LocalClient {
         }
         stream.write_all(b"\r\n")?;
         stream.write_all(body)?;
-        read_response(&mut BufReader::new(stream))
+        read_response_limited(&mut BufReader::new(stream), self.response_limit)
     }
 }
 struct Timed {
@@ -209,6 +222,9 @@ impl Write for Timed {
 }
 /// Parse a final GET/POST/PATCH response; informational responses and upgrades are rejected.
 pub fn read_response<R: io::BufRead>(reader: &mut R) -> Result<ClientResponse, Error> {
+    read_response_limited(reader, MAX_BODY)
+}
+fn read_response_limited<R: io::BufRead>(reader: &mut R, limit: usize) -> Result<ClientResponse, Error> {
     let mut total = 0;
     let line = fields::next_line(reader, &mut total)?;
     let line = std::str::from_utf8(&line).map_err(|_| Error::BadRequest)?;
@@ -272,7 +288,7 @@ pub fn read_response<R: io::BufRead>(reader: &mut R) -> Result<ClientResponse, E
         if version != "HTTP/1.1" || !coding.eq_ignore_ascii_case(b"chunked") {
             return Err(Error::UnsupportedCoding);
         }
-        chunked::read(reader)?.0
+        chunked::read_limited(reader, limit)?.0
     } else if let Some(length) = length {
         if length.is_empty() || !length.iter().all(u8::is_ascii_digit) {
             return Err(Error::BadRequest);
@@ -281,7 +297,7 @@ pub fn read_response<R: io::BufRead>(reader: &mut R) -> Result<ClientResponse, E
             .map_err(|_| Error::BadRequest)?
             .parse::<usize>()
             .map_err(|_| Error::PayloadTooLarge)?;
-        if length > MAX_BODY {
+        if length > limit {
             return Err(Error::PayloadTooLarge);
         }
         let mut bytes = vec![0; length];
@@ -289,8 +305,8 @@ pub fn read_response<R: io::BufRead>(reader: &mut R) -> Result<ClientResponse, E
         bytes
     } else {
         let mut bytes = Vec::new();
-        reader.take((MAX_BODY + 1) as u64).read_to_end(&mut bytes)?;
-        if bytes.len() > MAX_BODY {
+        reader.take((limit + 1) as u64).read_to_end(&mut bytes)?;
+        if bytes.len() > limit {
             return Err(Error::PayloadTooLarge);
         }
         bytes
@@ -332,5 +348,26 @@ mod credential_tests {
                 .with_bearer("abc.DEF_123-~+/==")
                 .is_ok()
         );
+    }
+}
+
+#[cfg(test)]
+mod download_limits {
+    use super::*;
+    #[test]
+    fn response_limits_apply_to_every_framing() {
+        for response in [
+            b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\ndata".as_slice(),
+            b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\ndata\r\n0\r\n\r\n".as_slice(),
+            b"HTTP/1.1 200 OK\r\n\r\ndata".as_slice(),
+        ] {
+            assert_eq!(read_response_limited(&mut std::io::Cursor::new(response),4).unwrap().body,b"data");
+            assert!(matches!(read_response_limited(&mut std::io::Cursor::new(response),3),Err(Error::PayloadTooLarge)));
+        }
+        let client=LocalClient::new("127.0.0.1:1".parse().unwrap(),Duration::from_secs(1)).unwrap();
+        assert!(client.get_bytes("/diff",0).is_err());
+        assert!(client.get_bytes("/diff",20_000_001).is_err());
+        let response=b"HTTP/1.1 200 OK\r\nContent-Length: 1048577\r\n\r\n";
+        assert!(matches!(read_response(&mut std::io::Cursor::new(response)),Err(Error::PayloadTooLarge)));
     }
 }
