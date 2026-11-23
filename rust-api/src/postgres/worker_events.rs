@@ -15,8 +15,7 @@ use crate::{
 pub const PATH: &str = "/v1/worker/tasks/stream";
 
 fn registration(config: &Config, worker: &WorkerIdentity) -> Result<Option<Registration>, ()> {
-    let mut connection = config.connect()
-    .map_err(|_| ())?;
+    let mut connection = config.connect().map_err(|_| ())?;
     command(&mut connection, "BEGIN", Transaction::InTransaction).map_err(|_| ())?;
     let Some(row) = one(&mut connection,
         "SELECT jsonb_build_object('name',name,'capabilities',capabilities) FROM workers WHERE worker_id=$1 AND tenant_id=$2 AND status='active'",
@@ -68,8 +67,15 @@ pub fn handle(
         response.headers.push(("Allow".into(), "GET".into()));
         return response.into();
     }
-    if !request.body.is_empty() || request.target.contains('?') {
+    if !request.body.is_empty() {
         return failure(422, "unexpected_stream_parameters");
+    }
+    let claims = match assertions(request) {
+        Ok(value) => value,
+        Err(status) => return failure(status, "invalid_stream_identity_assertion"),
+    };
+    if claims.0.as_ref().is_some_and(|id| id != &worker.id) {
+        return failure(403, "worker_mismatch");
     }
     // This endpoint is for credential-bearing workers, not browser navigation.
     if request.header_values("origin").next().is_some() {
@@ -91,6 +97,9 @@ pub fn handle(
         Err(()) => return failure(503, "registration_unavailable"),
     };
     let expected_name = registered.agent_name.clone();
+    if claims.1.as_ref().is_some_and(|name| name != &expected_name) {
+        return failure(403, "agent_name_mismatch");
+    }
     let expected_capabilities = registered.capabilities.clone();
     let (_, stream) = match registry.connect(registered, now, cursor) {
         Ok(value) => value,
@@ -130,6 +139,53 @@ pub fn handle(
         Ok(stream) => Outgoing::Events(stream),
         Err(_) => failure(503, "subscription_unavailable"),
     }
+}
+// These are consistency assertions, never authentication or ownership grants.
+fn assertions(request: &Request) -> Result<(Option<String>, Option<String>), u16> {
+    let mut worker = None;
+    let mut agent = None;
+    for pair in request
+        .target
+        .split_once('?')
+        .map_or("", |(_, q)| q)
+        .split('&')
+        .filter(|s| !s.is_empty())
+    {
+        let (key, value) = pair.split_once('=').ok_or(422_u16)?;
+        let decode = crate::conversations::session_listing_http::decode;
+        let key = decode(key).ok_or(422_u16)?;
+        let value = decode(value).ok_or(422_u16)?;
+        let slot = match key.as_str() {
+            "worker_id" => &mut worker,
+            "agent_name" => &mut agent,
+            _ => return Err(422),
+        };
+        if slot.is_some()
+            || value.is_empty()
+            || value.len() > 512
+            || value.chars().any(char::is_control)
+        {
+            return Err(422);
+        }
+        *slot = Some(value);
+    }
+    for (header, slot) in [("x-worker-id", &mut worker), ("x-agent-name", &mut agent)] {
+        let mut headers = request.header_values(header);
+        if let Some(raw) = headers.next() {
+            if headers.next().is_some() {
+                return Err(422);
+            }
+            let value = std::str::from_utf8(raw).map_err(|_| 422_u16)?;
+            if value.is_empty() || value.len() > 512 || value.chars().any(char::is_control) {
+                return Err(422);
+            }
+            if slot.as_ref().is_some_and(|claim| claim != value) {
+                return Err(403);
+            }
+            *slot = Some(value.to_owned());
+        }
+    }
+    Ok((worker, agent))
 }
 fn failure(status: u16, detail: &str) -> Outgoing {
     let mut response = Response::json(
@@ -180,7 +236,9 @@ mod tests {
             body: vec![],
         };
         let config = Config {
-            endpoint: crate::postgres::usage::Endpoint::Unix("/nonexistent/stream-auth-test".into()),
+            endpoint: crate::postgres::usage::Endpoint::Unix(
+                "/nonexistent/stream-auth-test".into(),
+            ),
             user: "test".into(),
             database: "test".into(),
             timeout: std::time::Duration::from_millis(1),
@@ -197,5 +255,64 @@ mod tests {
             assert_eq!(response.status, 401);
         }
         assert!(registry.snapshot("tenant").unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod assertion_tests {
+    use super::*;
+    fn request(query: &str, headers: &[(&str, &str)]) -> Request {
+        Request {
+            method: "GET".into(),
+            target: format!("{PATH}{query}"),
+            headers: headers
+                .iter()
+                .map(|(k, v)| crate::http::Header {
+                    name: k.to_string(),
+                    value: v.as_bytes().to_vec(),
+                })
+                .collect(),
+            trailers: vec![],
+            body: vec![],
+        }
+    }
+    #[test]
+    fn accepts_client_assertions_without_granting_advertised_workspaces() {
+        let r = request(
+            "?agent_name=My%20Agent&worker_id=worker-1",
+            &[
+                ("x-worker-id", "worker-1"),
+                ("x-agent-name", "My Agent"),
+                ("x-codebases", "foreign-workspace"),
+                ("x-workspaces", "/foreign"),
+            ],
+        );
+        assert_eq!(
+            assertions(&r),
+            Ok((Some("worker-1".into()), Some("My Agent".into())))
+        );
+        assert_eq!(assertions(&request("", &[])), Ok((None, None)));
+    }
+    #[test]
+    fn rejects_duplicate_malformed_and_conflicting_assertions() {
+        for query in [
+            "?worker_id=a&worker_id=a",
+            "?agent_name=a&agent_name=b",
+            "?tenant_id=other",
+            "?worker_id=%00",
+            "?worker_id=%ff",
+            "?agent_name=",
+            "?worker_id",
+        ] {
+            assert_eq!(assertions(&request(query, &[])), Err(422), "{query}");
+        }
+        assert_eq!(
+            assertions(&request("?worker_id=a", &[("x-worker-id", "b")])),
+            Err(403)
+        );
+        assert_eq!(
+            assertions(&request("", &[("x-worker-id", "a"), ("x-worker-id", "a")])),
+            Err(422)
+        );
     }
 }

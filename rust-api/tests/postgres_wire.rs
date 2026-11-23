@@ -2623,12 +2623,16 @@ fn exercise_conversation_runtime(
     let event_path = codetether_api::postgres::worker_events::PATH;
     assert_eq!(anonymous.get_json(event_path).unwrap().status, 401);
     assert_eq!(client.post_json(event_path, b"{}").unwrap().status, 405);
-    assert_eq!(client.get_json(&format!("{event_path}?worker_id=other")).unwrap().status, 422);
+    assert_eq!(client.get_json(&format!("{event_path}?worker_id=other")).unwrap().status, 403);
+    assert_eq!(client.get_json(&format!("{event_path}?agent_name=wrong-name")).unwrap().status, 403);
+    assert_eq!(client.get_json(&format!("{event_path}?worker_id=worker-two&worker_id=worker-two")).unwrap().status, 422);
     heartbeat_probe.query("UPDATE workers SET capabilities='[\"persistent\"]'::jsonb WHERE worker_id='worker-two'", &[]).unwrap();
     let mut event_socket = std::net::TcpStream::connect(address).unwrap();
     event_socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     use std::io::BufRead;
-    event_socket.write_all(format!("GET {event_path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer synthetic-test-credential\r\n\r\n").as_bytes()).unwrap();
+    let worker_name=heartbeat_probe.query("SELECT name FROM workers WHERE worker_id='worker-two'",&[]).unwrap().rows[0][0].clone().unwrap();
+    let encoded_name:String=worker_name.bytes().map(|b|format!("%{b:02X}")).collect();
+    event_socket.write_all(format!("GET {event_path}?agent_name={encoded_name}&worker_id=worker-two HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer synthetic-test-credential\r\nX-Worker-ID: worker-two\r\nX-Agent-Name: {worker_name}\r\nX-Codebases: w2\r\nX-Workspaces: /foreign\r\n\r\n").as_bytes()).unwrap();
     let mut event_reader = std::io::BufReader::new(event_socket);
     let mut connected = String::new();
     loop {

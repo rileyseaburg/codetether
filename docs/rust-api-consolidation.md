@@ -1886,3 +1886,26 @@ Validation passed: strict all-target Clippy and the isolated PostgreSQL
 conversation/runtime integration test. Added coverage confirms both catalog
 URLs return identical responses, retain Git metadata, require authentication,
 exclude foreign-tenant records, and coexist with POST registration.
+
+### Worker stream request compatibility (2026-11-23)
+
+The agent's codetether-a2a-stream/src/worker_request.rs sends agent_name and
+worker_id query parameters plus X-Worker-ID and X-Agent-Name headers to the
+worker SSE endpoint. The native endpoint previously rejected every query.
+It now accepts these as optional consistency assertions: worker identity must
+match the credential verifier, and agent name must match the persisted
+registration. Query/header disagreement or identity mismatch is rejected;
+duplicates, unknown query fields, malformed encoding, empty values, and
+oversized/control-containing values are rejected before subscription.
+
+X-Codebases and X-Workspaces remain non-authoritative advertisements. They
+cannot change the worker's tenant or grant workspace access. Subscription
+expiry, revocation checks, and database-owned delivery remain unchanged.
+This closes a request-shape gap only; it is not proof of full compatibility
+with every current worker task discovery, claim, or completion message.
+
+Validation passed: all three worker-event unit tests, strict all-target
+Clippy, and the isolated PostgreSQL conversation/runtime integration test.
+The live SSE test now uses the agent's query/header shape, advertises foreign
+workspace paths, and still receives only authorized task delivery. Wrong
+worker/name assertions and duplicate parameters are rejected.
