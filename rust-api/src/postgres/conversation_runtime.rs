@@ -68,6 +68,9 @@ impl<A: Authenticate> Runtime<A> {
     /// Known routes fail closed on identity or dependency failures.
     pub fn handle(&self, request: &Request, now: &Timestamp) -> Option<Response> {
         let path = request.path();
+        if matches!(path, super::automation_info::PATH | "/v1/automation") {
+            return Some(super::automation_info::discovery(request));
+        }
         if path == crate::cron::http::PATH {
             return Some(crate::cron::http::handle(request, now));
         }
@@ -164,6 +167,7 @@ impl<A: Authenticate> Runtime<A> {
         let worker_input = super::worker_input::route(path).is_some();
         let pending = path == super::worker_pending::PATH;
         let runs = path == super::worker_runs::PATH;
+        let automation_me = path == super::automation_info::ME;
         let automation_read = super::automation_read::recognizes(path);
         let queue_runs = super::queue_runs::recognizes(path);
         let queue_summary = path == super::queue_summary::PATH;
@@ -246,6 +250,7 @@ impl<A: Authenticate> Runtime<A> {
             && !runs
             && !queue_admin
             && !queue_summary
+            && !automation_me
             && !automation_read
             && !queue_runs
             && !workflow_monitor
@@ -569,6 +574,7 @@ impl<A: Authenticate> Runtime<A> {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
             }));
         }
+        if automation_me {return Some(super::automation_info::me(request,&identity));}
         if automation_read && request.method == "DELETE" {
             return Some(super::automation_cancel::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},now,&|task: &crate::execution::AgentTask| self.execution_publisher.publish(task)));
         }

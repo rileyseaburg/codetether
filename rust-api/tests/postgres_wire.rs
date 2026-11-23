@@ -2343,6 +2343,10 @@ fn exercise_conversation_runtime(
     exercise_agent_identity_binding(db,&runtime);
     exercise_agent_identity_operation(db,&runtime);
     exercise_agent_identity_provision(db,&runtime);
+    let info_request=codetether_api::http::Request{method:"GET".into(),target:"/v1/automation/".into(),headers:vec![],trailers:vec![],body:vec![]};
+    assert_eq!(runtime.handle(&info_request,now).unwrap().status,200);
+    let me_request=codetether_api::http::Request{target:"/v1/automation/me".into(),..info_request};
+    assert_eq!(runtime.handle(&me_request,now).unwrap().status,401);
     exercise_automation_reads(db,&runtime,now);
     exercise_automation_cancellation(db,&runtime,now);
     exercise_user_subscription(db, &runtime.database, now);

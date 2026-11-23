@@ -2863,7 +2863,7 @@ with `X-RateLimit-*` and `Retry-After` headers. The limiter is process-local,
 bounded to 4,096 active subjects, and fails closed at capacity. Multiple API
 instances need a shared gateway limit for a deployment-wide quota. The replaced
 Python read handlers and list model are removed; automation creation,
-dispatch, and discovery remain to be migrated.
+and dispatch remain to be migrated.
 
 `DELETE /v1/automation/tasks/{task_id}` now uses native cancellation. It requires
 `tasks:write`, matching tenant and ownership of the latest run, and exactly one
@@ -2875,3 +2875,15 @@ feedback. A publication failure is reported in a response header; it does not
 undo the cancellation. An uncertain commit returns 503 without automatic retry.
 This revokes execution authority; it does not forcibly kill an external process.
 The replaced Python cancellation handler is removed.
+
+Automation discovery (`GET /v1/automation/`, also without the trailing slash)
+and the OAuth connection test (`GET /v1/automation/me`) are native. Discovery
+retains the existing model aliases, agent types, and integration metadata, and
+corrects the old claim that task authentication was optional. `/me` projects
+only ID, email, name (falling back to username), and `authenticated` from the
+native verified Keycloak identity. It accepts users without a tenant for OAuth
+connection testing, but does not accept workload identities. Authentication
+uses the configured native verifier, including signature, issuer, audience,
+and expiry checks; `/me` no longer makes a separate Keycloak UserInfo request.
+Profile fields therefore reflect token claims, not a freshly fetched profile.
+The Python discovery and UserInfo handlers and response model are removed.
