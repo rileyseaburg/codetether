@@ -2989,3 +2989,20 @@ publishers, and broker-health helper have been removed. Python
 `knative_events.py` retains its live task-created publisher until the
 agent-trigger caller and its durable delivery lifecycle are replaced. No new
 protocol or third-party dependency was added.
+
+`knative_worker::lookup` provides the native session-worker status lookup used
+for the next agent-trigger migration stage. It reads the existing
+`serving.knative.dev/v1` Service resource through an explicit loopback Kubernetes
+gateway. Namespace, resource name, session, tenant, and workspace labels must
+match the caller's authorized scope. Authorization is checked before the request
+and again before returning any result. Only HTTP 404 becomes absence; gateway
+errors, denied access, invalid JSON, and malformed resources remain errors.
+The Service UID and resource version are retained for subsequent guarded
+operations. URLs are display data and are never followed by this adapter.
+
+Readiness uses the Service's Ready condition and requires the controller's
+observed generation to match the resource generation. Stale status remains
+pending. This follows the [Knative Serving API](https://github.com/knative/serving/blob/main/docs/serving-api.md).
+It does not infer pod count or scale-to-zero from Ready. Service/Trigger creation,
+PVC handling, and agent-trigger endpoint integration still need migration;
+this lookup alone does not replace `knative_spawner.py`.

@@ -57,3 +57,5 @@ pub mod keycloak_role_assignment;
 pub mod agent_identity;
 
 pub mod knative_event;
+
+pub mod knative_worker;
