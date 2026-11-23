@@ -988,3 +988,5 @@ pub mod tenant_provision;
 pub mod tenant_provisioning;
 
 pub mod tenant_provisioning_secrets;
+
+pub mod tenant_signup;

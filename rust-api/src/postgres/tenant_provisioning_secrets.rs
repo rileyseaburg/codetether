@@ -75,6 +75,41 @@ pub fn run(
     mut authorize: impl FnMut() -> bool,
     mut authorize_secret: impl FnMut(&Version) -> bool,
 ) -> Result<Object, Error> {
+    run_inner(
+        services,
+        request,
+        &mut authorize,
+        &mut authorize_secret,
+        false,
+    )
+}
+/// Enroll a new, unverified Keycloak user before running realm provisioning.
+/// The caller must authorize/rate-limit signup and retain the attempt's IDs and
+/// exact secret versions; possession of an email address is not authorization.
+pub fn signup(
+    services: Services<'_>,
+    request: Request<'_>,
+    mut authorize: impl FnMut() -> bool,
+    mut authorize_secret: impl FnMut(&Version) -> bool,
+) -> Result<Object, Error> {
+    if request.profile.email_verified || request.user != request.profile.admin_id {
+        return Err(Error::Invalid);
+    }
+    run_inner(
+        services,
+        request,
+        &mut authorize,
+        &mut authorize_secret,
+        true,
+    )
+}
+fn run_inner(
+    services: Services<'_>,
+    request: Request<'_>,
+    authorize: &mut impl FnMut() -> bool,
+    authorize_secret: &mut impl FnMut(&Version) -> bool,
+    signup: bool,
+) -> Result<Object, Error> {
     // Validate public input before fetching credentials. These placeholders are
     // discarded and never sent, stored, or used as fallback credentials.
     if ![request.user, request.display_name]
@@ -117,6 +152,19 @@ pub fn run(
     .map_err(|_| Error::Invalid)?;
     let password_version = request.password.reference();
     let api_secret_version = request.api_secret.reference();
+    if signup {
+        super::tenant_signup::prepare(
+            services.database,
+            &import,
+            tenant_provisioning::Request {
+                user: request.user,
+                display_name: request.display_name,
+                password_version: &password_version,
+                api_secret_version: &api_secret_version,
+            },
+            &mut allowed,
+        )?;
+    }
     tenant_provisioning::run_service_account(
         services.database,
         &import,

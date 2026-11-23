@@ -6271,3 +6271,28 @@ Run `cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test te
 for denied, invalid, missing, and revoked credential checks. The focused PostgreSQL
 provisioning test above also exercises Vault reads through token exchange and
 realm import to the committed tenant link, verifying the journal excludes secrets.
+
+### New-user enrollment
+
+`postgres::tenant_provisioning_secrets::signup` adds local enrollment to the same
+Vault-backed workflow. It requires the local user ID to equal the Keycloak admin
+subject ID and rejects `email_verified=true`. After resolving the pinned secrets,
+`tenant_signup::prepare` atomically creates an unverified local user and a `ready`
+provisioning operation. The local password field is disabled (`!`); the credential
+is used only for Keycloak. Migration 127 records signup provenance so an existing
+user or a provisioning operation from another path cannot be adopted by signup.
+
+Concurrent identical enrollment attempts converge on the same record. Changed
+intent, duplicate email, foreign tenant links, and inactive users are rejected.
+Authorization is checked before the transaction and before committing. A failed
+commit is treated as uncertain, and the same retained intent can be replayed.
+The normal coordinator then reserves and sends the realm import and links the
+tenant. Enrollment and realm provisioning are separate durable stages; failure
+after enrollment retains the pending user for recovery.
+
+This is the signup service entry point, not yet a public HTTP route. HTTP intake
+still needs request validation/rate limits, persistent attempt identifiers,
+initial Vault writes, and deployment configuration. The existing Python signup
+route remains until that wiring and the optional DNS/instance stages are migrated.
+The focused PostgreSQL provisioning test covers enrollment rollback, concurrent
+replay, account conflicts, and the complete Vault-backed signup service flow.

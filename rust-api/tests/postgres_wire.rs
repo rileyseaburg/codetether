@@ -19365,7 +19365,7 @@ fn exercise_tenant_provisioning_workflow(db:&Database,config:&codetether_api::po
     use codetether_api::{http::{self,client::LocalClient},identity::tenant_realm::{Import,Input},postgres::{tenant_provisioning::{self,Request},execution_claim::Error},json::Value};
     use std::{io::BufReader,net::TcpListener};
     let mut c=db.connect();
-    c.batch("INSERT INTO users(id,email,password_hash,status) SELECT id,id||'@example.test','unused','active' FROM unnest(ARRAY['tp-success','tp-db-failure','tp-unknown','tp-rejected','tp-ready','tp-nocommit','tp-service','tp-vault']) AS id").unwrap();
+    c.batch("INSERT INTO users(id,email,password_hash,status) SELECT id,id||'@example.test','unused','active' FROM unnest(ARRAY['tp-success','tp-db-failure','tp-unknown','tp-rejected','tp-ready','tp-nocommit','tp-service']) AS id").unwrap();
     let make_import=|id:&str|Import::new(Input{slug:id,domain:"example.test",tenant_id:id,operation_id:"provision-one",admin_id:id,email:"owner@example.test",password:"credential-that-must-never-appear",first_name:"Owner",last_name:"Test",email_verified:true,api_secret:"secret-that-must-never-appear-in-journal",web_redirects:&["https://app.example.test/callback"],web_origins:&["https://app.example.test"],mobile_redirects:&["codetether://callback/app"]}).unwrap();
     let request=|id|Request{user:id,display_name:"Workspace",password_version:"vault:user-password#version1",api_secret_version:"vault:api-secret#version1"};
     let listener=TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
@@ -19419,7 +19419,7 @@ fn exercise_tenant_provisioning_workflow(db:&Database,config:&codetether_api::po
     let vault=codetether_api::vault::Store::new(client.clone(),"synthetic-vault-token".into(),"secret".into()).unwrap();
     let password=vault.version("signup/password",1).unwrap();let api=vault.version("signup/api",1).unwrap();let service=vault.version("service/keycloak",1).unwrap();
     let mut seen=std::collections::BTreeSet::new();
-    let result=from_vault::run(from_vault::Services{database:config,vault:&vault,keycloak:&client,service_realm:"master",service_client:"provisioner",service_secret:&service},from_vault::Request{user:"tp-vault",display_name:"Workspace",profile:from_vault::Profile{slug:"tp-vault",domain:"example.test",tenant_id:"tp-vault",operation_id:"provision-one",admin_id:"tp-vault",email:"owner@example.test",first_name:"Owner",last_name:"Test",email_verified:true,web_redirects:&["https://app.example.test/callback"],web_origins:&["https://app.example.test"],mobile_redirects:&["codetether://callback/app"]},password:&password,api_secret:&api},||true,|v|{seen.insert(v.reference());true}).unwrap();
+    let result=from_vault::signup(from_vault::Services{database:config,vault:&vault,keycloak:&client,service_realm:"master",service_client:"provisioner",service_secret:&service},from_vault::Request{user:"tp-vault",display_name:"Workspace",profile:from_vault::Profile{slug:"tp-vault",domain:"example.test",tenant_id:"tp-vault",operation_id:"provision-one",admin_id:"tp-vault",email:"owner@example.test",first_name:"Owner",last_name:"Test",email_verified:false,web_redirects:&["https://app.example.test/callback"],web_origins:&["https://app.example.test"],mobile_redirects:&["codetether://callback/app"]},password:&password,api_secret:&api},||true,|v|{seen.insert(v.reference());true}).unwrap();
     assert_eq!(seen.len(),3);assert_eq!(result["phase"],Value::String("completed".into()));
     let journal=c.query("SELECT intent::text FROM tenant_provisioning_operations WHERE user_id='tp-vault'",&[]).unwrap().rows[0][0].clone().unwrap();
     assert!(journal.contains(&password.reference()));assert!(journal.contains(&api.reference()));assert!(!journal.contains("credential-that-must-never-appear"));assert!(!journal.contains("secret-that-must-never-appear-in-journal"));assert!(!journal.contains("synthetic-secret"));
@@ -19435,5 +19435,42 @@ fn tenant_provisioning_journals_imports_and_recovers_database_failures() {
     let plan=migrations::discover(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations")).unwrap();
     migrations::run(Migrator::connect(&db.dir.join(".s.PGSQL.5432"),"postgres","postgres",Duration::from_secs(30)).unwrap(),&plan).unwrap();
     let config=Config{endpoint:Endpoint::Unix(db.dir.join(".s.PGSQL.5432")),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(30)};
+    exercise_tenant_signup(&db,&config);
     exercise_tenant_provisioning_workflow(&db,&config);
+}
+
+fn exercise_tenant_signup(db:&Database,config:&codetether_api::postgres::usage::Config) {
+    use codetether_api::{identity::tenant_realm::{Import,Input},postgres::{tenant_signup,tenant_provisioning::Request,execution_claim::Error}};
+    let mut c=db.connect();
+    let make=|id:&str,email:&str,verified:bool|Import::new(Input{slug:id,domain:"example.test",tenant_id:id,operation_id:"signup-one",admin_id:id,email,password:"synthetic-password",first_name:"New",last_name:"Owner",email_verified:verified,api_secret:"synthetic-api-secret-for-enrollment",web_redirects:&["https://example.test/callback"],web_origins:&["https://example.test"],mobile_redirects:&["codetether://callback/app"]}).unwrap();
+    let import=make("enroll-one","new@example.test",false);
+    let request=Request{user:"enroll-one",display_name:"New Org",password_version:"/v1/secret/data/signup/password?version=1",api_secret_version:"/v1/secret/data/signup/api?version=1"};
+    assert_eq!(tenant_signup::prepare(config,&import,request,||false),Err(Error::Forbidden));
+    assert_eq!(tenant_signup::prepare(config,&make("enroll-one","new@example.test",true),request,||true),Err(Error::Invalid));
+    assert_eq!(tenant_signup::prepare(config,&import,Request{user:"other",..request},||true),Err(Error::Invalid));
+    let mut checks=0;
+    assert_eq!(tenant_signup::prepare(config,&import,request,||{checks+=1;checks==1}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT count(*) FROM users WHERE id='enroll-one'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    c.batch("CREATE FUNCTION reject_enrollment() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected enrollment failure'; END $$; CREATE CONSTRAINT TRIGGER reject_enrollment AFTER INSERT ON tenant_provisioning_operations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.user_id='enroll-one') EXECUTE FUNCTION reject_enrollment()").unwrap();
+    assert_eq!(tenant_signup::prepare(config,&import,request,||true),Err(Error::OutcomeUnknown));
+    assert_eq!(c.query("SELECT count(*) FROM users WHERE id='enroll-one'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    c.batch("DROP TRIGGER reject_enrollment ON tenant_provisioning_operations; DROP FUNCTION reject_enrollment()").unwrap();
+    std::thread::scope(|scope|{
+        let a=scope.spawn(||tenant_signup::prepare(config,&import,request,||true));
+        let b=scope.spawn(||tenant_signup::prepare(config,&import,request,||true));
+        assert_eq!(a.join().unwrap(),Ok(()));assert_eq!(b.join().unwrap(),Ok(()));
+    });
+    let user=c.query("SELECT password_hash,status,email_verified,tenant_id FROM users WHERE id='enroll-one'",&[]).unwrap();
+    assert_eq!(user.rows[0],vec![Some("!".into()),Some("pending_verification".into()),Some("f".into()),None]);
+    assert_eq!(c.query("SELECT phase FROM tenant_provisioning_operations WHERE user_id='enroll-one' AND signup_enrollment",&[]).unwrap().rows[0][0].as_deref(),Some("ready"));
+    for changed in [Request{display_name:"Changed",..request},Request{password_version:"/v1/secret/data/signup/password?version=2",..request}] {
+        assert_eq!(tenant_signup::prepare(config,&import,changed,||true),Err(Error::Conflict));
+    }
+    assert_eq!(tenant_signup::prepare(config,&make("enroll-two","new@example.test",false),Request{user:"enroll-two",..request},||true),Err(Error::Conflict));
+    assert_eq!(c.query("SELECT count(*) FROM users WHERE id='enroll-two'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    c.batch("UPDATE users SET status='suspended' WHERE id='enroll-one'").unwrap();
+    assert_eq!(tenant_signup::prepare(config,&import,request,||true),Err(Error::Forbidden));
+    c.batch("UPDATE users SET status='active' WHERE id='enroll-one'; UPDATE tenant_provisioning_operations SET signup_enrollment=FALSE WHERE user_id='enroll-one'").unwrap();
+    assert_eq!(tenant_signup::prepare(config,&import,request,||true),Err(Error::Conflict));
+    c.batch("DELETE FROM tenant_provisioning_operations WHERE user_id='enroll-one'; DELETE FROM users WHERE id='enroll-one'").unwrap();
 }

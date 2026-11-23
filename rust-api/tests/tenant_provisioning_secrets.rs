@@ -146,3 +146,42 @@ fn missing_or_revoked_versions_stop_before_keycloak_or_database() {
         server.join().unwrap();
     }
 }
+
+#[test]
+fn signup_rejects_verified_email_and_mismatched_subject_before_io() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let http = LocalClient::new(listener.local_addr().unwrap(), Duration::from_secs(1)).unwrap();
+    let vault = Store::new(http.clone(), "synthetic-token".into(), "secret".into()).unwrap();
+    let password = vault.version("signup/password", 1).unwrap();
+    let api = vault.version("signup/api", 1).unwrap();
+    let service = vault.version("service/keycloak", 1).unwrap();
+    let db = database();
+    for verified in [true, false] {
+        let mut p = profile();
+        p.email_verified = verified;
+        assert_eq!(
+            tenant_provisioning_secrets::signup(
+                Services {
+                    database: &db,
+                    vault: &vault,
+                    keycloak: &http,
+                    service_realm: "master",
+                    service_client: "provisioner",
+                    service_secret: &service
+                },
+                Request {
+                    user: if verified { "admin" } else { "different" },
+                    display_name: "Workspace",
+                    profile: p,
+                    password: &password,
+                    api_secret: &api
+                },
+                || panic!("invalid signup reached authorization"),
+                |_| panic!("invalid signup reached secret authorization"),
+            ),
+            Err(Error::Invalid)
+        );
+    }
+    assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+}

@@ -20,19 +20,19 @@ pub struct Request<'a> {
     pub password_version: &'a str,
     pub api_secret_version: &'a str,
 }
-struct Intent {
-    user: String,
-    tenant: String,
-    realm: String,
-    key: String,
-    display_name: String,
-    payload: String,
+pub(super) struct Intent {
+    pub(super) user: String,
+    pub(super) tenant: String,
+    pub(super) realm: String,
+    pub(super) key: String,
+    pub(super) display_name: String,
+    pub(super) payload: String,
 }
 fn valid(s: &str) -> bool {
     !s.is_empty() && s.len() <= 255 && !s.chars().any(char::is_control)
 }
 impl Intent {
-    fn new(import: &Import, request: Request<'_>) -> Result<Self, Error> {
+    pub(super) fn new(import: &Import, request: Request<'_>) -> Result<Self, Error> {
         if ![
             request.user,
             request.display_name,
@@ -78,7 +78,7 @@ impl Intent {
             payload,
         })
     }
-    fn params(&self) -> [Option<&str>; 5] {
+    pub(super) fn params(&self) -> [Option<&str>; 5] {
         [
             Some(&self.user),
             Some(&self.tenant),
