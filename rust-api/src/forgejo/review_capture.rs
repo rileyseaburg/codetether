@@ -13,7 +13,58 @@ pub struct Capture {
     pub diff_bytes: usize,
     pub chunks: Vec<Chunk>,
 }
+pub struct Evidence {
+    pub capture: Capture,
+    pub checks: Vec<Object>,
+}
+impl Evidence {
+    /// Repository comes from trusted integration configuration.
+    pub fn context(&self, repository: &str) -> Object {
+        let c = &self.capture;
+        Object::from([
+            ("repo".into(), Value::String(repository.into())),
+            ("pr".into(), c.pull_request.number.into()),
+            (
+                "head".into(),
+                Value::String(c.pull_request.head_sha.clone()),
+            ),
+            ("base_sha".into(), Value::String(c.base_sha.clone())),
+            ("title".into(), Value::String(c.pull_request.title.clone())),
+            (
+                "description".into(),
+                Value::String(c.pull_request.body.chars().take(4000).collect()),
+            ),
+            (
+                "ci".into(),
+                Value::Array(self.checks.iter().cloned().map(Value::Object).collect()),
+            ),
+            (
+                "complete_diff_sha256".into(),
+                Value::String(c.diff_sha256.clone()),
+            ),
+            ("complete_diff_bytes".into(), (c.diff_bytes as u64).into()),
+        ])
+    }
+}
 impl Client {
+    pub fn capture_review_evidence(
+        &self,
+        number: u64,
+        expected: &str,
+        mut authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<Evidence, Error> {
+        let capture = self.capture_review_diff(number, expected, &mut authorize)?;
+        let checks = self.review_checks(expected, &mut authorize)?;
+        let (_, base) = bound(
+            self.pull_request_record(number, &mut authorize)?,
+            number,
+            expected,
+        )?;
+        if base != capture.base_sha {
+            return Err(Error::Unavailable);
+        }
+        Ok(Evidence { capture, checks })
+    }
     /// The callback must check current permissions and operator pause state
     /// before every request. No partial capture is returned on head movement.
     pub fn capture_review_diff(

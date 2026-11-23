@@ -18,3 +18,5 @@ pub mod pull_reviews;
 pub mod review_evidence;
 
 pub mod review_capture;
+
+pub mod review_checks;

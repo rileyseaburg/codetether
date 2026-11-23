@@ -3752,7 +3752,7 @@ produced by the Python implementation. Prompts include the exact chunk and
 require its hash in the result. Result validation requires exactly one matching
 acknowledgement, a nonempty summary, a supported verdict, and consistent blocking
 findings. Duplicate JSON keys and excessive malformed-output scanning fail
-closed. Snapshot persistence, CI context capture, and owner orchestration still
+closed. Snapshot persistence and owner orchestration still
 need to be connected to this module before the Python owner can be removed.
 
 Native diff capture now checks the PR before and after the download, rejecting
@@ -3762,3 +3762,14 @@ capture. Every request invokes the caller's authorization/pause check. Raw diff
 downloads have an explicit 20 MB ceiling, enforced for content-length, chunked,
 and connection-close response framing. Other local HTTP calls retain the
 existing 1 MiB response ceiling.
+
+Complete review evidence capture now includes the combined CI statuses for the
+reviewed commit. The reader scans through an empty page and verifies a stable
+total count, matching commit SHA, unique status IDs, and unique contexts. It
+rejects partial or inconsistent pages. CodeTether's own status contexts are
+excluded only after validation and counting. A final PR check rejects head or
+base changes during CI capture. The returned context preserves the Python
+review-owner fields, including complete diff hash/size and CI evidence.
+This uses Forgejo's existing
+[combined-status handler](https://codeberg.org/forgejo/forgejo/src/branch/forgejo/routers/api/v1/repo/status.go);
+no new wire protocol is introduced.

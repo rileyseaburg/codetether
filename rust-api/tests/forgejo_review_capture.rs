@@ -1,5 +1,9 @@
 use codetether_api::{
-    forgejo::{client::Client, publisher::Error, review_capture::Capture},
+    forgejo::{
+        client::Client,
+        publisher::Error,
+        review_capture::{Capture, Evidence},
+    },
     http,
 };
 use std::{
@@ -15,6 +19,9 @@ fn pr(head: &str, base: &str, extra: &str) -> String {
     )
 }
 fn capture(responses: Vec<(&str, String)>) -> Result<Capture, Error> {
+    request(responses, false).map(|e| e.capture)
+}
+fn request(responses: Vec<(&str, String)>, complete: bool) -> Result<Evidence, Error> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let client = Client::new(listener.local_addr().unwrap(), "synthetic", "owner/repo", 7).unwrap();
     let responses: Vec<_> = responses
@@ -40,7 +47,16 @@ fn capture(responses: Vec<(&str, String)>) -> Result<Capture, Error> {
             .unwrap();
         }
     });
-    let result = client.capture_review_diff(9, HEAD, || Ok(()));
+    let result = if complete {
+        client.capture_review_evidence(9, HEAD, || Ok(()))
+    } else {
+        client
+            .capture_review_diff(9, HEAD, || Ok(()))
+            .map(|capture| Evidence {
+                capture,
+                checks: vec![],
+            })
+    };
     server.join().unwrap();
     result
 }
@@ -97,4 +113,33 @@ fn refuses_drafts_and_stale_heads_before_download() {
         client.capture_review_diff(9, HEAD, || Err(Error::Invalid)),
         Err(Error::Invalid)
     ));
+}
+
+#[test]
+fn full_evidence_includes_ci_and_rechecks_head_after_status_capture() {
+    let path = format!("/api/v1/repos/owner/repo/commits/{HEAD}/status?page=1&limit=50");
+    for advanced in [false, true] {
+        let result = request(
+            vec![
+                (PR, pr(HEAD, BASE, "")),
+                (DIFF, "+change\n".into()),
+                (PR, pr(HEAD, BASE, "")),
+                (&path, r#"{"total_count":0,"sha":"","statuses":[]}"#.into()),
+                (PR, pr(if advanced { BASE } else { HEAD }, BASE, "")),
+            ],
+            true,
+        );
+        if advanced {
+            assert!(result.is_err());
+        } else {
+            let evidence = result.unwrap();
+            let context = evidence.context("owner/repo");
+            assert_eq!(
+                context["head"],
+                codetether_api::json::Value::String(HEAD.into())
+            );
+            assert_eq!(context["ci"], codetether_api::json::Value::Array(vec![]));
+            assert_eq!(context["complete_diff_bytes"], 8u64.into());
+        }
+    }
 }
