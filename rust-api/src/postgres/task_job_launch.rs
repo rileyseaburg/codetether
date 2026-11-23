@@ -518,3 +518,22 @@ impl Journal {
         })
     }
 }
+
+impl Journal {
+    /// Reject a proved obsolete binding only before a launch intent exists.
+    /// Once submission is possible, reconciliation must preserve uncertainty.
+    pub fn reject_launch(
+        &mut self,
+        reason: crate::forgejo::job_environment::Rejection,
+        mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.transaction(true,|j|{
+            let task=j.task()?;authorize(&task)?;
+            if j.row()?.is_some()||!matches!(text(&task,"status")?,Some("pending"|"queued"|"assigned"|"running"|"working"|"in_progress")){return Err(Error::Conflict)}
+            let updated=one(&mut j.connection,"WITH updated AS (UPDATE tasks SET status='failed',error=$3,completed_at=NOW(),updated_at=NOW(),metadata=metadata || jsonb_build_object('job_controller_failed',true,'job_wait_reason',$3::text) WHERE id=$1 AND tenant_id=$2 RETURNING *) SELECT to_jsonb(updated) FROM updated",
+                &[Some(&j.task),Some(&j.tenant),Some(reason.code())])?.ok_or(Error::Conflict)?;
+            j.connection.query("UPDATE task_runs SET status='failed',completed_at=NOW(),lease_expires_at=NOW() WHERE task_id=$1 AND tenant_id=$2 AND status IN ('queued','running')",&[Some(&j.task),Some(&j.tenant)]).map_err(|_|Error::Unavailable)?;
+            authorize(&updated)?;Ok(())
+        })
+    }
+}

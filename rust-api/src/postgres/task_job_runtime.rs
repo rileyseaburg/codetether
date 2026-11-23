@@ -28,6 +28,7 @@ pub struct Target<'a> {
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
+    Rejected(job_environment::Rejection),
     Confirmed { created: bool, uid: String },
     Unresolved,
     Busy,
@@ -251,6 +252,7 @@ impl<A: Authenticate> Runtime<A> {
         let template = mapped(template, denied)?;
         let needs_bootstrap = metadata.get("job_readonly") != Some(&Value::Bool(true))
             && text(metadata, "agent_type")? != Some("clone_repo");
+        let rejection = std::cell::Cell::new(None);
         let environment = || {
             if !needs_bootstrap {
                 return Ok(vec![]);
@@ -264,7 +266,7 @@ impl<A: Authenticate> Runtime<A> {
                 pr: number(metadata, "pr_number")?,
             };
             let mut denied = None;
-            let env = forgejo.job_environment(&request, || {
+            let env = forgejo.job_environment_checked(&request, || {
                 check().map_err(|e| {
                     denied = Some(e);
                     publisher::Error::Unavailable
@@ -273,9 +275,35 @@ impl<A: Authenticate> Runtime<A> {
             if let Some(e) = denied {
                 return Err(e);
             }
-            env.map_err(|_| Error::Unavailable)
+            env.map_err(|error| {
+                if let job_environment::Error::Rejected(reason) = error {
+                    rejection.set(Some(reason));
+                }
+                Error::Unavailable
+            })
         };
-        let env = environment()?;
+        let env = match environment() {
+            Ok(env) => env,
+            Err(error) => {
+                if let Some(reason) = rejection.take() {
+                    let mut first = true;
+                    journal.reject_launch(reason, |current| {
+                        authorize(current)?;
+                        if first {
+                            first = false;
+                            if current.get("metadata") != task.get("metadata")
+                                || current.get("status") != task.get("status")
+                            {
+                                return Err(Error::Conflict);
+                            }
+                        }
+                        Ok(())
+                    })?;
+                    return Ok(Outcome::Rejected(reason));
+                }
+                return Err(error);
+            }
+        };
         let manifest = manifest::build(
             &task,
             &template,

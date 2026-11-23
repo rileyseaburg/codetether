@@ -1,9 +1,35 @@
 //! Resolve the pinned repository inputs used by finite Job workspace preparation.
 use super::{
     client::{Client, object, segment},
-    publisher::Error,
+    publisher::Error as TransportError,
 };
 use crate::json::{Object, Value};
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rejection {
+    HeadAdvanced,
+    PrClosed,
+    ForkNotAuthorized,
+}
+impl Rejection {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::HeadAdvanced => "job_head_advanced",
+            Self::PrClosed => "job_pr_closed",
+            Self::ForkNotAuthorized => "job_fork_not_authorized",
+        }
+    }
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum Error {
+    Invalid,
+    Unavailable,
+    Rejected(Rejection),
+}
+impl From<TransportError> for Error {
+    fn from(_: TransportError) -> Self {
+        Self::Unavailable
+    }
+}
 pub struct Request<'a> {
     pub workspace: &'a str,
     pub branch: Option<&'a str>,
@@ -39,7 +65,18 @@ impl Client {
     pub fn job_environment(
         &self,
         request: &Request<'_>,
-        mut authorize: impl FnMut() -> Result<(), Error>,
+        authorize: impl FnMut() -> Result<(), TransportError>,
+    ) -> Result<Vec<Value>, TransportError> {
+        self.job_environment_checked(request, authorize)
+            .map_err(|error| match error {
+                Error::Invalid => TransportError::Invalid,
+                _ => TransportError::Unavailable,
+            })
+    }
+    pub fn job_environment_checked(
+        &self,
+        request: &Request<'_>,
+        mut authorize: impl FnMut() -> Result<(), TransportError>,
     ) -> Result<Vec<Value>, Error> {
         if request.workspace.is_empty()
             || request.workspace.len() > 128
@@ -88,22 +125,28 @@ impl Client {
         if let Some(number) = request.pr {
             let pr = self.pull_request_record(number, &mut authorize)?;
             authorize()?;
-            if pr.get("number") != Some(&number.into())
-                || text(&pr, "state")? != "open"
-                || pr.get("merged").is_some_and(|v| v != &Value::Bool(false))
-            {
+            if pr.get("number") != Some(&number.into()) {
                 return Err(Error::Unavailable);
             }
+            match text(&pr, "state")? {
+                "closed" => return Err(Error::Rejected(Rejection::PrClosed)),
+                "open" => (),
+                _ => return Err(Error::Unavailable),
+            }
+            if pr.get("merged").is_some_and(|v| v != &Value::Bool(false)) {
+                return Err(Error::Unavailable);
+            }
+
             let actual = child(&pr, "head")?;
             if text(child(actual, "repo")?, "full_name")? != self.repository() {
-                return Err(Error::Unavailable);
+                return Err(Error::Rejected(Rejection::ForkNotAuthorized));
             }
             let sha = text(actual, "sha")?;
-            if !matches!(sha.len(), 40 | 64)
-                || !sha.bytes().all(|b| b.is_ascii_hexdigit())
-                || (!head.is_empty() && !head.eq_ignore_ascii_case(sha))
-            {
+            if !matches!(sha.len(), 40 | 64) || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err(Error::Unavailable);
+            }
+            if !head.is_empty() && !head.eq_ignore_ascii_case(sha) {
+                return Err(Error::Rejected(Rejection::HeadAdvanced));
             }
             source = text(actual, "ref")?.into();
             if !branch(&source) {

@@ -15434,6 +15434,7 @@ fn task_job_launch_intent_is_atomic_and_restart_safe() {
     assert!(journal.read(|_|Ok(())).unwrap().is_none());
     assert_eq!(journal.admit(&manifest,&[],&limits,|_|Ok(())).unwrap(),Admission::New);
     assert_eq!(journal.admit(&manifest,&[],&limits,|_|Ok(())).unwrap(),Admission::Existing);
+    assert!(matches!(journal.reject_launch(codetether_api::forgejo::job_environment::Rejection::HeadAdvanced,|_|Ok(())),Err(Error::Conflict)),"a posting intent requires reconciliation, not rejection");
     drop(journal);
     let mut journal=Journal::open(&config,&scope,|_|Ok(())).unwrap();
     assert_eq!(journal.read(|_|Ok(())).unwrap().unwrap().get("state"),Some(&Value::String("posting".into())));
@@ -15513,6 +15514,16 @@ fn task_job_launch_intent_is_atomic_and_restart_safe() {
     assert!(!journal.record_absent(|_|Ok(())).unwrap(),"an uncertain POST cannot be settled by absence");
     c.batch("DELETE FROM task_job_launches").unwrap();
     assert!(journal.record_absent(|_|Ok(())).unwrap(),"a terminal task without a launch can be settled");
+    use codetether_api::forgejo::job_environment::Rejection;
+    c.batch("UPDATE tasks SET status='pending' WHERE id='job-task'; UPDATE task_runs SET status='running' WHERE id='job-run'").unwrap();
+    let mut checks=0;
+    assert!(matches!(journal.reject_launch(Rejection::PrClosed,|_|{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT status FROM tasks WHERE id='job-task'",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
+    assert_eq!(c.query("SELECT status FROM task_runs WHERE id='job-run'",&[]).unwrap().rows,vec![vec![Some("running".into())]]);
+    journal.reject_launch(Rejection::PrClosed,|_|Ok(())).unwrap();
+    assert_eq!(c.query("SELECT status,error FROM tasks WHERE id='job-task'",&[]).unwrap().rows,vec![vec![Some("failed".into()),Some("job_pr_closed".into())]]);
+    assert_eq!(c.query("SELECT status FROM task_runs WHERE id='job-run'",&[]).unwrap().rows,vec![vec![Some("failed".into())]]);
+
     drop(journal);
     c.batch("UPDATE tasks SET workspace_id='job-foreign-workspace',metadata=jsonb_set(metadata,'{job_workspace_id}','\"job-foreign-workspace\"') WHERE id='job-task'").unwrap();
     let foreign_workspace=Scope{workspace:"job-foreign-workspace",..scope};
@@ -15648,9 +15659,11 @@ fn exercise_task_job_runtime<A:codetether_api::postgres::conversation_runtime::A
     assert!(matches!(runtime.launch_task_job(&scope,&target,"synthetic","synthetic",&credential),Err(Error::Forbidden)));
     assert_eq!(requests.load(Ordering::SeqCst),0);
     credential.headers.push(Header{name:"Authorization".into(),value:"Bearer synthetic-test-credential".into()});
-    assert!(matches!(runtime.launch_task_job(&scope,&target,"synthetic","synthetic",&credential),Err(Error::Unavailable)));
+    assert_eq!(runtime.launch_task_job(&scope,&target,"synthetic","synthetic",&credential).unwrap(),Outcome::Rejected(codetether_api::forgejo::job_environment::Rejection::HeadAdvanced));
+    assert_eq!(c.query("SELECT status,error FROM tasks WHERE id='runtime-job'",&[]).unwrap().rows,vec![vec![Some("failed".into()),Some("job_head_advanced".into())]]);
     assert_eq!(posts.load(Ordering::SeqCst),0);
     assert_eq!(c.query("SELECT count(*)::text FROM task_job_launches WHERE task_id='runtime-job'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.batch("UPDATE tasks SET status='pending',metadata=metadata-'job_controller_failed'-'job_wait_reason' WHERE id='runtime-job'").unwrap();
     wrong_head.store(false,Ordering::SeqCst);
     assert!(matches!(runtime.launch_task_job(&scope,&target,"synthetic","synthetic",&credential),Err(Error::OutcomeUnknown)));
     assert_eq!(posts.load(Ordering::SeqCst),1);

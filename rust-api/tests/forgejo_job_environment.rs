@@ -272,3 +272,45 @@ fn cleanup_legacy_audit_is_conservative_and_rechecks_authorization() {
     assert_eq!(checks, 2);
     handle.join().unwrap();
 }
+
+#[test]
+fn checked_environment_distinguishes_obsolete_prs_from_malformed_responses() {
+    use codetether_api::forgejo::job_environment::{Error as JobError, Rejection};
+    for (body, expected) in [
+        (
+            r#"{"number":9,"state":"closed"}"#,
+            JobError::Rejected(Rejection::PrClosed),
+        ),
+        (
+            r#"{"number":9,"state":"open","head":{"repo":{"full_name":"other/repo"}}}"#,
+            JobError::Rejected(Rejection::ForkNotAuthorized),
+        ),
+        (
+            r#"{"number":9,"state":"open","head":{"repo":{"full_name":"org/repo"},"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}"#,
+            JobError::Rejected(Rejection::HeadAdvanced),
+        ),
+        (
+            r#"{"number":9,"state":"open","head":{"repo":{"full_name":"org/repo"},"sha":"invalid"}}"#,
+            JobError::Unavailable,
+        ),
+        (r#"{"number":10,"state":"closed"}"#, JobError::Unavailable),
+    ] {
+        let (client, handle) = server(vec![
+            ("/api/v1/repos/org/repo", 200, REPO),
+            ("/api/v1/repos/org/repo/pulls/9", 200, body),
+        ]);
+        assert_eq!(
+            client.job_environment_checked(
+                &Request {
+                    workspace: "w1",
+                    branch: None,
+                    head: Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
+                    pr: Some(9)
+                },
+                || Ok(())
+            ),
+            Err(expected)
+        );
+        handle.join().unwrap();
+    }
+}

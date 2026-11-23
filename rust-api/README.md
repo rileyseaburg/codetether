@@ -4576,8 +4576,7 @@ return explicit outcomes. Terminal absence is checkpointed only when no
 unresolved launch intent remains.
 The integration test covers failed evidence persistence preventing all patches,
 lost-response recovery, remote coding audits and tenant revocation preventing
-network access. The configured scheduler invokes this runtime. Permanent launch-failure
-handling and completion notifications remain before deleting the Python controller.
+network access. The configured scheduler invokes this runtime. Completion notifications remain before deleting the Python controller.
 
 The existing `CODETETHER_FORGEJO_PUBLICATION_FILE` worker configuration now
 accepts optional `task_jobs` scopes. Each scope explicitly binds a tenant,
@@ -4618,8 +4617,7 @@ malformed task does not starve later tasks. Discovery is tenant/workspace/repo
 scoped; each launch and cleanup rechecks task permissions. The worker launches
 active tasks and reconciles terminal Jobs through the same tested runtime.
 Tests cover background launch, restart into cleanup, malformed-task isolation,
-foreign-tenant exclusion and credential-file revocation. Permanent launch
-failures and completion notifications remain before removal of the Python controller.
+foreign-tenant exclusion and credential-file revocation. Completion notifications remain before removal of the Python controller.
 
 Legacy adoption validates the existing Job's namespace, task/workspace binding,
 class and UID against the task. It commits a created launch receipt and task
@@ -4633,3 +4631,19 @@ confirmed created receipt can record `job_absent_at_reconcile` and stop cleanup
 scans. Active tasks and uncertain posting intents remain unresolved. The
 PostgreSQL tests cover adoption rollback, mismatched UID rejection, terminal
 absence, active/uncertain retention and runtime adoption without a POST.
+
+Job workspace resolution now returns explicit rejections for a closed PR,
+a foreign PR repository or a changed pinned head. The runtime commits the
+corresponding `job_pr_closed`, `job_fork_not_authorized` or `job_head_advanced`
+failure to the task and its active runs before returning `Outcome::Rejected`.
+The original task metadata and status must still match under the row lock,
+and final authorization must succeed for any change to commit.
+
+Permanent rejection is allowed only before a launch journal entry exists.
+Once an intent is durable, a later observation cannot erase the possibility
+that a Job was submitted; that case still requires reconciliation. Malformed
+responses and transport failures remain retryable errors, not permanent task
+failures. Tests cover rejection classification, atomic task/run rollback,
+existing-intent protection and runtime rejection without a Kubernetes POST.
+Completion-notification integration remains outstanding before the Python
+finite-Job controller can be removed.
