@@ -1959,3 +1959,17 @@ block automatic replay and subsequent actions for that tenant; reconciliation
 is required. An already sent Kubernetes request cannot be revoked by a later
 policy or ownership change. This is not distributed exactly-once execution.
 The periodic billing worker remains to be connected.
+
+`Runtime::start_billing_worker` owns automatic inbox consumption and joins the
+worker during runtime shutdown. Configure its interval, initial delay, batch size
+(1–100), scaling flag, trusted Stripe lookup client, and optional Kubernetes
+client. Scaling requires the Kubernetes client. The worker uses live global
+admin authorization before scanning and between processing stages; checkout
+lookup also checks authorization after the response. It dispatches pending
+instance actions and retries event finalization after confirmed action completion.
+Keyset pagination rotates through pending events so an unlinked customer does
+not starve later events. Revocation and uncertain outcomes halt the worker and
+are visible through `billing_status`; transient processing errors are counted.
+Polling waits are interruptible, and shutdown joins any bounded in-flight work.
+Executable environment configuration is not connected yet, so normal startup
+does not automatically enable this worker.

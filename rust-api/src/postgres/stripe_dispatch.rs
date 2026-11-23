@@ -39,6 +39,16 @@ pub fn process(
     scaling_enabled: bool,
     lookup: impl FnOnce(&str) -> Result<Object, Error>,
 ) -> Result<Outcome, Error> {
+    process_checked(config, event_id, now, scaling_enabled, lookup, || Ok(()))
+}
+pub fn process_checked(
+    config: &Config,
+    event_id: &str,
+    now: &Timestamp,
+    scaling_enabled: bool,
+    lookup: impl FnOnce(&str) -> Result<Object, Error>,
+    mut check: impl FnMut() -> Result<(), Error>,
+) -> Result<Outcome, Error> {
     if event_id.is_empty()
         || event_id.len() > 255
         || !event_id
@@ -47,6 +57,7 @@ pub fn process(
     {
         return Err(Error::Invalid);
     }
+    check()?;
     let Some(row) = read(config, event_id)? else {
         return Ok(Outcome::Missing);
     };
@@ -59,11 +70,13 @@ pub fn process(
         | "customer.subscription.updated"
         | "customer.subscription.deleted" => {
             stripe_processing::process_user(config, event_id, now)?;
+            check()?;
             tenant_subscription::process(config, event_id, now, scaling_enabled)?;
             true
         }
         "checkout.session.completed" => {
             user_checkout::process(config, event_id, now, lookup)?;
+            check()?;
             tenant_subscription::process(config, event_id, now, scaling_enabled)?;
             true
         }
@@ -77,6 +90,7 @@ pub fn process(
         }
         _ => false,
     };
+    check()?;
     finalize(config, event_id, kind, supported, now)
 }
 fn finalize(

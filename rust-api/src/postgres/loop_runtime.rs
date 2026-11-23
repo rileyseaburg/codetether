@@ -23,6 +23,7 @@ struct Service {
 }
 #[derive(Default)]
 pub struct Services {
+    billing: Option<super::billing_worker::Worker>,
     funnel: Option<super::funnel_worker::Worker>,
     cron_reconcile: BTreeMap<String, super::cron_reconcile_worker::Worker>,
     cronjobs: BTreeMap<String, super::cronjob_worker::Worker>,
@@ -37,6 +38,9 @@ pub struct Status {
     pub delivery: Delivery,
 }
 impl Services {
+    pub fn billing_status(&self)->Result<Option<super::billing_worker::Status>,Error>{self.billing.as_ref().map(|w|w.status()).transpose()}
+    pub fn stop_billing(&mut self)->Result<Option<super::billing_worker::Status>,Error>{let Some(mut worker)=self.billing.take() else{return Ok(None)};worker.shutdown()?;worker.status().map(Some)}
+
     pub fn funnel_status(&self) -> Result<Option<super::funnel_worker::Status>,Error> {
         self.funnel.as_ref().map(|w|w.status()).transpose()
     }
@@ -173,6 +177,7 @@ impl Services {
     }
     pub fn shutdown(&mut self) -> Result<(), Error> {
         let mut failed = false;
+        if let Some(mut worker)=self.billing.take(){failed |= worker.shutdown().is_err();}
         if let Some(mut worker)=self.funnel.take() {failed |= worker.shutdown().is_err();}
         for (_, mut worker) in std::mem::take(&mut self.cron_reconcile) { failed |= worker.shutdown().is_err(); }
         for (_, mut worker) in std::mem::take(&mut self.cronjobs) {
@@ -203,6 +208,12 @@ impl Services {
 // Worker::drop joins threads when the runtime-owned services are dropped.
 
 impl<A> Runtime<A> {
+    pub fn start_billing_worker<I:IdentityVerifier+Send+Sync+'static>(&mut self,identity:Arc<I>,options:super::billing_worker::Options,stripe:crate::http::client::LocalClient,cluster:Option<crate::http::client::LocalClient>)->Result<(),Error>{
+        if self.loops.billing.is_some(){return Err(Error::Conflict);}
+        let context=Runtime {execution_publisher:self.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:self.database.clone(),opa:self.opa.clone(),roles:self.roles.clone(),workers:self.workers.clone(),routing:self.routing.clone(),local_bearer:None,local_runtime:None};
+        self.loops.billing=Some(super::billing_worker::Worker::start(context,identity,options,stripe,cluster)?);Ok(())
+    }
+
     pub fn start_funnel_worker<I,F>(&mut self,identity:Arc<I>,options:super::funnel_worker::Options,fetch:F)->Result<(),Error>
     where I:IdentityVerifier+Send+Sync+'static,F:FnMut()->Result<super::funnel_snapshot::Report,Error>+Send+'static {
         options.validate()?;

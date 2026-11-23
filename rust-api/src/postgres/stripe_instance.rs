@@ -19,7 +19,7 @@ pub enum Outcome {
     Busy,
     Missing,
 }
-fn authorize(services: &Services<'_>, identity: &impl IdentityVerifier) -> Result<(), Error> {
+pub(super) fn authorize(services: &Services<'_>, identity: &impl IdentityVerifier) -> Result<(), Error> {
     let user = identity.verify().map_err(|_| Error::Forbidden)?;
     let input = build_input(
         &user,

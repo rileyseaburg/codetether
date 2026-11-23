@@ -2321,6 +2321,7 @@ fn exercise_conversation_runtime(
     exercise_user_checkout(db, &runtime.database, now);
     exercise_stripe_dispatch(db, &runtime.database, now);
     exercise_stripe_instance(db, &runtime, now);
+    exercise_billing_worker(db, &mut runtime);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_playbook_admission(db, &runtime, now);
     exercise_funnel_state(db, &runtime, now);
@@ -10235,4 +10236,32 @@ fn exercise_stripe_instance<A:codetether_api::postgres::conversation_runtime::Au
     seed("evt_instance_e");
     assert_eq!(run_with(&services,&Identity("admin"),"evt_instance_e",now,|_,_,guard|{let mut c=db.connect();c.batch("UPDATE tenants SET plan='free' WHERE id='instance-actions'").unwrap();assert_eq!(guard(),Err(Error::Conflict));Err(Error::Conflict)}),Err(Error::OutcomeUnknown));
     conn.batch("DELETE FROM stripe_instance_actions WHERE tenant_id='instance-actions'; DELETE FROM stripe_webhook_inbox WHERE event_id LIKE 'evt_instance%'; DELETE FROM tenants WHERE id='instance-actions'").unwrap();
+}
+
+fn exercise_billing_worker<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&mut codetether_api::postgres::conversation_runtime::Runtime<A>){
+    use codetether_api::{json::{self,Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,http::client::LocalClient,postgres::{billing_worker::Options,execution_claim::Error}};
+    use std::{sync::{Arc,atomic::{AtomicBool,Ordering}},time::{Duration,Instant}};
+    struct Identity(AtomicBool);
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{if !self.0.load(Ordering::SeqCst){return Err(AccessError::Unauthenticated);}let Value::Object(o)=json::parse(r#"{"user_id":"billing-worker","roles":["admin"],"tenant_id":"t1","auth_source":"keycloak","scopes":[]}"#).unwrap()else{panic!()};Ok(o)}}
+    let mut conn=db.connect();
+    conn.batch(r#"INSERT INTO stripe_webhook_inbox(event_id,event_type,payload,received_at,signing_timestamp) VALUES ('evt_worker_pending','customer.subscription.updated','{"id":"evt_worker_pending","type":"customer.subscription.updated","data":{"object":{"id":"sub_worker","customer":"cus_nobody","status":"active","items":{"data":[]}}}}','2000-01-01',1700000000)"#).unwrap();
+    for n in 0..3 {let id=format!("evt_worker_ignored_{n}");conn.query("INSERT INTO stripe_webhook_inbox(event_id,event_type,payload,received_at,signing_timestamp) VALUES ($1,'unhandled.event',jsonb_build_object('id',$1::text,'type','unhandled.event','data',jsonb_build_object('object','{}'::jsonb)),'2001-01-01',1700000000)",&[Some(&id)]).unwrap();}
+    let options=|interval|Options{interval,initial_delay:Duration::ZERO,batch_size:1,scaling_enabled:false};
+    let client=||LocalClient::new("127.0.0.1:9".parse().unwrap(),Duration::from_secs(1)).unwrap();
+    let identity=Arc::new(Identity(AtomicBool::new(true)));
+    runtime.start_billing_worker(identity.clone(),options(Duration::from_millis(10)),client(),None).unwrap();
+    assert_eq!(runtime.start_billing_worker(identity.clone(),options(Duration::from_millis(10)),client(),None),Err(Error::Conflict));
+    let deadline=Instant::now()+Duration::from_secs(15);
+    loop {let status=runtime.loops.billing_status().unwrap().unwrap();assert!(status.halted.is_none(),"{status:?}");if status.completed>=3 {break;}assert!(Instant::now()<deadline,"{status:?}");std::thread::sleep(Duration::from_millis(10));}
+    assert_eq!(conn.query("SELECT status FROM stripe_webhook_inbox WHERE event_id='evt_worker_pending'",&[]).unwrap().rows[0][0].as_deref(),Some("pending"));
+    identity.0.store(false,Ordering::SeqCst);
+    loop {let status=runtime.loops.billing_status().unwrap().unwrap();if let Some(error)=status.halted{assert_eq!(error,Error::Forbidden);break;}assert!(Instant::now()<deadline,"{status:?}");std::thread::sleep(Duration::from_millis(10));}
+    runtime.loops.stop_billing().unwrap();
+    assert_eq!(runtime.start_billing_worker(identity.clone(),options(Duration::from_millis(10)),client(),None),Err(Error::Forbidden));
+    identity.0.store(true,Ordering::SeqCst);
+    runtime.start_billing_worker(identity,options(Duration::from_secs(3600)),client(),None).unwrap();
+    let deadline=Instant::now()+Duration::from_secs(10);
+    while runtime.loops.billing_status().unwrap().unwrap().ticks==0 {assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(10));}
+    let started=Instant::now();runtime.loops.stop_billing().unwrap();assert!(started.elapsed()<Duration::from_secs(2));
+    conn.batch("DELETE FROM stripe_webhook_inbox WHERE event_id LIKE 'evt_worker%'").unwrap();
 }
