@@ -1298,7 +1298,7 @@ customer, and value. Acceptance acknowledges ingestion, not final invoicing.
 There are no internal retries; uncertain results require caller reconciliation.
 
 This module is not yet a live reporter. Customer/meter
-configuration, bounded retry/reconciliation policy, scheduling, and verified
+configuration, operator reconciliation, scheduling, and verified
 TLS transport remain to wire. The legacy Python Stripe reporter remains until
 that replacement is complete. Do not assume indefinite deduplication: Stripe
 only guarantees identifier uniqueness for a rolling period of at least 24 hours.
@@ -1314,4 +1314,10 @@ event a stable UUID and freezes its customer, meter name, exact micro-cent value
 and usage timestamp. Repeated preparation skips existing events, even if customer
 or meter configuration changes. Records outside the submission timestamp window
 are retained for reconciliation. Preparation does not call Stripe or mark usage
-reported; dispatch and acceptance handling remain to implement.
+reported. `dispatch` submits at most one prepared event through an injected
+transport, committing a sending marker before network I/O. A matching Stripe
+acknowledgement atomically marks that event accepted and only its usage record
+reported. Rejected or uncertain sends require reconciliation and block further
+sends for that tenant; a crash leaves the sending marker with the same effect.
+There is no automatic replay. The live TLS transport and operator reconciliation
+workflow remain to implement.

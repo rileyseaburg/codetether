@@ -8953,6 +8953,40 @@ fn exercise_stripe_meter(
     connection.batch(include_str!("../migrations/046_stripe_meter_outbox.sql")).unwrap();
     assert_eq!(connection.query(sql,&[]).unwrap().rows,original);
     assert_eq!(connection.query("SELECT count(*)::text FROM token_usage WHERE provider='meter-test' AND stripe_reported=TRUE",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    use codetether_api::{billing::meter,postgres::stripe_meter::{dispatch,Dispatch}};
+    struct Never;
+    impl meter::Transport for Never {
+        fn post(&mut self,_:meter::Request<'_>)->Result<meter::Response,meter::Error>{panic!("unexpected send")}
+    }
+    struct Fake<'a> {
+        database: &'a codetether_api::postgres::usage::Config,
+        now: &'a codetether_api::timestamp::Timestamp,
+        calls: usize,
+        accept: bool,
+    }
+    impl meter::Transport for Fake<'_> {
+        fn post(&mut self,request:meter::Request<'_>)->Result<meter::Response,meter::Error>{
+            self.calls+=1;
+            // The sending state is visible to another connection before I/O.
+            assert_eq!(dispatch(self.database,"t1",self.now,&mut Never),Ok(Dispatch::Blocked));
+            if !self.accept {return Err(meter::Error::OutcomeUnknown);}
+            let field=|key:&str|request.body.split('&').find_map(|s|s.strip_prefix(key)).unwrap().to_string();
+            assert_eq!(field("event_name="),"tokens");
+            assert_eq!(field("payload%5Bstripe_customer_id%5D="),"cus_original");
+            let body=format!(r#"{{"object":"billing.meter_event","event_name":"tokens","identifier":"{}","timestamp":{},"payload":{{"stripe_customer_id":"cus_original","value":"{}"}}}}"#,request.idempotency_key,field("timestamp="),field("payload%5Bvalue%5D="));
+            Ok(meter::Response{status:200,body:body.into_bytes()})
+        }
+    }
+    let mut transport=Fake{database,now,calls:0,accept:true};
+    assert_eq!(dispatch(database,"t2",now,&mut Never),Ok(Dispatch::Idle));
+    assert_eq!(dispatch(database,"t1",now,&mut transport),Ok(Dispatch::Accepted));
+    assert_eq!(connection.query("SELECT count(*)::text FROM stripe_meter_outbox o JOIN token_usage u ON u.id=o.usage_id WHERE o.state='accepted' AND u.stripe_reported=TRUE AND o.attempt_count=1 AND o.accepted_at IS NOT NULL",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    transport.accept=false;
+    assert_eq!(dispatch(database,"t1",now,&mut transport),Ok(Dispatch::Reconcile));
+    assert_eq!(dispatch(database,"t1",now,&mut Never),Ok(Dispatch::Blocked));
+    assert_eq!(transport.calls,2);
+    assert_eq!(connection.query("SELECT count(*)::text FROM token_usage WHERE provider='meter-test' AND stripe_reported=TRUE",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+    assert_eq!(connection.query("SELECT count(*)::text FROM stripe_meter_outbox WHERE state='reconcile' AND attempt_count=1 AND accepted_at IS NULL",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
     connection.batch("UPDATE tenants SET billing_model='subscription' WHERE id='t1'; INSERT INTO token_usage(tenant_id,provider,model,cost_micro_cents) VALUES ('t1','meter-test','subscription',100);").unwrap();
     assert_eq!(prepare(database,"t1","tokens",now,100),Ok(0));
     connection.batch("DELETE FROM stripe_meter_outbox WHERE usage_id IN (SELECT id FROM token_usage WHERE provider='meter-test'); DELETE FROM token_usage WHERE provider='meter-test'; UPDATE tenants SET billing_model='subscription',stripe_customer_id=NULL WHERE id='t1';").unwrap();

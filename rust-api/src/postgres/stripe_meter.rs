@@ -64,3 +64,94 @@ pub fn prepare(
     command(&mut conn, "COMMIT", Transaction::Idle).map_err(|_| Error::Unavailable)?;
     Ok(count)
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Dispatch {
+    Idle,
+    /// An earlier send has not been reconciled. Never automatically replay it.
+    Blocked,
+    Accepted,
+    Reconcile,
+}
+
+/// Send at most one event. The committed sending marker survives process death.
+/// Uncertain/rejected sends block subsequent sends for this tenant until an
+/// operator reconciles them. No network call happens inside a DB transaction.
+pub fn dispatch(
+    database: &usage::Config,
+    tenant: &str,
+    now: &Timestamp,
+    transport: &mut impl meter::Transport,
+) -> Result<Dispatch, Error> {
+    if tenant.is_empty() {
+        return Err(Error::Invalid);
+    }
+    let mut conn = database.connect().map_err(|_| Error::Unavailable)?;
+    command(&mut conn, "BEGIN", Transaction::InTransaction).map_err(|_| Error::Unavailable)?;
+    let row = one(
+        &mut conn,
+        "SELECT jsonb_build_object('id',id) FROM tenants WHERE id=$1 FOR UPDATE",
+        &[Some(tenant)],
+    )
+    .map_err(|_| Error::Unavailable)?
+    .ok_or(Error::Invalid)?;
+    drop(row);
+    if one(&mut conn, "SELECT jsonb_build_object('blocked',true) FROM stripe_meter_outbox WHERE tenant_id=$1 AND (state='sending' OR (state='reconcile' AND attempt_count>0)) LIMIT 1", &[Some(tenant)])
+        .map_err(|_| Error::Unavailable)?.is_some() {
+        return Ok(Dispatch::Blocked);
+    }
+    let Some(row) = one(&mut conn, "SELECT jsonb_build_object('id',id,'name',event_name,'customer',customer_id,'amount',micro_cents,'timestamp',event_timestamp,'now',floor(extract(epoch FROM $2::timestamptz))::bigint) FROM stripe_meter_outbox WHERE tenant_id=$1 AND state='prepared' ORDER BY created_at,id LIMIT 1 FOR UPDATE", &[Some(tenant),Some(&now.isoformat())])
+        .map_err(|_| Error::Unavailable)? else {
+        return Ok(Dispatch::Idle);
+    };
+    let string = |key| match row.get(key) {
+        Some(Value::String(s)) => Ok(s.as_str()),
+        _ => Err(Error::Unavailable),
+    };
+    let number = |key| match row.get(key) {
+        Some(Value::Number(n)) => n.as_str().parse::<i64>().map_err(|_| Error::Unavailable),
+        _ => Err(Error::Unavailable),
+    };
+    let id = string("id")?;
+    let event = meter::Event::new(
+        string("name")?,
+        string("customer")?,
+        id,
+        number("amount")?,
+        number("timestamp")?,
+        number("now")?,
+    );
+    if event.is_err() {
+        one(&mut conn, "WITH changed AS (UPDATE stripe_meter_outbox SET state='reconcile' WHERE id=$1::uuid AND tenant_id=$2 RETURNING id) SELECT jsonb_build_object('id',id) FROM changed", &[Some(id),Some(tenant)])
+            .map_err(|_| Error::Unavailable)?.ok_or(Error::Unavailable)?;
+        command(&mut conn, "COMMIT", Transaction::Idle).map_err(|_| Error::Unavailable)?;
+        return Ok(Dispatch::Reconcile);
+    }
+    one(&mut conn, "WITH changed AS (UPDATE stripe_meter_outbox SET state='sending',attempt_count=attempt_count+1,first_attempt_at=COALESCE(first_attempt_at,$3::timestamptz),last_attempt_at=$3::timestamptz WHERE id=$1::uuid AND tenant_id=$2 RETURNING id) SELECT jsonb_build_object('id',id) FROM changed", &[Some(id),Some(tenant),Some(&now.isoformat())])
+        .map_err(|_| Error::Unavailable)?.ok_or(Error::Unavailable)?;
+    command(&mut conn, "COMMIT", Transaction::Idle).map_err(|_| Error::Unavailable)?;
+    let accepted = event.map_err(|_| Error::Invalid)?.submit(transport).is_ok();
+    // A failed acknowledgement transaction leaves the durable sending marker.
+    // It must never cause an automatic second network submission.
+    command(&mut conn, "BEGIN", Transaction::InTransaction).map_err(|_| Error::Unavailable)?;
+    let result = one(
+        &mut conn,
+        include_str!("../../sql/finish_stripe_meter_event.sql"),
+        &[
+            Some(id),
+            Some(tenant),
+            Some(if accepted { "accepted" } else { "reconcile" }),
+        ],
+    )
+    .map_err(|_| Error::Unavailable)?
+    .ok_or(Error::Unavailable)?;
+    if result.get("finished") != Some(&Value::Bool(true)) {
+        return Err(Error::Unavailable);
+    }
+    command(&mut conn, "COMMIT", Transaction::Idle).map_err(|_| Error::Unavailable)?;
+    Ok(if accepted {
+        Dispatch::Accepted
+    } else {
+        Dispatch::Reconcile
+    })
+}
