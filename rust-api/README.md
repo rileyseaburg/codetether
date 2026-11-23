@@ -1525,3 +1525,14 @@ Its upstream TLS/authenticated gateway, durable scheduler metadata, and internal
 trigger integration remain unfinished.
 
 API contract: [Kubernetes CronJob reference](https://kubernetes.io/docs/reference/kubernetes-api/batch/cron-job-v1/).
+
+`postgres::cronjob_reconcile` joins authorized CronJob reconciliation to durable
+scheduler metadata. It checks `cronjobs:write`, locks the tenant-owned job and
+reads the tenant namespace configuration, then records namespace, deterministic
+resource name, and sync time only after cluster acknowledgement. Migration 049
+adds these metadata columns to older databases. A namespace/resource-name change
+is rejected pending explicit cleanup of the old resource. Cluster write
+uncertainty or a database failure after cluster success returns `OutcomeUnknown`;
+callers must reconcile that resource instead of assuming the cluster rolled back.
+The operation is available to the control plane; automatic Knative reconciliation
+and public endpoint wiring are still pending.

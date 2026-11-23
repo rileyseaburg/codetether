@@ -2308,6 +2308,7 @@ fn exercise_conversation_runtime(
     exercise_funnel_state(db, &runtime, now);
     exercise_cronjob_history(db, &runtime, now);
     exercise_cronjob_create(db, &runtime, now);
+    exercise_cronjob_reconcile(db, &runtime, now);
     exercise_cronjob_trigger(db, &runtime, now);
     exercise_workflow_monitor(db, &runtime, now);
     exercise_analytics_reports(db, &runtime, now);
@@ -9464,4 +9465,41 @@ fn exercise_cronjob_worker<A>(db:&Database,runtime:&mut codetether_api::postgres
     assert!(start.elapsed()<Duration::from_secs(2));
     assert!(runtime.loops.cronjob_status(workspace).unwrap().is_none());
     probe.batch("DELETE FROM autonomous_decisions WHERE tenant_id='cronjob-worker'; DELETE FROM cronjobs WHERE tenant_id='cronjob-worker'; DELETE FROM tasks WHERE tenant_id='cronjob-worker'; DELETE FROM workspaces WHERE tenant_id='cronjob-worker'; DELETE FROM tenants WHERE id='cronjob-worker';").unwrap();
+}
+
+fn exercise_cronjob_reconcile<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{cron::{self,Cluster,ClusterError},json::{self,Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{cronjob_reconcile::{reconcile,Request},loop_http::Services,execution_claim::Error}};
+    struct Identity;
+    impl IdentityVerifier for Identity {fn verify(&self)->Result<Object,AccessError>{let Value::Object(v)=json::parse(r#"{"user_id":"test","roles":["admin"],"tenant_id":"t1","auth_source":"keycloak","scopes":[]}"#).unwrap()else{panic!()};Ok(v)}}
+    struct Fake{writes:usize,fail:bool}
+    impl Cluster for Fake {
+        fn ready(&self)->bool{true}
+        fn namespace_exists(&mut self,ns:&str)->Result<(),ClusterError>{assert_eq!(ns,"default");Ok(())}
+        fn cronjob_exists(&mut self,_:&str,_:&str)->Result<(),ClusterError>{Err(ClusterError::NotFound)}
+        fn patch(&mut self,_:&str,_:&str,_:&Value)->Result<(),ClusterError>{panic!()}
+        fn create(&mut self,ns:&str,body:&Value)->Result<(),ClusterError>{assert_eq!(ns,"default");assert!(json::encode(body).contains("batch/v1"));self.writes+=1;if self.fail{Err(ClusterError::OutcomeUnknown)}else{Ok(())}}
+        fn delete(&mut self,_:&str,_:&str)->Result<(),ClusterError>{panic!()}
+    }
+    let backend=cron::Runtime::from_lookup("default",true,|key|if key=="CRON_DRIVER"{Some("knative".into())}else{None});
+    let config=cron::Config::from_lookup(|key|if key=="CRON_INTERNAL_TOKEN"{Some("test-only".into())}else{None}).unwrap();
+    let job="aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    let run=|cluster:&mut Fake|reconcile(Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},&Identity,Request{job_id:job,backend:&backend,config:&config,now},cluster);
+    let mut conn=db.connect();
+    conn.query("INSERT INTO cronjobs(id,tenant_id,name,cron_expression) VALUES ($1,'t1','Reconcile','* * * * *')",&[Some(job)]).unwrap();
+    let mut fake=Fake{writes:0,fail:false};
+    let result=run(&mut fake).unwrap();assert_eq!(result.action,cron::Action::Created);assert_eq!(fake.writes,1);
+    assert_eq!(conn.query("SELECT scheduler_namespace,scheduler_resource_name,(scheduler_last_synced_at=$2::timestamptz)::text FROM cronjobs WHERE id=$1",&[Some(job),Some(&now.isoformat())]).unwrap().rows,vec![vec![Some("default".into()),Some(cron::resource_name(job)),Some("true".into())]]);
+    conn.query("UPDATE cronjobs SET tenant_id='t2' WHERE id=$1",&[Some(job)]).unwrap();
+    assert!(matches!(run(&mut fake),Err(Error::Forbidden)));assert_eq!(fake.writes,1);
+    conn.query("UPDATE cronjobs SET tenant_id='t1',scheduler_namespace='other' WHERE id=$1",&[Some(job)]).unwrap();
+    assert!(matches!(run(&mut fake),Err(Error::Conflict)));assert_eq!(fake.writes,1);
+    conn.query("UPDATE cronjobs SET scheduler_namespace=NULL,scheduler_resource_name=NULL,scheduler_last_synced_at=NULL WHERE id=$1",&[Some(job)]).unwrap();
+    fake.fail=true;assert!(matches!(run(&mut fake),Err(Error::OutcomeUnknown)));
+    assert_eq!(conn.query("SELECT scheduler_namespace FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap().rows,vec![vec![None]]);
+    fake.fail=false;
+    conn.batch("CREATE FUNCTION reject_cron_metadata() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name='Reconcile' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_cron_metadata AFTER UPDATE ON cronjobs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_cron_metadata();").unwrap();
+    assert!(matches!(run(&mut fake),Err(Error::OutcomeUnknown)));assert_eq!(fake.writes,3);
+    assert_eq!(conn.query("SELECT scheduler_namespace FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap().rows,vec![vec![None]]);
+    conn.batch("DROP TRIGGER reject_cron_metadata ON cronjobs; DROP FUNCTION reject_cron_metadata();").unwrap();
+    conn.query("DELETE FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap();
 }
