@@ -1658,3 +1658,12 @@ than empty statistics. `stats_available=true` identifies the working read path;
 running. Event recording, forwarding, and retries still require migration.
 
 The Python conversion-statistics endpoint and query method are removed.
+
+`postgres::conversion_record` provides internal conversion persistence with exact
+integer cents (including explicit zero), legacy default values, bounded fields,
+and false forwarding flags. It confirms COMMIT before returning success. Callers
+supply a stable event ID: duplicates fail, and an uncertain commit requires
+inspection by ID before retrying or forwarding. Order IDs are not unique. This
+primitive is not a public ingestion endpoint; the existing global table has no
+tenant isolation. Python tracking hooks and forwarding remain until their native
+callers and transport are connected and verified.

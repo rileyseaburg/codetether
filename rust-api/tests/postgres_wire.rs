@@ -9664,4 +9664,20 @@ fn exercise_conversion_stats<A:codetether_api::postgres::conversation_runtime::A
     conn.query("INSERT INTO conversion_events(id,event_type,created_at) SELECT 'stats-large-'||n,repeat('x',1800)||n,$1::timestamptz FROM generate_series(1,600) n",&[Some(&now.isoformat())]).unwrap();
     assert_eq!(runtime.handle(&request(""),now).unwrap().status,413);
     conn.batch("DELETE FROM conversion_events WHERE id IN ('stats-a','stats-b','stats-old') OR id LIKE 'stats-large-%';").unwrap();
+    use codetether_api::postgres::{conversion_record::{self,Event},execution_claim::Error};
+    let mut event=Event{event_type:"signup".into(),email:Some("test@example.invalid".into()),user_id:None,session_id:None,gclid:None,variant_ids:Object::new(),value_cents:None,order_id:Some("same-order".into()),metadata:Object::new()};
+    conversion_record::record(&runtime.database,"record-default",&event,now).unwrap();
+    assert_eq!(conversion_record::record(&runtime.database,"record-default",&event,now),Err(Error::Conflict));
+    event.value_cents=Some(0);
+    conversion_record::record(&runtime.database,"record-zero",&event,now).unwrap();
+    event.value_cents=Some(123);
+    conversion_record::record(&runtime.database,"record-exact",&event,now).unwrap();
+    let stored=conn.query("SELECT id,value_dollars::text,funnel_forwarded::text,google_forwarded::text FROM conversion_events WHERE id LIKE 'record-%' ORDER BY id",&[]).unwrap();
+    assert_eq!(stored.rows.len(),3);
+    for (row,value) in stored.rows.iter().zip(["5.00","1.23","0.00"]){assert_eq!(row[1].as_deref(),Some(value));assert_eq!(row[2].as_deref(),Some("false"));assert_eq!(row[3].as_deref(),Some("false"));}
+    conn.batch("CREATE FUNCTION reject_conversion_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_conversion_commit AFTER INSERT ON conversion_events DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_conversion_commit();").unwrap();
+    assert_eq!(conversion_record::record(&runtime.database,"record-uncertain",&event,now),Err(Error::OutcomeUnknown));
+    assert!(conn.query("SELECT id FROM conversion_events WHERE id='record-uncertain'",&[]).unwrap().rows.is_empty());
+    conn.batch("DROP TRIGGER reject_conversion_commit ON conversion_events; DROP FUNCTION reject_conversion_commit(); DELETE FROM conversion_events WHERE id LIKE 'record-%';").unwrap();
+
 }
