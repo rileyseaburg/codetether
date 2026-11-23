@@ -23,6 +23,7 @@ struct Service {
 }
 #[derive(Default)]
 pub struct Services {
+    cron_reconcile: BTreeMap<String, super::cron_reconcile_worker::Worker>,
     cronjobs: BTreeMap<String, super::cronjob_worker::Worker>,
     cron: BTreeMap<String, super::cron_worker::Worker>,
     entries: BTreeMap<String, Service>,
@@ -35,6 +36,14 @@ pub struct Status {
     pub delivery: Delivery,
 }
 impl Services {
+    pub fn cron_reconcile_status(&self, tenant: &str) -> Result<Option<super::cron_reconcile_worker::Status>, Error> {
+        self.cron_reconcile.get(tenant).map(|w| w.status()).transpose()
+    }
+    pub fn stop_cron_reconcile(&mut self, tenant: &str) -> Result<Option<super::cron_reconcile_worker::Status>, Error> {
+        let Some(mut worker) = self.cron_reconcile.remove(tenant) else { return Ok(None); };
+        worker.shutdown()?;
+        worker.status().map(Some)
+    }
     pub fn cronjob_status(&self, workspace: &str) -> Result<Option<super::cronjob_worker::Status>, Error> {
         self.cronjobs.get(workspace).map(|w| w.status()).transpose()
     }
@@ -133,6 +142,7 @@ impl Services {
     }
     pub fn shutdown(&mut self) -> Result<(), Error> {
         let mut failed = false;
+        for (_, mut worker) in std::mem::take(&mut self.cron_reconcile) { failed |= worker.shutdown().is_err(); }
         for (_, mut worker) in std::mem::take(&mut self.cronjobs) {
             failed |= worker.shutdown().is_err();
         }
@@ -161,6 +171,24 @@ impl Services {
 // Worker::drop joins threads when the runtime-owned services are dropped.
 
 impl<A> Runtime<A> {
+    /// Own one live-authorized cluster reconciliation worker per tenant.
+    pub fn start_cron_reconcile_worker<I, C>(&mut self, identity: Arc<I>, options: super::cron_reconcile_worker::Options, cluster: C) -> Result<(), Error>
+    where I: IdentityVerifier + Send + Sync + 'static, C: crate::cron::Cluster + Send + 'static {
+        options.validate()?;
+        if options.backend.active(true, cluster.ready()) != Ok(crate::cron::Driver::Knative) { return Err(Error::Unavailable); }
+        let (tenant, _) = super::queue_runs::authorize(identity.as_ref(), &super::loop_http::Services {
+            database:&self.database,opa:&self.opa,roles:&self.roles,
+        }, "cronjobs:write").map_err(|r| if r.status==503 {Error::Unavailable}else{Error::Forbidden})?;
+        if self.loops.cron_reconcile.contains_key(&tenant) { return Err(Error::Conflict); }
+        let context = Runtime {
+            execution_publisher:self.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),
+            database:self.database.clone(),opa:self.opa.clone(),roles:self.roles.clone(),workers:self.workers.clone(),
+            routing:self.routing.clone(),local_bearer:None,local_runtime:None,
+        };
+        let worker = super::cron_reconcile_worker::Worker::start(context,identity,tenant.clone(),options,cluster)?;
+        self.loops.cron_reconcile.insert(tenant,worker);
+        Ok(())
+    }
     /// Start one bounded cronjob poller per workspace. The verifier is called on
     /// every page; status/stop retain the cursor and uncertain attempt IDs.
     pub fn start_cronjob_worker<I: IdentityVerifier + Send + Sync + 'static>(

@@ -2308,7 +2308,7 @@ fn exercise_conversation_runtime(
     exercise_funnel_state(db, &runtime, now);
     exercise_cronjob_history(db, &runtime, now);
     exercise_cronjob_create(db, &runtime, now);
-    exercise_cronjob_reconcile(db, &runtime, now);
+    exercise_cronjob_reconcile(db, &mut runtime, now);
     exercise_cronjob_trigger(db, &runtime, now);
     exercise_workflow_monitor(db, &runtime, now);
     exercise_analytics_reports(db, &runtime, now);
@@ -9467,7 +9467,7 @@ fn exercise_cronjob_worker<A>(db:&Database,runtime:&mut codetether_api::postgres
     probe.batch("DELETE FROM autonomous_decisions WHERE tenant_id='cronjob-worker'; DELETE FROM cronjobs WHERE tenant_id='cronjob-worker'; DELETE FROM tasks WHERE tenant_id='cronjob-worker'; DELETE FROM workspaces WHERE tenant_id='cronjob-worker'; DELETE FROM tenants WHERE id='cronjob-worker';").unwrap();
 }
 
-fn exercise_cronjob_reconcile<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+fn exercise_cronjob_reconcile<A>(db:&Database,runtime:&mut codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
     use codetether_api::{cron::{self,Cluster,ClusterError},json::{self,Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{cronjob_reconcile::{reconcile,Request},loop_http::Services,execution_claim::Error}};
     struct Identity;
     impl IdentityVerifier for Identity {fn verify(&self)->Result<Object,AccessError>{let Value::Object(v)=json::parse(r#"{"user_id":"test","roles":["admin"],"tenant_id":"t1","auth_source":"keycloak","scopes":[]}"#).unwrap()else{panic!()};Ok(v)}}
@@ -9515,5 +9515,37 @@ fn exercise_cronjob_reconcile<A>(db:&Database,runtime:&codetether_api::postgres:
     let stopped=scan(&Identity,None,100,&mut fake).unwrap();
     assert_eq!(stopped.halted,Some((job.into(),Error::OutcomeUnknown)));assert!(stopped.next_cursor.is_none());assert_eq!(fake.writes,before+1);
     conn.query("DELETE FROM cronjobs WHERE id=$1 OR id=$2",&[Some(other),Some(foreign)]).unwrap();
+    use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+    struct Live(AtomicBool);
+    impl IdentityVerifier for Live { fn verify(&self)->Result<Object,AccessError>{
+        if self.0.load(Ordering::SeqCst) { Err(AccessError::Unauthenticated) } else { Identity.verify() }
+    }}
+    let live=Arc::new(Live(AtomicBool::new(false)));
+    let options=|interval|codetether_api::postgres::cron_reconcile_worker::Options{
+        interval,page_size:1,backend:backend.clone(),config:cron::Config::from_lookup(|key|if key=="CRON_INTERNAL_TOKEN"{Some("test-only".into())}else{None}).unwrap(),
+    };
+    let wait=|runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,halt:bool|{
+        let deadline=std::time::Instant::now()+Duration::from_secs(10);
+        loop {
+            let status=runtime.loops.cron_reconcile_status("t1").unwrap().unwrap();
+            if if halt {status.halted.is_some()} else {status.reconciled>0} {break status;}
+            assert!(std::time::Instant::now()<deadline,"{status:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    runtime.start_cron_reconcile_worker(live.clone(),options(Duration::from_millis(20)),Fake{writes:0,fail:false}).unwrap();
+    assert!(matches!(runtime.start_cron_reconcile_worker(live.clone(),options(Duration::from_millis(20)),Fake{writes:0,fail:false}),Err(Error::Conflict)));
+    wait(runtime,false);
+    live.0.store(true,Ordering::SeqCst);
+    assert_eq!(wait(runtime,true).halted,Some(Error::Forbidden));
+    runtime.loops.stop_cron_reconcile("t1").unwrap();
+    live.0.store(false,Ordering::SeqCst);
+    runtime.start_cron_reconcile_worker(live.clone(),options(Duration::from_millis(20)),Fake{writes:0,fail:true}).unwrap();
+    let halted=wait(runtime,true);assert_eq!(halted.halted,Some(Error::OutcomeUnknown));assert_eq!(halted.halted_job.as_deref(),Some(job));
+    runtime.loops.stop_cron_reconcile("t1").unwrap();
+    runtime.start_cron_reconcile_worker(live,options(Duration::from_secs(3600)),Fake{writes:0,fail:false}).unwrap();
+    wait(runtime,false);
+    let started=std::time::Instant::now();runtime.loops.shutdown().unwrap();
+    assert!(started.elapsed()<Duration::from_secs(2));assert!(runtime.loops.cron_reconcile_status("t1").unwrap().is_none());
     conn.query("DELETE FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap();
 }

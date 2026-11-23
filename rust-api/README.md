@@ -1545,3 +1545,11 @@ Reports retain acknowledged results, per-job conflicts, and the continuation
 cursor. Loss of authorization, unavailable dependencies, or uncertain writes
 halt the page without a continuation cursor, retaining the affected job ID for
 operator reconciliation. Automatic polling/startup wiring remains pending.
+
+`Runtime::start_cron_reconcile_worker` owns a tenant's periodic cluster
+reconciliation. The supplied cluster adapter and cron configuration stay with
+the worker, which reauthorizes the pinned tenant before every page. Duplicate
+starts are rejected. Status includes reconciliation/failure counts, cursor,
+halt reason, and the affected job ID when a page halts. Stop and runtime shutdown
+wake the polling interval and join the thread. This completes the lifecycle API;
+executable configuration of the cluster gateway is still pending.
