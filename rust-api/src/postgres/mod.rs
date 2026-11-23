@@ -864,3 +864,5 @@ pub mod github_review_completed;
 pub mod github_review_runtime;
 
 pub mod github_review_reconcile;
+
+pub mod github_review_recovery;

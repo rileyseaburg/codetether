@@ -16731,6 +16731,15 @@ fn github_review_publications_are_durable_and_single_attempt() {
     let Admission::Send(_lost_capability)=reserve(&config,&binding,"crashed",42,"result",|_|Ok(())).unwrap() else {panic!("new")};
     c.batch("UPDATE github_review_publications SET created_at=NOW()-INTERVAL '30 days',updated_at=NOW()-INTERVAL '30 days' WHERE operation='crashed'").unwrap();
     assert!(matches!(reserve(&config,&binding,"crashed",42,"result",|_|Ok(())).unwrap(),Admission::Existing(s) if s=="reserved"));
+    use codetether_api::postgres::github_review_recovery::pending;
+    assert!(matches!(pending(&config,&binding,0,|_|Ok(())),Err(Error::Invalid)));
+    assert!(matches!(pending(&config,&binding,1,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    let first=pending(&config,&binding,1,|_|Ok(())).unwrap();
+    let second=pending(&config,&binding,1,|_|Ok(())).unwrap();
+    assert_eq!(first.len(),1);assert_eq!(second.len(),1);assert_ne!(first[0].operation,second[0].operation);
+    let remaining=pending(&config,&binding,32,|_|Ok(())).unwrap();
+    assert_eq!(remaining.len(),3);assert!(remaining.iter().all(|r|r.operation!="final:task-1" && r.operation!="rejected"));
+
 }
 
 fn exercise_github_review_publish<A:codetether_api::postgres::conversation_runtime::Authenticate>(
@@ -16823,9 +16832,14 @@ fn exercise_github_review_reconcile<A:codetether_api::postgres::conversation_run
         assert!(matches!(runtime.reconcile_github_review(binding,&gateway,message,&target,credential),Err(Error::Conflict)));
         assert_eq!(runtime.publish_github_review(binding,&gateway,message,credential).unwrap(),Outcome::Existing("unknown".into()));
     }
-    assert!(runtime.discover_github_review(binding,&gateway,message,"codetether",credential).unwrap().is_none());
+    let pending=codetether_api::postgres::github_review_recovery::pending(&runtime.database,binding,32,|_|Ok(())).unwrap();
+    assert_eq!(pending.len(),1);assert_eq!(pending[0].operation,message.operation);assert_eq!(pending[0].body,message.review.body);assert_eq!(pending[0].commit,message.review.commit);
+    let recovered=runtime.recover_github_reviews(binding,&gateway,"codetether",credential,32).unwrap();
+    assert_eq!(recovered.len(),1);assert_eq!(recovered[0].operation,message.operation);assert!(matches!(recovered[0].result,Ok(None)));
     assert_eq!(runtime.publish_github_review(binding,&gateway,message,credential).unwrap(),Outcome::Existing("unknown".into()));
-    assert_eq!(runtime.discover_github_review(binding,&gateway,message,"codetether",credential).unwrap().unwrap().id,20);
+    let recovered=runtime.recover_github_reviews(binding,&gateway,"codetether",credential,32).unwrap();
+    assert_eq!(recovered.len(),1);assert!(matches!(recovered[0].result,Ok(Some(20))));
+    assert!(runtime.recover_github_reviews(binding,&gateway,"codetether",credential,32).unwrap().is_empty());
     assert_eq!(runtime.reconcile_github_review(binding,&gateway,message,&target,credential).unwrap().id,20);
     server.join().unwrap();
     assert_eq!(runtime.publish_github_review(binding,&gateway,message,credential).unwrap(),Outcome::Existing("sent".into()));

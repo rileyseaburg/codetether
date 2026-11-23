@@ -71,6 +71,15 @@ IDs, malformed responses, and an exhausted search bound leave the attempt
 unresolved. No match also leaves it unresolved; absence is never permission to
 repost.
 
+`Runtime::recover_github_reviews` selects up to 32 reserved/unknown attempts
+from the publication ledger and runs discovery using each original stored
+payload. It reports each outcome independently and excludes sent/rejected
+attempts. The selection transaction checks tenant/workspace authorization and
+uses row locks with `SKIP LOCKED`. Migration 111 adds `last_recovery_at` so batches
+rotate through unresolved attempts instead of starving newer work. This timestamp
+only controls read-only recovery scheduling; it never renews a send permit or
+allows a POST retry. Automatic startup scheduling remains to be wired.
+
 ## GitHub comment transport
 
 `github::Client::post_issue_comment` posts issue and PR discussion comments
