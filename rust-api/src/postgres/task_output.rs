@@ -38,7 +38,12 @@ pub fn append(
     let mut conn = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut conn, "BEGIN", Transaction::InTransaction)?;
     if one(&mut conn,"SELECT jsonb_build_object('id',worker_id) FROM workers WHERE worker_id=$1 AND tenant_id=$2 AND status='active' FOR SHARE", &[Some(&worker.id),Some(&worker.tenant)])?.is_none() { return Err(Error::Forbidden); }
-    let owned = one(&mut conn,include_str!("../../sql/lock_output_task.sql"), &[Some(task),Some(&worker.tenant)])?.ok_or(Error::Forbidden)?;
+    let owned = one(
+        &mut conn,
+        include_str!("../../sql/lock_output_task.sql"),
+        &[Some(task), Some(&worker.tenant)],
+    )?
+    .ok_or(Error::Forbidden)?;
     if text(&owned, "worker_id")? != Some(&worker.id) {
         return Err(Error::Forbidden);
     }
@@ -79,9 +84,9 @@ pub fn read(
     tenant: &str,
     task: &str,
     since: i64,
-    authorize: impl FnOnce(&Object) -> Result<(), Error>,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<Option<Object>, Error> {
-    read_limit(config, tenant, task, since, 100, authorize)
+    read_limit(config, tenant, task, since, 100, None, authorize)
 }
 /// Read a single durable frame for demand-driven SSE delivery.
 pub fn read_one(
@@ -89,9 +94,25 @@ pub fn read_one(
     tenant: &str,
     task: &str,
     since: i64,
-    authorize: impl FnOnce(&Object) -> Result<(), Error>,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<Option<Object>, Error> {
-    read_limit(config, tenant, task, since, 1, authorize)
+    read_limit(config, tenant, task, since, 1, None, authorize)
+}
+/// Read one task chunk only while the task belongs to the requested workspace.
+/// Authorization sees both locked resources before output is fetched. Cursors
+/// remain task-local; callers must not reuse one task's cursor for another.
+pub fn read_workspace_one(
+    config: &Config,
+    tenant: &str,
+    workspace: &str,
+    task: &str,
+    since: i64,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Option<Object>, Error> {
+    if workspace.is_empty() || workspace.len() > 1024 || workspace.contains('\0') {
+        return Err(Error::Invalid);
+    }
+    read_limit(config, tenant, task, since, 1, Some(workspace), authorize)
 }
 fn read_limit(
     config: &Config,
@@ -99,21 +120,45 @@ fn read_limit(
     task: &str,
     since: i64,
     limit: usize,
-    authorize: impl FnOnce(&Object) -> Result<(), Error>,
+    workspace: Option<&str>,
+    mut authorize: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<Option<Object>, Error> {
     if tenant.is_empty() || task.is_empty() || task.len() > 1024 || since < 0 {
         return Err(Error::Invalid);
     }
     let mut conn = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut conn, "BEGIN", Transaction::InTransaction)?;
+    // Workspace-first locking agrees with workspace admission/mutation paths.
+    // Merely reading metadata does not authorize any output.
+    let owner = if let Some(workspace) = workspace {
+        let Some(owner) = one(
+            &mut conn,
+            "SELECT jsonb_build_object('id',id,'tenant_id',tenant_id,'type','workspace','worker_id',worker_id) FROM workspaces WHERE id=$1 AND tenant_id=$2 FOR SHARE",
+            &[Some(workspace), Some(tenant)],
+        )?
+        else {
+            return Ok(None);
+        };
+        Some(owner)
+    } else {
+        None
+    };
     let Some(resource) = one(
         &mut conn,
-        "SELECT jsonb_build_object('id',id,'tenant_id',tenant_id,'status',status,'type','task') FROM tasks WHERE id=$1 AND tenant_id=$2 FOR SHARE",
+        "SELECT jsonb_build_object('id',id,'tenant_id',tenant_id,'status',status,'type','task','workspace_id',workspace_id) FROM tasks WHERE id=$1 AND tenant_id=$2 FOR SHARE",
         &[Some(task), Some(tenant)],
     )?
     else {
         return Ok(None);
     };
+    if let Some(workspace) = workspace
+        && text(&resource, "workspace_id")? != Some(workspace)
+    {
+        return Ok(None);
+    }
+    if let Some(owner) = owner.as_ref() {
+        authorize(owner)?;
+    }
     authorize(&resource)?;
     let status = resource.get("status").cloned().ok_or(Error::Unavailable)?;
     let found = rows(

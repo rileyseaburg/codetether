@@ -8474,6 +8474,28 @@ fn task_output_is_durable_serialized_and_run_fenced() {
     });
     assert!(task_output::read(&config,"foreign","output-task",0,|_|panic!("cross-tenant authorization" )).unwrap().is_none());
     assert_eq!(task_output::read(&config,&worker.tenant,"output-task",0,|_|Err(execution_claim::Error::Forbidden)),Err(execution_claim::Error::Forbidden));
+    setup.batch("INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('output-workspace','Output','/output','output-tenant'),('other-output-workspace','Other','/other','output-tenant'); UPDATE tasks SET workspace_id='output-workspace' WHERE id='output-task';").unwrap();
+    let mut resources = Vec::new();
+    let scoped=task_output::read_workspace_one(&config,&worker.tenant,"output-workspace","output-task",1,|resource| {resources.push(resource["type"].clone());Ok(())}).unwrap().unwrap();
+    assert_eq!(resources,vec![Value::String("workspace".into()),Value::String("task".into())]);
+    assert_eq!(scoped["next_cursor"],Value::from(2_i64));
+    assert_eq!(scoped["has_more"],Value::Bool(true));
+    let Value::Array(chunks)=&scoped["outputs"] else {panic!()}; assert_eq!(chunks.len(),1);
+    // A caller's cursor never grants access to a different workspace or tenant.
+    for (tenant,workspace) in [("foreign","output-workspace"),("output-tenant","other-output-workspace"),("output-tenant","missing")] {
+        assert!(task_output::read_workspace_one(&config,tenant,workspace,"output-task",1,|_|panic!("mismatched scope authorized")).unwrap().is_none());
+    }
+    for denied in ["workspace","task"] {
+        assert_eq!(task_output::read_workspace_one(&config,&worker.tenant,"output-workspace","output-task",1,|resource| {
+            if resource["type"]==Value::String(denied.into()) {Err(execution_claim::Error::Forbidden)} else {Ok(())}
+        }),Err(execution_claim::Error::Forbidden));
+    }
+    let tail=task_output::read_workspace_one(&config,&worker.tenant,"output-workspace","output-task",9,|_|Ok(())).unwrap().unwrap();
+    assert_eq!(tail["outputs"],Value::Array(vec![]));assert_eq!(tail["next_cursor"],Value::from(9_i64));
+    // Reassignment invalidates an earlier workspace's replay cursor.
+    setup.batch("UPDATE tasks SET workspace_id='other-output-workspace' WHERE id='output-task';").unwrap();
+    assert!(task_output::read_workspace_one(&config,&worker.tenant,"output-workspace","output-task",1,|_|panic!("stale workspace binding")).unwrap().is_none());
+    setup.batch("UPDATE tasks SET workspace_id='output-workspace' WHERE id='output-task';").unwrap();
     let page=task_output::read(&config,&worker.tenant,"output-task",1,|_|Ok(())).unwrap().unwrap();
     let Value::Array(outputs)=&page["outputs"] else {panic!()};
     assert_eq!(outputs.len(),8); assert_eq!(page["next_cursor"],Value::from(9_i64));

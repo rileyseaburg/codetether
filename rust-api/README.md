@@ -9107,3 +9107,19 @@ and header injection. The fixture is data only; the Rust tests do not run Python
 This is the formatter, not a connected workspace stream: the Python workspace
 SSE routes remain until native source polling, replay, live authorization, and
 HTTP routing are implemented and verified.
+
+### Workspace-scoped output replay
+
+`postgres::task_output::read_workspace_one` reads one durable output chunk after
+a task-local cursor. It locks the requested tenant/workspace and task, verifies
+the task still belongs to that workspace, and invokes authorization for both
+resources before fetching output. Missing or mismatched ownership returns no
+record; denial returns an error. The result uses the existing bounded output
+page format, with a cursor that advances only for returned chunks. An idle
+page preserves its cursor for the next poll.
+
+This primitive does not create a global workspace cursor: concurrent tasks have
+independent sequences. Stream wiring must retain that distinction and recheck
+identity and authority before delivery, as the task output stream already does.
+The workspace SSE route is not yet replaced. PostgreSQL tests cover the scope
+checks, both authorization gates, cursor progression, and task reassignment.
