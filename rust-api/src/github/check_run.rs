@@ -72,15 +72,10 @@ pub enum Error {
 pub struct Receipt {
     pub id: u64,
 }
-impl Client {
-    /// Updating first verifies the stored check's repository, head, external ID,
-    /// and app. A check ID supplied by worker metadata is never sufficient.
-    pub fn publish_check(
-        &self,
-        check: &Check<'_>,
-        existing: Option<u64>,
-        mut authorize: impl FnMut() -> Result<(), Error>,
-    ) -> Result<Receipt, Error> {
+impl Check<'_> {
+    pub(crate) fn payload(&self, repository: &str, existing: Option<u64>) -> Result<Object, Error> {
+        super::checkout::repository(repository).map_err(|_| Error::Invalid)?;
+        let check = self;
         if !bounded(check.name, 100, false)
             || !bounded(check.external_id, 255, false)
             || !bounded(check.title, 80, false)
@@ -108,27 +103,9 @@ impl Client {
         }
         if check
             .details_url
-            .is_some_and(|url| !details_url(&self.repository, url))
+            .is_some_and(|url| !details_url(repository, url))
         {
             return Err(Error::Invalid);
-        }
-        let path = existing.map_or_else(
-            || format!("{}/check-runs", self.path),
-            |id| format!("{}/check-runs/{id}", self.path),
-        );
-        if let Some(id) = existing {
-            authorize()?;
-            let response = self
-                .http
-                .get_github_json(&path)
-                .map_err(|_| Error::Unavailable)?;
-            if response.status != 200 {
-                return Err(Error::Unavailable);
-            }
-            let row = parse(&response.body).map_err(|_| Error::Mismatch)?;
-            if identity(&row, &self.repository, check) != Some(id) {
-                return Err(Error::Mismatch);
-            }
         }
         let mut payload = Object::from([
             ("name".into(), Value::String(check.name.into())),
@@ -165,6 +142,37 @@ impl Client {
         ] {
             if let Some(value) = value {
                 payload.insert(key.into(), Value::String(value.into()));
+            }
+        }
+        Ok(payload)
+    }
+}
+impl Client {
+    /// Updating first verifies the stored check's repository, head, external ID,
+    /// and app. A check ID supplied by worker metadata is never sufficient.
+    pub fn publish_check(
+        &self,
+        check: &Check<'_>,
+        existing: Option<u64>,
+        mut authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<Receipt, Error> {
+        let payload = check.payload(&self.repository, existing)?;
+        let path = existing.map_or_else(
+            || format!("{}/check-runs", self.path),
+            |id| format!("{}/check-runs/{id}", self.path),
+        );
+        if let Some(id) = existing {
+            authorize()?;
+            let response = self
+                .http
+                .get_github_json(&path)
+                .map_err(|_| Error::Unavailable)?;
+            if response.status != 200 {
+                return Err(Error::Unavailable);
+            }
+            let row = parse(&response.body).map_err(|_| Error::Mismatch)?;
+            if identity(&row, &self.repository, check) != Some(id) {
+                return Err(Error::Mismatch);
             }
         }
         let body = json::encode(&Value::Object(payload));

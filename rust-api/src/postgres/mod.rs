@@ -898,3 +898,5 @@ pub mod github_status_publish;
 pub mod github_status_task;
 
 pub mod github_status_scheduler;
+
+pub mod github_checks;
