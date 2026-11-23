@@ -252,6 +252,7 @@ mod tests {
                 batch_size: 1,
                 auto_merge: false,
                 publisher: Mode::Checks,
+                progress_interval_seconds: None,
             },
         }
     }
@@ -362,6 +363,7 @@ mod tests {
             fixes: vec![],
             merges: None,
             publications: Ok(github_workflow::Publications::Off),
+            progress_comments: Ok(vec![]),
         }
     }
     fn worker(

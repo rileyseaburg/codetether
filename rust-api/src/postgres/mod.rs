@@ -910,3 +910,5 @@ pub mod github_check_scheduler;
 pub mod github_worker;
 
 pub mod github_progress;
+
+pub mod github_progress_scheduler;

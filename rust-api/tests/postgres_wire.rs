@@ -16352,7 +16352,7 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
         }
     });
     let token=codetether_api::github::installation_token::exchange(address,"synthetic.app.jwt",7,"owner/repo",||Ok(()),||Ok(now.clone())).unwrap();
-    let options=codetether_api::postgres::github_workflow::Options{app_slug:"codetether".into(),batch_size:1,auto_merge:false,publisher:codetether_api::github::publisher_mode::Mode::Off};
+    let options=codetether_api::postgres::github_workflow::Options{app_slug:"codetether".into(),batch_size:1,auto_merge:false,publisher:codetether_api::github::publisher_mode::Mode::Off,progress_interval_seconds:None};
     let cycle_gateway=codetether_api::postgres::github_publish::Gateway{address,token:&token};
     let invalid=codetether_api::postgres::github_workflow::Options{batch_size:0,..options.clone()};
     let error=runtime.tick_github_workflow(&binding,&cycle_gateway,&credential,&invalid).unwrap_err();
@@ -16368,6 +16368,7 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
     assert_eq!(report.completed_task,codetether_api::postgres::github_success_runtime::Outcome::Idle);
     assert_eq!(report.review,codetether_api::postgres::github_review_runtime::Outcome::Idle);
     assert!(matches!(report.publications,Ok(codetether_api::postgres::github_workflow::Publications::Off)));
+    assert!(report.progress_comments.unwrap().is_empty());
     let codetether_api::postgres::github_process::Outcome::Admitted(admitted)=report.inbox else{panic!("expected admission")};
     use codetether_api::postgres::github_publish::{Gateway,Message,Outcome as Publication};
     let gateway=Gateway{address,token:&token};
@@ -17491,7 +17492,7 @@ fn exercise_github_task_status<A:codetether_api::postgres::conversation_runtime:
         }
     });
     let gateway=Gateway{address,token};
-    let options=codetether_api::postgres::github_workflow::Options{app_slug:"codetether".into(),batch_size:32,auto_merge:false,publisher:codetether_api::github::publisher_mode::Mode::Statuses};
+    let options=codetether_api::postgres::github_workflow::Options{app_slug:"codetether".into(),batch_size:32,auto_merge:false,publisher:codetether_api::github::publisher_mode::Mode::Statuses,progress_interval_seconds:None};
     let codetether_api::postgres::github_workflow::Publications::Statuses(outcomes)=runtime.publish_github_progress(binding,&gateway,credential,&options).unwrap() else{panic!("statuses mode")};
     assert_eq!(outcomes.len(),expected_count);
     assert!(outcomes.iter().all(|p|matches!(p.result,Ok(Outcome::Sent(_)))));
@@ -17747,7 +17748,7 @@ fn exercise_github_check_batch<A:codetether_api::postgres::conversation_runtime:
             write!(stream,"HTTP/1.1 201 Created\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
         }
     });
-    let gateway=Gateway{address,token};let options=Options{app_slug:"codetether".into(),batch_size:32,auto_merge:false,publisher:Mode::Off};
+    let gateway=Gateway{address,token};let options=Options{app_slug:"codetether".into(),batch_size:32,auto_merge:false,publisher:Mode::Off,progress_interval_seconds:None};
     assert!(matches!(runtime.publish_github_progress(binding,&gateway,credential,&options).unwrap(),Publications::Off));
     let options=Options{publisher:Mode::Checks,..options};
     let Publications::Checks(outcomes)=runtime.publish_github_progress(binding,&gateway,credential,&options).unwrap() else{panic!("checks mode")};
@@ -17796,7 +17797,19 @@ fn exercise_github_progress<A:codetether_api::postgres::conversation_runtime::Au
         write!(stream,"HTTP/1.1 201 Created\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
     });
     let gateway=Gateway{address,token};
-    assert!(matches!(runtime.report_github_task_progress(binding,&gateway,&completed.task,3600,credential).unwrap(),Outcome::Sent(r) if r.id==1201));
+    let now=Timestamp::now_naive_utc().unwrap();
+    use codetether_api::postgres::{github_progress_scheduler::pending,github_workflow::Options};
+    assert_eq!(pending(&runtime.database,binding,32,3600,&now,|_|Ok(())).unwrap(),vec![completed.task.clone()]);
+    assert!(matches!(pending(&runtime.database,binding,0,3600,&now,|_|Ok(())),Err(Error::Invalid)));
+    assert!(matches!(pending(&runtime.database,binding,32,59,&now,|_|Ok(())),Err(Error::Invalid)));
+    assert!(matches!(pending(&runtime.database,binding,32,3600,&now,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    let mut options=Options{app_slug:"codetether".into(),batch_size:32,auto_merge:false,publisher:codetether_api::github::publisher_mode::Mode::Off,progress_interval_seconds:None};
+    assert!(runtime.publish_github_progress_comments(binding,&gateway,credential,&options).unwrap().is_empty());
+    options.progress_interval_seconds=Some(3600);
+    let results=runtime.publish_github_progress_comments(binding,&gateway,credential,&options).unwrap();
+    assert_eq!(results.len(),1);assert_eq!(results[0].task,completed.task);
+    assert!(matches!(&results[0].result,Ok(Outcome::Sent(r)) if r.id==1201));
+    assert!(runtime.publish_github_progress_comments(binding,&gateway,credential,&options).unwrap().is_empty());
     server.join().unwrap();
     c.query("UPDATE task_runs SET task_progress='{\"progress_pct\":75}'::jsonb WHERE id=$1",&[Some(&completed.run)]).unwrap();
     assert_eq!(runtime.report_github_task_progress(binding,&gateway,&completed.task,3600,credential).unwrap(),Outcome::Existing("sent".into()));

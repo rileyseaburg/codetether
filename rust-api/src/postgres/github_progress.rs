@@ -22,6 +22,17 @@ pub struct Prepared {
     pub number: u64,
     pub body: String,
 }
+pub(super) fn window(interval_seconds: u32, now: &Timestamp) -> Result<i128, Error> {
+    if !(60..=3600).contains(&interval_seconds) {
+        return Err(Error::Invalid);
+    }
+    let epoch = Timestamp::from_epoch_seconds(0.0).map_err(|_| Error::Invalid)?;
+    let elapsed = now.elapsed_utc_micros(&epoch);
+    if elapsed < 0 {
+        return Err(Error::Invalid);
+    }
+    Ok(elapsed / (i128::from(interval_seconds) * 1_000_000))
+}
 pub fn prepare(
     config: &Config,
     binding: &Binding<'_>,
@@ -51,12 +62,7 @@ pub fn prepare(
         .filter(|v| *v > 0 && *v <= i64::MAX as u64)
         .ok_or(Error::Invalid)?;
     let run = text(&snapshot.run, "id")?.ok_or(Error::Invalid)?;
-    let epoch = Timestamp::from_epoch_seconds(0.0).map_err(|_| Error::Invalid)?;
-    let elapsed = now.elapsed_utc_micros(&epoch);
-    if elapsed < 0 {
-        return Err(Error::Invalid);
-    }
-    let window = elapsed / (i128::from(interval_seconds) * 1_000_000);
+    let window = window(interval_seconds, now)?;
     let body = progress_comment::from_run(task, &snapshot.run, now).map_err(|_| Error::Invalid)?;
     Ok(Prepared {
         operation: format!("progress:{task}:{run}:{window}"),

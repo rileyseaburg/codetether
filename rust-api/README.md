@@ -476,9 +476,15 @@ ownership or route a comment.
 admission and recorded running task/run. It uses one comment-ledger operation
 per task run and configured UTC window (60–3600 seconds), rechecks the snapshot
 before reserving and posting, and suppresses repeat writes even when checkpoint
-text changes within the window. Periodic discovery remains to be connected; the
-Python service currently calls `find_runs_needing_github_comment`, for which the
-repository's SQL contains no definition.
+text changes within the window. Bounded discovery selects running tasks from
+immutable clone, build, review and fix admissions, checks workspace access,
+and excludes every already-recorded operation, including uncertain sends.
+The workflow cycle reports progress-comment results separately from Checks
+and commit statuses. Set `Options::progress_interval_seconds` to `Some(60..=3600)`
+to enable it or `None` to disable it; each cycle handles at most `batch_size`
+tasks. These are UTC windows, not a minimum elapsed delay between comments.
+The service host still needs the signing integration described above before
+this replaces the Python background service at startup.
 
 ## Agent provenance verifier
 

@@ -10,7 +10,7 @@ use super::{
     github_publish::Gateway,
     github_review_recovery, github_review_runtime, github_success_runtime,
 };
-use super::{github_check_scheduler, github_status_scheduler};
+use super::{github_check_scheduler, github_progress_scheduler, github_status_scheduler};
 use crate::{github::publisher_mode::Mode, http::Request};
 #[derive(Clone, Debug)]
 pub struct Options {
@@ -18,10 +18,14 @@ pub struct Options {
     pub batch_size: u32,
     pub auto_merge: bool,
     pub publisher: Mode,
+    pub progress_interval_seconds: Option<u32>,
 }
 impl Options {
     pub fn validate(&self) -> Result<(), Error> {
-        if !(1..=32).contains(&self.batch_size)
+        if self
+            .progress_interval_seconds
+            .is_some_and(|n| !(60..=3600).contains(&n))
+            || !(1..=32).contains(&self.batch_size)
             || self.app_slug.is_empty()
             || self.app_slug.len() > 100
             || !self
@@ -63,8 +67,28 @@ pub struct Report {
     pub merges: Option<Vec<github_merge_scheduler::Processed>>,
     /// Publication failures are reported without undoing completed workflow work.
     pub publications: Result<Publications, Error>,
+    pub progress_comments: Result<Vec<github_progress_scheduler::Processed>, Error>,
 }
 impl<A: Authenticate> Runtime<A> {
+    pub fn publish_github_progress_comments(
+        &self,
+        binding: &Binding<'_>,
+        gateway: &Gateway<'_>,
+        credential: &Request,
+        options: &Options,
+    ) -> Result<Vec<github_progress_scheduler::Processed>, Error> {
+        options.validate()?;
+        match options.progress_interval_seconds {
+            None => Ok(vec![]),
+            Some(interval) => self.process_github_progress_comments(
+                binding,
+                gateway,
+                credential,
+                interval,
+                options.batch_size,
+            ),
+        }
+    }
     pub fn publish_github_progress(
         &self,
         binding: &Binding<'_>,
@@ -175,6 +199,8 @@ impl<A: Authenticate> Runtime<A> {
             None
         };
         let publications = self.publish_github_progress(binding, gateway, credential, options);
+        let progress_comments =
+            self.publish_github_progress_comments(binding, gateway, credential, options);
         Ok(Report {
             recovered_reviews,
             recovered_merges,
@@ -185,6 +211,7 @@ impl<A: Authenticate> Runtime<A> {
             fixes,
             merges,
             publications,
+            progress_comments,
         })
     }
 }
@@ -198,8 +225,19 @@ mod tests {
             batch_size: 8,
             auto_merge: false,
             publisher: Mode::Checks,
+            progress_interval_seconds: Some(300),
         };
         assert!(options.validate().is_ok());
+        for seconds in [0, 59, 3601] {
+            assert!(
+                Options {
+                    progress_interval_seconds: Some(seconds),
+                    ..options.clone()
+                }
+                .validate()
+                .is_err()
+            );
+        }
         for batch_size in [0, 33, u32::MAX] {
             assert!(
                 Options {
