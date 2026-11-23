@@ -4,6 +4,25 @@ This is CodeTether's standard-library-only Rust control plane. It has no third-p
 
 **The application has not cut over.** Normal executable startup applies migrations and serves the implemented APIs on loopback using issuer-bound Keycloak verification. Workload authentication and background-service startup remain incomplete. Root `make dev` now starts the Rust API and web UI; missing APIs still return migration errors. `run-all` and `dev-with-worker` also launch the native API, but end-to-end worker authentication and execution still need verification.
 
+## GitHub comment transport
+
+`github::Client::post_issue_comment` posts issue and PR discussion comments
+through the configured loopback GitHub gateway using the pinned `2026-03-10`
+API version. It uses the documented
+[issue comment endpoint](https://docs.github.com/en/rest/issues/comments?apiVersion=2026-03-10#create-an-issue-comment).
+The caller must check current authorization and token expiry in the supplied
+gate immediately before the POST. Bodies are bounded to 60,000 UTF-8 bytes.
+Successful receipts require HTTP 201, a positive comment ID, the expected issue
+URL, the exact body, and a canonical GitHub issue or PR comment URL.
+
+There are no retries or redirect following. Transport errors, unexpected status
+codes, and malformed success responses return `OutcomeUnknown`; callers must
+retain the durable publication attempt and reconcile it before another POST.
+Explicit rejection responses return their status without retaining remote error
+bodies. The durable completion publisher and its startup wiring remain to be
+implemented, so this transport alone does not retire the Python final-comment
+handlers.
+
 ## Worker release contract
 
 The Rust API accepts `POST /v1/worker/tasks/release` with `task_id`,

@@ -8,3 +8,4 @@ pub mod client;
 pub mod installation_token;
 pub mod app_jwt;
 pub mod task_plan;
+pub mod comment;

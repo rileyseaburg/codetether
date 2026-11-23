@@ -14,9 +14,9 @@ pub enum Error {
     Snapshot(checkout::Error),
 }
 pub struct Client {
-    http: LocalClient,
-    repository: String,
-    path: String,
+    pub(super) http: LocalClient,
+    pub(super) repository: String,
+    pub(super) path: String,
 }
 impl Client {
     /// Token is an installation token, supplied explicitly by the integration.
