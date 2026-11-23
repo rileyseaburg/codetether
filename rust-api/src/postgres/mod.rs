@@ -1048,3 +1048,5 @@ pub mod agent_status;
 pub mod workspace_download;
 
 pub mod workspace_sync;
+
+pub mod workspace_upload;

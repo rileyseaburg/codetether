@@ -8473,11 +8473,9 @@ characters cannot become unsigned URL parameters. Dot path segments and control
 characters are rejected. Signed URLs are bearer capabilities and, like the
 credential-bearing signer, deliberately do not implement Debug.
 
-The AWS-published presigning fixture is an exact-signature test. This module is
-storage groundwork only: the Python workspace upload/download routes remain
-until tenant authorization, object transfer, and workspace metadata updates are
-wired and verified. No object-store requests or data migrations are performed by
-the signer itself.
+The AWS-published presigning fixture is an exact-signature test. Workspace
+upload, download, and sync handlers use this signer as described below. No
+object-store requests or data migrations are performed by the signer itself.
 
 Reference: [AWS S3 query authentication](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-query-string-auth.html).
 
@@ -8517,8 +8515,8 @@ than signing arbitrary objects with the service credential.
 No query or `stream=false` returns a URL. `stream=true` returns 410: download the
 returned URL directly instead of routing tarball bytes through the API. Other
 queries and request bodies are rejected. Responses are not cached. The Python
-download handler has been removed; upload/completion handling is still being
-migrated and is not claimed complete by this change.
+download handler has been removed; direct uploads and verified sync are
+described below.
 
 ### Object metadata verification transport
 
@@ -8536,8 +8534,8 @@ response must include a valid length. Callers must still validate status and
 expected size/checksum/version before accepting an upload; metadata alone is not
 an upload-completion policy.
 
-This transport is groundwork for workspace upload completion. The Python upload route remains until direct upload is wired and verified.
-Sync acknowledgment is implemented below. Protocol basis:
+This transport verifies workspace sync acknowledgment as described below.
+Protocol basis:
 [HTTP HEAD semantics, RFC 9110](https://www.rfc-editor.org/rfc/rfc9110.html#name-head).
 
 ### Workspace sync acknowledgment
@@ -8570,6 +8568,38 @@ an inspected archive count. Acknowledgment records an observation of the mutable
 object at HEAD time; it does not pin a version or guarantee future content, and
 an ETag is not asserted to be a cryptographic content checksum.
 
-The unauthenticated Python sync handler has been removed. Direct multipart
-upload migration is still pending; this endpoint acknowledges an object already
-uploaded to storage and does not itself transfer archive bytes.
+The unauthenticated Python sync handler has been removed. This endpoint
+acknowledges an object already uploaded to storage and does not itself transfer
+archive bytes; direct upload authorization is described below.
+
+### Direct workspace uploads
+
+`POST /v1/agent/workspaces/{id}/upload` now accepts `application/json`:
+
+```json
+{"size_bytes":123}
+```
+
+A verified tenant identity with OPA `codebases:write` receives a short-lived PUT
+URL, required headers, object path, and `completed:false`. The size must be
+between 1 byte and 500 MiB. The signed URL binds the exact `Content-Length` and
+`Content-Type: application/gzip`, using the same storage configuration and expiry
+as downloads. No workspace metadata changes when a URL is issued.
+
+Upload the raw archive bytes to that URL using HTTP PUT and the returned headers;
+do not send a multipart form or the API bearer token to storage. Then POST the
+size and quoted ETag returned by storage to the workspace `/sync` endpoint.
+Only successful verification there updates `last_sync_at`. The storage bucket
+must already exist. For browser clients, configure bucket CORS for the UI origin,
+PUT, and Content-Type, and expose ETag. Browsers supply Content-Length for a known
+size Blob; callers must not use an unknown-length streaming body.
+
+This replaces the Python multipart upload handler and its workspace-specific
+MinIO client. Existing multipart callers must move to the JSON → PUT → sync
+sequence. The URL is a bearer capability valid until expiry or storage credential
+revocation; logging out does not revoke an issued URL. The destination remains
+the mutable workspace object, so overlapping uploads can replace one another.
+This flow does not claim archive inspection, immutable versioning, or atomicity
+between object storage and PostgreSQL.
+
+Signing follows [S3 Signature Version 4 query authentication](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-query-string-auth.html).

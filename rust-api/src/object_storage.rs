@@ -132,6 +132,31 @@ impl Signer {
         stamp: &str,
         expires: u32,
     ) -> Result<SignedUrl, Invalid> {
+        self.presign_inner(method, bucket, key, stamp, expires, None)
+    }
+    /// Bind a PUT capability to an exact byte count and gzip media type.
+    pub fn presign_upload(
+        &self,
+        bucket: &str,
+        key: &str,
+        stamp: &str,
+        expires: u32,
+        size: u64,
+    ) -> Result<SignedUrl, Invalid> {
+        if !(1..=524288000).contains(&size) {
+            return Err(Invalid);
+        }
+        self.presign_inner(Method::Put, Some(bucket), key, stamp, expires, Some(size))
+    }
+    fn presign_inner(
+        &self,
+        method: Method,
+        bucket: Option<&str>,
+        key: &str,
+        stamp: &str,
+        expires: u32,
+        size: Option<u64>,
+    ) -> Result<SignedUrl, Invalid> {
         if !(1..=604800).contains(&expires)
             || !stamp_valid(stamp)
             || key.is_empty()
@@ -158,12 +183,24 @@ impl Signer {
         let date = &stamp[..8];
         let scope = format!("{date}/{}/s3/aws4_request", self.region);
         let credential = format!("{}/{scope}", self.access);
+        let signed_headers = if size.is_some() {
+            "content-length;content-type;host"
+        } else {
+            "host"
+        };
+        let canonical_headers = match size {
+            Some(n) => format!(
+                "content-length:{n}\ncontent-type:application/gzip\nhost:{}\n",
+                self.host
+            ),
+            None => format!("host:{}\n", self.host),
+        };
         let mut query = vec![
             ("X-Amz-Algorithm", "AWS4-HMAC-SHA256".to_owned()),
             ("X-Amz-Credential", credential),
             ("X-Amz-Date", stamp.to_owned()),
             ("X-Amz-Expires", expires.to_string()),
-            ("X-Amz-SignedHeaders", "host".to_owned()),
+            ("X-Amz-SignedHeaders", signed_headers.to_owned()),
         ];
         if let Some(token) = &self.token {
             query.push(("X-Amz-Security-Token", token.clone()));
@@ -180,8 +217,7 @@ impl Signer {
             Method::Head => "HEAD",
         };
         let canonical = format!(
-            "{method}\n{path}\n{query}\nhost:{}\n\nhost\nUNSIGNED-PAYLOAD",
-            self.host
+            "{method}\n{path}\n{query}\n{canonical_headers}\n{signed_headers}\nUNSIGNED-PAYLOAD"
         );
         let sign = format!(
             "AWS4-HMAC-SHA256\n{stamp}\n{scope}\n{}",
@@ -210,6 +246,34 @@ mod tests {
             None,
         )
         .unwrap()
+    }
+    #[test]
+    fn upload_signature_binds_exact_size_and_media_type() {
+        // Fixture independently computed with Python hashlib/hmac and RFC3986 encoding.
+        let url = signer()
+            .presign_upload("bucket", "test.txt", "20130524T000000Z", 300, 123)
+            .unwrap();
+        assert!(
+            url.as_str()
+                .contains("X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost")
+        );
+        assert!(url.as_str().ends_with(
+            "X-Amz-Signature=c7f23789407801d4c3ca85f5f6e63382eb53f4a14289956d0c75ac5695a3523f"
+        ));
+        let different = signer()
+            .presign_upload("bucket", "test.txt", "20130524T000000Z", 300, 124)
+            .unwrap();
+        assert_ne!(url.as_str(), different.as_str());
+        assert!(
+            signer()
+                .presign_upload("bucket", "test.txt", "20130524T000000Z", 300, 0)
+                .is_err()
+        );
+        assert!(
+            signer()
+                .presign_upload("bucket", "test.txt", "20130524T000000Z", 300, 524288001)
+                .is_err()
+        );
     }
     #[test]
     fn aws_published_query_signature() {

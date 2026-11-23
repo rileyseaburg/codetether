@@ -20,7 +20,7 @@ use std::path::Path;
 pub struct Config {
     pub(crate) signer: Signer,
     pub(crate) bucket: String,
-    expires: u32,
+    pub(crate) expires: u32,
 }
 impl Config {
     pub fn new(signer: Signer, bucket: String, expires: u32) -> Option<Self> {

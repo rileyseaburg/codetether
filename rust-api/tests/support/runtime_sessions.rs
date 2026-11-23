@@ -455,6 +455,78 @@ pub(super) fn exercise(db: &Database, config: &Config, opa: &Opa) {
 
     c.batch("UPDATE workspaces SET minio_path=NULL,last_sync_at=NULL WHERE id='runtime-workspace'")
         .unwrap();
+
+    let upload = |target: &str, body: &str, revoke: bool| {
+        codetether_api::postgres::workspace_upload::handle(
+            &Request {
+                method: "POST".into(),
+                target: target.into(),
+                headers: vec![codetether_api::http::Header {
+                    name: "content-type".into(),
+                    value: b"application/json".to_vec(),
+                }],
+                trailers: vec![],
+                body: body.as_bytes().to_vec(),
+            },
+            &CredentialReader(Identity {
+                tenant: "runtime-tenant",
+                revoke,
+                calls: Cell::new(0),
+            }),
+            Services {
+                database: config,
+                opa,
+                roles: &roles,
+            },
+            Some(&storage),
+            &signing_time,
+        )
+    };
+    let upload_path = "/v1/agent/workspaces/runtime-workspace/upload";
+    let response = upload(upload_path, r#"{"size_bytes":123}"#, false);
+    assert_eq!(response.status, 200, "{:?}", decode(&response));
+    let body = decode(&response);
+    assert_eq!(body["completed"], Value::Bool(false));
+    assert_eq!(body["method"], Value::String("PUT".into()));
+    assert_eq!(body["expires_in"], Value::from(300u64));
+    let Value::String(url) = &body["url"] else {
+        panic!()
+    };
+    assert!(url.starts_with(
+        "https://storage.example.test/workspace-bucket/workspaces/runtime-workspace.tar.gz?"
+    ));
+    assert!(url.contains("X-Amz-SignedHeaders=content-length%3Bcontent-type%3Bhost"));
+    let Value::Object(headers) = &body["headers"] else {
+        panic!()
+    };
+    assert_eq!(headers["Content-Length"], Value::String("123".into()));
+    assert_eq!(
+        headers["Content-Type"],
+        Value::String("application/gzip".into())
+    );
+    assert_eq!(
+        upload(upload_path, r#"{"size_bytes":123}"#, true).status,
+        403
+    );
+    assert_eq!(
+        upload(
+            "/v1/agent/workspaces/runtime-foreign/upload",
+            r#"{"size_bytes":123}"#,
+            false
+        )
+        .status,
+        404
+    );
+    for body in [
+        r#"{"size_bytes":0}"#,
+        r#"{"size_bytes":524288001}"#,
+        r#"{"size_bytes":-1}"#,
+        r#"{"size_bytes":1.5}"#,
+        r#"{"size_bytes":1,"key":"foreign"}"#,
+    ] {
+        assert_eq!(upload(upload_path, body, false).status, 422);
+    }
+    c.batch("DO $$ BEGIN IF EXISTS(SELECT 1 FROM workspaces WHERE id='runtime-workspace' AND (last_sync_at IS NOT NULL OR minio_path IS NOT NULL)) THEN RAISE EXCEPTION 'upload capability changed workspace'; END IF; END $$").unwrap();
     let sync = |path: &str, body: &str, reply: Option<&'static str>, revoke: bool| {
         use std::{
             io::{BufRead, BufReader, Write},
