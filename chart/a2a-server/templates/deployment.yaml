@@ -54,18 +54,9 @@ spec:
           image: {{ include "a2a-server.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command:
-            - python
-            - run_server.py
-            - run
-            - --host
-            - "0.0.0.0"
-            - --port
-            - "8000"
-            {{- if .Values.app.enhanced }}
-            - --enhanced
-            {{- else }}
-            - --basic
-            {{- end }}
+            - /app/codetether-api
+            - --listen
+            - "127.0.0.1:8000"
           ports:
             - name: http
               containerPort: {{ .Values.service.targetPort }}
@@ -326,18 +317,9 @@ spec:
           image: {{ include "a2a-server.legacyImage" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command:
-            - python
-            - run_server.py
-            - run
-            - --host
-            - "0.0.0.0"
-            - --port
-            - "8000"
-            {{- if .Values.app.enhanced }}
-            - --enhanced
-            {{- else }}
-            - --basic
-            {{- end }}
+            - /app/codetether-api
+            - --listen
+            - "127.0.0.1:8000"
           ports:
             - name: http
               containerPort: {{ .Values.service.targetPort }}
@@ -594,18 +576,9 @@ spec:
           image: {{ include "a2a-server.blueGreenImage" (dict "root" $ "color" $color) }}
           imagePullPolicy: {{ $.Values.image.pullPolicy }}
           command:
-            - python
-            - run_server.py
-            - run
-            - --host
-            - "0.0.0.0"
-            - --port
-            - "8000"
-            {{- if $.Values.app.enhanced }}
-            - --enhanced
-            {{- else }}
-            - --basic
-            {{- end }}
+            - /app/codetether-api
+            - --listen
+            - "127.0.0.1:8000"
           ports:
             - name: http
               containerPort: {{ $.Values.service.targetPort }}

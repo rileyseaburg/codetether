@@ -27,12 +27,14 @@ fn run() -> Result<(), String> {
     let mut settings = BTreeMap::new();
     let mut probe_only = false;
     let mut migrate_only = false;
+    let mut health_check = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
                     "Usage: codetether-api [--listen IP:PORT] [--postgres-socket PATH | --postgres-address IP:PORT] [--postgres-user USER --postgres-database DB] [--postgres-password-env NAME] [--migrations DIR] [--migrate-only]\n       codetether-api --probe-only [--listen IP:PORT]\n\nApplies bundled migrations (or --migrations DIR) before opening the loopback listener. With no --postgres-* options, reads DATABASE_URL then A2A_DATABASE_URL. Explicit database options must be complete and override environment URLs. PostgreSQL uses local peer/trust authentication unless --postgres-password-env NAME explicitly requires SCRAM-SHA-256 with the password from that environment variable (printable ASCII only). TCP addresses must be loopback; no TLS. --migrate-only exits after migrations. --probe-only skips database setup for transport diagnostics.\n/health/live is liveness; /health and /health/ready remain 503 until services are wired."
                 );
+                println!("\nUse --check-live or --check-ready with --listen IP:PORT to check an existing loopback server without database or identity configuration.");
                 println!("\nAPI startup requires KEYCLOAK_ISSUER, KEYCLOAK_REALM, KEYCLOAK_AUDIENCE, CODETETHER_JWKS_FILE, CODETETHER_JWKS_VALID_UNTIL (UTC epoch seconds), and CODETETHER_POLICY_DATA_FILE. OPA_ADDR defaults to 127.0.0.1:8181. --migrate-only and --probe-only do not require API authentication configuration.");
                 return Ok(());
             }
@@ -44,6 +46,8 @@ fn run() -> Result<(), String> {
                     .map_err(|_| "invalid listen address")?
             }
             "--probe-only" if !probe_only => probe_only = true,
+            "--check-live" if health_check.is_none() => health_check = Some("/health/live"),
+            "--check-ready" if health_check.is_none() => health_check = Some("/health/ready"),
             "--migrate-only" if !migrate_only => migrate_only = true,
             "--postgres-socket"
             | "--postgres-address"
@@ -67,6 +71,16 @@ fn run() -> Result<(), String> {
             "only loopback listeners are enabled until identity and deployment security are wired"
                 .into(),
         );
+    }
+    if let Some(path) = health_check {
+        if probe_only || migrate_only || !settings.is_empty() || address.port() == 0 {
+            return Err("health checks require a nonzero loopback address and cannot include server or database options".into());
+        }
+        let response = http::client::LocalClient::new(address, std::time::Duration::from_secs(2))
+            .map_err(|_| "invalid health-check address")?
+            .get_json(path)
+            .map_err(|_| "health-check endpoint unavailable")?;
+        return if response.status == 200 { Ok(()) } else { Err("health-check endpoint is not healthy".into()) };
     }
     if probe_only {
         if migrate_only || !settings.is_empty() {

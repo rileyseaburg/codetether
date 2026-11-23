@@ -52,6 +52,11 @@ fn helm_includes_complete_bundle_and_sidecar_in_every_deployment_mode() {
             String::from_utf8_lossy(&output.stderr)
         );
         let rendered = String::from_utf8(output.stdout).unwrap();
+        let deployments = if bluegreen { 3 } else { 1 };
+        assert_eq!(rendered.matches("- /app/codetether-api\n").count(), deployments);
+        assert_eq!(rendered.matches("--check-live").count(), deployments * 2);
+        assert_eq!(rendered.matches("--check-ready").count(), deployments);
+        assert!(!rendered.contains("- run_server.py\n"));
         assert_eq!(
             rendered.matches("mountPath: /policies\n").count(),
             count,

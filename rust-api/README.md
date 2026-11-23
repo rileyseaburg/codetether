@@ -697,5 +697,11 @@ the normal identity/database settings for application startup. Migrations are
 embedded in the executable. The default listener is `127.0.0.1:8000` **inside
 its network namespace**: publishing a Docker port alone does not expose it.
 Use a proxy sharing that namespace. PostgreSQL and OPA must also be reachable
-through supported local endpoints. The old Helm Python command overrides and
-cluster networking still need migration before deploying this image there.
+through supported local endpoints. Helm now invokes `/app/codetether-api` in
+every deployment mode. Its default exec probes call the same binary with
+`--check-live` or `--check-ready` and `--listen 127.0.0.1:8000`; checks contact
+the existing server without loading database or identity configuration.
+Readiness remains unsuccessful while the application cutover is incomplete.
+Cluster networking and mounted native authentication configuration still need
+migration before deploying this image there. Existing values files overriding
+HTTP probes must be updated to the native exec probes.

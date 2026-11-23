@@ -152,18 +152,16 @@ resources:
 
 # Liveness and readiness probes
 livenessProbe:
-  httpGet:
-    path: /.well-known/agent-card.json
-    port: http
+  exec:
+    command: ["/app/codetether-api", "--check-live", "--listen", "127.0.0.1:8000"]
   initialDelaySeconds: 30
   periodSeconds: 10
   timeoutSeconds: 5
   failureThreshold: 3
 
 readinessProbe:
-  httpGet:
-    path: /.well-known/agent-card.json
-    port: http
+  exec:
+    command: ["/app/codetether-api", "--check-ready", "--listen", "127.0.0.1:8000"]
   initialDelaySeconds: 5
   periodSeconds: 5
   timeoutSeconds: 3
@@ -171,9 +169,8 @@ readinessProbe:
 
 # Startup probe for slow starting containers
 startupProbe:
-  httpGet:
-    path: /.well-known/agent-card.json
-    port: http
+  exec:
+    command: ["/app/codetether-api", "--check-live", "--listen", "127.0.0.1:8000"]
   initialDelaySeconds: 10
   periodSeconds: 10
   timeoutSeconds: 5
