@@ -332,6 +332,14 @@ cursor to rotate read attempts fairly. Each candidate returns its own recovery
 result. The cursor changes neither the intent state nor its permission to send;
 the batch never calls the merge transport. Background startup still needs to
 invoke this service entrypoint.
+`Runtime::tick_github_workflow` composes a bounded cycle for one trusted
+repository binding: recover reviews and merges, process one inbox event,
+publish one failed task and one completed task, publish one review, then process
+fixes and optionally approved merges. Automatic merging requires an explicit
+`auto_merge` option. Stage-level errors stop the cycle with a named phase;
+per-item recovery/fix/merge results remain available in the report. This entrypoint
+does not mint credentials or launch a thread. The service host still needs an
+approved GitHub App signing backend, token refresh, and startup wiring.
 GitHub branch protection remains authoritative.
 
 ## Agent provenance verifier

@@ -16352,8 +16352,21 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
         }
     });
     let token=codetether_api::github::installation_token::exchange(address,"synthetic.app.jwt",7,"owner/repo",||Ok(()),||Ok(now.clone())).unwrap();
-    let outcome=runtime.process_github_task(&binding,address,&token,&credential).unwrap();
-    let codetether_api::postgres::github_process::Outcome::Admitted(admitted)=outcome else{panic!("expected admission")};
+    let options=codetether_api::postgres::github_workflow::Options{app_slug:"codetether".into(),batch_size:1,auto_merge:false};
+    let cycle_gateway=codetether_api::postgres::github_publish::Gateway{address,token:&token};
+    let invalid=codetether_api::postgres::github_workflow::Options{batch_size:0,..options.clone()};
+    let error=runtime.tick_github_workflow(&binding,&cycle_gateway,&credential,&invalid).unwrap_err();
+    assert_eq!(error.phase,"configuration");assert_eq!(error.cause,Error::Invalid);
+    let wrong=Binding{tenant:"t2",..binding};
+    let error=runtime.tick_github_workflow(&wrong,&cycle_gateway,&credential,&options).unwrap_err();
+    assert_eq!(error.phase,"review_recovery");assert_eq!(error.cause,Error::Forbidden);
+    let report=runtime.tick_github_workflow(&binding,&cycle_gateway,&credential,&options).unwrap();
+    assert!(report.recovered_reviews.is_empty() && report.recovered_merges.is_empty() && report.fixes.is_empty());
+    assert!(report.merges.is_none());
+    assert_eq!(report.failed_task,codetether_api::postgres::github_failure::Outcome::Idle);
+    assert_eq!(report.completed_task,codetether_api::postgres::github_success_runtime::Outcome::Idle);
+    assert_eq!(report.review,codetether_api::postgres::github_review_runtime::Outcome::Idle);
+    let codetether_api::postgres::github_process::Outcome::Admitted(admitted)=report.inbox else{panic!("expected admission")};
     use codetether_api::postgres::github_publish::{Gateway,Message,Outcome as Publication};
     let gateway=Gateway{address,token:&token};
     let message=Message{operation:"acceptance:fixture",number:42,body:"Accepted work"};
