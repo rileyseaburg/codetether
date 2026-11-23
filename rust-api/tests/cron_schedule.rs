@@ -125,3 +125,74 @@ fn invalid_or_unsupported_syntax_is_rejected() {
         );
     }
 }
+
+fn zoned(expression: &str, after: &str, name: &str) -> String {
+    use codetether_api::cron::timezone::Zone;
+    Schedule::parse(expression)
+        .unwrap()
+        .next_in_zone(
+            &Timestamp::from_value(&Value::String(after.into())).unwrap(),
+            &Zone::system(name).unwrap(),
+        )
+        .unwrap()
+        .json_string()
+}
+
+#[test]
+fn named_zones_skip_gaps_and_preserve_both_repeated_occurrences() {
+    assert_eq!(
+        zoned("30 2 * * *", "2026-03-08T00:00:00Z", "America/New_York"),
+        "2026-03-09T06:30:00Z"
+    );
+    assert_eq!(
+        zoned("30 1 * * *", "2026-11-01T00:00:00Z", "America/New_York"),
+        "2026-11-01T05:30:00Z"
+    );
+    assert_eq!(
+        zoned("30 1 * * *", "2026-11-01T05:30:00Z", "America/New_York"),
+        "2026-11-01T06:30:00Z"
+    );
+    assert_eq!(
+        zoned("30 1 * * *", "2026-11-01T06:30:00Z", "America/New_York"),
+        "2026-11-02T06:30:00Z"
+    );
+    // After one wall time, a later UTC occurrence can have an earlier wall time.
+    assert_eq!(
+        zoned("15,45 1 * * *", "2026-11-01T05:45:00Z", "America/New_York"),
+        "2026-11-01T06:15:00Z"
+    );
+}
+
+#[test]
+fn named_zones_use_recurring_rules_and_non_hour_offsets() {
+    assert_eq!(
+        zoned("30 2 * * *", "2050-03-13T00:00:00Z", "America/New_York"),
+        "2050-03-14T06:30:00Z"
+    );
+    assert_eq!(
+        zoned("0 0 * * *", "2050-01-01T00:00:00Z", "Asia/Kathmandu"),
+        "2050-01-01T18:15:00Z"
+    );
+    assert_eq!(
+        zoned("45 1 * * *", "2026-04-04T14:45:00Z", "Australia/Lord_Howe"),
+        "2026-04-04T15:15:00Z"
+    );
+    // Samoa skipped December 30 in 2011 when crossing the international date line.
+    assert_eq!(
+        zoned("0 12 * * *", "2011-12-29T22:00:00Z", "Pacific/Apia"),
+        "2011-12-30T22:00:00Z"
+    );
+}
+
+#[test]
+fn utc_zone_agrees_with_direct_utc_evaluation() {
+    for (expression, after) in [
+        ("* * * * *", "1969-12-31T23:59:59Z"),
+        ("0 0 29 feb *", "2096-02-29T00:00:00Z"),
+        ("5,20-30/5 8-10 * jan-mar mon-fri", "2026-01-02T08:05:00Z"),
+        ("0 0 15 * mon", "2026-01-01T00:00:00Z"),
+        ("@daily", "2026-12-31T23:59:59.999999Z"),
+    ] {
+        assert_eq!(zoned(expression, after, "UTC"), next(expression, after));
+    }
+}

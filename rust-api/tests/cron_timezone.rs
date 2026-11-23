@@ -56,11 +56,11 @@ fn versions_and_exact_transition_boundaries() {
         assert_eq!(zone.offset_at(199), Ok(standard));
         assert_eq!(
             zone.offset_at(200),
-            Err(if version == 0 {
-                Error::Unspecified
+            if version == 0 {
+                Err(Error::Unspecified)
             } else {
-                Error::RecurrenceRequired
-            })
+                Ok(standard)
+            }
         );
     }
 }
@@ -146,5 +146,153 @@ fn system_database_and_path_validation() {
         "UTC\0",
     ] {
         assert!(matches!(Zone::system(name), Err(Error::Invalid)), "{name}");
+    }
+}
+
+fn recurring(text: &str, version: u8) -> Result<Zone, Error> {
+    let mut block = header(version, 0, 1, 4);
+    block.extend([0; 6]);
+    block.extend(b"UTC\0");
+    let mut bytes = block.clone();
+    bytes.extend(block);
+    bytes.extend(format!("\n{text}\n").as_bytes());
+    Zone::parse(&bytes)
+}
+fn unix(text: &str) -> i64 {
+    use codetether_api::{json::Value, timestamp::Timestamp};
+    let timestamp = Timestamp::from_value(&Value::String(text.into())).unwrap();
+    (timestamp.elapsed_utc_micros(&Timestamp::from_epoch_seconds(0.0).unwrap()) / 1_000_000) as i64
+}
+fn offset(zone: &Zone, text: &str) -> Offset {
+    zone.offset_at(unix(text)).unwrap()
+}
+
+#[test]
+fn recurring_offsets_both_hemispheres_and_fractional_changes() {
+    let north = recurring("EST5EDT,M3.2.0,M11.1.0", b'2').unwrap();
+    for (time, seconds, daylight) in [
+        ("2050-03-13T06:59:59Z", -18000, false),
+        ("2050-03-13T07:00:00Z", -14400, true),
+        ("2050-11-06T05:59:59Z", -14400, true),
+        ("2050-11-06T06:00:00Z", -18000, false),
+    ] {
+        assert_eq!(offset(&north, time), Offset { seconds, daylight }, "{time}");
+    }
+    let south = recurring("<+1030>-10:30<+11>-11,M10.1.0,M4.1.0", b'2').unwrap();
+    assert_eq!(offset(&south, "2050-01-01T00:00:00Z").seconds, 39600);
+    assert_eq!(offset(&south, "2050-07-01T00:00:00Z").seconds, 37800);
+    // Ireland models winter as negative DST.
+    let ireland = recurring("IST-1GMT0,M10.5.0,M3.5.0/1", b'2').unwrap();
+    assert_eq!(
+        offset(&ireland, "2050-01-01T00:00:00Z"),
+        Offset {
+            seconds: 0,
+            daylight: true
+        }
+    );
+    assert_eq!(
+        offset(&ireland, "2050-07-01T00:00:00Z"),
+        Offset {
+            seconds: 3600,
+            daylight: false
+        }
+    );
+    let fixed = recurring("<+0545>-5:45", b'2').unwrap();
+    assert_eq!(fixed.offset_at(i64::MAX).unwrap().seconds, 20700);
+    assert_eq!(
+        recurring("UTC0", b'2')
+            .unwrap()
+            .offset_at(i64::MIN)
+            .unwrap()
+            .seconds,
+        0
+    );
+}
+
+#[test]
+fn julian_and_ordinal_leap_days_and_default_transition_time() {
+    let julian = recurring("STD0DST,J60,J300", b'2').unwrap();
+    let ordinal = recurring("STD0DST,59,300", b'2').unwrap();
+    assert!(!offset(&julian, "2040-02-29T02:00:00Z").daylight);
+    assert!(offset(&ordinal, "2040-02-29T02:00:00Z").daylight);
+    assert!(!offset(&julian, "2040-03-01T01:59:59Z").daylight);
+    assert!(offset(&julian, "2040-03-01T02:00:00Z").daylight);
+    assert!(offset(&ordinal, "2041-03-01T02:00:00Z").daylight);
+}
+
+#[test]
+fn extended_times_year_boundaries_and_perpetual_daylight() {
+    // Start seven hours before January 1, even when queried in the prior year.
+    let spill = recurring("STD0DST,J1/-7,J200/26", b'3').unwrap();
+    assert!(!offset(&spill, "2049-12-31T16:59:59Z").daylight);
+    assert!(offset(&spill, "2049-12-31T17:00:00Z").daylight);
+    let all_year = recurring("XXX3EDT4,0/0,J365/23", b'3').unwrap();
+    for time in [
+        "2040-01-01T03:00:00Z",
+        "2040-07-01T00:00:00Z",
+        "2041-01-01T03:00:00Z",
+    ] {
+        assert_eq!(
+            offset(&all_year, time),
+            Offset {
+                seconds: -14400,
+                daylight: true
+            }
+        );
+    }
+    assert_eq!(spill.offset_at(i64::MAX), Err(Error::OutOfRange));
+    assert!(spill.offset_at(unix("0001-01-01T00:00:00Z")).is_ok());
+    assert!(spill.offset_at(unix("9999-12-31T23:59:59Z")).is_ok());
+}
+
+#[test]
+fn invalid_footer_never_falls_back_to_old_offset() {
+    for text in [
+        "UTC",
+        "UT0",
+        "<>0",
+        "<ab!>0",
+        "UTC25",
+        "UTC0DST",
+        "UTC0DST,M0.1.0,M10.1.0",
+        "UTC0DST,M3.6.0,M10.1.0",
+        "UTC0DST,J0,J366",
+        "UTC0DST,366,0",
+        "UTC0DST,0/168,100",
+        "UTC0DST,0/2:60,100",
+        "UTC0DST,0/2:00:60,100",
+        "UTC0 ",
+        "UTC0DST,0,100junk",
+        ":UTC0",
+    ] {
+        assert!(recurring(text, b'4').is_err(), "{text}");
+    }
+    for text in ["STD0DST,0/-1,100", "STD0DST,0/25,100", "STD0DST,0/+1,100"] {
+        assert!(recurring(text, b'2').is_err(), "{text}");
+        assert!(recurring(text, b'3').is_ok(), "{text}");
+    }
+}
+
+#[test]
+fn installed_timezones_resolve_beyond_explicit_history() {
+    for (name, winter, summer) in [
+        ("America/New_York", -18000, -14400),
+        ("Australia/Lord_Howe", 39600, 37800),
+        ("Europe/Dublin", 0, 3600),
+        ("Asia/Kathmandu", 20700, 20700),
+        ("Pacific/Auckland", 46800, 43200),
+        ("UTC", 0, 0),
+    ] {
+        let zone = Zone::system(name).unwrap();
+        assert_eq!(
+            offset(&zone, "2050-01-15T12:00:00Z").seconds,
+            winter,
+            "{name}"
+        );
+        assert_eq!(
+            offset(&zone, "2050-07-15T12:00:00Z").seconds,
+            summer,
+            "{name}"
+        );
     }
 }

@@ -166,3 +166,5 @@ const TRIGGER_COMMAND: &str = "set -euo pipefail; curl -fsS --max-time 30 -X POS
 pub mod schedule;
 
 pub mod timezone;
+
+mod timezone_posix;

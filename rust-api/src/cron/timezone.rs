@@ -1,6 +1,6 @@
 //! Bounded TZif transition reader (RFC 9636).
-//! POSIX footer recurrence evaluation is not implemented yet. Requests needing
-//! it fail explicitly; this module must not freeze the final historical offset.
+//! Includes explicit transitions and recurring POSIX footer rules.
+use super::timezone_posix::Recurrence;
 use std::{fs::File, io::Read, path::Path};
 
 const MAX_BYTES: usize = 1024 * 1024;
@@ -10,7 +10,7 @@ pub enum Error {
     Invalid,
     Io,
     UnsupportedLeapSeconds,
-    RecurrenceRequired,
+    OutOfRange,
     Unspecified,
 }
 
@@ -31,6 +31,7 @@ pub struct Zone {
     transitions: Vec<(i64, usize)>,
     types: Vec<Type>,
     footer: String,
+    recurrence: Option<Recurrence>,
 }
 
 impl Zone {
@@ -157,20 +158,39 @@ impl Zone {
             }
             String::from_utf8(rest[1..rest.len() - 1].to_vec()).map_err(|_| Error::Invalid)?
         };
+        let recurrence = if footer.is_empty() {
+            None
+        } else {
+            Some(Recurrence::parse(&footer, header.version >= b'3')?)
+        };
         Ok(Self {
+            recurrence,
             transitions,
             types,
             footer,
         })
     }
 
-    /// Raw footer for the forthcoming recurrence evaluator; not yet validated
-    /// as a POSIX TZ expression.
+    pub(super) fn offsets(&self) -> Vec<i32> {
+        let mut offsets: Vec<_> = self
+            .types
+            .iter()
+            .filter(|kind| !kind.unspecified)
+            .map(|kind| kind.offset.seconds)
+            .chain(self.recurrence.iter().flat_map(Recurrence::offsets))
+            .collect();
+        offsets.sort_unstable();
+        offsets.dedup();
+        offsets
+    }
+
+    /// Validated POSIX TZ footer, empty when future rules are unspecified.
     pub fn footer(&self) -> &str {
         &self.footer
     }
 
-    /// Resolve only timestamps covered by explicit transition data.
+    /// Resolve explicit transitions or recurring footer rules. Recurrence with
+    /// daylight changes supports UTC years 1 through 9999.
     pub fn offset_at(&self, unix_seconds: i64) -> Result<Offset, Error> {
         if self
             .transitions
@@ -178,11 +198,11 @@ impl Zone {
             .is_some_and(|&(at, _)| unix_seconds >= at)
             || (self.transitions.is_empty() && !self.footer.is_empty())
         {
-            return Err(if self.footer.is_empty() {
-                Error::Unspecified
-            } else {
-                Error::RecurrenceRequired
-            });
+            return self
+                .recurrence
+                .as_ref()
+                .ok_or(Error::Unspecified)?
+                .offset_at(unix_seconds);
         }
         let count = self
             .transitions

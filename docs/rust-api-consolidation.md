@@ -1506,7 +1506,22 @@ timestamps.
 
 Tests cover version 1–4 fixtures, post-2038 transitions, exact transition
 boundaries, truncated/malformed input, and the installed New York spring
-transition. POSIX footer recurrence evaluation and integration with cron
-occurrence selection remain unfinished: requests requiring a footer return an
-explicit error. The API entry point and development command still require
-cutover; this reader does not retire a Python service by itself.
+transition. POSIX footer recurrence and named-zone occurrence selection are now implemented
+in Rust. The parser supports fixed offsets, explicit daylight rules, Julian and
+ordinal dates, month/week/weekday rules, and signed transition-hour extensions
+from TZif versions 3–4. Daylight rules without explicit dates are rejected rather
+than resolved using an implicit platform default. Recurring daylight calculations
+use the application's supported UTC years 1–9999.
+
+The cron evaluator resolves local candidates back to UTC, skips nonexistent
+wall times, and considers both occurrences of repeated times. Tests cover future
+New York transitions, southern-hemisphere seasons, Ireland's negative daylight
+offset, Lord Howe's half-hour change, Samoa's skipped day, leap-day semantics,
+cross-year transitions, all-year daylight time, invalid syntax, and agreement
+between direct UTC and named UTC evaluation. The 17 cron/timezone tests and
+strict all-target Clippy pass.
+
+This replaces the earlier timezone-reader limitation. API creation/update
+validation and durable scheduled dispatch still need wiring to these methods.
+The API entry point and development command also still require cutover; these
+helpers do not retire a Python service by themselves.

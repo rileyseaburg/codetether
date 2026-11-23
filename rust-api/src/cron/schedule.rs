@@ -1,10 +1,11 @@
 //! Deterministic five-field cron schedules; no shell commands or random extensions.
-//! Syntax follows Cronie's crontab(5). This module computes UTC occurrences only.
+//! Syntax follows Cronie's crontab(5). Supports UTC and system named timezones.
 use crate::timestamp::Timestamp;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     InvalidExpression,
     NoOccurrence,
+    Timezone(super::timezone::Error),
 }
 #[derive(Clone, Debug)]
 struct Field {
@@ -116,6 +117,67 @@ impl Schedule {
             weekday,
         })
     }
+    /// First occurrence in a named zone, returned as UTC. Missing local times
+    /// are skipped; both occurrences of a repeated local time are eligible.
+    /// Enumerating local candidates avoids minute-by-minute scans over years.
+    pub fn next_in_zone(
+        &self,
+        after: &Timestamp,
+        zone: &super::timezone::Zone,
+    ) -> Result<Timestamp, Error> {
+        let epoch = Timestamp::from_epoch_seconds(0.0).map_err(|_| Error::NoOccurrence)?;
+        let after_micros = after.elapsed_utc_micros(&epoch);
+        let offsets = zone.offsets();
+        let (&minimum, &maximum) = offsets
+            .first()
+            .zip(offsets.last())
+            .ok_or(Error::NoOccurrence)?;
+        // Every possible UTC candidate is wall time minus one of these offsets.
+        let first_day = ((after_micros.div_euclid(1_000_000) + i128::from(minimum))
+            .div_euclid(86400))
+        .max(-719162);
+        let mut best: Option<i128> = None;
+        for day_index in first_day..=first_day + 146097 {
+            let wall_start = day_index * 86400;
+            if best.is_some_and(|best| wall_start - i128::from(maximum) > best) {
+                break;
+            }
+            let Ok(midnight) = Timestamp::from_epoch_seconds(wall_start as f64) else {
+                break;
+            };
+            let [_, month, day, _, _, _] = midnight.calendar_parts();
+            if !self.matches_day(month, day, (day_index + 4).rem_euclid(7) as u32) {
+                continue;
+            }
+            for hour in (0..24).filter(|&hour| self.hour.has(hour)) {
+                for minute in (0..60).filter(|&minute| self.minute.has(minute)) {
+                    let wall = wall_start + i128::from(hour * 3600 + minute * 60);
+                    for &offset in &offsets {
+                        let utc = wall - i128::from(offset);
+                        if utc * 1_000_000 <= after_micros || best.is_some_and(|best| utc >= best) {
+                            continue;
+                        }
+                        let actual = zone.offset_at(utc as i64).map_err(Error::Timezone)?;
+                        if actual.seconds == offset {
+                            best = Some(utc);
+                        }
+                    }
+                }
+            }
+        }
+        best.and_then(|utc| Timestamp::from_epoch_seconds(utc as f64).ok())
+            .ok_or(Error::NoOccurrence)
+    }
+
+    fn matches_day(&self, month: u32, day: u32, weekday: u32) -> bool {
+        self.month.has(month)
+            && if self.day.wildcard || self.weekday.wildcard {
+                self.day.has(day) && self.weekday.has(weekday)
+            } else {
+                self.day.has(day) || self.weekday.has(weekday)
+            }
+    }
+
     /// First UTC minute strictly after the input, normalizing any explicit offset.
     /// Search is bounded by one complete Gregorian 400-year cycle, or year 9999.
     /// Impossible calendars return NoOccurrence rather than an invented date.
@@ -128,14 +190,7 @@ impl Schedule {
                 .map_err(|_| Error::NoOccurrence)?;
             let [_, month, day, _, _, _] = midnight.calendar_parts();
             let weekday = (day_index + 4).rem_euclid(7) as u32;
-            let day_matches = self.day.has(day);
-            let weekday_matches = self.weekday.has(weekday);
-            let matches = if self.day.wildcard || self.weekday.wildcard {
-                day_matches && weekday_matches
-            } else {
-                day_matches || weekday_matches
-            };
-            if !self.month.has(month) || !matches {
+            if !self.matches_day(month, day, weekday) {
                 continue;
             }
             for hour in 0..24 {
