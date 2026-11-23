@@ -2744,3 +2744,22 @@ filter/health tests with the engine; native coverage lives in
 `tests/support/rule_events.rs`, the rule-dispatch tests, and executable event
 recovery tests. The remaining Python publishers and perpetual loops are still
 part of the larger migration.
+
+## Python perpetual-loop manager retired
+
+Removed `perpetual_loop.py`, its lifecycle callbacks and the hosted Python
+worker's direct feedback hooks. Removed its dedicated Python tests and
+`cron_dispatch.py`, whose final caller was the loop manager. The Rust loop
+worker handles authorized workspace polling, budget and iteration gates,
+model downgrade, persona prompts, atomic iteration/task creation and audit
+records. Native execution completion writes idempotent loop feedback; the
+recovery worker handles UTC daily reset, orphan iterations and missed feedback.
+
+Native startup now preserves `PERPETUAL_LOOP_POLL_SECONDS` and
+`LOOP_DOWNGRADE_THRESHOLD`, with bounded validation before startup. Loop polling
+requires `CODETETHER_LOOP_WORKSPACES` and a service token; maintenance additionally
+requires `CODETETHER_RECOVERY_ENABLED=true`. This replaces the Python manager's
+implicit global startup. Existing data is retained. Hosted Python execution
+remains a separate pending migration and no longer calls the deleted manager;
+immediate feedback belongs to native execution, with terminal-task reconciliation
+available through the configured recovery worker.

@@ -71,6 +71,7 @@ pub struct Application {
     ralph: Option<(std::path::PathBuf, Vec<String>)>,
     cron: Option<(std::path::PathBuf, Vec<String>)>,
     loops: Option<(std::path::PathBuf, Vec<String>)>,
+    loop_options: codetether_api::postgres::loop_worker::Options,
     recovery: Option<std::path::PathBuf>,
     health: Option<(
         std::path::PathBuf,
@@ -306,6 +307,14 @@ impl Application {
         } else {
             None
         };
+        let loop_options = if loops.is_some() {
+            loop_options(
+                optional("PERPETUAL_LOOP_POLL_SECONDS")?.as_deref(),
+                optional("LOOP_DOWNGRADE_THRESHOLD")?.as_deref(),
+            )?
+        } else {
+            loop_options(None, None)?
+        };
         let recovery = match optional("CODETETHER_RECOVERY_ENABLED")?.as_deref() {
             None | Some("false") => None,
             Some("true") => {
@@ -408,6 +417,7 @@ impl Application {
             cronjobs,
             ralph,
             loops,
+            loop_options,
             recovery,
             health,
         })
@@ -658,11 +668,7 @@ impl Application {
                     .start_loop_worker(
                         identity.clone(),
                         workspace,
-                        codetether_api::postgres::loop_worker::Options {
-                            interval: std::time::Duration::from_secs(15),
-                            limit: 100,
-                            downgrade_threshold: 0.8,
-                        },
+                        self.loop_options,
                     )
                     .map_err(|_| "background loop startup failed")?;
             }
@@ -673,6 +679,27 @@ impl Application {
         }
         Ok(runtime)
     }
+}
+
+fn loop_options(
+    interval: Option<&str>,
+    threshold: Option<&str>,
+) -> Result<codetether_api::postgres::loop_worker::Options, String> {
+    let seconds = interval.unwrap_or("15").parse::<u64>()
+        .map_err(|_| "PERPETUAL_LOOP_POLL_SECONDS must be an integer from 1 to 3600")?;
+    if !(1..=3600).contains(&seconds) {
+        return Err("PERPETUAL_LOOP_POLL_SECONDS must be an integer from 1 to 3600".into());
+    }
+    let threshold = threshold.unwrap_or("0.8").parse::<f64>()
+        .map_err(|_| "LOOP_DOWNGRADE_THRESHOLD must be a finite number from 0 to 1")?;
+    if !threshold.is_finite() || !(0.0..=1.0).contains(&threshold) {
+        return Err("LOOP_DOWNGRADE_THRESHOLD must be a finite number from 0 to 1".into());
+    }
+    Ok(codetether_api::postgres::loop_worker::Options {
+        interval: std::time::Duration::from_secs(seconds),
+        limit: 100,
+        downgrade_threshold: threshold,
+    })
 }
 
 fn workspace_configuration(
@@ -733,6 +760,26 @@ fn registry_configuration()->Result<Option<codetether_api::redis::Client>,String
 #[cfg(test)]
 mod tests {
     use super::workspace_configuration;
+    #[test]
+    fn loop_settings_preserve_defaults_and_validate_limits() {
+        let defaults = super::loop_options(None, None).unwrap();
+        assert_eq!(defaults.interval.as_secs(), 15);
+        assert_eq!(defaults.downgrade_threshold, 0.8);
+        for seconds in ["1", "3600"] {
+            for threshold in ["0", "0.6", "1"] {
+                let options = super::loop_options(Some(seconds), Some(threshold)).unwrap();
+                assert_eq!(options.interval.as_secs(), seconds.parse::<u64>().unwrap());
+                assert_eq!(options.downgrade_threshold, threshold.parse::<f64>().unwrap());
+            }
+        }
+        for seconds in ["", "0", "3601", "-1", "1.5", "18446744073709551616"] {
+            assert!(super::loop_options(Some(seconds), None).is_err());
+        }
+        for threshold in ["", "NaN", "inf", "-inf", "-0.1", "1.01"] {
+            assert!(super::loop_options(None, Some(threshold)).is_err());
+        }
+    }
+
     #[test]
     fn background_configuration_requires_bounded_unique_scope_and_credential() {
         assert!(workspace_configuration(None, None).unwrap().is_none());

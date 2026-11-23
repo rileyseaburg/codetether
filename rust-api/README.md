@@ -10124,3 +10124,20 @@ ID conflict. Ordinary broker notifications continue independently.
 recovery of pending events belonging to that service identity. Python's
 `RULE_ENGINE_ENABLED` and `RULE_CHECK_INTERVAL_SECONDS` are retired. Stored
 rules and their history are preserved.
+
+### Perpetual-loop runtime cutover
+
+The Python perpetual-loop manager and its hosted-worker completion hooks have
+been removed. Configure the Rust API with `CODETETHER_LOOP_WORKSPACES` (comma
+separated workspace IDs) and `CODETETHER_SERVICE_TOKEN_FILE` (absolute path to a
+service bearer token). Set `CODETETHER_RECOVERY_ENABLED=true` to run daily
+counter resets, orphan recovery and missed completion reconciliation for the
+service identity's tenant. Native worker completion also records loop feedback.
+
+`PERPETUAL_LOOP_POLL_SECONDS` remains supported (default 15, integer 1–3600),
+as does `LOOP_DOWNGRADE_THRESHOLD` (default 0.8, finite number 0–1). Invalid
+settings fail startup when loop polling is enabled. `PERPETUAL_LOOPS_ENABLED`
+is retired; omitting `CODETETHER_LOOP_WORKSPACES` disables loop polling.
+Persisted loop budgets, state, iteration records and audit history are retained.
+Python-hosted work must move to native execution for immediate completion
+feedback; recovery reconciles persisted terminal tasks when configured.

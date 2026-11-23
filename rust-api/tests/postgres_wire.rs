@@ -7830,7 +7830,8 @@ fn exercise_executable_service(mode: &str) {
         command.env_remove("CODETETHER_CRON_WORKSPACES").env("CODETETHER_EVENT_WORKSPACES","cron-space");
     }
     if loops {
-        command.env_remove("CODETETHER_CRON_WORKSPACES").env("CODETETHER_LOOP_WORKSPACES","cron-space");
+        command.env_remove("CODETETHER_CRON_WORKSPACES").env("CODETETHER_LOOP_WORKSPACES","cron-space")
+            .env("PERPETUAL_LOOP_POLL_SECONDS","1").env("LOOP_DOWNGRADE_THRESHOLD","0.6");
     }
     if ralph {
         command.env_remove("CODETETHER_CRON_WORKSPACES").env("CODETETHER_RALPH_WORKSPACES","cron-space");

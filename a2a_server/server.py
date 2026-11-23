@@ -200,26 +200,7 @@ class A2AServer:
 
         # Cron, threshold, and event rules run in the native Rust API.
 
-        # Start perpetual cognition manager for persistent thought loops
-        @self.app.on_event('startup')
-        async def start_perpetual_manager():
-            try:
-                from .perpetual_loop import start_perpetual_loop_manager
-
-                await start_perpetual_loop_manager()
-            except Exception as e:
-                logger.warning(
-                    f'Failed to start perpetual cognition manager: {e}'
-                )
-
-        @self.app.on_event('shutdown')
-        async def stop_perpetual_manager():
-            try:
-                from .perpetual_loop import stop_perpetual_loop_manager
-
-                await stop_perpetual_loop_manager()
-            except Exception:
-                pass
+        # Perpetual loops run in the native Rust API.
 
         # Start shared HTTP client (must start before marketing services)
         @self.app.on_event('startup')
