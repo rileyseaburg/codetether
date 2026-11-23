@@ -7340,3 +7340,25 @@ unresolved operation requires reconciliation. The tool reports success only
 when the receipt names the requested realm, resolved user ID and `admin` role.
 The former `scripts/make_admin.py` and its unused Python tenant service are
 retired in favor of this path and native signup/provisioning.
+
+## Durable user workspace associations
+
+The native API owns GET/POST `/v1/auth/user/{user_id}/workspaces` and DELETE
+`/v1/auth/user/{user_id}/workspaces/{workspace_id}`, including the `/codebases`
+aliases. Migration 137 stores associations in PostgreSQL. Every operation requires
+an active authenticated user matching the path owner, the user's current tenant,
+and OPA `codebases:read` permission (including API-key scope checks). Authority is
+checked again before commit. A workspace must belong to that tenant and must not
+be pending registration.
+
+POST accepts `workspace_id` or legacy `codebase_id` (both must agree if supplied),
+plus an optional `owner`, `collaborator`, or `viewer` role label. These labels are
+association metadata; they do not grant access or replace OPA. Repeated POSTs
+refresh `last_accessed` and retain the original role. Names and paths come from
+the canonical workspace record; responses include both workspace and codebase
+field names. Reads and writes use `Cache-Control: no-store`.
+
+The six Python association routes are retired. Their former process-local
+association state is not imported; clients can recreate associations through the
+native API. Agent-session and authentication sync routes remain separate migration
+work.

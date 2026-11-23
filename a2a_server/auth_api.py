@@ -5,7 +5,6 @@ Provides REST endpoints for:
 - User login/logout
 - Token refresh
 - Session management
-- User-workspace associations
 - Cross-device sync
 """
 
@@ -21,7 +20,6 @@ from .keycloak_auth import (
     get_current_user,
     require_auth,
     UserSession,
-    UserWorkspaceAssociation,
     UserAgentSession,
 )
 
@@ -74,17 +72,6 @@ class AuthStatusResponse(BaseModel):
     keycloak_url: str
     realm: str
     client_id: str
-
-
-class WorkspaceAssociationRequest(BaseModel):
-    workspace_id: str
-    # Accept both workspace_id and codebase_id during transition
-    codebase_id: Optional[str] = None  # Legacy alias for workspace_id
-    role: str = 'owner'
-    
-    def get_workspace_id(self) -> str:
-        """Get workspace_id, supporting legacy codebase_id parameter."""
-        return self.workspace_id or self.codebase_id or ''
 
 
 class AgentSessionRequest(BaseModel):
@@ -213,120 +200,7 @@ async def get_sync_state(
     return keycloak_auth.sync_session_state(user_id)
 
 
-# User-Workspace Associations
-
-
-@router.get('/user/{user_id}/workspaces')
-async def get_user_workspaces(
-    user_id: str,
-    user: Optional[UserSession] = Depends(get_current_user),
-) -> List[Dict[str, Any]]:
-    """Get all workspaces associated with a user."""
-    if user and user.user_id != user_id:
-        raise HTTPException(
-            status_code=403, detail="Cannot access other user's workspaces"
-        )
-
-    associations = keycloak_auth.get_user_workspaces(user_id)
-    return [a.to_dict() for a in associations]
-
-
-@router.post('/user/{user_id}/workspaces')
-async def associate_workspace(
-    user_id: str,
-    request: WorkspaceAssociationRequest,
-    user: UserSession = Depends(require_auth),
-):
-    """Associate a workspace with a user."""
-    if user.user_id != user_id:
-        raise HTTPException(
-            status_code=403, detail="Cannot modify other user's workspaces"
-        )
-
-    # Note: In a real implementation, we'd look up workspace details
-    association = keycloak_auth.associate_workspace(
-        user_id=user_id,
-        workspace_id=request.get_workspace_id(),
-        workspace_name=request.get_workspace_id(),  # Would be fetched from workspace
-        workspace_path='',  # Would be fetched from workspace
-        role=request.role,
-    )
-
-    return {'success': True, 'association': association.to_dict()}
-
-
-@router.delete('/user/{user_id}/workspaces/{workspace_id}')
-async def remove_workspace_association(
-    user_id: str,
-    workspace_id: str,
-    user: UserSession = Depends(require_auth),
-):
-    """Remove a workspace association from a user."""
-    if user.user_id != user_id:
-        raise HTTPException(
-            status_code=403, detail="Cannot modify other user's workspaces"
-        )
-
-    removed = keycloak_auth.remove_workspace_association(user_id, workspace_id)
-    return {'success': removed}
-
-
-# Legacy routes for backward compatibility (redirect to workspace routes)
-
-
-@router.get('/user/{user_id}/codebases')
-async def get_user_codebases_legacy(
-    user_id: str,
-    user: Optional[UserSession] = Depends(get_current_user),
-) -> List[Dict[str, Any]]:
-    """Legacy endpoint - redirects to workspaces. Get all codebases associated with a user."""
-    if user and user.user_id != user_id:
-        raise HTTPException(
-            status_code=403, detail="Cannot access other user's workspaces"
-        )
-
-    associations = keycloak_auth.get_user_workspaces(user_id)
-    return [a.to_dict() for a in associations]
-
-
-@router.post('/user/{user_id}/codebases')
-async def associate_codebase_legacy(
-    user_id: str,
-    request: WorkspaceAssociationRequest,
-    user: UserSession = Depends(require_auth),
-):
-    """Legacy endpoint - redirects to workspaces. Associate a codebase with a user."""
-    if user.user_id != user_id:
-        raise HTTPException(
-            status_code=403, detail="Cannot modify other user's workspaces"
-        )
-
-    # Note: In a real implementation, we'd look up workspace details
-    association = keycloak_auth.associate_workspace(
-        user_id=user_id,
-        workspace_id=request.get_workspace_id(),
-        workspace_name=request.get_workspace_id(),  # Would be fetched from workspace
-        workspace_path='',  # Would be fetched from workspace
-        role=request.role,
-    )
-
-    return {'success': True, 'association': association.to_dict()}
-
-
-@router.delete('/user/{user_id}/codebases/{codebase_id}')
-async def remove_codebase_association_legacy(
-    user_id: str,
-    codebase_id: str,
-    user: UserSession = Depends(require_auth),
-):
-    """Legacy endpoint - redirects to workspaces. Remove a codebase association from a user."""
-    if user.user_id != user_id:
-        raise HTTPException(
-            status_code=403, detail="Cannot modify other user's workspaces"
-        )
-
-    removed = keycloak_auth.remove_workspace_association(user_id, codebase_id)
-    return {'success': removed}
+# User workspace associations are served by the native Rust API.
 
 
 # Agent Sessions

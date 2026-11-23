@@ -20217,6 +20217,7 @@ fn native_user_profile_checks_owner_tenant_and_live_authority() {
     c.batch("UPDATE users SET status='suspended' WHERE id='profile-user'").unwrap();
     assert_eq!(call("GET",user_profile::PATH,&identity("profile-tenant",false)).status,404);
     exercise_user_api_keys(&db,&config,&opa);
+    exercise_user_workspaces(&db,&config,&opa);
     exercise_local_password(&db,&config);
     exercise_local_login(&db,&config,&opa);
     exercise_atomic_password_reset(&db,&config);
@@ -20512,4 +20513,34 @@ fn exercise_local_login(db:&Database,config:&codetether_api::postgres::usage::Co
     assert!(matches!(worker_sync::IdentityVerifier::verify_worker(&identity),Err(worker_sync::Error::Forbidden)));
     let mut c=db.connect();c.batch("UPDATE users SET status='suspended' WHERE id='password-user'").unwrap();assert!(matches!(identity.verify(),Err(AccessError::Unauthenticated)));assert!(matches!(auth.authenticate(&profile),Err(AccessError::Unauthenticated)));
     c.batch("UPDATE users SET status='active' WHERE id='password-user'").unwrap();
+}
+
+
+fn exercise_user_workspaces(db:&Database,config:&codetether_api::postgres::usage::Config,opa:&codetether_api::policy::Opa){
+    use codetether_api::{http::{Request,Header},json::{self,Object,Value},policy::{access::IdentityVerifier,input::RoleConfig},postgres::{user_workspaces,loop_http::Services},protocol::rpc::tasks::AccessError};
+    use std::cell::Cell;
+    struct Identity{context:Object,calls:Cell<u32>,revoke:bool}
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{self.calls.set(self.calls.get()+1);if self.revoke&&self.calls.get()>1{Err(AccessError::Forbidden)}else{Ok(self.context.clone())}}}
+    let identity=|revoke|{let Value::Object(context)=json::parse(r#"{"user_id":"profile-user","tenant_id":"profile-tenant","auth_source":"keycloak","roles":["viewer"],"scopes":[]}"#).unwrap()else{panic!()};Identity{context,calls:Cell::new(0),revoke}};
+    let call=|method:&str,path:&str,body:&str,id:&Identity|user_workspaces::handle(&Request{method:method.into(),target:path.into(),headers:vec![Header{name:"content-type".into(),value:b"application/json".to_vec()}],trailers:vec![],body:body.as_bytes().to_vec()},id,Services{database:config,opa,roles:&RoleConfig::default()});
+    let path="/v1/auth/user/profile-user/workspaces";let legacy="/v1/auth/user/profile-user/codebases";
+    let mut c=db.connect();c.batch("INSERT INTO workspaces(id,tenant_id,name,path) VALUES('assoc-owned','profile-tenant','Owned Workspace','/owned'),('assoc-foreign','foreign-tenant','Foreign Workspace','/private')").unwrap();
+    assert_eq!(call("POST",path,r#"{"workspace_id":"assoc-foreign"}"#,&identity(false)).status,404);
+    assert_eq!(call("POST",path,r#"{"workspace_id":"assoc-owned"}"#,&identity(true)).status,403);
+    assert_eq!(c.query("SELECT count(*) FROM user_workspace_associations",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    let created=call("POST",path,r#"{"workspace_id":"assoc-owned"}"#,&identity(false));assert_eq!(created.status,200,"{}",String::from_utf8_lossy(&created.body));
+    let Value::Object(created)=json::parse(std::str::from_utf8(&created.body).unwrap()).unwrap()else{panic!()};let Value::Object(association)=&created["association"]else{panic!()};assert_eq!(association["workspace_name"],Value::String("Owned Workspace".into()));assert_eq!(association["codebase_path"],Value::String("/owned".into()));
+    assert_eq!(call("POST",legacy,r#"{"codebase_id":"assoc-owned","role":"viewer"}"#,&identity(false)).status,200);
+    assert_eq!(db.connect().query("SELECT count(*),min(role) FROM user_workspace_associations",&[]).unwrap().rows[0],vec![Some("1".into()),Some("owner".into())]);
+    let listed=call("GET",path,"",&identity(false));assert_eq!(listed.status,200);assert_eq!(listed.body,call("GET",legacy,"",&identity(false)).body);
+    assert_eq!(call("GET","/v1/auth/user/someone-else/workspaces","",&identity(false)).status,403);
+    assert_eq!(call("POST",path,r#"{"workspace_id":"assoc-owned","codebase_id":"assoc-foreign"}"#,&identity(false)).status,422);
+    let mut scoped=identity(false);scoped.context.insert("auth_source".into(),Value::String("api_key".into()));assert_eq!(call("GET",path,"",&scoped).status,403);
+    scoped.context.insert("scopes".into(),Value::Array(vec![Value::String("codebases:read".into())]));assert_eq!(call("GET",path,"",&scoped).status,200);
+    c.batch("UPDATE workspaces SET tenant_id='foreign-tenant' WHERE id='assoc-owned'").unwrap();assert_eq!(call("GET",path,"",&identity(false)).body,b"[]");assert_eq!(call("DELETE","/v1/auth/user/profile-user/workspaces/assoc-owned","",&identity(false)).status,404);
+    c.batch("UPDATE workspaces SET tenant_id='profile-tenant' WHERE id='assoc-owned'").unwrap();
+    assert_eq!(call("DELETE","/v1/auth/user/profile-user/codebases/assoc-owned","",&identity(true)).status,403);
+    let deleted=call("DELETE","/v1/auth/user/profile-user/codebases/assoc-owned","",&identity(false));assert_eq!(deleted.status,200);assert_eq!(json::parse(std::str::from_utf8(&deleted.body).unwrap()).unwrap(),json::parse(r#"{"success":true}"#).unwrap());
+    assert_eq!(call("GET",path,"",&identity(false)).body,b"[]");
+    c.batch("DELETE FROM workspaces WHERE id IN ('assoc-owned','assoc-foreign')").unwrap();
 }
