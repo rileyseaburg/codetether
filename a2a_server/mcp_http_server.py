@@ -24,7 +24,6 @@ from .monitor_api import (
     nextauth_router,
     agent_router,
     voice_router,
-    get_agent_bridge,
 )
 from .worker_sse import (
     worker_sse_router,
@@ -97,10 +96,6 @@ class MCPResponse(BaseModel):
 class MCPHTTPServer:
     """HTTP-based MCP server that exposes A2A agent capabilities as MCP tools."""
 
-    # Session state storage for active codebase per session
-    _session_codebases: Dict[str, str] = {}  # session_id -> codebase_id
-    _default_codebase_id: Optional[str] = None  # Global default if no session
-
     def __init__(
         self, host: str = '0.0.0.0', port: int = 9000, a2a_server=None
     ):
@@ -143,11 +138,6 @@ class MCPHTTPServer:
         tools = [
             # Core A2A operations exposed as MCP tools
             {
-                'name': 'get_current_codebase',
-                'description': "Get the current codebase context. Returns codebase_id, name, and path for the codebase this MCP server is connected to. Use this to get the correct codebase_id for task creation. If no specific codebase is set, returns the default 'global' codebase info.",
-                'inputSchema': {'type': 'object', 'properties': {}},
-            },
-            {
                 'name': 'delete_codebase',
                 'description': 'Unregister a codebase. This removes it from the system but does not delete any files.',
                 'inputSchema': {
@@ -160,25 +150,6 @@ class MCPHTTPServer:
                     },
                     'required': ['codebase_id'],
                 },
-            },
-            {
-                'name': 'set_active_codebase',
-                'description': 'Set the active/default codebase for this session. Subsequent task operations will use this codebase automatically if no codebase_id is specified.',
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'codebase_id': {
-                            'type': 'string',
-                            'description': 'The codebase ID to set as active (use list_codebases to find IDs)',
-                        },
-                    },
-                    'required': ['codebase_id'],
-                },
-            },
-            {
-                'name': 'get_active_codebase',
-                'description': 'Get the currently active codebase for this session.',
-                'inputSchema': {'type': 'object', 'properties': {}},
             },
         ]
 
@@ -517,20 +488,8 @@ class MCPHTTPServer:
         not requiring an in-process A2A server reference.
         """
         try:
-            if tool_name == 'get_current_codebase':
-                return await self._get_current_codebase()
-
-
-
-
-            elif tool_name == 'delete_codebase':
+            if tool_name == 'delete_codebase':
                 return await self._delete_codebase(arguments)
-
-            elif tool_name == 'set_active_codebase':
-                return await self._set_active_codebase(arguments)
-
-            elif tool_name == 'get_active_codebase':
-                return await self._get_active_codebase()
 
             # Check if it's a marketing tool
             elif (
@@ -564,89 +523,6 @@ class MCPHTTPServer:
         except Exception as exc:
             logger.error(f'Error processing notification {method}: {exc}')
 
-    async def _get_current_codebase(self) -> Dict[str, Any]:
-        """Get the current codebase context from the bridge."""
-        bridge = get_agent_bridge()
-        if bridge is None:
-            return {'error': 'Agent bridge not available'}
-
-        # Get all codebases and find the one we're running in
-        codebases = bridge.list_codebases()
-
-        # Try to determine which codebase we're in based on the working directory
-        import os
-
-        cwd = os.getcwd()
-
-        # Find the codebase that matches our current working directory
-        current_codebase = None
-        for cb in codebases:
-            if cb.path and cwd.startswith(cb.path):
-                # Prefer more specific matches (longer paths)
-                if current_codebase is None or len(cb.path) > len(
-                    current_codebase.path
-                ):
-                    current_codebase = cb
-
-        # If no match, look for a codebase named "global" or return the first one
-        if current_codebase is None:
-            for cb in codebases:
-                if cb.name == 'global':
-                    current_codebase = cb
-                    break
-
-        if current_codebase is None and codebases:
-            current_codebase = codebases[0]
-
-        if current_codebase is None:
-            return {
-                'error': 'No codebase found',
-                'hint': 'Register a codebase first or use list_codebases to see available options',
-            }
-
-        return {
-            'codebase_id': current_codebase.id,
-            'name': current_codebase.name,
-            'path': current_codebase.path,
-            'worker_id': current_codebase.worker_id,
-            'status': current_codebase.status,
-            'description': current_codebase.description,
-        }
-
-    async def _get_codebase(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """Get detailed information about a specific codebase."""
-        import aiohttp
-
-        codebase_id = args.get('codebase_id')
-        if not codebase_id:
-            return {'error': 'codebase_id is required'}
-
-        api_url = f'http://localhost:8001/v1/agent/codebases/{codebase_id}'
-        try:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(api_url) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        return {
-                            'codebase_id': data.get('id')
-                            or data.get('codebase_id'),
-                            'name': data.get('name'),
-                            'path': data.get('path'),
-                            'worker_id': data.get('worker_id'),
-                            'status': data.get('status'),
-                            'description': data.get('description'),
-                            'created_at': data.get('created_at'),
-                        }
-                    elif resp.status == 404:
-                        return {'error': f'Codebase not found: {codebase_id}'}
-                    else:
-                        error_text = await resp.text()
-                        return {
-                            'error': f'Failed to get codebase: {error_text}'
-                        }
-        except Exception as e:
-            return {'error': f'Failed to call codebase API: {str(e)}'}
-
     async def _delete_codebase(self, args: Dict[str, Any]) -> Dict[str, Any]:
         """Unregister a codebase."""
         import aiohttp
@@ -674,58 +550,6 @@ class MCPHTTPServer:
                         }
         except Exception as e:
             return {'error': f'Failed to call codebase API: {str(e)}'}
-
-    async def _set_active_codebase(
-        self, args: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """Set the active codebase for subsequent operations."""
-        codebase_id = args.get('codebase_id')
-        if not codebase_id:
-            return {'error': 'codebase_id is required'}
-
-        # Verify the codebase exists
-        result = await self._get_codebase(args)
-        if 'error' in result:
-            return result
-
-        # Store as the default codebase
-        MCPHTTPServer._default_codebase_id = codebase_id
-
-        return {
-            'success': True,
-            'active_codebase_id': codebase_id,
-            'name': result.get('name'),
-            'path': result.get('path'),
-            'message': f'Active codebase set to "{result.get("name")}" ({codebase_id})',
-        }
-
-    async def _get_active_codebase(self) -> Dict[str, Any]:
-        """Get the currently active codebase."""
-        codebase_id = MCPHTTPServer._default_codebase_id
-
-        if not codebase_id:
-            return {
-                'active_codebase_id': None,
-                'message': 'No active codebase set. Use set_active_codebase or list_codebases to select one.',
-            }
-
-        # Get codebase details
-        result = await self._get_codebase({'codebase_id': codebase_id})
-        if 'error' in result:
-            # Codebase was deleted or doesn't exist anymore
-            MCPHTTPServer._default_codebase_id = None
-            return {
-                'active_codebase_id': None,
-                'message': 'Previously active codebase no longer exists. Use set_active_codebase to select a new one.',
-            }
-
-        return {
-            'active_codebase_id': codebase_id,
-            'name': result.get('name'),
-            'path': result.get('path'),
-            'worker_id': result.get('worker_id'),
-            'status': result.get('status'),
-        }
 
     async def start(self):
         """Start the HTTP MCP server."""

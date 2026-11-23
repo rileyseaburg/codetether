@@ -245,7 +245,6 @@ When creating tasks or sending A2A messages, you can specify:
 
 ### Codebase Management
 - **list_codebases**: See all registered project codebases.
-- **get_current_codebase**: Get the currently active codebase context.
 
 ### Monitoring & History
 - **get_monitor_messages**: See recent activity from all agents in the monitoring system.
@@ -787,42 +786,6 @@ def create_tools(mcp_client: CodeTetherMCP) -> List[llm.FunctionTool]:
             return error_result
 
     tools.append(list_codebases)
-
-    @llm.function_tool(
-        name='get_current_codebase',
-        description='Get the currently active codebase context.',
-    )
-    async def get_current_codebase() -> str:
-        """Get current codebase."""
-        await publish_state(
-            _current_room,
-            'tool_calling',
-            {'tool_name': 'get_current_codebase', 'args': {}},
-        )
-        try:
-            logger.info('get_current_codebase')
-            cb = await mcp_client.get_current_codebase()
-            if cb:
-                result = f'Active codebase: {cb.name} (ID: {cb.id}, path: {cb.path})'
-            else:
-                result = 'No active codebase set. Using global context.'
-            await publish_state(
-                _current_room,
-                'tool_complete',
-                {'tool_name': 'get_current_codebase', 'result': result, 'success': True},
-            )
-            return result
-        except Exception as e:
-            logger.error(f'get_current_codebase failed: {e}')
-            error_result = f'Error getting codebase: {str(e)}'
-            await publish_state(
-                _current_room,
-                'tool_complete',
-                {'tool_name': 'get_current_codebase', 'error': str(e), 'success': False},
-            )
-            return error_result
-
-    tools.append(get_current_codebase)
 
     # ─── Monitoring & History ────────────────────────────────────────
 

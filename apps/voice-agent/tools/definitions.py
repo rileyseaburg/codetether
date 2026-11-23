@@ -207,16 +207,6 @@ LIST_CODEBASES_SCHEMA = {
     },
 }
 
-GET_CURRENT_CODEBASE_SCHEMA = {
-    'name': 'get_current_codebase',
-    'description': 'Get the currently active codebase context.',
-    'parameters': {
-        'type': 'object',
-        'properties': {},
-        'required': [],
-    },
-}
-
 # ─── Monitoring Schemas ─────────────────────────────────────────────
 
 GET_MONITOR_MESSAGES_SCHEMA = {
@@ -280,7 +270,6 @@ ALL_TOOL_SCHEMAS: List[Dict[str, Any]] = [
     SEND_MESSAGE_SCHEMA,
     # Codebases
     LIST_CODEBASES_SCHEMA,
-    GET_CURRENT_CODEBASE_SCHEMA,
     # Monitoring
     GET_MONITOR_MESSAGES_SCHEMA,
     GET_CONVERSATION_HISTORY_SCHEMA,

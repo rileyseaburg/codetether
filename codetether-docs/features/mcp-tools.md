@@ -221,7 +221,7 @@ curl -s -X POST http://localhost:9000/mcp/v1/rpc \
 
 Here's a complete workflow from MCP to Ralph to successful implementation:
 
-### 1. Set Active Codebase
+### 1. Read the Selected Codebase
 
 ```bash
 curl -s -X POST http://localhost:9000/mcp/v1/rpc \
@@ -231,7 +231,7 @@ curl -s -X POST http://localhost:9000/mcp/v1/rpc \
     "id": 1,
     "method": "tools/call",
     "params": {
-      "name": "set_active_codebase",
+      "name": "get_codebase",
       "arguments": {
         "codebase_id": "ec77c942"
       }
@@ -352,13 +352,13 @@ Register as a worker agent.
 
 List all registered codebases.
 
-### set_active_codebase
+### get_codebase
 
-Set the default codebase for subsequent operations.
-
-### get_current_codebase
-
-Get the currently active codebase.
+Read a workspace by its explicit `codebase_id`. Use `list_codebases` to discover
+IDs visible to your tenant, then pass the selected ID on each task or session
+operation. There is no server-wide active workspace or working-directory fallback.
+The former `set_active_codebase`, `get_active_codebase`, and
+`get_current_codebase` tools have been retired.
 
 ---
 
@@ -381,8 +381,7 @@ Get the currently active codebase.
 | `refresh_agent_heartbeat` | Agents | Keep agent visible |
 | `get_agent_card` | Agents | Get server's agent card |
 | `list_codebases` | Codebases | List all codebases |
-| `set_active_codebase` | Codebases | Set default codebase |
-| `get_current_codebase` | Codebases | Get active codebase |
+| `get_codebase` | Codebases | Read an explicitly selected codebase |
 | `search_tools` | Discovery | Search available tools |
 | `get_tool_schema` | Discovery | Get tool parameter schema |
 | `ralph_create_run` | Ralph | Start autonomous development |

@@ -8,7 +8,7 @@ A2A Protocol support:
   - tasks/get, tasks/cancel
   - Agent self-registration & heartbeat
   - Model routing (model_ref, worker_personality)
-  - Codebase awareness (list_codebases, get_current_codebase)
+  - Codebase discovery (list_codebases; pass the selected ID explicitly)
 """
 
 import asyncio
@@ -832,21 +832,6 @@ class CodeTetherMCP:
                 )
             )
         return codebases
-
-    async def get_current_codebase(self) -> Optional[Codebase]:
-        """Get the current/active codebase.
-
-        Returns:
-            The current Codebase, or None.
-        """
-        result = await self.call_tool('get_current_codebase', {})
-        if not result or not result.get('codebase_id'):
-            return None
-        return Codebase(
-            id=result.get('codebase_id', ''),
-            name=result.get('name', ''),
-            path=result.get('path', ''),
-        )
 
     # =========================================================================
     # Task Updates (Polling)

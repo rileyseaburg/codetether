@@ -5904,3 +5904,11 @@ worker handles eligible completion/failure messages, including expired queued
 runs, using its durable delivery receipts and retry policy. Submission itself
 does not send email. Delivery requires the notification worker and provider
 configuration.
+
+The Python MCP global workspace defaults are retired. `set_active_codebase`,
+`get_active_codebase`, and `get_current_codebase` are not native tools. Clients
+use tenant-scoped `list_codebases` / `get_codebase` and pass the selected
+`codebase_id` explicitly to task and session operations. A server process
+working directory or another caller cannot silently change that selection.
+The Python implementations, class-wide default state, unused workspace-read
+adapter, and voice-agent current-workspace wrappers have been removed.
