@@ -2320,6 +2320,7 @@ fn exercise_conversation_runtime(
     exercise_health_rules(db,&runtime,&loop_identity,now);
     exercise_health_scheduler(db,&mut runtime,&loop_identity);
     exercise_cron_worker(db,&mut runtime,&loop_identity);
+    exercise_cronjob_worker(db,&mut runtime,&loop_identity);
     published.lock().unwrap().clear();
     // A2A and worker REST share committed execution rows and the same OPA scope.
     {
@@ -9368,4 +9369,79 @@ fn exercise_cronjob_scan(db:&Database,workspace:&codetether_api::conversations::
     conn.batch("DROP TRIGGER reject_cron_scan ON cronjobs; DROP FUNCTION reject_cron_scan();").unwrap();
     for id in &ids {conn.query("DELETE FROM cronjobs WHERE id=$1",&[Some(id)]).unwrap();}
     for id in published.borrow().iter(){conn.query("DELETE FROM tasks WHERE id=$1",&[Some(id)]).unwrap();}
+}
+
+fn exercise_cronjob_worker<A>(db:&Database,runtime:&mut codetether_api::postgres::conversation_runtime::Runtime<A>,identity:&impl codetether_api::policy::access::IdentityVerifier) {
+    use codetether_api::{json::{Object,Value},policy::access::IdentityVerifier,postgres::{cronjob_worker::{Options,Status},execution_claim::Error},protocol::rpc::tasks::AccessError};
+    use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+    struct Live { claims:Object, revoked:AtomicBool }
+    impl IdentityVerifier for Live {
+        fn verify(&self)->Result<Object,AccessError>{
+            let mut claims=self.claims.clone();
+            if self.revoked.load(Ordering::SeqCst) { claims.insert("roles".into(),Value::Array(vec![Value::String("viewer".into())])); }
+            Ok(claims)
+        }
+    }
+    let mut claims=identity.verify().unwrap();
+    claims.insert("tenant_id".into(),Value::String("cronjob-worker".into()));
+    let live=Arc::new(Live{claims,revoked:AtomicBool::new(false)});
+    let workspace="cronjob-worker-space";
+    let options=||Options{interval:Duration::from_millis(20),page_size:1};
+    let wait=|runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,check:&dyn Fn(&Status)->bool| {
+        let deadline=std::time::Instant::now()+Duration::from_secs(10);
+        loop {
+            let status=runtime.loops.cronjob_status(workspace).unwrap().unwrap();
+            if check(&status) { return status; }
+            assert!(std::time::Instant::now()<deadline,"cron status: {status:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let mut probe=db.connect();
+    probe.batch(r#"INSERT INTO tenants(id,realm_name,billing_model) VALUES ('cronjob-worker','cronjob-worker','subscription');
+        INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('cronjob-worker-space','Cron','/cronjob-worker','cronjob-worker');
+        INSERT INTO cronjobs(id,tenant_id,name,cron_expression,task_template)
+        SELECT ('88888888-8888-4888-8888-'||lpad(n::text,12,'0'))::uuid,'cronjob-worker','Job','0 0 1 1 *','{"codebase_id":"cronjob-worker-space","prompt":"Run"}'::jsonb FROM generate_series(1,3) n;"#).unwrap();
+    assert!(matches!(runtime.start_cronjob_worker(live.clone(),workspace,Options{page_size:0,..options()}),Err(Error::Invalid)));
+    live.revoked.store(true,Ordering::SeqCst);
+    assert!(matches!(runtime.start_cronjob_worker(live.clone(),workspace,options()),Err(Error::Forbidden)));
+    live.revoked.store(false,Ordering::SeqCst);
+    assert!(matches!(runtime.start_cronjob_worker(live.clone(),"w2",options()),Err(Error::Forbidden)));
+    runtime.start_cronjob_worker(live.clone(),workspace,options()).unwrap();
+    assert!(matches!(runtime.start_cronjob_worker(live.clone(),workspace,options()),Err(Error::Conflict)));
+    let status=wait(runtime,&|s|s.dispatched==3 || s.halted.is_some());
+    assert!(status.halted.is_none(),"{status:?}");
+    let status=runtime.loops.stop_cronjobs(workspace).unwrap().unwrap();
+    assert_eq!(status.dispatched,3);
+    assert!(status.ticks>=3);
+    assert_eq!(status.publication_failed,3);
+    assert!(status.cursor.is_none());
+    assert_eq!(probe.query("SELECT count(*)::text FROM cronjob_runs WHERE tenant_id='cronjob-worker'",&[]).unwrap().rows,vec![vec![Some("3".into())]]);
+    // Live authorization is rechecked even when no rules are due.
+    runtime.start_cronjob_worker(live.clone(),workspace,options()).unwrap();
+    wait(runtime,&|s|s.ticks>=1);
+    live.revoked.store(true,Ordering::SeqCst);
+    let status=wait(runtime,&|s|s.halted.is_some());
+    assert_eq!(status.halted,Some(Error::Forbidden));
+    assert_eq!(status.dispatched,0);
+    runtime.loops.stop_cronjobs(workspace).unwrap();
+    live.revoked.store(false,Ordering::SeqCst);
+    // A failed deferred commit retains the exact rule/task/run IDs and stops.
+    probe.batch("UPDATE cronjobs SET next_run_at=NULL WHERE tenant_id='cronjob-worker'; CREATE FUNCTION reject_cronjob_worker() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id::text='88888888-8888-4888-8888-000000000001' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_cronjob_worker AFTER UPDATE ON cronjobs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_cronjob_worker();").unwrap();
+    runtime.start_cronjob_worker(live.clone(),workspace,options()).unwrap();
+    let status=wait(runtime,&|s|s.halted.is_some());
+    assert_eq!(status.halted,Some(Error::OutcomeUnknown));
+    assert_eq!(status.dispatched,0);
+    let attempt=status.uncertain.unwrap();
+    assert_eq!(attempt.job_id,"88888888-8888-4888-8888-000000000001");
+    assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE id=$1",&[Some(&attempt.task_id)]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(probe.query("SELECT count(*)::text FROM cronjob_runs WHERE id=$1",&[Some(&attempt.run_id)]).unwrap().rows,vec![vec![Some("0".into())]]);
+    runtime.loops.stop_cronjobs(workspace).unwrap();
+    probe.batch("DROP TRIGGER reject_cronjob_worker ON cronjobs; DROP FUNCTION reject_cronjob_worker(); UPDATE cronjobs SET next_run_at=NOW()+interval '1 year' WHERE tenant_id='cronjob-worker';").unwrap();
+    runtime.start_cronjob_worker(live,workspace,Options{interval:Duration::from_secs(3600),..options()}).unwrap();
+    wait(runtime,&|s|s.ticks>=1);
+    let start=std::time::Instant::now();
+    runtime.loops.shutdown().unwrap();
+    assert!(start.elapsed()<Duration::from_secs(2));
+    assert!(runtime.loops.cronjob_status(workspace).unwrap().is_none());
+    probe.batch("DELETE FROM autonomous_decisions WHERE tenant_id='cronjob-worker'; DELETE FROM cronjobs WHERE tenant_id='cronjob-worker'; DELETE FROM tasks WHERE tenant_id='cronjob-worker'; DELETE FROM workspaces WHERE tenant_id='cronjob-worker'; DELETE FROM tenants WHERE id='cronjob-worker';").unwrap();
 }

@@ -1483,3 +1483,12 @@ authorization, tenant budget admission, and worker/event publication. This is a
 callable control-plane operation; background polling and internal scheduler
 HTTP authentication are not wired yet. The Python scheduler remains until those
 execution paths are replaced.
+
+`Runtime::start_cronjob_worker` now owns the cronjob polling thread for a
+workspace. Each tick processes a bounded page with live identity, tenant pinning,
+OPA, workspace, and spending checks. A sweep keeps the same cutoff timestamp
+across pages. Status exposes dispatch/failure counts and the continuation cursor;
+uncertain commits halt polling with the attempt IDs retained. Duplicate starts
+are rejected, and stop/runtime shutdown wake the poll interval and join the
+thread. This lifecycle API still needs application startup configuration before
+it replaces the Python scheduler in deployed processes.
