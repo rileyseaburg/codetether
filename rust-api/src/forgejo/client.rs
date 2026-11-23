@@ -14,8 +14,10 @@ pub struct Client {
     pub(super) http: LocalClient,
     pub(super) path: String,
     pub(super) task: u64,
+    repository: String,
 }
 impl Client {
+    pub fn repository(&self) -> &str { &self.repository }
     /// The address must be loopback. No environment credentials or task-supplied URLs.
     pub fn new(
         address: SocketAddr,
@@ -44,6 +46,7 @@ impl Client {
         Ok(Self {
             http,
             task,
+            repository: repository.into(),
             path: format!(
                 "/api/v1/repos/{}/{}/agent/tasks/{task}/events",
                 segment(owner),

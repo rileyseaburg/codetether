@@ -3784,3 +3784,14 @@ diff hash. Each chunk is transferred separately within one transaction, so a
 saves must match the immutable context and chunks exactly. A cancelled owner
 cannot create a new snapshot. CI refresh belongs in current owner metadata, not
 in the immutable snapshot. Review-owner activities still need to use this path.
+
+The native review preparation service now joins capture and snapshot storage.
+It waits for competing legacy review/recovery tasks in the same tenant, requires
+an explicitly configured safe-review worker, and rechecks the owner before each
+remote request. First preparation persists complete evidence before checkpointing
+the owner. Repeated preparation reuses the immutable diff, refreshes CI between
+PR-head checks, and records current context plus a compact chunk manifest in
+owner metadata. Tenant admission locking protects the final active-work check
+and checkpoint; stale attempt numbers are rejected. The service requires a caller
+that supplies verified authorization and pause checks. Runtime activity wiring,
+chunk dispatch, and aggregate completion are still pending.

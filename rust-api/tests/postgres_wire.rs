@@ -13826,3 +13826,48 @@ fn forgejo_review_snapshots_are_atomic_scoped_and_complete() {
     c.batch("DELETE FROM forgejo_review_snapshots; UPDATE tasks SET status='cancelled' WHERE id='owner'").unwrap();
     assert!(matches!(snapshots::save(&config,&scope,&snapshot,|_|Ok(())),Err(Error::Conflict)));
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; restartable review preparation"]
+fn forgejo_review_preparation_reuses_diff_and_refreshes_ci() {
+    use codetether_api::{postgres::{forgejo_review_prepare::{self as prepare,Options,Outcome},forgejo_review_snapshot::{self as snapshots,Scope},usage,execution_claim::Error},forgejo::client::Client,json::Value};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('prepare-tenant','prepare');
+        INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES('prepare-owner','prepare-tenant','T','P','working','{"source":"forgejo-review-owner","review_owner":true,"repo":"owner/repo","pr_number":9,"pr_head_sha":"1234567890123456789012345678901234567890"}'),
+        ('legacy-review','prepare-tenant','T','P','running','{"source":"forgejo-webhook","workflow_stage":"review","repo":"owner/repo","pr_number":9,"pr_head_sha":"1234567890123456789012345678901234567890"}');"#).unwrap();
+    let scope=Scope{tenant:"prepare-tenant",owner:"prepare-owner",repository:"owner/repo",number:9,head:"1234567890123456789012345678901234567890"};
+    let options=Options{worker:"safe-reviewer",attempt:1};
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client=Client::new(listener.local_addr().unwrap(),"synthetic",scope.repository,7).unwrap();
+    assert_eq!(prepare::prepare(&config,&scope,&client,&options,|_|Ok(())).unwrap(),Outcome::WaitingForWriter);
+    assert!(matches!(prepare::prepare(&config,&scope,&client,&options,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    c.batch("UPDATE tasks SET status='cancelled' WHERE id='legacy-review'").unwrap();
+    let head=scope.head.to_owned();
+    let server=std::thread::spawn(move || {
+        let pr=format!(r#"{{"number":9,"state":"open","title":"Change","body":"Details","html_url":"https://forgejo.example/pr/9","head":{{"sha":"{head}","ref":"work"}},"base":{{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}"#);
+        for (index,suffix) in ["pulls/9","pulls/9.diff","pulls/9","status1","status2","pulls/9","pulls/9","status1","status2","pulls/9"].iter().enumerate() {
+            let (socket,_)=listener.accept().unwrap();let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(request.method,"GET");
+            let (path,body)=if suffix.starts_with("status") {
+                let page=if *suffix=="status1" {1}else{2};
+                let state=if index<6 {"pending"}else{"failure"};
+                let rows=if page==1 {format!(r#"[{{"id":1,"context":"CI","status":"{state}","description":"Evidence"}}]"#)}else{"[]".into()};
+                (format!("commits/{head}/status?page={page}&limit=50"),format!(r#"{{"sha":"{head}","total_count":1,"statuses":{rows}}}"#))
+            } else {(suffix.to_string(),if *suffix=="pulls/9.diff" {"+change\n".into()}else{pr.clone()})};
+            assert_eq!(request.target,format!("/api/v1/repos/owner/repo/{path}"));
+            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    assert_eq!(prepare::prepare(&config,&scope,&client,&options,|_|Ok(())).unwrap(),Outcome::Prepared{chunks:1,reused:false});
+    assert_eq!(prepare::prepare(&config,&scope,&client,&options,|_|Ok(())).unwrap(),Outcome::Prepared{chunks:1,reused:true});
+    server.join().unwrap();
+    let stored=snapshots::load(&config,&scope,|_|Ok(())).unwrap().unwrap();
+    let Value::Array(ci)=&stored.context["ci"] else {panic!()};let Value::Object(check)=&ci[0] else {panic!()};
+    assert_eq!(check["status"],Value::String("pending".into()));
+    assert_eq!(stored.chunks[0].text,"+change\n");
+    let row=c.query("SELECT metadata->'review_context'->'ci'->0->>'status',metadata->>'review_safe_worker',jsonb_array_length(metadata->'review_manifest')::text FROM tasks WHERE id='prepare-owner'",&[]).unwrap();
+    assert_eq!(row.rows,vec![vec![Some("failure".into()),Some("safe-reviewer".into()),Some("1".into())]]);
+}

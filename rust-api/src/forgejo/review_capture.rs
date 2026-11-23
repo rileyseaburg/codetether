@@ -47,6 +47,18 @@ impl Evidence {
     }
 }
 impl Client {
+    pub fn bound_review_head(
+        &self,
+        number: u64,
+        expected: &str,
+        authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<(PullRequest, String), Error> {
+        bound(
+            self.pull_request_record(number, authorize)?,
+            number,
+            expected,
+        )
+    }
     pub fn capture_review_evidence(
         &self,
         number: u64,

@@ -62,7 +62,7 @@ fn validate(scope: &Scope<'_>, snapshot: &Snapshot) -> Result<(), Error> {
     }
     Ok(())
 }
-fn owner(c: &mut Session, s: &Scope<'_>) -> Result<Object, Error> {
+pub(super) fn owner(c: &mut Session, s: &Scope<'_>) -> Result<Object, Error> {
     let t = one(
         c,
         "SELECT to_jsonb(t) FROM tasks t WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
