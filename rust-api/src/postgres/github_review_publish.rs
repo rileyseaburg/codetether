@@ -32,6 +32,16 @@ impl<A: Authenticate> Runtime<A> {
         message: &Message<'_>,
         credential: &Request,
     ) -> Result<Outcome, Error> {
+        self.publish_github_review_checked(binding, gateway, message, credential, || Ok(()))
+    }
+    pub(super) fn publish_github_review_checked(
+        &self,
+        binding: &Binding<'_>,
+        gateway: &Gateway<'_>,
+        message: &Message<'_>,
+        credential: &Request,
+        mut check_current: impl FnMut() -> Result<(), Error>,
+    ) -> Result<Outcome, Error> {
         let identity = self
             .authentication
             .authenticate(credential)
@@ -72,7 +82,8 @@ impl<A: Authenticate> Runtime<A> {
         };
         let mut gate_error = None;
         let response = client.post_review(&message.review, || {
-            let check = || {
+            let mut check = || {
+                check_current()?;
                 gateway
                     .token
                     .bearer(&current()?)

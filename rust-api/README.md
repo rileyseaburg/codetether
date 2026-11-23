@@ -47,8 +47,14 @@ an `APPROVED` result alone must never grant permission to merge.
 when their recorded run also completed. PR number, head commit, repository, and
 routing come from immutable review admissions, not mutable worker metadata.
 It rechecks workspace policy and omits reviews with confirmed publication
-receipts. This discovery and rendering path still needs remote-head verification
-and connection to the publisher before automatic review completion can run.
+receipts. `Runtime::report_github_review` connects discovery to the durable publisher. It
+checks the current PR is open and belongs to the expected repository, and that
+its head and branch match the admission. A stale head yields no publication.
+It rechecks the local candidate and authorization around the remote read and
+immediately before the write. The POST names the admitted commit explicitly;
+GitHub does not offer an atomic compare-and-set of PR head for review creation.
+Review scheduling, stale-review recovery, reconciliation, and fix/merge follow-ups
+remain unfinished.
 
 ## GitHub comment transport
 

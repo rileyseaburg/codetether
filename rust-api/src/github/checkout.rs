@@ -71,7 +71,7 @@ pub(super) fn repository(name: &str) -> Result<String, Error> {
     }
     Ok(format!("https://github.com/{name}.git"))
 }
-pub(super) fn branch(name: &str) -> Result<String, Error> {
+pub(crate) fn branch(name: &str) -> Result<String, Error> {
     if name.is_empty()
         || name.len() > 1024
         || name == "@"

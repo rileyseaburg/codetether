@@ -15,6 +15,7 @@ pub struct Completed {
     pub run: String,
     pub number: u64,
     pub head: String,
+    pub branch: String,
     pub publication: Publication,
 }
 pub fn next(
@@ -93,6 +94,8 @@ fn completed(row: &Object, binding: &Binding<'_>) -> Result<Completed, Error> {
         run: run.into(),
         number,
         head: head.into(),
+        branch: crate::github::checkout::branch(text(meta, "branch_name")?.ok_or(Error::Invalid)?)
+            .map_err(|_| Error::Invalid)?,
         publication,
     })
 }
