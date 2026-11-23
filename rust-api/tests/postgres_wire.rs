@@ -2319,6 +2319,7 @@ fn exercise_conversation_runtime(
     exercise_stripe_tenant_stage(db, &runtime.database, now);
     exercise_stripe_invoice(db, &runtime.database, now);
     exercise_user_checkout(db, &runtime.database, now);
+    exercise_stripe_dispatch(db, &runtime.database, now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_playbook_admission(db, &runtime, now);
     exercise_funnel_state(db, &runtime, now);
@@ -10171,4 +10172,32 @@ fn exercise_user_checkout(db:&Database,config:&codetether_api::postgres::usage::
     assert_eq!(process(config,"evt_checkout_email",now,lookup),Ok(Outcome::Updated));
     assert_eq!(conn.query("SELECT stripe_customer_id FROM users WHERE id='checkout-user'",&[]).unwrap().rows[0][0].as_deref(),Some("cus_checkout_user"));
     conn.batch("DELETE FROM stripe_webhook_inbox WHERE event_id IN ('evt_checkout_user','evt_checkout_email'); DELETE FROM stripe_events WHERE user_id='checkout-user'; DELETE FROM conversion_events WHERE user_id='checkout-user'; DELETE FROM users WHERE id='checkout-user'").unwrap();
+}
+
+fn exercise_stripe_dispatch(db:&Database,config:&codetether_api::postgres::usage::Config,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::postgres::{stripe_dispatch::{process,Outcome},execution_claim::Error};
+    let mut conn=db.connect();
+    conn.batch("INSERT INTO tenants(id,realm_name,stripe_customer_id,k8s_namespace) VALUES ('dispatch-dual','dispatch-dual','cus_dual','dispatch-dual'),('dispatch-tenant','dispatch-tenant','cus_only_tenant','dispatch-tenant'); INSERT INTO users(id,email,password_hash,tenant_id,status,stripe_customer_id) VALUES ('dispatch-dual-user','dual@example.invalid','unused','t1','active','cus_dual'),('dispatch-only-user','only@example.invalid','unused','t1','active','cus_only_user')").unwrap();
+    for (id,customer) in [("evt_dispatch_dual","cus_dual"),("evt_dispatch_user","cus_only_user"),("evt_dispatch_tenant","cus_only_tenant"),("evt_dispatch_unknown","cus_nobody")] {
+        let body=format!(r#"{{"id":"{id}","type":"customer.subscription.updated","data":{{"object":{{"id":"sub_dispatch","customer":"{customer}","status":"active","items":{{"data":[{{"price":{{"id":"price_pro_monthly"}}}}]}}}}}}}}"#);
+        conn.query("INSERT INTO stripe_webhook_inbox(event_id,event_type,payload,received_at,signing_timestamp) VALUES ($1,'customer.subscription.updated',$2::jsonb,now(),1700000000)",&[Some(id),Some(&body)]).unwrap();
+    }
+    let no_lookup=|_:&str|panic!("non-checkout event must not fetch");
+    conn.batch("CREATE FUNCTION reject_dispatch_complete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'dispatch completion failure'; END $$; CREATE CONSTRAINT TRIGGER reject_dispatch_complete AFTER UPDATE ON stripe_webhook_inbox DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.event_id='evt_dispatch_dual' AND NEW.status='completed') EXECUTE FUNCTION reject_dispatch_complete();").unwrap();
+    assert_eq!(process(config,"evt_dispatch_dual",now,false,no_lookup),Err(Error::OutcomeUnknown));
+    assert_eq!(conn.query("SELECT status,user_processed_at IS NOT NULL,tenant_processed_at IS NOT NULL FROM stripe_webhook_inbox WHERE event_id='evt_dispatch_dual'",&[]).unwrap().rows[0],vec![Some("pending".into()),Some("t".into()),Some("t".into())]);
+    conn.batch("DROP TRIGGER reject_dispatch_complete ON stripe_webhook_inbox; DROP FUNCTION reject_dispatch_complete(); UPDATE users SET tasks_used_this_month=7 WHERE id='dispatch-dual-user'").unwrap();
+    assert_eq!(process(config,"evt_dispatch_dual",now,false,no_lookup),Ok(Outcome::Completed));
+    assert_eq!(process(config,"evt_dispatch_dual",now,false,no_lookup),Ok(Outcome::Duplicate));
+    assert_eq!(conn.query("SELECT tasks_used_this_month::text FROM users WHERE id='dispatch-dual-user'",&[]).unwrap().rows[0][0].as_deref(),Some("7"));
+    assert_eq!(process(config,"evt_dispatch_user",now,false,no_lookup),Ok(Outcome::Completed));
+    assert_eq!(process(config,"evt_dispatch_tenant",now,true,no_lookup),Ok(Outcome::PendingActions));
+    conn.batch("UPDATE stripe_instance_actions SET status='completed',completed_at=now() WHERE event_id='evt_dispatch_tenant'").unwrap();
+    assert_eq!(process(config,"evt_dispatch_tenant",now,true,no_lookup),Ok(Outcome::Completed));
+    assert_eq!(process(config,"evt_dispatch_unknown",now,false,no_lookup),Ok(Outcome::PendingOwnership));
+    conn.batch(r#"INSERT INTO stripe_webhook_inbox(event_id,event_type,payload,received_at,signing_timestamp) VALUES ('evt_dispatch_ignored','test.unhandled','{"id":"evt_dispatch_ignored","type":"test.unhandled","data":{"object":{}}}',now(),1700000000)"#).unwrap();
+    assert_eq!(process(config,"evt_dispatch_ignored",now,false,no_lookup),Ok(Outcome::Ignored));
+    assert_eq!(conn.query("SELECT processing_result->>'outcome' FROM stripe_webhook_inbox WHERE event_id='evt_dispatch_ignored'",&[]).unwrap().rows[0][0].as_deref(),Some("ignored"));
+    assert_eq!(conn.query("SELECT processing_result->>'user_applied',processing_result->>'tenant_applied' FROM stripe_webhook_inbox WHERE event_id='evt_dispatch_user'",&[]).unwrap().rows[0],vec![Some("true".into()),Some("false".into())]);
+    conn.batch("DELETE FROM stripe_instance_actions WHERE event_id LIKE 'evt_dispatch%'; DELETE FROM stripe_webhook_inbox WHERE event_id LIKE 'evt_dispatch%'; DELETE FROM stripe_events WHERE event_id LIKE 'evt_dispatch%'; DELETE FROM conversion_events WHERE user_id IN ('dispatch-dual-user','dispatch-only-user'); DELETE FROM users WHERE id IN ('dispatch-dual-user','dispatch-only-user'); DELETE FROM tenants WHERE id IN ('dispatch-dual','dispatch-tenant')").unwrap();
 }

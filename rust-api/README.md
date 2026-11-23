@@ -1920,3 +1920,15 @@ and rejects redirects and non-200 responses. The deployment must authenticate
 upstream TLS and supply Stripe credentials and the API version (the current
 Stripe example uses `2026-11-18.endive`). No live Stripe gateway or background
 checkout worker has been enabled by this change.
+
+`postgres::stripe_dispatch::process` dispatches authenticated inbox events to
+subscription, checkout, and invoice processors. It resumes completed stages
+without repeating their billing effects. Finalization checks current ownership:
+a user-only or tenant-only event can finish when the other owner is absent;
+an event with no linked owner stays pending. Instance actions must finish before
+subscription finalization. Unsupported event types are recorded as ignored.
+Migration 058 stores the completion outcome and applied-owner flags. A failure
+of the final completion commit leaves earlier stage receipts intact for retry.
+An owner linked only after overall completion does not replay an old event.
+This remains a service entry point; the periodic worker and runtime configuration
+still need to be connected before enabling automatic inbox consumption.
