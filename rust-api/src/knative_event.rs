@@ -1,5 +1,8 @@
-//! CloudEvents 1.0 structured JSON for the existing Knative task-created contract.
+//! CloudEvents 1.0 structured JSON for Knative task and session contracts.
 //! Caller persists the event and a send-attempt marker before invoking publish.
+mod session;
+pub use session::SessionTask;
+
 use crate::{
     http::client::LocalClient,
     json::{self, Object, Value},
