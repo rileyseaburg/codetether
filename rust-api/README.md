@@ -5759,7 +5759,8 @@ identity overrides, and the old email/template/automation enqueue arguments.
 Verified tenant and user identity supply routing metadata. Workers claim the
 persisted task through the native execution lifecycle; submission does not
 independently enqueue a second legacy task run. The response contains `task_id`,
-`success`, task details, and `run_id: null` because execution has not started.
+`success`, task details, and `run_id` (null unless submission reserved a run,
+for example to carry a claim deadline).
 HTTP returns 201; MCP returns the same data as structured content. Notification
 and publication failures remain visible as HTTP headers or MCP result fields.
 An uncertain commit returns `creation_outcome_unknown` and its generated task ID;
@@ -5851,7 +5852,7 @@ are `priority`, `model`, `model_ref`, and `worker_personality`. The exact target
 name is persisted in routing metadata and returned as `target_agent_name`.
 An offline recipient can remain pending; eligibility is enforced again at worker
 claim time, rather than treating a notification as authorization. Results use
-the native creation shape, including `task_id`, status, and `run_id: null`.
+the native creation shape, including `task_id`, status, and the optional `run_id`.
 
 The Python named-agent adapter and its now-unused global workspace resolution,
 model-catalog validation, and legacy queue imports are removed. Native routing,
@@ -5859,9 +5860,9 @@ workspace authorization, notification delivery, and commit-outcome reporting
 are shared with `create_task`. Titles truncate message previews on Unicode
 character boundaries; the complete prompt is preserved.
 
-Remaining migration gaps for this former adapter: `deadline_seconds` and
-`notify_email` are rejected until native deadline and notification support is
-connected to submission. Caller-supplied arbitrary metadata is also rejected.
+The remaining delivery migration gap for this former adapter is `notify_email`,
+which is rejected until notification support is connected to submission.
+Caller-supplied arbitrary metadata is also rejected.
 The old generated conversation label is not exposed as a persisted session;
 use `send_message` or `send_message_async` with an existing session for
 conversation continuity. These contract changes must be considered during the
@@ -5880,6 +5881,16 @@ notification/webhook receipts, settles the decision audit, and rechecks
 authorization before commit. Existing sweep publication and completion feedback
 then report the committed failure. Unknown commits halt the sweep as before.
 
-This covers enforcement and recovery of stored routing deadlines. Connecting
-`send_to_agent.deadline_seconds` to atomic creation of a deadline-bearing run
-remains a submission migration gap; it is still rejected by the MCP adapter.
+MCP `send_to_agent`, `create_task`, and the native/legacy HTTP task-creation
+routes accept `deadline_seconds` as an integer from 1 through 604,800 (7 days).
+The server computes the absolute deadline from its trusted submission timestamp.
+A deadline reserves a queued run in the same transaction as the task; target
+agent, model, priority, tenant, and an existing same-tenant user are copied from
+the authorized task. No task is published before that combined commit succeeds.
+
+The task metadata records the generated `initial_run_id`; MCP and the legacy
+creation response expose it as `run_id`. That ID reserves a queued run and does
+not mean execution has begun. Without a deadline, the existing lazy run-creation
+behavior is retained. Invalid durations fail before storage, and an uncertain
+commit still returns the task ID for reconciliation. There is no automatic
+retry that could create duplicate task/run pairs.

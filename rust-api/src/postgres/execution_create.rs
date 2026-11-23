@@ -8,7 +8,7 @@ use crate::{
     conversations::access::WorkspaceBinding,
     dispatch::Prepared,
     execution::{AgentTask, store::Publisher},
-    json::{self, Value},
+    json::{self, Object, Value},
     timestamp::Timestamp,
 };
 pub struct Created<E> {
@@ -28,8 +28,7 @@ pub fn create<P: Publisher>(
     if !workspace.may_write() {
         return Err(Error::Forbidden);
     }
-    let mut connection = config.connect()
-    .map_err(|_| Error::Unavailable)?;
+    let mut connection = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     let task = create_in_transaction(&mut connection, workspace, prepared, id, now)?;
     command(&mut connection, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
@@ -94,7 +93,19 @@ pub(super) fn create_in_transaction(
     {
         return Err(Error::Forbidden);
     }
-    let metadata = json::encode(&Value::Object(metadata.clone()));
+    let deadline = deadline_seconds(metadata)?;
+    let mut stored_metadata = metadata.clone();
+    stored_metadata.remove("initial_run_id");
+    let run_id = if deadline.is_some() {
+        let id = crate::ids::Uuid::generate()
+            .map_err(|_| Error::Unavailable)?
+            .hyphenated();
+        stored_metadata.insert("initial_run_id".into(), Value::String(id.clone()));
+        Some(id)
+    } else {
+        None
+    };
+    let metadata = json::encode(&Value::Object(stored_metadata));
     if metadata.len() > 256 * 1024 {
         return Err(Error::Invalid);
     }
@@ -126,6 +137,58 @@ pub(super) fn create_in_transaction(
         ],
     )?
     .ok_or(Error::Conflict)?;
+    if let (Some(run_id), Some(seconds)) = (run_id, deadline) {
+        one(
+            connection,
+            include_str!("../../sql/create_deadline_run.sql"),
+            &[
+                Some(&run_id),
+                Some(id),
+                Some(workspace.tenant_id()),
+                Some(&timestamp),
+                Some(&seconds.to_string()),
+            ],
+        )?
+        .ok_or(Error::Unavailable)?;
+    }
     let task = AgentTask::from_row(&created, now).map_err(|_| Error::Unavailable)?;
     Ok(task)
+}
+
+/// Validate at both API and persistence boundaries, including composed callers.
+pub(super) fn deadline_seconds(metadata: &Object) -> Result<Option<u32>, Error> {
+    match metadata.get("deadline_seconds") {
+        None => Ok(None),
+        Some(Value::Number(number)) => {
+            let seconds = number.as_str().parse::<u32>().map_err(|_| Error::Invalid)?;
+            if !(1..=604800).contains(&seconds) {
+                return Err(Error::Invalid);
+            }
+            Ok(Some(seconds))
+        }
+        _ => Err(Error::Invalid),
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn deadlines_are_bounded_integral_durations() {
+        assert_eq!(deadline_seconds(&Object::new()), Ok(None));
+        for value in [1_u64, 604800] {
+            assert_eq!(
+                deadline_seconds(&Object::from([("deadline_seconds".into(), value.into())])),
+                Ok(Some(value as u32))
+            );
+        }
+        for raw in ["0", "-1", "604801", "1.5", "null", "true", "\"30\""] {
+            assert_eq!(
+                deadline_seconds(&Object::from([(
+                    "deadline_seconds".into(),
+                    json::parse(raw).unwrap()
+                )])),
+                Err(Error::Invalid)
+            );
+        }
+    }
 }

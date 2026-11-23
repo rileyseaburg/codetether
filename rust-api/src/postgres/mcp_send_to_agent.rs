@@ -7,7 +7,7 @@ use crate::{
     timestamp::Timestamp,
 };
 pub fn definition() -> Value {
-    json::parse(r#"{"name":"send_to_agent","description":"Queue a task for an exact agent name in an explicit workspace. Offline recipients remain queued. Worker claims enforce the stored target name. Use task_id to poll; use session messaging for conversation continuity.","inputSchema":{"type":"object","properties":{"agent_name":{"type":"string","minLength":1,"maxLength":256},"codebase_id":{"type":"string","minLength":1,"maxLength":1024},"message":{"type":"string","minLength":1,"maxLength":524288},"priority":{"type":"integer"},"model":{"type":"string"},"model_ref":{"type":"string"},"worker_personality":{"type":"string"}},"required":["agent_name","codebase_id","message"],"additionalProperties":false}}"#).expect("static named agent schema")
+    json::parse(r#"{"name":"send_to_agent","description":"Queue a task for an exact agent name in an explicit workspace. Offline recipients remain queued. Worker claims enforce the stored target name. Use task_id to poll; use session messaging for conversation continuity.","inputSchema":{"type":"object","properties":{"agent_name":{"type":"string","minLength":1,"maxLength":256},"codebase_id":{"type":"string","minLength":1,"maxLength":1024},"message":{"type":"string","minLength":1,"maxLength":524288},"priority":{"type":"integer"},"deadline_seconds":{"type":"integer","minimum":1,"maximum":604800},"model":{"type":"string"},"model_ref":{"type":"string"},"worker_personality":{"type":"string"}},"required":["agent_name","codebase_id","message"],"additionalProperties":false}}"#).expect("static named agent schema")
 }
 fn task_arguments(args: &Object) -> Result<Object, HandlerError> {
     if args.keys().any(|key| {
@@ -17,6 +17,7 @@ fn task_arguments(args: &Object) -> Result<Object, HandlerError> {
                 | "codebase_id"
                 | "message"
                 | "priority"
+                | "deadline_seconds"
                 | "model"
                 | "model_ref"
                 | "worker_personality"
@@ -83,7 +84,6 @@ mod tests {
             "tenant_id",
             "metadata",
             "conversation_id",
-            "deadline_seconds",
             "notify_email",
             "target_agent_name",
         ] {

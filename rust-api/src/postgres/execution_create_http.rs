@@ -59,6 +59,7 @@ pub(super) fn prepare(
             "model_ref",
             "target_agent_name",
             "worker_personality",
+            "deadline_seconds",
         ]
         .contains(&key.as_str())
     }) {
@@ -81,6 +82,11 @@ pub(super) fn prepare(
         _ => return Err(()),
     };
     let mut metadata = Object::new();
+    if let Some(value) = body.get("deadline_seconds") {
+        let candidate = Object::from([("deadline_seconds".into(), value.clone())]);
+        super::execution_create::deadline_seconds(&candidate).map_err(|_| ())?;
+        metadata.insert("deadline_seconds".into(), value.clone());
+    }
     for key in ["tenant_id", "user_id"] {
         if let Some(value) = user.get(key) {
             metadata.insert(key.into(), value.clone());

@@ -8,7 +8,7 @@ use crate::{
     timestamp::Timestamp,
 };
 pub fn definition() -> Value {
-    json::parse(r#"{"name":"create_task","description":"Queue a task in an explicitly selected workspace. Workers claim the durable task and create execution runs. Returns task_id for polling; do not retry an unknown commit without reconciling that ID.","inputSchema":{"type":"object","properties":{"codebase_id":{"type":"string","minLength":1,"maxLength":1024},"title":{"type":"string","minLength":1,"maxLength":1024},"description":{"type":"string","maxLength":524288},"agent_type":{"type":"string","minLength":1,"maxLength":256},"priority":{"type":"integer"},"model":{"type":"string"},"model_ref":{"type":"string"},"worker_personality":{"type":"string"},"target_agent_name":{"type":"string"}},"required":["codebase_id","title"],"additionalProperties":false}}"#).expect("static task schema")
+    json::parse(r#"{"name":"create_task","description":"Queue a task in an explicitly selected workspace. Workers claim the durable task and create execution runs. Returns task_id for polling; do not retry an unknown commit without reconciling that ID.","inputSchema":{"type":"object","properties":{"codebase_id":{"type":"string","minLength":1,"maxLength":1024},"title":{"type":"string","minLength":1,"maxLength":1024},"description":{"type":"string","maxLength":524288},"agent_type":{"type":"string","minLength":1,"maxLength":256},"priority":{"type":"integer"},"deadline_seconds":{"type":"integer","minimum":1,"maximum":604800},"model":{"type":"string"},"model_ref":{"type":"string"},"worker_personality":{"type":"string"},"target_agent_name":{"type":"string"}},"required":["codebase_id","title"],"additionalProperties":false}}"#).expect("static task schema")
 }
 pub(super) fn normalize(args: &Object) -> Result<Object, ()> {
     if args.keys().any(|key| {
@@ -19,6 +19,7 @@ pub(super) fn normalize(args: &Object) -> Result<Object, ()> {
                 | "description"
                 | "agent_type"
                 | "priority"
+                | "deadline_seconds"
                 | "model"
                 | "model_ref"
                 | "worker_personality"
@@ -44,7 +45,18 @@ pub(super) fn project(task: &crate::execution::AgentTask) -> Value {
         unreachable!()
     };
     body.insert("success".into(), Value::Bool(true));
-    body.insert("run_id".into(), Value::Null);
+    let run_id = if let Value::Object(fields) = task.to_value() {
+        match fields.get("metadata") {
+            Some(Value::Object(metadata)) => metadata
+                .get("initial_run_id")
+                .cloned()
+                .unwrap_or(Value::Null),
+            _ => Value::Null,
+        }
+    } else {
+        Value::Null
+    };
+    body.insert("run_id".into(), run_id);
     if let Value::Object(fields) = task.to_value() {
         for key in ["model", "model_ref", "target_agent_name"] {
             body.insert(key.into(), fields.get(key).cloned().unwrap_or(Value::Null));
