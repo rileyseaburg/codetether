@@ -214,7 +214,7 @@ mod tests {
         let Value::Array(tasks) = &tasks["tools"] else {
             panic!()
         };
-        assert_eq!(tasks.len(), 3);
+        assert_eq!(tasks.len(), 4);
         for task in tasks {
             let Value::Object(task) = task else { panic!() };
             assert_eq!(task.len(), 1);
