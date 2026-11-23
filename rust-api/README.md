@@ -6091,3 +6091,46 @@ permission, foreign-tenant conflicts, and deferred commit failure without an
 orphan tenant or partial user link. Keycloak realm provisioning, Kubernetes
 provisioning, and their durable orchestration still need to be connected before
 the Python instance-provisioning service can be removed.
+
+`identity::tenant_realm::Import` builds a full Keycloak realm import with SPA,
+API, and mobile clients, an initial admin user, and its `admin` realm-role
+mapping. It uses the existing [Keycloak Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/#_realms_admin)
+`POST /admin/realms`, rather than a sequence of partially completed client/user
+creation calls. The caller supplies stable tenant/operation/admin IDs, secret
+values from its secret store, and explicit redirect URLs and web origins.
+Tenant and operation IDs are recorded as realm attributes. The import is not
+Debug/Clone or publicly serializable because it contains credentials.
+
+Public clients use authorization code flow with S256 PKCE. Password and
+implicit grants are disabled, consistent with [OAuth security guidance](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.4).
+The API client supports service accounts and has no browser redirects. All
+three clients include the API client audience in access tokens. Wildcard
+redirects/origins are rejected; HTTP redirects are limited to loopback, and
+mobile callbacks may use the explicit `codetether` scheme. Email verification
+is enabled for the realm; the caller explicitly supplies whether the initial
+user's email has already been verified. This intentionally replaces the Python
+service's password grants, wildcard redirects, and blanket verified-email flag.
+
+A fresh authorized `LocalClient` carries the admin bearer through the loopback
+HTTPS gateway. `send` checks authorization immediately before its one request;
+201 returns the accepted realm/admin IDs, 409 conflicts, and a network failure,
+redirect, or unexpected response leaves the outcome unknown. It never retries,
+changes realm names, or deletes an existing realm. The orchestrator must reserve
+and retain the operation and reconcile uncertain outcomes before sending again.
+This is not yet connected to the native tenant-provisioning workflow. Admin
+credential acquisition, reconciliation, deletion, client-secret retrieval,
+and browser-login validation remain to be migrated/connected before removing
+`a2a_server/tenant_service.py`.
+
+The optional live import test starts its own disposable Keycloak 26.1.4, checks
+clients and admin-role mapping, and obtains an API service-account token to
+check the audience. It uses Docker by default; alternatively set
+`CODETETHER_KEYCLOAK_TEST_HOME` to an unpacked Keycloak distribution with a
+compatible Java runtime. The test copies it into a temporary directory and
+uses an empty development database, never an existing server. Run:
+
+```sh
+cargo test --manifest-path rust-api/Cargo.toml --locked --offline \
+  --test tenant_realm real_keycloak_import_creates_clients_admin_mapping_and_api_audience \
+  -- --ignored --exact
+```
