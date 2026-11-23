@@ -3537,5 +3537,9 @@ Failure recovery now creates a terminal run when no active run exists, including
 legacy tasks without run history. A valid email destination from the latest run
 or task metadata is persisted in the same transaction for the durable Rust email
 worker. Invalid destinations are omitted; they do not block recovery. Repeating
-recovery does not create another terminal run. Existing active-run notification
-state and GitHub/Forgejo completion hooks still need full migration coverage.
+recovery does not create another terminal run. For an existing active run,
+failure starts a fresh email/webhook notification event and invalidates claims
+from earlier needs-input events. Existing destinations are preserved, missing
+email destinations fall back to task metadata, and legacy null tenant IDs are
+bound to the locked task's tenant. GitHub/Forgejo completion hooks remain to be
+migrated.

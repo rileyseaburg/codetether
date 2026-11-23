@@ -359,7 +359,7 @@ pub fn recover(
         )
     };
     c.query("UPDATE task_runs SET status=$3,lease_owner=NULL,lease_expires_at=NULL,completed_at=$4::timestamptz,updated_at=$4::timestamptz,last_error=$5 WHERE task_id=$1 AND id<>$2 AND status IN ('queued','running','needs_input')",&[Some(id),Some(&run_id),Some(if failed{"failed"}else{"cancelled"}),Some(&date),Some(&message)]).map_err(|_|Error::Unavailable)?;
-    if failed && active.is_empty() {
+    if failed {
         // Legacy tasks can predate task_runs. Persist a terminal record so the
         // durable email worker can observe failure after this transaction commits.
         let email = latest
@@ -372,10 +372,20 @@ pub fn recover(
                 _ => None,
             })
             .filter(|v| crate::notifications::email::address(v).is_ok());
-        c.query(
+        if let Some(run) = active.first() {
+            // Failure is a new notification event. Invalidate any receipt for
+            // an earlier needs-input event before allowing a fresh claim.
+            c.query(
+                include_str!("../../sql/recovery_failure_notification.sql"),
+                &[text(run, "id")?, Some(tenant), email],
+            )
+            .map_err(|_| Error::Unavailable)?;
+        } else {
+            c.query(
             "INSERT INTO task_runs(id,task_id,tenant_id,status,notify_email,last_error,completed_at,created_at,updated_at) VALUES($1,$2,$3,'failed',$4,$5,$6::timestamptz,$6::timestamptz,$6::timestamptz)",
             &[Some(&run_id),Some(id),Some(tenant),email,Some(&message),Some(&date)],
         ).map_err(|_| Error::Unavailable)?;
+        }
     }
     let changed=one(&mut c,"WITH t AS (UPDATE tasks SET status=$3,worker_id=NULL,started_at=CASE WHEN $3='pending' THEN NULL ELSE started_at END,completed_at=CASE WHEN $3='failed' THEN $6::timestamptz ELSE NULL END,retry_available_at=NULL,error=$4,metadata=$5::jsonb,updated_at=$6::timestamptz WHERE id=$1 AND tenant_id=$2 RETURNING *) SELECT to_jsonb(t) FROM t",&[Some(id),Some(tenant),Some(if failed{"failed"}else{"pending"}),Some(&message),Some(&json::encode(&Value::Object(metadata))),Some(&date)])?.ok_or(Error::Unavailable)?;
     if failed {

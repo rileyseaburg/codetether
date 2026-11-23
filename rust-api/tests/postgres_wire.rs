@@ -13262,6 +13262,34 @@ fn exercise_stuck_recovery<A:codetether_api::postgres::conversation_runtime::Aut
         claim.payload().get("status"),
         Some(&Value::String("failed".into()))
     );
+    // A needs-input delivery must not suppress the later terminal failure.
+    use codetether_api::postgres::notifications::{self, Channel, Outcome as Delivery};
+    for state in ["none", "sent", "pending"] {
+        let task = format!("recovery-notify-{state}");
+        let run = format!("recovery-notify-run-{state}");
+        c.query("INSERT INTO tasks(id,tenant_id,title,prompt,status,started_at,updated_at,metadata) VALUES($1,'recovery-tenant','Notify','Prompt','running','2000-01-01','2000-01-01','{\"attempts\":3,\"notify_email\":\"fallback@example.test\"}')", &[Some(&task)]).unwrap();
+        c.query("INSERT INTO task_runs(id,task_id,tenant_id,status,notify_email,notify_webhook_url,notification_status,webhook_status) VALUES($1,$2,'recovery-tenant','needs_input',$3,'https://example.test/hook',$4,$4)", &[Some(&run),Some(&task),if state == "none" {None} else {Some("original@example.test")},Some(if state == "sent" {"sent"} else {"none"})]).unwrap();
+        let previous = if state == "pending" {
+            Some(notifications::claim(&runtime.database,"recovery-tenant",&run,Channel::Email,now).unwrap().unwrap())
+        } else {None};
+        c.query("UPDATE task_runs SET status='running',tenant_id=CASE WHEN $2='none' THEN NULL ELSE tenant_id END WHERE id=$1", &[Some(&run),Some(state)]).unwrap();
+        assert!(recovery::recover(&runtime.database,"recovery-tenant",&task,now,&options,||true).unwrap().unwrap().failed);
+        if let Some(previous) = previous {
+            assert!(matches!(notifications::validate(&runtime.database,&previous,now),Err(Error::Conflict)));
+            assert!(matches!(notifications::finish(&runtime.database,&previous,Delivery::Sent,now),Err(Error::Conflict)));
+        }
+        for channel in [Channel::Email,Channel::Webhook] {
+            let claim=notifications::claim(&runtime.database,"recovery-tenant",&run,channel,now).unwrap().unwrap();
+            assert_eq!(claim.payload().get("status"),Some(&Value::String("failed".into())));
+            if channel == Channel::Email {
+                assert_eq!(claim.destination(),if state == "none" {"fallback@example.test"} else {"original@example.test"});
+            }
+            notifications::finish(&runtime.database,&claim,Delivery::Sent,now).unwrap();
+            assert!(notifications::claim(&runtime.database,"recovery-tenant",&run,channel,now).unwrap().is_none());
+        }
+        assert!(recovery::recover(&runtime.database,"recovery-tenant",&task,now,&options,||true).unwrap().is_none());
+        assert_eq!(c.query("SELECT count(*)::text FROM task_runs WHERE task_id=$1",&[Some(&task)]).unwrap().rows,vec![vec![Some("1".into())]]);
+    }
  let resumed=recovery::recover(&runtime.database,"recovery-tenant","recovery-resume",now,&options,||true).unwrap().unwrap();assert!(resumed.resumed);assert!(!resumed.failed);
  assert_eq!(c.query("SELECT checkpoint_seq::text,resume_attempt::text,(started_at IS NOT NULL)::text FROM task_runs WHERE task_id='recovery-resume' AND status='queued'",&[]).unwrap().rows,vec![vec![Some("7".into()),Some("3".into()),Some("true".into())]]);
  assert_eq!(c.query("SELECT status,lease_owner FROM task_runs WHERE id='recovery-checkpoint'",&[]).unwrap().rows,vec![vec![Some("cancelled".into()),None]]);
