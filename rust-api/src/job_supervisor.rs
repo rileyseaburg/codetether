@@ -7,6 +7,9 @@
 #[cfg(target_os = "linux")]
 pub mod audit;
 
+#[cfg(target_os = "linux")]
+pub mod config;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskStatus {
     Pending,

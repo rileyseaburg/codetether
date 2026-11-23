@@ -883,3 +883,13 @@ harvester image; the duplicate Python Git-audit implementation is removed.
 Audit failures emit fixed diagnostics and cannot make a workspace eligible for
 cleanup. The supervisor also rechecks its deadline and termination state after
 the subprocess returns. Rebuild/select the image before deploying this change.
+
+`job_supervisor::config` provides settings and credential loading for the pending
+native supervisor. SVID mode reopens the sidecar's file on every request, accepts
+regular files only, and never falls back to an environment token. Credentials
+use the HTTP client's 4 KiB bearer limit; SVID files may end in LF or CRLF.
+Readiness waiting checks cancellation and an explicit deadline. Server URLs
+support HTTP/HTTPS, DNS/IPv4/bracketed IPv6, and plain path prefixes; credentials,
+queries, fragments, escaping, and traversal segments are rejected. This does
+not implement HTTPS transport: the native client transport boundary is still
+unresolved, and the Python supervisor remains active.
