@@ -1727,3 +1727,24 @@ Validation passed: strict all-target Clippy and the isolated PostgreSQL
 conversation/runtime integration test, including duplicate-name conflicts,
 cross-tenant/native protection, optional-field clearing, oversized response
 rollback, and deferred commit failure for all three write methods.
+
+### Durable workspace detail reads (2026-11-23)
+
+The shared Rust runtime now serves GET /v1/agent/workspaces/{id}, with the same
+verified identity and OPA codebases:read checks as workspace listing. The
+database query enforces tenant ownership and refuses inconsistent assignments
+to another tenant's worker. The response includes persisted Git URL/branch,
+agent configuration, synchronization state, and workspace metadata; a SQL
+size guard rejects oversized records before JSON decoding.
+
+Unknown or duplicate query fields are rejected. The optional
+include_runtime_status flag preserves ordinary non-VM reads. A VM workspace
+with a VM name returns 503 when live status is requested, since the native VM
+provisioner integration is still missing. Reading its stored metadata remains
+available without the flag. This route has not replaced the Python endpoint
+in executable startup, and live VM status remains an explicit parity gap.
+
+Validation passed: strict all-target Clippy and the isolated PostgreSQL
+conversation/runtime integration test. New cases cover persisted Git fields,
+encoded IDs, tenant and worker ownership, query validation, non-VM and VM
+status requests, method checks, and oversized metadata.

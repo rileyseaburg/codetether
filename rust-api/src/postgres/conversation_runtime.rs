@@ -101,7 +101,7 @@ impl<A: Authenticate> Runtime<A> {
         let decisions = path == super::decision_http::PATH;
         let loop_control = super::loop_http::route(path).is_some();
         let tenant = path == "/v1/tenants/me";
-        let workspaces = path == "/v1/agent/workspaces/list";
+        let workspaces = super::workspace_http::recognizes(path);
         let workers = super::worker_http::route(path).is_some();
         let heartbeat = super::worker_heartbeat::route(path).is_some();
         let unregister = super::worker_unregister::route(path).is_some();

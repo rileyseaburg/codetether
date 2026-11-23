@@ -4505,6 +4505,7 @@ fn exercise_loop_http(db: &Database, address: std::net::SocketAddr) {
     exercise_health_crud(db,address);
     exercise_rule_reads(db,address);
     exercise_rule_mutations(db,address);
+    exercise_workspace_details(db,address);
     exercise_profile_reads(db,address);
     exercise_agent_definition_reads(db,address);
     exercise_profile_writes(db,address);
@@ -5795,4 +5796,40 @@ fn exercise_agent_definition_reads(db: &Database, address: std::net::SocketAddr)
     assert_eq!(client.get_json(&format!("{path}/{id}")).unwrap().status,404);
     assert_eq!(send("DELETE",&detail,"").status,404);
     probe.batch("DELETE FROM agent_definitions WHERE id LIKE 'defs-%'; DELETE FROM workers WHERE worker_id LIKE 'defs-%';").unwrap();
+}
+
+
+fn exercise_workspace_details(db: &Database, address: std::net::SocketAddr) {
+    use codetether_api::{http::client::LocalClient,json::{self,Value}};
+    let client=LocalClient::new(address,Duration::from_secs(5)).unwrap().with_bearer("synthetic-test-credential").unwrap();
+    let mut probe=db.connect();
+    probe.batch("INSERT INTO workers(worker_id,name,tenant_id) VALUES ('detail-other-worker','Other','t2');
+        INSERT INTO workspaces(id,name,path,tenant_id,git_url,git_branch,worker_id) VALUES
+        ('detail-own','Owned','/owned','t1','https://example.test/project.git','dev',NULL),
+        ('detail-foreign','Foreign','/foreign','t2',NULL,NULL,NULL),
+        ('detail-conflict','Conflict','/conflict','t1',NULL,NULL,'detail-other-worker');").unwrap();
+    let path="/v1/agent/workspaces/detail-own";
+    assert_eq!(LocalClient::new(address,Duration::from_secs(5)).unwrap().get_json(path).unwrap().status,401);
+    let response=client.get_json(path).unwrap();
+    assert_eq!(response.status,200);
+    let Value::Object(row)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else {panic!("workspace");};
+    assert_eq!(row["id"],Value::String("detail-own".into()));
+    assert_eq!(row["git_branch"],Value::String("dev".into()));
+    assert_eq!(row["git_url"],Value::String("https://example.test/project.git".into()));
+    for id in ["detail-foreign","detail-conflict","missing"] {
+        assert_eq!(client.get_json(&format!("/v1/agent/workspaces/{id}")).unwrap().status,404);
+    }
+    assert_eq!(client.get_json("/v1/agent/workspaces/detail%2down").unwrap().status,200);
+    assert_eq!(client.get_json(&format!("{path}?include_runtime_status=false")).unwrap().status,200);
+    assert_eq!(client.get_json(&format!("{path}?include_runtime_status=true")).unwrap().status,200);
+    probe.batch(r#"UPDATE workspaces SET agent_config='{"workspace_runtime":"vm","vm_name":"test-vm"}' WHERE id='detail-own';"#).unwrap();
+    assert_eq!(client.get_json(&format!("{path}?include_runtime_status=true")).unwrap().status,503);
+    assert_eq!(client.get_json(path).unwrap().status,200);
+    for query in ["tenant_id=t2","include_runtime_status=yes","include_runtime_status=true&include_runtime_status=false"] {
+        assert_eq!(client.get_json(&format!("{path}?{query}")).unwrap().status,422);
+    }
+    assert_eq!(client.post_json(path,b"{}").unwrap().status,405);
+    probe.batch("UPDATE workspaces SET description=repeat('x',1100000) WHERE id='detail-own';").unwrap();
+    assert_eq!(client.get_json(path).unwrap().status,413);
+    probe.batch("DELETE FROM workspaces WHERE id IN ('detail-own','detail-foreign','detail-conflict'); DELETE FROM workers WHERE worker_id='detail-other-worker';").unwrap();
 }
