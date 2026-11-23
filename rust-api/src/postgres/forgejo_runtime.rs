@@ -55,6 +55,33 @@ impl<A: Authenticate> Runtime<A> {
             },
         )
     }
+    /// Publish the configured issue comment with a pinned, freshly verified identity.
+    pub fn publish_forgejo_terminal(
+        &self,
+        destination: &super::forgejo_terminal::Destination<'_>,
+        token: &str,
+        credential: &Request,
+    ) -> Result<Option<u64>, super::execution_claim::Error> {
+        use super::execution_claim::Error as E;
+        let tenant = destination.binding.tenant;
+        let initial = verified(self, credential, tenant).map_err(|_| E::Forbidden)?;
+        let subject = initial.get("user_id").cloned().ok_or(E::Forbidden)?;
+        super::forgejo_terminal::publish(&self.database, destination, token, |task| {
+            let user = verified(self, credential, tenant).map_err(|_| E::Forbidden)?;
+            if user.get("user_id") != Some(&subject) {
+                return Err(E::Forbidden);
+            }
+            let mut resource = task.clone();
+            resource.insert("type".into(), Value::String("task".into()));
+            let input = build_input(&user, "tasks:write", &resource, &self.roles)
+                .map_err(|_| E::Forbidden)?;
+            match self.opa.evaluate(Rule::Access, &input) {
+                Ok(true) => Ok(()),
+                Ok(false) => Err(E::Forbidden),
+                Err(_) => Err(E::Unavailable),
+            }
+        })
+    }
 }
 pub(super) fn verified<A: Authenticate>(
     runtime: &Runtime<A>,

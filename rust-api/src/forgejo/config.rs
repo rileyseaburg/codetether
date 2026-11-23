@@ -14,6 +14,7 @@ pub(crate) struct Binding {
     pub(crate) repository: String,
     pub(crate) remote_task: u64,
     pub(crate) terminal_lifecycle: bool,
+    pub(crate) terminal_issue: Option<u64>,
 }
 pub struct Config {
     pub(crate) address: SocketAddr,
@@ -76,6 +77,17 @@ impl Config {
                 return Err(());
             };
             let mut required = row.clone();
+            let terminal_issue = match required.remove("terminal_issue") {
+                None => None,
+                Some(Value::Number(n)) => Some(
+                    n.as_str()
+                        .parse::<u64>()
+                        .ok()
+                        .filter(|n| *n > 0 && *n <= i64::MAX as u64)
+                        .ok_or(())?,
+                ),
+                _ => return Err(()),
+            };
             let terminal_lifecycle = match required.remove("terminal_lifecycle") {
                 None | Some(Value::Bool(false)) => false,
                 Some(Value::Bool(true)) => true,
@@ -102,6 +114,7 @@ impl Config {
                 repository,
                 remote_task,
                 terminal_lifecycle,
+                terminal_issue,
             });
         }
         Ok(Self {
@@ -163,7 +176,14 @@ mod tests {
         let config = Config::parse(VALID).unwrap();
         assert_eq!(config.bindings.len(), 1);
         assert!(!config.bindings[0].terminal_lifecycle);
-        let enabled = VALID.replace("\"remote_task_id\":1", "\"remote_task_id\":1,\"terminal_lifecycle\":true");
+        assert_eq!(config.bindings[0].terminal_issue,None);
+        let issue = VALID.replace("\"remote_task_id\":1", "\"remote_task_id\":1,\"terminal_issue\":9");
+        assert_eq!(Config::parse(&issue).unwrap().bindings[0].terminal_issue,Some(9));
+        assert!(Config::parse(&issue.replace("\"terminal_issue\":9", "\"terminal_issue\":0")).is_err());
+        let enabled = VALID.replace(
+            "\"remote_task_id\":1",
+            "\"remote_task_id\":1,\"terminal_lifecycle\":true",
+        );
         assert!(Config::parse(&enabled).unwrap().bindings[0].terminal_lifecycle);
         assert!(Config::parse(&enabled.replace("true", "\"true\"")).is_err());
         assert_eq!(config.interval, Duration::from_secs(20));

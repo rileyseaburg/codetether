@@ -79,6 +79,20 @@ impl Worker {
                             job.terminal_lifecycle,
                         ) {
                             Ok(count) => {
+                                if let Some(issue) = job.terminal_issue {
+                                    if stopped(&signal) { return; }
+                                    let destination = super::forgejo_terminal::Destination {
+                                        binding, address: config.address, issue,
+                                    };
+                                    match host.publish_forgejo_terminal(&destination, &token, &request) {
+                                        Ok(_) => (),
+                                        Err(super::execution_claim::Error::Forbidden) => {
+                                            eprintln!("Forgejo publisher halted: terminal comment authorization rejected");
+                                            return;
+                                        }
+                                        Err(error) => eprintln!("Forgejo terminal comment deferred: {error:?}"),
+                                    }
+                                }
                                 if count > 0 {
                                     eprintln!("Published {count} Forgejo transcript events");
                                 }

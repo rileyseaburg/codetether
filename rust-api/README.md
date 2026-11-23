@@ -3567,11 +3567,10 @@ with a positive comment ID and the exact submitted body; ambiguous results are
 reported as `OutcomeUnknown` without an automatic retry.
 
 This follows [Forgejo's pagination contract](https://forgejo.org/docs/latest/user/api/usage/).
-The transport is not yet enabled in the publication worker. Its caller must
+The transport requires durable delivery tracking. Its caller must
 persist delivery intent and serialize attempts before posting: scanning alone
 cannot guarantee duplicate-free delivery across concurrent writers or an
-uncertain prior POST. Review/fix handoffs and terminal-comment runtime wiring
-remain migration work.
+uncertain prior POST. Review/fix handoffs remain migration work.
 
 `postgres::forgejo_terminal::deliver` now wraps the comment transport with a
 PostgreSQL delivery record (migration 081). It locks and verifies the terminal
@@ -3582,5 +3581,11 @@ tenant/task delivery. Intent commits before remote I/O; only that first invocati
 may POST. A repeated invocation can recover a visible marker or replay a confirmed
 receipt, but an absent marker after an uncertain attempt remains uncertain.
 Authorization is checked again before every remote request and receipt write.
-Worker configuration and final-comment rendering still need to be connected to
-this delivery service; it does not activate automatic comments by itself.
+Set `"terminal_issue": 9` on a Forgejo publication binding to enable terminal
+comments on issue/PR 9. The issue must match the task metadata; the destination
+is never taken from a task-supplied URL. The runtime verifies the service identity
+and `tasks:write` before reading, sending, and confirming delivery. Comments run
+after successful transcript/lifecycle publication. They report completed, failed,
+or cancelled status without claiming review, CI, or merge success. Active and
+Temporal-owned tasks are skipped. Review/fix follow-ups and Temporal signals
+still require migration.

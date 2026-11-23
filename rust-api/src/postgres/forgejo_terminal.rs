@@ -155,3 +155,57 @@ pub fn deliver(
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(id)
 }
+
+/// Render a terminal notification from the current task, then use durable delivery.
+/// Active tasks and Temporal-owned stages have no standalone terminal comment.
+pub fn publish(
+    config: &Config,
+    destination: &Destination<'_>,
+    token: &str,
+    mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Option<u64>, Error> {
+    let mut c = config.connect().map_err(|_| Error::Unavailable)?;
+    command(&mut c, "BEGIN", Transaction::InTransaction)?;
+    let current = one(
+        &mut c,
+        "SELECT to_jsonb(t) FROM tasks t WHERE id=$1 AND tenant_id=$2",
+        &[
+            Some(destination.binding.task),
+            Some(destination.binding.tenant),
+        ],
+    )?
+    .ok_or(Error::Forbidden)?;
+    authorize(&current)?;
+    command(&mut c, "ROLLBACK", Transaction::Idle)?;
+    let status = text(&current, "status")?.ok_or(Error::Invalid)?;
+    if !matches!(status, "completed" | "failed" | "cancelled") {
+        return Ok(None);
+    }
+    let Some(Value::Object(metadata)) = current.get("metadata") else {
+        return Err(Error::Invalid);
+    };
+    if !matches!(
+        metadata.get("temporal_orchestrated"),
+        None | Some(Value::Bool(false))
+    ) {
+        return Ok(None);
+    }
+    let message = if status == "completed" {
+        "## CodeTether task\n\nThe worker reported completion. This alone does not prove that changes were pushed or that CI succeeded.".to_owned()
+    } else {
+        format!("## CodeTether task\n\nTask ended with status `{status}`.")
+    };
+    let comment = TerminalComment::new(
+        destination.binding.task,
+        &format!("{message}\n\nTask: `{}`", destination.binding.task),
+    )
+    .map_err(remote)?;
+    deliver(config, destination, token, &comment, |task| {
+        authorize(task)?;
+        if text(task, "status")? != Some(status) {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    })
+    .map(Some)
+}
