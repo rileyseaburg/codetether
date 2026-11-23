@@ -8883,3 +8883,19 @@ Integration tests verify admission, capability filtering, duplicate IDs, invalid
 inputs, and rollback after deferred commit failure. They do not exercise a real
 Git server or private-repository credentials. Python Git registration remains
 until the remaining credential path has migrated.
+
+### Git credential request scope
+
+`git_remote::Remote` is the shared strict HTTPS parser used by clone admission.
+Its credential-request validator follows the existing worker JSON contract:
+`operation`, `protocol`, `host`, and `path` must all be present as strings.
+Only `operation:"get"` and `protocol:"https"` are accepted. The host must match
+case-insensitively, including the explicit port, and the repository path must
+match exactly. Missing scope, extra fields, alternate repositories, and URL
+credentials/query strings/fragments are rejected. Repository paths remain case
+sensitive; `.git` and escaped-path aliases are not silently treated as equivalent.
+
+This validator establishes request scope only. Native credential delivery still
+needs its workload/workspace authorization and Vault integration; this module
+does not expose or retrieve a secret. The existing Python credential endpoint
+has not yet been removed or replaced.

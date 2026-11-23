@@ -17,22 +17,7 @@ pub(super) fn enrich(
     let Some(Value::String(url)) = body.get("git_url") else {
         return Err(());
     };
-    let (host, path) = url
-        .strip_prefix("https://")
-        .and_then(|v| v.split_once('/'))
-        .ok_or(())?;
-    if url.len() > 4096
-        || !crate::object_storage::authority(host)
-        || path.is_empty()
-        || !path
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.~/".contains(&b))
-        || path
-            .split('/')
-            .any(|s| s.is_empty() || matches!(s, "." | ".."))
-    {
-        return Err(());
-    }
+    crate::git_remote::Remote::parse(url).map_err(|_| ())?;
     metadata.insert("workspace_id".into(), Value::String(workspace.into()));
     metadata.insert("git_url".into(), Value::String(url.clone()));
     if let Some(branch) = body.get("git_branch") {

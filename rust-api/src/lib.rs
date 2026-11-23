@@ -12,6 +12,7 @@ pub mod cron;
 pub mod dispatch;
 pub mod execution;
 pub mod http;
+pub mod git_remote;
 mod hash;
 pub mod identity;
 pub mod ids;
