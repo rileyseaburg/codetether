@@ -10078,3 +10078,31 @@ Existing task/run rows and their progress fields are preserved. Legacy runs
 without immutable native admissions are not automatically published from
 mutable task metadata; explicit migration of those runs remains outstanding.
 This is a known cutover gap, not completion of the overall migration.
+
+### Inspect legacy GitHub progress runs
+
+Before enrolling old runs, inspect the gap using a database role with SELECT
+access to the task, workspace, and GitHub admission tables:
+
+```bash
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline \
+  --bin codetether-db-diagnostics -- --github-progress-gap TENANT
+```
+
+The command reads `DATABASE_URL` (or `A2A_DATABASE_URL`) and opens a read-only
+snapshot. It returns up to 100 running fire-and-forget runs with a stored GitHub
+issue URL but no matching native admission for the tenant, task, run, and
+workspace. Each row contains `run_id`, `task_id`, `workspace_id`, `task_running`,
+`workspace_owned`, and `installation_hint_present`. URLs, metadata, prompts,
+and credentials are not printed.
+
+If `next_after_run_id` is non-null, pass it as the final argument to read the next
+page. Each invocation uses a new snapshot, so stop concurrent state changes if
+you need a fixed inventory. Missing admission tables or unavailable storage
+produce an error rather than an empty success.
+
+These are inspection hints, not verified GitHub bindings. An installation hint
+can be malformed or untrusted, and admission presence alone does not prove
+current policy authorization or configuration readiness. No runs are enrolled,
+no migrations are applied, and no comments are sent. Explicit legacy enrollment
+remains outstanding.

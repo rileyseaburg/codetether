@@ -1,4 +1,4 @@
-//! Aggregate-only database diagnostics; never prints connection strings or rows.
+//! Bounded database diagnostics; never prints credentials or task payloads.
 use codetether_api::{
     json,
     postgres::{Session, Transaction, usage::Config},
@@ -13,9 +13,25 @@ fn run() -> Result<(), &'static str> {
         || args == ["--worker-registry-size", "-h"]
     {
         println!(
-            "Usage: codetether-db-diagnostics --worker-registry-size\n       codetether-db-diagnostics --worker-query-check TENANT\n\nReads DATABASE_URL (or A2A_DATABASE_URL). Prints worker counts and model-catalog byte sizes grouped by activity in the last 24 hours, then workspace counts and configuration byte sizes. Runs a read-only snapshot with a 15-second statement timeout. Uses the native PostgreSQL transport: Unix sockets or loopback TCP, no remote TLS. Does not apply migrations or print payloads or credentials. Worker-query check uses the API SQL with its default 24-hour filter, no live connection overrides, and a 5 MB response budget."
+            "Usage: codetether-db-diagnostics --github-progress-gap TENANT [AFTER_RUN_ID]\n       codetether-db-diagnostics --worker-registry-size\n       codetether-db-diagnostics --worker-query-check TENANT\n\nReads DATABASE_URL (or A2A_DATABASE_URL). Prints worker counts and model-catalog byte sizes grouped by activity in the last 24 hours, then workspace counts and configuration byte sizes. Runs a read-only snapshot with a 15-second statement timeout. Uses the native PostgreSQL transport: Unix sockets or loopback TCP, no remote TLS. Does not apply migrations or print payloads or credentials. Progress-gap reports at most 100 legacy running fire-and-forget run identifiers missing a matching native admission, with a continuation cursor and structural flags; it never prints URLs or metadata and does not enroll runs. Worker-query check uses the API SQL with its default 24-hour filter, no live connection overrides, and a 5 MB response budget."
         );
         return Ok(());
+    }
+    let gap = match args.as_slice() {
+        [mode, tenant] if mode == "--github-progress-gap" => Some((tenant.as_str(), None)),
+        [mode, tenant, after] if mode == "--github-progress-gap" => {
+            Some((tenant.as_str(), Some(after.as_str())))
+        }
+        _ => None,
+    };
+    if let Some((tenant, after)) = gap
+        && (tenant.is_empty()
+            || tenant.len() > 1024
+            || tenant.chars().any(char::is_control)
+            || after
+                .is_some_and(|s| s.is_empty() || s.len() > 1024 || s.chars().any(char::is_control)))
+    {
+        return Err("invalid progress-gap arguments");
     }
     let tenant = match args.as_slice() {
         [mode] if mode == "--worker-registry-size" => None,
@@ -27,6 +43,7 @@ fn run() -> Result<(), &'static str> {
         {
             Some(tenant.as_str())
         }
+        _ if gap.is_some() => None,
         _ => return Err("invalid diagnostic arguments; use --help"),
     };
     let url = match std::env::var("DATABASE_URL") {
@@ -49,7 +66,9 @@ fn run() -> Result<(), &'static str> {
             return Err("invalid diagnostic transaction state");
         }
     }
-    let output = if let Some(tenant) = tenant {
+    let output = if let Some((tenant, after)) = gap {
+        vec![github_progress_gap(&mut connection, tenant, after)?]
+    } else if let Some(tenant) = tenant {
         vec![worker_query(&mut connection, tenant)?]
     } else {
         registry_size(&mut connection)?
@@ -167,5 +186,53 @@ fn worker_query(connection: &mut Session, tenant: &str) -> Result<json::Value, &
         ("bulk_model_bytes".into(), Value::from(models_bytes)),
         ("response_bytes".into(), Value::from(response_bytes)),
         ("bounded".into(), Value::Bool(true)),
+    ])))
+}
+
+fn github_progress_gap(
+    connection: &mut Session,
+    tenant: &str,
+    after: Option<&str>,
+) -> Result<json::Value, &'static str> {
+    use json::{Object, Value};
+    let result = connection
+        .query(
+            include_str!("../../sql/github_progress_gap.sql"),
+            &[Some(tenant), after],
+        )
+        .map_err(|_| "cannot inspect GitHub progress gap")?;
+    if result.transaction != Transaction::InTransaction || result.rows.len() > 101 {
+        return Err("invalid progress-gap snapshot");
+    }
+    let has_more = result.rows.len() > 100;
+    let mut runs = Vec::new();
+    let mut cursor = None;
+    for row in result.rows.into_iter().take(100) {
+        let [Some(raw)] = row.as_slice() else {
+            return Err("invalid progress-gap row");
+        };
+        if raw.len() > 16384 {
+            return Err("progress-gap row exceeds output budget");
+        }
+        let Value::Object(record) = json::parse(raw).map_err(|_| "invalid progress-gap JSON")?
+        else {
+            return Err("invalid progress-gap object");
+        };
+        let Some(Value::String(id)) = record.get("run_id") else {
+            return Err("missing progress-gap run ID");
+        };
+        cursor = Some(id.clone());
+        runs.push(Value::Object(record));
+    }
+    Ok(Value::Object(Object::from([
+        ("runs".into(), Value::Array(runs)),
+        (
+            "next_after_run_id".into(),
+            if has_more {
+                cursor.map(Value::String).unwrap_or(Value::Null)
+            } else {
+                Value::Null
+            },
+        ),
     ])))
 }

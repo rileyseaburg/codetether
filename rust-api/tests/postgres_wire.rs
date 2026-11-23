@@ -21626,3 +21626,70 @@ mod github_host_support;
 fn executable_github_worker_signs_and_publishes_progress_once() {
     github_host_support::exercise();
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine; read-only legacy progress inspection"]
+fn native_github_progress_gap_is_tenant_scoped_paginated_and_read_only() {
+    use codetether_api::{json::{self,Value},postgres::usage};
+    let db=Database::start_transport(true);
+    let config=usage::Config {endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('gap-one','gap-one'),('gap-two','gap-two');
+        INSERT INTO workspaces(id,tenant_id,name,path) VALUES('gap-space','gap-one','Gap','/gap'),('gap-other','gap-two','Other','/other');
+        INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata)
+        SELECT 'gap-task-'||lpad(n::text,3,'0'),'gap-one','gap-space','Secret title','Secret prompt','running',
+        '{"github_installation_id":"unverified-secret-hint","private":"secret-payload"}'::jsonb FROM generate_series(0,104) n;
+        INSERT INTO task_runs(id,task_id,tenant_id,status,dispatch_mode,github_issue_url)
+        SELECT 'gap-run-'||lpad(n::text,3,'0'),'gap-task-'||lpad(n::text,3,'0'),'gap-one','running','fire_and_forget',
+        'https://secret-token@example.invalid/private' FROM generate_series(0,104) n;
+        UPDATE tasks SET workspace_id=NULL,metadata='{}' WHERE id='gap-task-001';
+        UPDATE tasks SET workspace_id='gap-other' WHERE id='gap-task-002';
+        INSERT INTO github_review_admissions(tenant_id,parent_task_id,parent_run_id,task_id,run_id,workspace_id,installation_id,repository,metadata)
+        VALUES('gap-one','gap-parent','parent-run','gap-task-000','gap-run-000','gap-space',7,'owner/repo','{}'),
+        ('gap-two','foreign-parent','foreign-parent-run','gap-task-003','gap-run-003','gap-space',7,'owner/repo','{}');
+        INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status) VALUES('gap-foreign','gap-two','gap-other','Secret','Secret','running');
+        INSERT INTO task_runs(id,task_id,tenant_id,status,dispatch_mode,github_issue_url) VALUES('gap-foreign','gap-foreign','gap-two','running','fire_and_forget','secret-url'),
+        ('gap-polling','gap-task-004','gap-one','running','polling','secret-url'),
+        ('gap-finished','gap-task-004','gap-one','completed','fire_and_forget','secret-url');
+        CREATE ROLE progress_reader LOGIN;
+        GRANT SELECT ON tasks,task_runs,workspaces,github_mention_inbox,post_clone_admissions,github_review_admissions,github_fix_admissions TO progress_reader;
+    "#).unwrap();
+    let url=format!("postgresql://progress_reader@{}/postgres",db.tcp.unwrap());
+    let run=|tenant:&str,after:Option<&str>| {
+        let mut command=Command::new(env!("CARGO_BIN_EXE_codetether-db-diagnostics"));
+        command.env_clear().env("DATABASE_URL",&url).args(["--github-progress-gap",tenant]);
+        if let Some(after)=after {command.arg(after);}
+        let result=command.output().unwrap();
+        assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));
+        let output=std::str::from_utf8(&result.stdout).unwrap();
+        for secret in ["Secret","secret-token","secret-payload","secret-url","unverified-secret-hint"] {
+            assert!(!output.contains(secret));
+        }
+        let Value::Object(report)=json::parse(output.trim()).unwrap() else {panic!()};
+        report
+    };
+    let first=run("gap-one",None);
+    let Value::Array(runs)=&first["runs"] else {panic!()};
+    assert_eq!(runs.len(),100);
+    let Value::Object(missing)=&runs[0] else {panic!()};
+    assert_eq!(missing["run_id"],Value::String("gap-run-001".into()));
+    assert_eq!(missing["workspace_id"],Value::Null);
+    assert_eq!(missing["workspace_owned"],Value::Bool(false));
+    assert_eq!(missing["installation_hint_present"],Value::Bool(false));
+    let Value::Object(foreign)=&runs[1] else {panic!()};
+    assert_eq!(foreign["workspace_owned"],Value::Bool(false));
+    let Value::Object(untrusted)=&runs[2] else {panic!()};
+    assert_eq!(untrusted["run_id"],Value::String("gap-run-003".into()));
+    assert_eq!(first["next_after_run_id"],Value::String("gap-run-100".into()));
+    let next=run("gap-one",Some("gap-run-100"));
+    let Value::Array(runs)=&next["runs"] else {panic!()};
+    assert_eq!(runs.len(),4);
+    assert_eq!(next["next_after_run_id"],Value::Null);
+    assert_eq!(run("absent",None)["runs"],Value::Array(vec![]));
+    let other=run("gap-two",None);
+    let Value::Array(runs)=&other["runs"] else {panic!()};
+    assert_eq!(runs.len(),1);
+    assert_eq!(c.query("SELECT count(*)::text FROM github_review_admissions",&[]).unwrap().rows[0][0].as_deref(),Some("2"));
+    assert_eq!(c.query("SELECT count(*)::text FROM task_runs WHERE github_last_comment_at IS NOT NULL",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+}
