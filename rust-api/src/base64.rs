@@ -22,6 +22,19 @@ pub(crate) fn encode(bytes: &[u8]) -> String {
     result
 }
 
+/// Strict canonical padded Base64 with an explicit decoded-size bound.
+pub(crate) fn decode(input: &str, limit: usize) -> Option<Vec<u8>> {
+    if input.len() > limit.div_ceil(3) * 4 {
+        return None;
+    }
+    let raw = input
+        .trim_end_matches('=')
+        .replace('+', "-")
+        .replace('/', "_");
+    let decoded = crate::identity::jwt::decode(&raw, limit).ok()?;
+    (encode(&decoded) == input).then_some(decoded)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

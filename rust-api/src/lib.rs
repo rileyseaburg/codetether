@@ -78,3 +78,5 @@ pub mod tenant_signup;
 pub mod tenant_instance;
 
 pub mod object_storage;
+
+pub mod vault_transit;

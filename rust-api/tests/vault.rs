@@ -1,3 +1,5 @@
+#[path = "support/vault_transit.rs"]
+mod vault_transit;
 #[path = "support/git_credentials.rs"]
 mod git_credentials;
 #[path = "support/provider_keys.rs"]
@@ -219,6 +221,7 @@ fn real_vault_preserves_versions_rejects_stale_writes_and_deletes_only_selected_
         assert!(std::time::Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(50));
     }
+    vault_transit::exercise(address);
     let store = store(http);
     git_credentials::exercise(&store);
     provider_keys::exercise(&store);

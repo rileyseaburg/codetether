@@ -8968,3 +8968,23 @@ Uncertain writes or authority changes after mutation return 503 and require
 reconciliation through version metadata. No automatic write retry is performed.
 Use `CODETETHER_GIT_VAULT_FILE` for the dedicated Vault connection. Native GitHub
 App token minting and legacy unscoped credential import remain outstanding.
+
+### GitHub App signing backend
+
+`vault_transit::Signer` implements the
+[Vault Transit signing API](https://developer.hashicorp.com/vault/api-docs/secret/transit#sign-data)
+for RS256: SHA-256, RSA PKCS#1 v1.5, non-prehashed input, and an explicitly pinned
+positive key version. It uses the configured loopback Vault transport and checks
+authorization before and after the signing request. No private key enters Rust.
+Responses must carry the same version and a canonical Base64 RSA signature.
+
+Compose this adapter with `github::session::Session`, which verifies returned
+signatures against the configured RSA public key before sending an App JWT to
+GitHub. The transport alone does not establish signature validity or authorize
+an installation/repository. Workspace GitHub App credential delivery is still
+being wired; PAT/OAuth delivery is already available.
+
+Tests verify the request/response contract, reject a mismatched version or revoked
+request, and use an isolated real Vault Transit key to sign and verify before and
+after rotation. Test setup uses the Vault/base64 command-line tools; the Rust
+signing adapter invokes no subprocess and has no third-party crate dependency.
