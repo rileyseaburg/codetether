@@ -4812,6 +4812,8 @@ fn exercise_post_clone(
     c.batch("CREATE FUNCTION reject_clone_completion() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='clone-parent' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_clone_completion AFTER UPDATE ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_clone_completion();").unwrap();
     assert!(matches!(execution_finish::finish(config,worker,&done,now),Err(execution_claim::Error::OutcomeUnknown)));
     assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE metadata->>'post_clone_parent_task_id'='clone-parent'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(c.query("SELECT count(*)::text FROM post_clone_admissions WHERE parent_task_id='clone-parent'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+
     assert_eq!(c.query("SELECT status FROM task_runs WHERE id=$1",&[Some(run)]).unwrap().rows,vec![vec![Some("running".into())]]);
     c.batch("DROP TRIGGER reject_clone_completion ON tasks; DROP FUNCTION reject_clone_completion();").unwrap();
     // Neither a forged workspace nor malformed stored input can admit a child.
@@ -4824,8 +4826,19 @@ fn exercise_post_clone(
     let Value::String(child)=&receipt["post_clone_followup_task_id"] else {panic!("child")};
     assert_eq!(c.query("SELECT t.tenant_id,t.workspace_id,t.status,t.priority::text,t.model,t.metadata->>'tenant_id',t.metadata->>'workspace_id',r.status,r.task_timeout_seconds::text,r.target_agent_name FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(child)]).unwrap().rows,vec![vec![Some("t1".into()),Some("release-own".into()),Some("pending".into()),Some("17".into()),Some("test/model".into()),None,Some("release-own".into()),Some("queued".into()),Some("604800".into()),Some("Release".into())]]);
     assert!(codetether_api::json::encode(&worker_pending::read(config,worker,now).unwrap()).contains(child));
+    assert_eq!(c.query("SELECT j.tenant_id,j.parent_task_id,j.task_id,j.workspace_id,(j.run_id=r.id)::text FROM post_clone_admissions j JOIN task_runs r ON r.task_id=j.task_id WHERE j.task_id=$1",&[Some(child)]).unwrap().rows,vec![vec![Some("t1".into()),Some("clone-parent".into()),Some(child.clone()),Some("release-own".into()),Some("true".into())]]);
+
     assert!(matches!(execution_finish::finish(config,worker,&done,now),Err(execution_claim::Error::Conflict)));
     assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE metadata->>'post_clone_parent_task_id'='clone-parent'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    // Clearing editable pointers and retrying the parent cannot duplicate a
+    // committed continuation. The journal is the authoritative admission fence.
+    c.batch("UPDATE tasks SET status='pending',worker_id=NULL,metadata=metadata-'post_clone_followup_task_id' WHERE id='clone-parent'").unwrap();
+    let retried=execution_claim::claim(config,worker,"clone-parent",60,now).unwrap();
+    let Value::String(retry_run)=&retried["run_id"] else {panic!("retry run")};
+    let retry_done=Completion{run:retry_run,..done};
+    assert!(matches!(execution_finish::finish(config,worker,&retry_done,now),Err(execution_claim::Error::Conflict)));
+    assert_eq!(c.query("SELECT count(*)::text FROM post_clone_admissions WHERE parent_task_id='clone-parent'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    assert_eq!(c.query("SELECT status FROM task_runs WHERE id=$1",&[Some(retry_run)]).unwrap().rows,vec![vec![Some("running".into())]]);
     for (id,status,source) in [("clone-failed","failed","forgejo-webhook"),("clone-github","completed","github-app")] {
         c.query("INSERT INTO tasks(id,title,prompt,agent_type,tenant_id,workspace_id,status,metadata) VALUES($1,'Clone','Prepare','clone_repo','t1','release-own','pending',jsonb_set($2::jsonb,'{source}',to_jsonb($3::text)))",&[Some(id),Some(metadata),Some(source)]).unwrap();
         let claimed=execution_claim::claim(config,worker,id,60,now).unwrap();

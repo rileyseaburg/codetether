@@ -51,7 +51,11 @@ bounded retry, loop feedback, and completion email persistence use the Rust path
 Successful `clone_repo` completion now admits its stored `post_clone_task` in
 Rust. Parent completion, child task, queued seven-day run, and the parent's
 `post_clone_followup_task_id` commit together. The receipt includes the child ID;
-a repeated completion cannot create another child. An uncertain commit must be
+migration 102 records the tenant, parent, child, run, and workspace in
+`post_clone_admissions` in that same transaction. The journal has one admission
+per tenant/parent and unique child/run IDs. Metadata pointers remain convenience
+fields: clearing them and retrying the parent cannot admit another child. No
+journal entries are inferred from editable legacy metadata. An uncertain commit must be
 reconciled by reading the parent rather than submitting a new clone.
 
 The child inherits the verified tenant and the parent's currently worker-owned

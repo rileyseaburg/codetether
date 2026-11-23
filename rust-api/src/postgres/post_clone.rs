@@ -44,6 +44,12 @@ pub(super) fn enqueue(
     }) {
         return Err(Error::Invalid);
     }
+    let parent_id = text(task, "id")?.ok_or(Error::Invalid)?;
+    // Parent task locking serializes completion; the durable record survives
+    // edits to the convenience metadata pointer and administrative requeues.
+    if one(c, "SELECT jsonb_build_object('task_id',task_id) FROM post_clone_admissions WHERE tenant_id=$1 AND parent_task_id=$2", &[Some(&worker.tenant),Some(parent_id)])?.is_some() {
+        return Err(Error::Conflict);
+    }
     let workspace = text(task, "workspace_id")?.ok_or(Error::Forbidden)?;
     one(c, "SELECT jsonb_build_object('id',id) FROM workspaces WHERE id=$1 AND tenant_id=$2 AND worker_id=$3 FOR SHARE", &[Some(workspace),Some(&worker.tenant),Some(&worker.id)])?.ok_or(Error::Forbidden)?;
     super::knative_cleanup::check_new_work(c, &worker.tenant, workspace)?;
@@ -79,7 +85,6 @@ pub(super) fn enqueue(
     metadata.remove("codebase_id");
     metadata.insert("workspace_id".into(), Value::String(workspace.into()));
     metadata.insert("agent_type".into(), Value::String(agent.into()));
-    let parent_id = text(task, "id")?.ok_or(Error::Invalid)?;
     metadata.insert(
         "post_clone_parent_task_id".into(),
         Value::String(parent_id.into()),
@@ -113,6 +118,7 @@ pub(super) fn enqueue(
         .hyphenated();
     one(c,"WITH created AS (INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,agent_type,priority,model,metadata,status,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7::integer,$8,$9::jsonb,'pending',$10::timestamptz,$10::timestamptz) RETURNING id) SELECT to_jsonb(created) FROM created",&[Some(&id),Some(&worker.tenant),Some(workspace),Some(title),Some(prompt),Some(agent),Some(&priority.to_string()),model,Some(&metadata),Some(date)])?.ok_or(Error::Unavailable)?;
     one(c,"WITH created AS (INSERT INTO task_runs(id,task_id,tenant_id,status,dispatch_mode,task_timeout_seconds,priority,model_ref,target_agent_name,required_capabilities,created_at,updated_at) VALUES($1,$2,$3,'queued','fire_and_forget',604800,$4::integer,$5,$6,$7::jsonb,$8::timestamptz,$8::timestamptz) RETURNING id) SELECT to_jsonb(created) FROM created",&[Some(&run),Some(&id),Some(&worker.tenant),Some(&priority.to_string()),model,target.as_deref(),Some(&json::encode(&caps)),Some(date)])?.ok_or(Error::Unavailable)?;
+    one(c,"WITH admitted AS (INSERT INTO post_clone_admissions(tenant_id,parent_task_id,task_id,run_id,workspace_id,created_at) VALUES($1,$2,$3,$4,$5,$6::timestamptz) RETURNING task_id) SELECT to_jsonb(admitted) FROM admitted",&[Some(&worker.tenant),Some(parent_id),Some(&id),Some(&run),Some(workspace),Some(date)])?.ok_or(Error::Unavailable)?;
     Ok(Some(id))
 }
 fn field<'a>(draft: &'a Object, key: &str, default: &'a str, max: usize) -> Result<&'a str, Error> {
