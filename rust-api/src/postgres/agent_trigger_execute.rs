@@ -34,6 +34,43 @@ fn response(plan: &Object, task: &str, session: &str) -> Result<Object, Error> {
     Ok(result.clone())
 }
 
+/// Reject invalid deployment plans before task/quota admission.
+pub(super) fn validate_admission(
+    plan: &Object,
+    scope: Scope<'_>,
+    task: &str,
+    session: &str,
+) -> Result<(), Error> {
+    response(plan, task, session)?;
+    let worker = knative_worker::Scope {
+        namespace: string(plan, "namespace")?,
+        session,
+        tenant: scope.tenant,
+        workspace: scope.workspace,
+    };
+    worker.service_name().map_err(|_| Error::Invalid)?;
+    let rendered = Rendered {
+        service: Value::Object(object(plan, "service")?.clone()),
+        trigger: Value::Object(object(plan, "trigger")?.clone()),
+    };
+    knative_worker::template::validate_rendered(&rendered, &worker).map_err(|_| Error::Invalid)?;
+    let path = string(plan, "broker_path")?;
+    if !path.starts_with('/')
+        || path.starts_with("//")
+        || path.len() > 1500
+        || !path.bytes().all(|b| (33..127).contains(&b) && b != b'#')
+    {
+        return Err(Error::Invalid);
+    }
+    validate_event(string(plan, "event_body")?, scope, task, session)?;
+    let volume = volume_config(plan)?;
+    validate_claims(&rendered.service, volume.as_ref())?;
+    if let Some(volume) = volume {
+        volume::manifest(&worker, &volume.borrow()).map_err(|_| Error::Invalid)?;
+    }
+    Ok(())
+}
+
 /// Authorization must verify the same tenant/user/workspace binding on every
 /// callback. No API credentials are loaded from the stored plan. Gateways come
 /// from trusted runtime configuration and must match the admitted addresses.

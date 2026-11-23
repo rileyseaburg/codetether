@@ -3135,4 +3135,27 @@ quota checks apply to new admissions; a replay returns the original record.
 It rechecks authorization before committing and before returning a replay.
 The caller must supply an authorized session, validated plan, stable IDs, and
 a configuration fingerprint, and revalidate the same identity/workspace in the
-callback. Public endpoint wiring and plan construction remain outstanding.
+callback.
+
+`POST /v1/agent/workspaces/{workspace_id}/trigger` now connects this pipeline
+for Knative workers. It authorizes task creation and workspace/session access,
+loads the JSON worker ConfigMap, renders tenant-bound resources, and admits the
+session, task, run, and operation together. Supply `Idempotency-Key` to replay a
+request; the response includes `X-CodeTether-Operation-Id`. Repeating a completed
+request returns its stored response without contacting Kubernetes or the broker.
+Changing the request or routing/deployment configuration with the same key
+returns 409. Uncertain delivery returns 503 and is never automatically republished.
+
+Enable `KNATIVE_ENABLED=true` and configure explicit loopback gateways:
+`CODETETHER_KNATIVE_KUBE_GATEWAY_ADDR` for Kubernetes and
+`CODETETHER_KNATIVE_GATEWAY_ADDR` for the CloudEvents broker. Each supports the
+corresponding `_TOKEN` variable. Upstream TLS and credentials belong to those
+gateways. `KUBERNETES_NAMESPACE`, `KNATIVE_TEMPLATE_CONFIGMAP`,
+`CODETETHER_KNATIVE_BROKER_PATH`, and `KNATIVE_CE_SOURCE` select the deployment.
+Workspace persistence uses the `KNATIVE_WORKSPACE_PERSISTENCE_*` settings plus
+`KNATIVE_WORKSPACE_PVC_PREFIX`; mount/base paths use `KNATIVE_WORKSPACE_MOUNT_PATH`
+and `KNATIVE_WORKSPACE_BASE_PATH`. No Kubernetes SDK or Rust dependency is added.
+
+This endpoint currently returns 503 when Knative is disabled. The legacy SSE
+trigger path and remaining Python worker lifecycle callers still need replacement;
+this is not yet a complete application cutover.

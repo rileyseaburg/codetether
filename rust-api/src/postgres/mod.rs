@@ -713,3 +713,6 @@ pub mod agent_trigger_execute;
 
 pub mod agent_trigger_input;
 pub mod agent_trigger_admit;
+
+pub mod agent_trigger_config;
+pub mod agent_trigger_http;

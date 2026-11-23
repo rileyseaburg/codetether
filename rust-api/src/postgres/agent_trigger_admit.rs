@@ -103,6 +103,8 @@ pub fn admit(
     if quota.get("allowed") != Some(&Value::Bool(true)) {
         return Err(Error::Forbidden);
     }
+    c.query("INSERT INTO sessions(id,workspace_id,tenant_id) VALUES($1,$2,$3) ON CONFLICT(id) DO NOTHING",&[Some(a.session),Some(a.scope.workspace),Some(a.scope.tenant)]).map_err(|_|Error::Unavailable)?;
+    one(&mut c,"SELECT jsonb_build_object('id',id) FROM sessions WHERE id=$1 AND workspace_id=$2 AND (tenant_id=$3 OR tenant_id IS NULL) FOR SHARE",&[Some(a.session),Some(a.scope.workspace),Some(a.scope.tenant)])?.ok_or(Error::Forbidden)?;
     execution_create::create_in_transaction(&mut c, a.workspace, &prepared, a.task, a.now)?;
     let model = match prepared.arguments.get("metadata") {
         Some(Value::Object(m)) => text(m, "model")?,

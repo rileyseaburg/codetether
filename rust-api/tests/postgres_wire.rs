@@ -12688,5 +12688,76 @@ fn exercise_agent_trigger_admission<A>(db:&Database,runtime:&codetether_api::pos
     c.batch("DROP TRIGGER reject_trigger_admission_run ON task_runs; DROP FUNCTION reject_trigger_admission_run()").unwrap();
     assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE id IN ('trigger-admit-revoked','trigger-admit-fail','trigger-admit-unused')",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     assert!(journal::inspect(config,Scope{tenant:"t1",user:"trigger-admit-user",workspace:workspace.id(),key:"fail"}).unwrap().is_none());
+    exercise_agent_trigger_http(runtime, now, &Identity, &request);
+    assert_eq!(c.query("SELECT tenant_id,workspace_id FROM sessions WHERE id='trigger-session'",&[]).unwrap().rows,vec![vec![Some("t1".into()),Some("trigger-admit-workspace".into())]]);
     c.batch("DELETE FROM agent_trigger_operations WHERE user_id='trigger-admit-user'; DELETE FROM task_runs WHERE user_id='trigger-admit-user'; DELETE FROM tasks WHERE workspace_id='trigger-admit-workspace'; DELETE FROM workspaces WHERE id='trigger-admit-workspace'; DELETE FROM users WHERE id='trigger-admit-user'").unwrap();
+}
+
+fn exercise_agent_trigger_http<A>(runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp,identity:&impl codetether_api::policy::access::IdentityVerifier,original:&codetether_api::http::Request) {
+    use codetether_api::{http::{self,Header,client::LocalClient},json::{self,Object,Value},postgres::{agent_trigger_config::Config,agent_trigger_http}};
+    use std::{net::TcpListener,io::{BufReader,Write}};
+fn fixture() -> Value {
+    let service = r#"{"apiVersion":"serving.knative.dev/v1","kind":"Service","metadata":{"name":"codetether-session-SESSION_ID","namespace":"ns","labels":{"codetether.run/session":"SESSION_ID","codetether.run/tenant":"TENANT_ID","codetether.run/codebase":"CODEBASE_ID"}},"spec":{"template":{"spec":{"containers":[{"image":"worker:test"}]}}}}"#;
+    let trigger = r#"{"apiVersion":"eventing.knative.dev/v1","kind":"Trigger","metadata":{"name":"trigger-session-SESSION_ID","namespace":"ns","labels":{"codetether.run/session":"SESSION_ID","codetether.run/tenant":"TENANT_ID"}},"spec":{"broker":"tasks","filter":{"attributes":{"type":"codetether.task.created","session":"SESSION_ID","tenant":"TENANT_ID"}},"subscriber":{"ref":{"apiVersion":"serving.knative.dev/v1","kind":"Service","name":"codetether-session-SESSION_ID"},"uri":"/task"}}}"#;
+    let Value::Object(mut root)=json::parse(r#"{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"worker-template","namespace":"ns","uid":"uid-1","resourceVersion":"42"}}"#).unwrap() else{panic!()};
+    root.insert(
+        "data".into(),
+        Value::Object(Object::from([
+            (
+                "service-template.json".into(),
+                Value::String(service.into()),
+            ),
+            (
+                "trigger-template.json".into(),
+                Value::String(trigger.into()),
+            ),
+        ])),
+    );
+    Value::Object(root)
+}
+
+    let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+    let address=listener.local_addr().unwrap();
+    let config=Config {kube:LocalClient::new(address,Duration::from_secs(2)).unwrap(),broker:LocalClient::new(address,Duration::from_secs(2)).unwrap(),namespace:"ns".into(),configmap:"worker-template".into(),broker_path:"/broker".into(),source:"a2a-server".into(),mount_path:"/workspace".into(),base_path:"/workspace/repos".into(),persistence:None};
+    let copy_request=|r:&http::Request| http::Request{method:r.method.clone(),target:r.target.clone(),headers:r.headers.iter().map(|h|Header{name:h.name.clone(),value:h.value.clone()}).collect(),body:r.body.clone(),trailers:vec![]};
+    let mut request=copy_request(original);request.headers.push(Header{name:"idempotency-key".into(),value:b"http-trigger-test".to_vec()});
+    let server=std::thread::spawn(move || {
+        let mut resources=std::collections::BTreeMap::<String,Value>::new();
+        for index in 0..8 {
+            let (stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let req=http::read_request(&mut BufReader::new(&stream)).unwrap();
+            let (status,body)=if index==0 {
+                assert_eq!(req.target,"/api/v1/namespaces/ns/configmaps/worker-template");
+                (200,json::encode(&fixture()))
+            } else if req.target=="/broker" {
+                assert_eq!(index,7);assert_eq!(req.method,"POST");
+                let Value::Object(event)=json::parse(std::str::from_utf8(&req.body).unwrap()).unwrap() else {panic!()};
+                assert_eq!(event["type"],Value::String("codetether.task.created".into()));
+                assert_eq!(event["tenant"],Value::String("t1".into()));
+                (202,String::new())
+            } else if req.method=="POST" {
+                let Value::Object(mut resource)=json::parse(std::str::from_utf8(&req.body).unwrap()).unwrap() else {panic!()};
+                let Value::Object(mut metadata)=resource["metadata"].clone() else {panic!()};
+                let Value::String(name)=metadata["name"].clone() else {panic!()};
+                metadata.insert("uid".into(),Value::String(format!("uid-{index}")));metadata.insert("resourceVersion".into(),Value::String("1".into()));
+                resource.insert("metadata".into(),Value::Object(metadata));resources.insert(format!("{}/{name}",req.target),Value::Object(resource));
+                (201,"{}".into())
+            } else if let Some(resource)=resources.get(&req.target) {(200,json::encode(resource))}
+            else {let mut parts=req.target.rsplit('/');let name=parts.next().unwrap();let kind=parts.next().unwrap();(404,format!(r#"{{"kind":"Status","reason":"NotFound","details":{{"name":"{name}","kind":"{kind}"}}}}"#))};
+            write!(&stream,"HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+        listener
+    });
+    let first=agent_trigger_http::handle(runtime,&request,identity,now,&config);
+    assert_eq!(first.status,200,"{}",String::from_utf8_lossy(&first.body));
+    let listener=server.join().unwrap();
+    let replay=agent_trigger_http::handle(runtime,&request,identity,now,&config);
+    assert_eq!(replay.status,200);assert_eq!(first.body,replay.body);
+    let mut invalid=copy_request(&request);invalid.body=br#"{"prompt":"different"}"#.to_vec();
+    assert_eq!(agent_trigger_http::handle(runtime,&invalid,identity,now,&config).status,409);
+    invalid.body=br#"{"prompt":""}"#.to_vec();
+    assert_eq!(agent_trigger_http::handle(runtime,&invalid,identity,now,&config).status,422);
+    invalid=copy_request(&request);invalid.target="/v1/agent/workspaces/missing/trigger".into();
+    assert_eq!(agent_trigger_http::handle(runtime,&invalid,identity,now,&config).status,403);
+    listener.set_nonblocking(true).unwrap();assert!(listener.accept().is_err());
 }

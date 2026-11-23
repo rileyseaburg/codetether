@@ -167,6 +167,7 @@ impl<A: Authenticate> Runtime<A> {
         let worker_input = super::worker_input::route(path).is_some();
         let pending = path == super::worker_pending::PATH;
         let runs = path == super::worker_runs::PATH;
+        let agent_trigger = super::agent_trigger_http::route(path).is_some();
         let dispatch_create = path == super::dispatch_create::PATH;
         let dispatch_read = path.starts_with(super::dispatch_read::PREFIX);
         let automation_me = path == super::automation_info::ME;
@@ -252,6 +253,7 @@ impl<A: Authenticate> Runtime<A> {
             && !runs
             && !queue_admin
             && !queue_summary
+            && !agent_trigger
             && !dispatch_create
             && !dispatch_read
             && !automation_me
@@ -294,7 +296,7 @@ impl<A: Authenticate> Runtime<A> {
             Ok(identity) => identity,
             Err(error) => return Some(failure(error)),
         };
-        if (budget_check || (super::finops_guard::requires_check(request) && !(path == super::automation_read::PATH && request.method == "POST")))
+        if (budget_check || (super::finops_guard::requires_check(request) && !agent_trigger && !(path == super::automation_read::PATH && request.method == "POST")))
             && let Some(response) = super::finops_guard::handle(request, &identity, &self.database, now)
         {
             return Some(response);
@@ -578,6 +580,7 @@ impl<A: Authenticate> Runtime<A> {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
             }));
         }
+        if agent_trigger {return Some(super::agent_trigger_http::from_environment(self,request,&identity,now));}
         if dispatch_create {return Some(super::dispatch_create::from_environment(self,request,&identity,now));}
         if dispatch_read {return Some(super::dispatch_read::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));}
         if automation_me {return Some(super::automation_info::me(request,&identity));}
