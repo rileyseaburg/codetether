@@ -177,6 +177,13 @@ Liveness returns 200. Readiness and `/health` remain 503 while application cutov
 
 Run `make dev` from the repository root to prepare local PostgreSQL, build the Rust API offline, and launch the UI. The root `.env` supplies configuration. `make dev-no-worker` uses an already configured database. The API binds an available loopback port and the UI proxies browser API traffic to it; the launcher prints the UI’s HTTPS LAN URL when Next.js is ready. If either process exits, the other is stopped. There is no Python watcher or automatic SDK generation on this path. Restart after editing Rust. OPA and trusted Keycloak keys must be provisioned separately.
 
+For the API alone, run `make run` (loopback port 8001 by default) or
+`make run PORT=8003`. This builds and directly executes the Rust server, with
+no Python interpreter or watcher. It uses the same root `.env` settings and
+automatic migrations. `scripts/run-api` can also be invoked directly with
+native CLI arguments and exported settings; it does not load `.env` itself.
+`RELOAD=1` no longer enables a Python watcher on this command.
+
 Normal startup requires these exported settings before it applies migrations:
 
 | Setting | Value |

@@ -499,13 +499,8 @@ dev-migrate: ## Apply pending database migrations with the native Rust runner
 	./scripts/migrate
 
 .PHONY: run
-run: ## Run the server locally
-	@if [ "$(RELOAD)" = "1" ]; then \
-		echo "🔄 Auto-reload enabled"; \
-		$(PYTHON) -m watchdog.watchmedo auto-restart --directory=./a2a_server --directory=. --pattern="*.py" --recursive -- $(PYTHON) run_server.py run --host 0.0.0.0 --port $(PORT); \
-	else \
-		$(PYTHON) run_server.py run --host 0.0.0.0 --port $(PORT); \
-	fi
+run: ## Build and run the Rust API locally (no UI)
+	./scripts/run-api --listen 127.0.0.1:$(PORT)
 
 .PHONY: run-dev
 run-dev: dev ## Start the Rust API and web UI
