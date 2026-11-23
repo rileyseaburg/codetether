@@ -1,7 +1,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
-const { supervise } = require('../scripts/dev-rust.cjs');
+const { supervise, probeApi } = require('../scripts/dev-rust.cjs');
 
 const alive = 'setInterval(() => {}, 1000);';
 const ready = 'process.stderr.write("Rust API listening on http://127.0.0.1:41234; full-system readiness remains unavailable\\n");';
@@ -9,7 +9,7 @@ function run(api, ui, options = {}) {
     const children = [];
     const launched = [];
     const done = supervise(process.execPath, ['-e', api], process.execPath, ['-e', ui], {
-        timeout: 3000, log: () => {}, ...options,
+        timeout: 3000, log: () => {}, probe: async () => true, ...options,
         spawn(command, args, opts) {
             launched.push(opts);
             const child = spawn(command, args, opts);
@@ -51,7 +51,7 @@ for (const failing of ['worker', 'ui']) {
         const result = await supervise(process.execPath, ['-e', ready + alive],
             process.execPath, ['-e', failing === 'ui' ? 'setTimeout(() => process.exit(7), 200);' : alive], {
                 worker: { command: 'test-worker', name: 'test worker' },
-                timeout: 3000, log: () => {},
+                timeout: 3000, log: () => {}, probe: async () => true,
                 spawn(command, args, options) {
                     if (command === 'test-worker') {
                         workerArgs = args;
@@ -71,3 +71,67 @@ for (const failing of ['worker', 'ui']) {
         assert.equal(children[failing === 'worker' ? 2 : 1].signalCode, 'SIGTERM');
     });
 }
+
+test('waits through failed liveness probes before launching the UI', async () => {
+    let attempts = 0;
+    const { done, launched } = run(ready + alive, 'process.exit(0)', {
+        probe: async origin => {
+            assert.equal(origin, 'http://127.0.0.1:41234');
+            assert.equal(launched.length, 1);
+            return ++attempts === 3;
+        },
+    });
+    assert.equal(await done, 0);
+    assert.equal(attempts, 3);
+    assert.equal(launched.length, 2);
+});
+
+test('bound but unresponsive API times out without launching UI or worker', async () => {
+    const { done, launched } = run(ready + alive, alive, {
+        timeout: 200, probe: async () => false,
+        worker: { command: 'must-not-launch', name: 'test' },
+    });
+    assert.equal(await done, 1);
+    assert.equal(launched.length, 1);
+});
+
+test('API exit cancels a pending liveness probe and cannot launch UI afterward', async () => {
+    let cancelled = false;
+    const { done, launched } = run(ready + 'setTimeout(() => process.exit(6), 100);', alive, {
+        probe: (_origin, { signal }) => new Promise(resolve => {
+            signal.addEventListener('abort', () => { cancelled = true; resolve(true); }, { once: true });
+        }),
+    });
+    assert.equal(await done, 6);
+    assert.equal(cancelled, true);
+    assert.equal(launched.length, 1);
+});
+
+test('real liveness probe requires a bounded alive response and never follows redirects', async () => {
+    const http = require('node:http');
+    let mode = 'alive';
+    const paths = [];
+    const server = http.createServer((request, response) => {
+        paths.push(request.url);
+        if (mode === 'alive') response.end('{"status":"alive"}');
+        else if (mode === 'redirect') { response.writeHead(302, { Location: '/health/ready' }); response.end(); }
+        else if (mode === 'oversize') response.end('x'.repeat(5000));
+        else if (mode === 'invalid') response.end('{"status":"not_ready"}');
+        // The timeout mode deliberately leaves the response open.
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    try {
+        assert.equal(await probeApi(origin), true);
+        for (mode of ['redirect', 'oversize', 'invalid', 'timeout']) {
+            assert.equal(await probeApi(origin, { timeout: 50 }), false, mode);
+        }
+        assert.deepEqual(paths, Array(5).fill('/health/live'));
+        for (const bad of ['https://127.0.0.1:80', 'http://example.com:80', origin + '/other', origin + '?x=1']) {
+            assert.equal(await probeApi(bad), false);
+        }
+    } finally {
+        server.closeAllConnections();
+        await new Promise(resolve => server.close(resolve));
+    }
+});

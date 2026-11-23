@@ -2,19 +2,59 @@
 // Supervise the native API and UI. No Python or package dependencies.
 const { spawn } = require('node:child_process');
 const path = require('node:path');
+const http = require('node:http');
 const root = path.resolve(__dirname, '..');
+
+// A bound socket is not proof that the native application's HTTP loop is serving.
+function probeApi(origin, { signal, timeout = 1000 } = {}) {
+    let url;
+    try { url = new URL(origin); } catch { return Promise.resolve(false); }
+    if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !url.port ||
+        url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+        return Promise.resolve(false);
+    }
+    return new Promise(resolve => {
+        let settled = false, timer;
+        const finish = value => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve(value);
+        };
+        const request = http.get(new URL('/health/live', url), { signal }, response => {
+            if (response.statusCode !== 200) {
+                response.destroy(); finish(false); return;
+            }
+            let body = '';
+            response.setEncoding('utf8');
+            response.on('data', chunk => {
+                body += chunk;
+                if (body.length > 4096) { response.destroy(); finish(false); }
+            });
+            response.on('error', () => finish(false));
+            response.on('end', () => {
+                try { finish(JSON.parse(body).status === 'alive'); }
+                catch { finish(false); }
+            });
+        });
+        request.on('error', () => finish(false));
+        timer = setTimeout(() => { request.destroy(); finish(false); }, timeout);
+    });
+}
 
 function supervise(apiCommand, apiArgs, uiCommand, uiArgs, options = {}) {
     const launch = options.spawn || spawn;
     const log = options.log || (chunk => process.stderr.write(chunk));
     const env = options.env || process.env;
     return new Promise(resolve => {
-        let api, ui, stopping = false, buffer = '', timer, killTimer;
+        let api, ui, stopping = false, checking = false, buffer = '', timer, killTimer;
+        const startup = new AbortController();
         const children = new Set();
         const signals = new Map();
         function finish(code) {
             if (stopping) return;
             stopping = true;
+            startup.abort();
             clearTimeout(timer);
             for (const [signal, handler] of signals) process.removeListener(signal, handler);
             for (const child of children) child.kill('SIGTERM');
@@ -46,10 +86,39 @@ function supervise(apiCommand, apiArgs, uiCommand, uiArgs, options = {}) {
             log('Rust API startup timed out.\n');
             finish(1);
         }, options.timeout || 120000);
+        async function startDependents(origin) {
+            const probe = options.probe || probeApi;
+            while (!stopping) {
+                if (await probe(origin, { signal: startup.signal })) break;
+                if (stopping) return;
+                await new Promise(resolve => {
+                    const done = () => { clearTimeout(retry); startup.signal.removeEventListener('abort', done); resolve(); };
+                    const retry = setTimeout(done, 100);
+                    startup.signal.addEventListener('abort', done, { once: true });
+                    if (startup.signal.aborted) done();
+                });
+            }
+            if (stopping) return;
+            clearTimeout(timer);
+            log(`API serving at ${origin}; starting UI.\n`);
+            if (options.worker) {
+                start(options.worker.command, [
+                    'worker', '--server', origin, '--codebases', '.',
+                    '--auto-approve', 'safe', '--name', options.worker.name,
+                ], env, 'inherit');
+            }
+            ui = start(uiCommand, uiArgs, {
+                ...env,
+                API_URL: origin,
+                A2A_SERVER_URL: origin,
+                A2A_AGENT_URL: origin,
+                CODETETHER_DEV_API_URL: origin,
+            }, 'inherit');
+        }
         api = start(apiCommand, apiArgs, env, ['ignore', 'inherit', 'pipe']);
         api.stderr.on('data', chunk => {
             log(chunk);
-            if (stopping || ui) return;
+            if (stopping || ui || checking) return;
             buffer += chunk.toString();
             let end;
             while ((end = buffer.indexOf('\n')) >= 0) {
@@ -58,21 +127,8 @@ function supervise(apiCommand, apiArgs, uiCommand, uiArgs, options = {}) {
                 const match = /^Rust API listening on (http:\/\/127\.0\.0\.1:(\d+));/.exec(line);
                 if (!match) continue;
                 if (Number(match[2]) < 1 || Number(match[2]) > 65535) return finish(1);
-                clearTimeout(timer);
-                log(`API listening at ${match[1]}; starting UI.\n`);
-                if (options.worker) {
-                    start(options.worker.command, [
-                        'worker', '--server', match[1], '--codebases', '.',
-                        '--auto-approve', 'safe', '--name', options.worker.name,
-                    ], env, 'inherit');
-                }
-                ui = start(uiCommand, uiArgs, {
-                    ...env,
-                    API_URL: match[1],
-                    A2A_SERVER_URL: match[1],
-                    A2A_AGENT_URL: match[1],
-                    CODETETHER_DEV_API_URL: match[1],
-                }, 'inherit');
+                checking = true;
+                startDependents(match[1]).catch(() => { log('API liveness check failed.\n'); finish(1); });
                 break;
             }
             if (buffer.length > 16384) { log('Invalid API startup output.\n'); finish(1); }
@@ -117,6 +173,6 @@ async function main() {
             env: { ...process.env, CODETETHER_POLICY_DATA_FILE: process.env.CODETETHER_POLICY_DATA_FILE || path.join(root, 'policies/data.json') },
         });
 }
-module.exports = { supervise };
+module.exports = { supervise, probeApi };
 if (require.main === module) main().then(code => { process.exitCode = code; })
     .catch(error => { console.error(error.message); process.exitCode = 1; });
