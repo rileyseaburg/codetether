@@ -5931,6 +5931,13 @@ foreign bindings fail closed with 403. Active work or recorded runtime resources
 return 409; unknown commits return the workspace ID for reconciliation, including
 in MCP tool errors. There is no forced-deletion flag or automatic retry.
 
-Remote/VM teardown and legacy registry/cache cleanup remain migration gaps.
-The Python deletion adapter remains until that lifecycle is connected. Runtime
-configuration or a Knative service must not be manually cleared to bypass cleanup.
+The Python workspace DELETE route, MCP deletion adapter, bridge unregister
+methods, and unused Redis deletion helper have been removed. Native workspace
+reads use PostgreSQL rather than the old in-memory/Redis registry.
+
+Remote/VM teardown remains a migration gap. The current branch has no Python
+VM provisioner implementation: its fallback deletion method returned false,
+while the old route still deleted the workspace record. Rust retains the record
+and returns 409 while runtime resources are recorded. This intentionally changes
+that failure behavior; it does not implement VM teardown. Runtime configuration
+or a Knative service must not be manually cleared to bypass cleanup.

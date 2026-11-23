@@ -337,13 +337,6 @@ class AgentBridge:
         except Exception as e:
             logger.error(f'Failed to save codebase to PostgreSQL: {e}')
 
-    async def _delete_codebase(self, codebase_id: str):
-        """Delete a codebase from PostgreSQL."""
-        try:
-            await db.db_delete_codebase(codebase_id)
-        except Exception as e:
-            logger.error(f'Failed to delete codebase from PostgreSQL: {e}')
-
     async def _save_task(self, task: AgentTask):
         """Save or update a task in PostgreSQL."""
         try:
@@ -783,19 +776,6 @@ class AgentBridge:
 
         return codebase
 
-    async def unregister_codebase(self, codebase_id: str) -> bool:
-        """Remove a codebase from the registry."""
-        if codebase_id in self._codebases:
-            # Stop any running agent
-            if codebase_id in self._processes:
-                await self.stop_agent(codebase_id)
-
-            del self._codebases[codebase_id]
-            await self._delete_codebase(codebase_id)  # Remove from database
-            logger.info(f'Unregistered codebase: {codebase_id}')
-            return True
-        return False
-
     def get_codebase(self, codebase_id: str) -> Optional[RegisteredCodebase]:
         """Get a registered codebase by ID."""
         return self._codebases.get(codebase_id)
@@ -826,9 +806,6 @@ class AgentBridge:
             worker_id=worker_id,
             codebase_id=workspace_id,
         )
-
-    async def unregister_workspace(self, workspace_id: str) -> bool:
-        return await self.unregister_codebase(workspace_id)
 
     def get_workspace(self, workspace_id: str) -> Optional[RegisteredCodebase]:
         return self.get_codebase(workspace_id)

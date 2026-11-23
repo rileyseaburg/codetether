@@ -94,9 +94,6 @@ except ModuleNotFoundError:
         async def get_vm_status(self, *_: Any):
             return 'unavailable'
 
-        async def delete_workspace_vm(self, **_: Any):
-            return False
-
     vm_workspace_provisioner = _UnavailableVMWorkspaceProvisioner()
 
     def is_vm_workspaces_enabled() -> bool:
@@ -1497,18 +1494,6 @@ async def _redis_upsert_workspace_meta(workspace: Dict[str, Any]) -> None:
         )
     except Exception as e:
         logger.debug(f'Failed to persist workspace meta to Redis: {e}')
-
-
-async def _redis_delete_workspace_meta(workspace_id: str) -> None:
-    client = await _get_redis_client()
-    if not client:
-        return
-
-    try:
-        await client.srem(_redis_key_workspaces_index(), workspace_id)
-        await client.delete(_redis_key_workspace_meta(workspace_id))
-    except Exception as e:
-        logger.debug(f'Failed to delete workspace meta from Redis: {e}')
 
 
 async def _redis_list_workspace_meta() -> List[Dict[str, Any]]:
@@ -3298,79 +3283,6 @@ async def get_workspace_git_credentials(
     if not credentials:
         raise HTTPException(status_code=404, detail='No Git credentials found')
     return credentials
-
-
-@agent_router_alias.delete('/workspaces/{workspace_id}')
-async def unregister_workspace(workspace_id: str):
-    """Unregister a workspace."""
-    bridge = get_agent_bridge()
-    if bridge is None:
-        raise HTTPException(
-            status_code=503, detail='Agent bridge not available'
-        )
-
-    workspace = bridge.get_workspace(workspace_id)
-    workspace_name = workspace.name if workspace else None
-    success = False
-
-    # Check all sources before deletion for proper response
-    db_workspace = await db.db_get_workspace(workspace_id)
-    redis_workspace = await _redis_get_workspace_meta(workspace_id)
-    bridge_workspace_dict = workspace.to_dict() if workspace else None
-    workspace_snapshot = (
-        bridge_workspace_dict or db_workspace or redis_workspace
-    )
-
-    if workspace:
-        success = await bridge.unregister_workspace(workspace_id)
-        workspace_name = workspace.name
-
-    if not workspace_name and db_workspace:
-        workspace_name = db_workspace.get('name')
-
-    if not workspace_name and redis_workspace:
-        workspace_name = redis_workspace.get('name')
-
-    runtime_meta = _extract_workspace_runtime_meta(workspace_snapshot)
-    vm_cleanup_ok: Optional[bool] = None
-    if runtime_meta.get('runtime') == 'vm':
-        vm_cleanup_ok = await vm_workspace_provisioner.delete_workspace_vm(
-            workspace_id=workspace_id,
-            vm_name=runtime_meta.get('vm_name'),
-            delete_pvc=True,
-        )
-        if not vm_cleanup_ok:
-            logger.warning(
-                f'Workspace {workspace_id} removed from registry but VM cleanup was incomplete'
-            )
-
-    # Delete from PostgreSQL
-    await db.db_delete_workspace(workspace_id)
-
-    # Delete from Redis
-    await _redis_delete_workspace_meta(workspace_id)
-
-    if success or db_workspace or redis_workspace:
-        if workspace_name:
-            await monitoring_service.log_message(
-                agent_name='CodeTether Agent',
-                content=f'Unregistered workspace: {workspace_name}',
-                message_type='system',
-                metadata={
-                    'workspace_id': workspace_id,
-                    'runtime': runtime_meta.get('runtime'),
-                    'vm_cleanup_ok': vm_cleanup_ok,
-                },
-            )
-        return {'success': True}
-
-    raise HTTPException(status_code=404, detail='Workspace not found')
-
-
-
-
-
-
 
 
 def _parse_agent_output_line(

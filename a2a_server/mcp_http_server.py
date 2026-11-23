@@ -130,28 +130,8 @@ class MCPHTTPServer:
         self._setup_routes()
 
     def _get_tools_from_a2a_server(self) -> List[Dict[str, Any]]:
-        """Get MCP tools for A2A operations.
-
-        These tools work regardless of whether an A2A server instance is passed -
-        they call the A2A REST API (configured via A2A_SERVER_URL env var).
-        """
-        tools = [
-            # Core A2A operations exposed as MCP tools
-            {
-                'name': 'delete_codebase',
-                'description': 'Unregister a codebase. This removes it from the system but does not delete any files.',
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'codebase_id': {
-                            'type': 'string',
-                            'description': 'The codebase ID to delete',
-                        },
-                    },
-                    'required': ['codebase_id'],
-                },
-            },
-        ]
+        """Return the marketing tools that remain on the Python runtime."""
+        tools: List[Dict[str, Any]] = []
 
         # Add marketing tools if available
         if MARKETING_TOOLS_AVAILABLE:
@@ -488,11 +468,8 @@ class MCPHTTPServer:
         not requiring an in-process A2A server reference.
         """
         try:
-            if tool_name == 'delete_codebase':
-                return await self._delete_codebase(arguments)
-
             # Check if it's a marketing tool
-            elif (
+            if (
                 MARKETING_TOOLS_AVAILABLE
                 and tool_name in MARKETING_TOOL_HANDLERS
             ):
@@ -522,34 +499,6 @@ class MCPHTTPServer:
                 return
         except Exception as exc:
             logger.error(f'Error processing notification {method}: {exc}')
-
-    async def _delete_codebase(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """Unregister a codebase."""
-        import aiohttp
-
-        codebase_id = args.get('codebase_id')
-        if not codebase_id:
-            return {'error': 'codebase_id is required'}
-
-        api_url = f'http://localhost:8001/v1/agent/codebases/{codebase_id}'
-        try:
-            async with aiohttp.ClientSession() as session:
-                async with session.delete(api_url) as resp:
-                    if resp.status in (200, 204):
-                        return {
-                            'success': True,
-                            'codebase_id': codebase_id,
-                            'message': f'Codebase {codebase_id} deleted successfully',
-                        }
-                    elif resp.status == 404:
-                        return {'error': f'Codebase not found: {codebase_id}'}
-                    else:
-                        error_text = await resp.text()
-                        return {
-                            'error': f'Failed to delete codebase: {error_text}'
-                        }
-        except Exception as e:
-            return {'error': f'Failed to call codebase API: {str(e)}'}
 
     async def start(self):
         """Start the HTTP MCP server."""
