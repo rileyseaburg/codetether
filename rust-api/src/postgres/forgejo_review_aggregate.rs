@@ -28,6 +28,25 @@ pub fn evaluate(
     config: &Config,
     scope: &Scope<'_>,
     attempt: u64,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Report, Error> {
+    evaluate_inner(config, scope, attempt, false, authorize)
+}
+/// Freeze the evaluated decision before remote publication. Replays must still
+/// validate live evidence and match the original decision exactly.
+pub fn stage_decision(
+    config: &Config,
+    scope: &Scope<'_>,
+    attempt: u64,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Report, Error> {
+    evaluate_inner(config, scope, attempt, true, authorize)
+}
+fn evaluate_inner(
+    config: &Config,
+    scope: &Scope<'_>,
+    attempt: u64,
+    persist: bool,
     mut authorize: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<Report, Error> {
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
@@ -54,9 +73,18 @@ pub fn evaluate(
         ],
     )?;
     if journal.len() != snapshot.chunks.len() {
+        let report = Report::blocked("Exact chunk coverage was not established.");
+        if persist {
+            stage(&mut c, scope, attempt, &report)?;
+        }
         authorize(&owner)?;
-        command(&mut c, "ROLLBACK", Transaction::Idle)?;
-        return Ok(Report::blocked("Exact chunk coverage was not established."));
+        command(
+            &mut c,
+            if persist { "COMMIT" } else { "ROLLBACK" },
+            Transaction::Idle,
+        )
+        .map_err(|_| Error::OutcomeUnknown)?;
+        return Ok(report);
     }
     let mut tasks = Vec::new();
     let mut ids = Vec::new();
@@ -137,10 +165,62 @@ pub fn evaluate(
             }
         }
     };
+    if persist {
+        stage(&mut c, scope, attempt, &report)?;
+    }
     authorize(&owner)?;
     for task in &tasks {
         authorize(task)?;
     }
-    command(&mut c, "ROLLBACK", Transaction::Idle)?;
+    command(
+        &mut c,
+        if persist { "COMMIT" } else { "ROLLBACK" },
+        Transaction::Idle,
+    )
+    .map_err(|_| Error::OutcomeUnknown)?;
     Ok(report)
+}
+
+fn stage(
+    c: &mut super::Session,
+    scope: &Scope<'_>,
+    attempt: u64,
+    report: &Report,
+) -> Result<(), Error> {
+    let decision = Value::Object(Object::from([
+        ("verdict".into(), Value::String(report.verdict.into())),
+        ("detail".into(), Value::String(report.detail.clone())),
+        (
+            "task_ids".into(),
+            Value::Array(report.task_ids.iter().cloned().map(Value::String).collect()),
+        ),
+        ("findings".into(), Value::Array(report.findings.clone())),
+    ]));
+    let encoded = json::encode(&decision);
+    if encoded.len() > 1024 * 1024 {
+        return Err(Error::Invalid);
+    }
+    let attempt = attempt.to_string();
+    let args = [
+        Some(scope.tenant),
+        Some(scope.owner),
+        Some(attempt.as_str()),
+    ];
+    if let Some(old) = one(
+        c,
+        "SELECT to_jsonb(d) FROM forgejo_review_decisions d WHERE tenant_id=$1 AND owner_task_id=$2 AND attempt=$3::bigint FOR UPDATE",
+        &args,
+    )? {
+        if old.get("decision") != Some(&decision)
+            || text(&old, "repository")? != Some(scope.repository)
+            || text(&old, "head_sha")? != Some(scope.head)
+            || old.get("pr_number") != Some(&scope.number.into())
+            || text(&old, "state")? != Some("pending")
+        {
+            return Err(Error::Conflict);
+        }
+    } else {
+        c.query("INSERT INTO forgejo_review_decisions(tenant_id,owner_task_id,attempt,repository,pr_number,head_sha,decision) VALUES($1,$2,$3::bigint,$4,$5::bigint,$6,$7::jsonb)",&[args[0],args[1],args[2],Some(scope.repository),Some(&scope.number.to_string()),Some(scope.head),Some(&encoded)]).map_err(|_|Error::Unavailable)?;
+    }
+    Ok(())
 }

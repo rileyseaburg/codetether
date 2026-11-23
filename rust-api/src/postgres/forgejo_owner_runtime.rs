@@ -110,6 +110,47 @@ impl<A: Authenticate> Authorization<'_, A> {
     }
 }
 impl<A: Authenticate> Runtime<A> {
+    /// Record the evaluated verdict; publication and terminal state follow separately.
+    pub fn stage_forgejo_review(
+        &self,
+        scope: &Scope<'_>,
+        client: &Client,
+        workspace: &str,
+        attempt: u64,
+        credential: &Request,
+    ) -> Result<super::forgejo_review_aggregate::Report, Error> {
+        let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?.to_owned();
+        let auth = Authorization {
+            runtime: self,
+            scope,
+            workspace,
+            request: credential,
+            subject,
+        };
+        if client.repository() != scope.repository {
+            return Err(Error::Invalid);
+        }
+        let mut denied = None;
+        let head = client.bound_review_head(scope.number, scope.head, || {
+            auth.recheck(attempt).map_err(|e| {
+                denied = Some(e);
+                crate::forgejo::publisher::Error::Unavailable
+            })
+        });
+        if let Some(error) = denied {
+            return Err(error);
+        }
+        head.map_err(|_| Error::Unavailable)?;
+        super::forgejo_review_aggregate::stage_decision(&self.database, scope, attempt, |task| {
+            if text(task, "id")? != Some(scope.owner)
+                && text(task, "workspace_id")? != Some(workspace)
+            {
+                return Err(Error::Forbidden);
+            }
+            auth.check(task, &auth.workspace()?)
+        })
+    }
     pub fn observe_forgejo_chunk(
         &self,
         scope: &Scope<'_>,

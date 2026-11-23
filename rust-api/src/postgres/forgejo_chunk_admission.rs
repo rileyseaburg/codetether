@@ -68,6 +68,13 @@ pub fn admit(
     if meta.get("review_attempt") != Some(&options.attempt.into()) {
         return Err(Error::Conflict);
     }
+    if one(
+        &mut c,
+        "SELECT jsonb_build_object('attempt',attempt) FROM forgejo_review_decisions WHERE tenant_id=$1 AND owner_task_id=$2 AND attempt=$3::bigint",
+        &[Some(scope.tenant), Some(scope.owner), Some(&options.attempt.to_string())],
+    )?.is_some() {
+        return Err(Error::Conflict);
+    }
     let worker = text(meta, "review_safe_worker")?.ok_or(Error::Invalid)?;
     let snapshot = snapshots::stored(&mut c, scope)?.ok_or(Error::Conflict)?;
     let chunk = snapshot

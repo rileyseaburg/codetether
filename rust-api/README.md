@@ -3836,3 +3836,12 @@ The report includes the covered task IDs, complete diff hash, and findings.
 Oversized aggregate findings block the report instead of being silently dropped.
 This evaluates evidence only; owner finalization and remote aggregate publication
 remain separate work.
+
+Native `stage_forgejo_review` now binds a decision to the tenant, owner,
+attempt, repository, PR, and head after checking the live PR and permissions.
+The decision and complete evidence summary are committed atomically; identical
+retries are accepted, changed decisions conflict, and authorization revoked at
+commit time leaves no decision. Chunk admission stops for a staged attempt.
+The owner remains working with a pending decision until remote publication is
+implemented and acknowledged. Owner scheduling and final publication remain
+unfinished.

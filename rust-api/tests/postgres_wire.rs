@@ -13862,6 +13862,22 @@ fn forgejo_review_snapshots_are_atomic_scoped_and_complete() {
     c.query("UPDATE tasks SET result='invalid',metadata=metadata || '{\"review_validated_output\":{\"verdict\":\"APPROVED\"}}'::jsonb WHERE id=$1",&[Some(admitted[0].task.id())]).unwrap();
     assert_eq!(aggregate::evaluate(&config,&scope,1,|_|Ok(())).unwrap().verdict,"BLOCKED");
     assert!(matches!(aggregate::evaluate(&config,&scope,1,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    // A frozen decision survives retries and cannot be replaced by changed evidence.
+    c.batch(complete).unwrap();
+    let calls=std::cell::Cell::new(0);
+    assert!(matches!(aggregate::stage_decision(&config,&scope,1,|_|{
+        let n=calls.get();calls.set(n+1);
+        if n>snapshot.chunks.len() {Err(Error::Forbidden)}else{Ok(())}
+    }),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_review_decisions",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    for _ in 0..2 {
+        assert_eq!(aggregate::stage_decision(&config,&scope,1,|_|Ok(())).unwrap().verdict,"APPROVED");
+    }
+    assert_eq!(c.query("SELECT d.state,d.decision->>'verdict',t.status FROM forgejo_review_decisions d JOIN tasks t ON t.id=d.owner_task_id",&[]).unwrap().rows,vec![vec![Some("pending".into()),Some("APPROVED".into()),Some("working".into())]]);
+    assert!(matches!(chunks::admit(&config,&scope,&options,&now,|_,_|Ok(())),Err(Error::Conflict)));
+    c.query("UPDATE tasks SET result='invalid' WHERE id=$1",&[Some(admitted[0].task.id())]).unwrap();
+    assert!(matches!(aggregate::stage_decision(&config,&scope,1,|_|Ok(())),Err(Error::Conflict)));
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_review_decisions WHERE decision->>'verdict'='APPROVED'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
     let foreign=Scope{tenant:"foreign",..scope};
     assert!(matches!(snapshots::load(&config,&foreign,|_|Ok(())),Err(Error::Forbidden)));
     let mut altered=loaded;
@@ -13934,7 +13950,7 @@ fn exercise_forgejo_review_owner<A: codetether_api::postgres::conversation_runti
     let options=Options{worker:"runtime-reviewer",attempt:1};
     assert!(matches!(runtime.prepare_forgejo_owner(&scope,"w1",&client,&options,&invalid),Err(Error::Forbidden)));
     let server=std::thread::spawn(move || {
-        for path in ["pulls/9","pulls/9.diff","pulls/9","commits/1234567890123456789012345678901234567890/status?page=1&limit=50","pulls/9","pulls/9","pulls/9","pulls/9","pulls/9","pulls/9"] {
+        for path in ["pulls/9","pulls/9.diff","pulls/9","commits/1234567890123456789012345678901234567890/status?page=1&limit=50","pulls/9","pulls/9","pulls/9","pulls/9","pulls/9","pulls/9","pulls/9"] {
             let (socket,_)=listener.accept().unwrap();let mut reader=std::io::BufReader::new(socket);
             let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(request.method,"GET");assert_eq!(request.target,format!("/api/v1/repos/owner/repo/{path}"));
             let body=if path.ends_with(".diff") {"+change\n"}else if path.starts_with("commits/") {r#"{"total_count":0,"sha":"","statuses":[]}"#}else{r#"{"number":9,"state":"open","head":{"sha":"1234567890123456789012345678901234567890","ref":"work"},"base":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"title":"Change","body":"Details","html_url":"https://forgejo.example/pr/9"}"#};
@@ -13958,10 +13974,13 @@ fn exercise_forgejo_review_owner<A: codetether_api::postgres::conversation_runti
     c.query("UPDATE tasks SET result='not an acknowledgement' WHERE id=$1",&[Some(&first.task_id)]).unwrap();
     assert_eq!(runtime.observe_forgejo_chunk(&scope,&client,&observation,&credential).unwrap(),State::Blocked);
     assert_eq!(c.query("SELECT (metadata ? 'review_validated_output')::text FROM tasks WHERE id=$1",&[Some(&first.task_id)]).unwrap().rows,vec![vec![Some("false".into())]]);
+    assert!(matches!(runtime.stage_forgejo_review(&scope,&client,"w1",1,&invalid),Err(Error::Forbidden)));
+    assert_eq!(runtime.stage_forgejo_review(&scope,&client,"w1",1,&credential).unwrap().verdict,"BLOCKED");
+    assert_eq!(c.query("SELECT state,decision->>'verdict' FROM forgejo_review_decisions WHERE owner_task_id='runtime-owner'",&[]).unwrap().rows,vec![vec![Some("pending".into()),Some("BLOCKED".into())]]);
     server.join().unwrap();
     assert_eq!(c.query("SELECT status FROM task_runs WHERE id=$1",&[Some(&first.run_id)]).unwrap().rows,vec![vec![Some("queued".into())]]);
     c.query("DELETE FROM task_runs WHERE id=$1",&[Some(&first.run_id)]).unwrap();
     c.query("DELETE FROM tasks WHERE id=$1",&[Some(&first.task_id)]).unwrap();
-    c.batch("DELETE FROM forgejo_review_chunk_admissions WHERE owner_task_id='runtime-owner'; DELETE FROM tasks WHERE id='runtime-owner'; DELETE FROM workers WHERE worker_id='runtime-review-worker'").unwrap();
+    c.batch("DELETE FROM forgejo_review_decisions WHERE owner_task_id='runtime-owner'; DELETE FROM forgejo_review_chunk_admissions WHERE owner_task_id='runtime-owner'; DELETE FROM tasks WHERE id='runtime-owner'; DELETE FROM workers WHERE worker_id='runtime-review-worker'").unwrap();
     if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
 }
