@@ -1263,3 +1263,12 @@ authorized workspace's PostgreSQL sessions and retains `q`, `limit`, `offset`,
 `total`, and `hasMore`. Integration tests read an imported session through both
 URL aliases, filter it by title, paginate beyond the result, and reject a foreign
 workspace. Superseded Python ingestion/listing tests are removed.
+
+The Python session-resume handler, request model, and unused worker-cache append
+helper are removed. Native resume persists the human prompt, queues remote work
+with the original session binding and routing metadata, or resumes/starts the
+local agent through the native runtime. Existing PostgreSQL integration checks
+cover queued tasks, worker notification isolation, local prompt persistence,
+active-session updates, and cross-tenant rejection. Native contract tests cover
+request defaults and uncertain task commits. The unused Python session snapshot
+map and its Redis-key helper are also removed.

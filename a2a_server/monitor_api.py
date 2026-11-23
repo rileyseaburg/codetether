@@ -1322,7 +1322,6 @@ async def export_csv(limit: int = 10000, all_messages: bool = False):
 _agent_bridge = None
 
 # Worker-synced session data: {workspace_id: [session_dicts]}
-_worker_sessions: Dict[str, List[Dict[str, Any]]] = {}
 # Worker-synced messages: {session_id: [message_dicts]}
 _worker_messages: Dict[str, List[Dict[str, Any]]] = {}
 # Real-time task output streams: {task_id: [output_lines]}
@@ -1386,53 +1385,12 @@ async def _get_redis_client():
             return None
 
 
-def _redis_key_worker_sessions(workspace_id: str) -> str:
-    return f'a2a:agent:workspaces:{workspace_id}:sessions'
 
 
 def _redis_key_worker_messages(session_id: str) -> str:
     return f'a2a:agent:sessions:{session_id}:messages'
 
 
-async def _append_worker_message(
-    session_id: str,
-    message: Dict[str, Any],
-    worker_id: Optional[str] = None,
-) -> None:
-    """Append a message to the worker-synced store (memory + Redis)."""
-    existing = _worker_messages.get(session_id, [])
-    _worker_messages[session_id] = [*existing, message]
-
-    client = await _get_redis_client()
-    if not client:
-        return
-
-    try:
-        payload: Dict[str, Any] = {}
-        raw = await client.get(_redis_key_worker_messages(session_id))
-        if raw:
-            payload = json.loads(raw) if isinstance(raw, str) else {}
-        messages = (
-            payload.get('messages') if isinstance(payload, dict) else None
-        )
-        if not isinstance(messages, list):
-            messages = []
-        messages.append(message)
-        resolved_worker_id = (
-            payload.get('worker_id') if isinstance(payload, dict) else None
-        ) or worker_id
-        await client.set(
-            _redis_key_worker_messages(session_id),
-            json.dumps(
-                {
-                    'worker_id': resolved_worker_id,
-                    'updated_at': datetime.utcnow().isoformat(),
-                    'messages': messages,
-                }
-            ),
-        )
-    except Exception as e:
-        logger.debug(f'Failed to update Redis worker messages: {e}')
 
 
 def _redis_key_workers_index() -> str:
@@ -4945,14 +4903,6 @@ async def cancel_task(task_id: str):
 # ========================================
 
 
-class SessionResumeRequest(BaseModel):
-    """Request to resume a session."""
-
-    prompt: Optional[str] = None
-    agent: str = 'build'
-    model: Optional[str] = None
-    model_ref: Optional[str] = None
-    worker_personality: Optional[str] = None
 
 
 
@@ -5138,242 +5088,6 @@ async def _get_session_messages_impl(
     return {'messages': [], 'session_id': session_id, 'source': 'local_state'}
 
 
-@agent_router_alias.post(
-    '/workspaces/{workspace_id}/sessions/{session_id}/resume'
-)
-async def resume_session(
-    workspace_id: str, session_id: str, request: SessionResumeRequest
-):
-    """Resume an old session and optionally send a new prompt."""
-    import aiohttp
-
-    bridge = get_agent_bridge()
-    if bridge is None:
-        raise HTTPException(
-            status_code=503, detail='Agent bridge not available'
-        )
-
-    workspace = bridge.get_workspace(workspace_id)
-    if not workspace:
-        workspace = await _rehydrate_workspace_into_bridge(workspace_id)
-    if not workspace:
-        raise HTTPException(status_code=404, detail='Workspace not found')
-
-    resume_prompt = request.prompt or 'Continue where we left off'
-    resume_metadata: Dict[str, Any] = {'resume_session_id': session_id}
-    if request.model:
-        resume_metadata['model'] = request.model
-    if request.model_ref:
-        resume_metadata['model_ref'] = request.model_ref
-
-    routing_decision, routed_resume_metadata = orchestrate_task_route(
-        prompt=resume_prompt,
-        agent_type=request.agent,
-        metadata=resume_metadata,
-        model=request.model,
-        model_ref=request.model_ref,
-        worker_personality=request.worker_personality,
-    )
-    effective_resume_model = (
-        routed_resume_metadata.get('model') or request.model
-    )
-
-    # If the user provided a prompt, log it as a human message for correct attribution.
-    if request.prompt:
-        try:
-            await monitoring_service.log_message(
-                agent_name='User',
-                content=request.prompt,
-                message_type='human',
-                metadata={
-                    'action': 'agent.session.resume',
-                    'workspace_id': workspace_id,
-                    'workspace_name': workspace.name,
-                    'resume_session_id': session_id,
-                    'agent': request.agent,
-                    'model': effective_resume_model,
-                    'model_ref': routing_decision.model_ref,
-                    'worker_personality': routing_decision.worker_personality,
-                },
-            )
-        except Exception as e:
-            logger.debug(f'Failed to log user resume prompt: {e}')
-
-        # Persist the user prompt so chat history feels like a normal chat app.
-        message_id = f'msg_{uuid.uuid4().hex}'
-        part_id = f'prt_{uuid.uuid4().hex}'
-        created_at = datetime.utcnow().isoformat()
-        user_message = {
-            'id': message_id,
-            'sessionID': session_id,
-            'role': 'user',
-            'time': {'created': created_at},
-            'info': {
-                'id': message_id,
-                'sessionID': session_id,
-                'role': 'user',
-                'content': request.prompt,
-                'time': {'created': created_at},
-            },
-            'parts': [
-                {
-                    'id': part_id,
-                    'sessionID': session_id,
-                    'messageID': message_id,
-                    'type': 'text',
-                    'text': request.prompt,
-                }
-            ],
-        }
-
-        try:
-            await db.db_upsert_message(
-                {
-                    'id': message_id,
-                    'session_id': session_id,
-                    'role': 'user',
-                    'content': request.prompt,
-                    'model': None,
-                    'created_at': created_at,
-                }
-            )
-        except Exception as e:
-            logger.debug(f'Failed to persist user message: {e}')
-
-        try:
-            await _append_worker_message(
-                session_id,
-                user_message,
-                worker_id=workspace.worker_id if workspace else None,
-            )
-        except Exception as e:
-            logger.debug(f'Failed to append user message to worker cache: {e}')
-
-    # For remote workers, create a task with the session_id in metadata
-    if workspace.worker_id:
-        task = await bridge.create_task(
-            codebase_id=workspace_id,
-            title=f'Resume session: {request.prompt[:50] if request.prompt else "Continue"}',
-            prompt=resume_prompt,
-            agent_type=request.agent,
-            model=effective_resume_model,
-            metadata=routed_resume_metadata,
-            model_ref=routing_decision.model_ref,
-        )
-        return {
-            'success': True,
-            'message': f'Task queued to resume session {session_id}',
-            'task_id': task.id if task else None,
-            'session_id': session_id,
-            # For follow-up UI actions, this is the session the user is interacting with.
-            'active_session_id': session_id,
-            'routing': {
-                'complexity': routing_decision.complexity,
-                'model_tier': routing_decision.model_tier,
-                'model_ref': routing_decision.model_ref,
-                'target_agent_name': routing_decision.target_agent_name,
-                'worker_personality': routing_decision.worker_personality,
-            },
-        }
-
-    # For local workspaces with running agent, use the API
-    if workspace.agent_port:
-        try:
-            base_url = bridge._get_agent_base_url(workspace.agent_port)
-            async with aiohttp.ClientSession() as session:
-                # First, initialize the session
-                async with session.post(
-                    f'{base_url}/session/{session_id}/init',
-                    params={'directory': workspace.path},
-                ) as resp:
-                    if resp.status != 200:
-                        error = await resp.text()
-                        raise HTTPException(
-                            status_code=resp.status,
-                            detail=f'Failed to init session: {error}',
-                        )
-
-                # If there's a prompt, send a message
-                if request.prompt:
-                    payload = {
-                        'content': request.prompt,
-                        'agent': request.agent,
-                    }
-                    # Best-effort: allow overriding model when agent supports it.
-                    if effective_resume_model:
-                        payload['model'] = effective_resume_model
-
-                    async def _send_message(body: Dict[str, Any]):
-                        async with session.post(
-                            f'{base_url}/session/{session_id}/message',
-                            params={'directory': workspace.path},
-                            json=body,
-                        ) as resp:
-                            return resp.status, await resp.text()
-
-                    status, text = await _send_message(payload)
-                    if status == 422 and effective_resume_model:
-                        # Compatibility: some agent builds may not accept a `model` field.
-                        payload.pop('model', None)
-                        status, text = await _send_message(payload)
-
-                    if status == 200:
-                        try:
-                            result = json.loads(text) if text else None
-                        except Exception:
-                            result = None
-                        # Update workspace session_id
-                        workspace.session_id = session_id
-                        return {
-                            'success': True,
-                            'message': 'Session resumed',
-                            'session_id': session_id,
-                            'active_session_id': session_id,
-                            'response': result,
-                        }
-                else:
-                    # Update workspace session_id
-                    workspace.session_id = session_id
-                    return {
-                        'success': True,
-                        'message': 'Session initialized',
-                        'session_id': session_id,
-                        'active_session_id': session_id,
-                    }
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.error(f'Failed to resume session: {e}')
-            raise HTTPException(status_code=500, detail=str(e))
-
-    # If no running agent, start one with the session
-    from .agent_bridge import AgentTriggerRequest
-
-    trigger_request = AgentTriggerRequest(
-        workspace_id=workspace_id,
-        prompt=request.prompt or 'Continue the conversation',
-        agent=request.agent,
-        model=effective_resume_model,
-        metadata=routed_resume_metadata,
-    )
-
-    response = await bridge.trigger_agent(trigger_request)
-    return {
-        'success': response.success,
-        'message': 'Session resumed with new agent instance',
-        'session_id': session_id,
-        'new_session_id': response.session_id,
-        # When agent is started on-demand, follow-up messages should target the active agent session.
-        'active_session_id': response.session_id or session_id,
-        'error': response.error,
-        'routing': {
-            'complexity': routing_decision.complexity,
-            'model_tier': routing_decision.model_tier,
-            'model_ref': routing_decision.model_ref,
-            'target_agent_name': routing_decision.target_agent_name,
-            'worker_personality': routing_decision.worker_personality,
-        },
-    }
 
 
 
