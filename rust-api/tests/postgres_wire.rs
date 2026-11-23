@@ -16387,6 +16387,7 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
     exercise_github_comment_reconcile(db,runtime,&binding,&token,&lost_message,&credential);
     exercise_github_review_publish(runtime,&binding,&token,&credential);
     exercise_github_status_publish(runtime,&binding,&token,&credential);
+    exercise_github_issue_publish(runtime,&binding,&token,&credential);
     exercise_github_check_publish(runtime,&binding,&token,&credential);
     exercise_github_merge_execute(runtime,&binding,&token,&credential);
     assert_eq!(runtime.process_github_task(&binding,address,&token,&credential).unwrap(),codetether_api::postgres::github_process::Outcome::Idle);
@@ -17881,4 +17882,69 @@ fn github_issue_publications_are_durable_and_single_attempt() {
     }
     c.batch("UPDATE github_issue_publications SET created_at=NOW()-INTERVAL '30 days',updated_at=NOW()-INTERVAL '30 days' WHERE operation='crashed'").unwrap();
     assert!(matches!(reserve(&config,&binding,"crashed",&issue,|_|Ok(())).unwrap(),Admission::Existing(s) if s=="reserved"));
+}
+
+fn exercise_github_issue_publish<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,
+    binding:&codetether_api::postgres::github_inbox::Binding<'_>,
+    token:&codetether_api::github::installation_token::Token,credential:&codetether_api::http::Request,
+) {
+    use codetether_api::{json::{self,Value},github::issue_create::Issue,postgres::{github_publish::Gateway,github_issue_publish::{Message,Outcome},execution_claim::Error}};
+    use std::io::BufRead;
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address=listener.local_addr().unwrap();let monitor=listener.try_clone().unwrap();
+    let database=&runtime.database;
+    let server=std::thread::spawn(move|| {
+        for (index,status) in [201,0,403,201,201].into_iter().enumerate() {
+            let (mut stream,_)=listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut line=String::new();reader.read_line(&mut line).unwrap();
+            assert_eq!(line,"POST /repos/owner/repo/issues HTTP/1.1\r\n");
+            let mut length=0;loop{line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}
+                if let Some(n)=line.strip_prefix("Content-Length: "){length=n.trim().parse::<usize>().unwrap();}}
+            let mut bytes=vec![0;length];reader.read_exact(&mut bytes).unwrap();
+            let Value::Object(mut row)=json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap() else{panic!()};
+            assert_eq!(row["title"],Value::String("Incident".into()));
+            row.insert("id".into(),Value::from(700+index as u64));
+            row.insert("number".into(),Value::from(900+index as u64));
+            row.insert("url".into(),Value::String(format!("https://api.github.com/repos/owner/repo/issues/{}",900+index as u64)));
+            row.insert("html_url".into(),Value::String(format!("https://github.com/owner/repo/issues/{}",900+index as u64)));
+            if index==3 {row.insert("body".into(),Value::String("wrong".into()));}
+            if status!=0 {
+                let body=json::encode(&Value::Object(row));
+                write!(stream,"HTTP/1.1 {status} Response\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            }
+        }
+    });
+    let gateway=Gateway{address,token};
+    let message=|operation|Message{operation,publication:Issue{title:"Incident",body:"Incident details",labels:&[]}};
+    let sent=message("issue:fixture");
+    let foreign=codetether_api::postgres::github_inbox::Binding{tenant:"foreign",..*binding};
+    assert!(matches!(runtime.publish_github_issue_checked(&foreign,&gateway,&sent,credential,||Ok(())),Err(Error::Forbidden)));
+    assert!(matches!(runtime.publish_github_issue_checked(binding,&gateway,&sent,credential,||Ok(())).unwrap(),Outcome::Sent(r) if r.id==700 && r.number==900));
+    assert_eq!(runtime.publish_github_issue_checked(binding,&gateway,&sent,credential,||Ok(())).unwrap(),Outcome::Existing("sent".into()));
+    for (key,expected) in [("issue:lost","unknown"),("issue:rejected","rejected"),("issue:mismatch","unknown")] {
+        let m=message(key);
+        let result=runtime.publish_github_issue_checked(binding,&gateway,&m,credential,||Ok(()));
+        if expected=="rejected" {assert_eq!(result.unwrap(),Outcome::Rejected(403));}
+        else{assert!(matches!(result,Err(Error::OutcomeUnknown)));}
+        assert_eq!(runtime.publish_github_issue_checked(binding,&gateway,&m,credential,||Ok(())).unwrap(),Outcome::Existing(expected.into()));
+    }
+    let mut c=database.connect().unwrap();
+    c.batch("CREATE FUNCTION fail_issue_record() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.operation='issue:record-failure' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER fail_issue_record AFTER UPDATE ON github_issue_publications DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_issue_record()").unwrap();
+    let m=message("issue:record-failure");
+    assert!(matches!(runtime.publish_github_issue_checked(binding,&gateway,&m,credential,||Ok(())),Err(Error::OutcomeUnknown)));
+    c.batch("DROP TRIGGER fail_issue_record ON github_issue_publications; DROP FUNCTION fail_issue_record()").unwrap();
+    assert_eq!(runtime.publish_github_issue_checked(binding,&gateway,&m,credential,||Ok(())).unwrap(),Outcome::Existing("reserved".into()));
+    server.join().unwrap();
+    let m=message("issue:preflight-denied");
+    assert!(matches!(runtime.publish_github_issue_checked(binding,&gateway,&m,credential,||Err(Error::Conflict)),Err(Error::Conflict)));
+    assert_eq!(c.query("SELECT count(*)::text FROM github_issue_publications WHERE operation='issue:preflight-denied'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    let m=message("issue:presend-denied");let mut calls=0;
+    assert!(matches!(runtime.publish_github_issue_checked(binding,&gateway,&m,credential,||{calls+=1;if calls==2{Err(Error::Conflict)}else{Ok(())}}),Err(Error::Conflict)));
+    assert_eq!(runtime.publish_github_issue_checked(binding,&gateway,&m,credential,||Ok(())).unwrap(),Outcome::Existing("reserved".into()));
+    let revoked=codetether_api::http::Request{method:"POST".into(),target:"/".into(),headers:vec![codetether_api::http::Header{name:"Authorization".into(),value:b"Bearer revoked".to_vec()}],trailers:vec![],body:vec![]};
+    assert!(matches!(runtime.publish_github_issue_checked(binding,&gateway,&sent,&revoked,||Ok(())),Err(Error::Forbidden)));
+    monitor.set_nonblocking(true).unwrap();assert!(monitor.accept().is_err());
 }

@@ -518,8 +518,12 @@ records the confirmed issue ID/number, rejection, or uncertain outcome.
 Concurrent reservations produce at most one send ticket; old reservations and
 uncertain outcomes never expire into automatic retries. Repeated receipts must
 match both identifiers, and two operations cannot claim the same issue receipt.
-The runtime publication wrapper and authenticated incident HTTP route remain
-to be connected.
+`Runtime::publish_github_issue_checked` connects the reservation to the transport.
+It pins the service identity and tenant, checks token expiry and workspace
+permission, and invokes a current-state gate before reservation and sending.
+Confirmed and uncertain outcomes are recorded using the private ticket. If
+recording fails after a POST, the reservation remains and no repeat POST is
+allowed. The authenticated incident HTTP route remains to be connected.
 
 ## Agent provenance verifier
 
