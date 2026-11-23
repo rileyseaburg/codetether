@@ -6866,3 +6866,26 @@ to continue using an account supplied by infrastructure.
 Tests cover account ownership, explicit token settings, matching pod identity,
 creation ordering, and reuse across signup and background reconciliation. Final
 public application reachability validation remains unfinished.
+
+## Public readiness probe transport
+
+`http::client::proxy::ProbeProxy` provides a bounded GET of
+`https://<tenant-hostname>/health/ready` through an explicitly configured loopback
+forward proxy. It uses HTTP absolute-form requests
+([RFC 9112 §3.2.2](https://www.rfc-editor.org/rfc/rfc9112.html#section-3.2.2)) and
+`Proxy-Authorization` rather than origin `Authorization`
+([RFC 9110 §11.7.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-11.7.2)).
+No new wire protocol or third-party Rust dependency is introduced.
+
+The gateway must support forwarding absolute HTTPS URIs, verify the upstream
+certificate and hostname, restrict destinations to the configured tenant domain,
+and consume the proxy credential. A CONNECT-only proxy is insufficient: this
+client does not implement TLS inside a tunnel. The local hop is plaintext within
+the existing trusted loopback boundary. Requests prohibit cache reuse and storage;
+redirects, proxy authentication failures, and application errors are returned
+without following or retrying them. Responses are limited to 16 KiB and the
+entire exchange has an explicit deadline of at most 60 seconds.
+
+This is transport support, not yet connected to provisioning status updates.
+An HTTP 200 alone does not establish tenant identity or application readiness.
+The native `/health/ready` endpoint retains its incomplete-cutover 503 gate.

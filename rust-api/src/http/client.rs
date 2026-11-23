@@ -1,4 +1,5 @@
 //! Bounded, direct loopback HTTP requests for local service integrations.
+pub mod proxy;
 use super::{Error, MAX_BODY, MAX_HEADERS, chunked, fields};
 use std::{
     io::{self, BufReader, Read, Write},
