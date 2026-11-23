@@ -1084,3 +1084,15 @@ snapshot, and records the tenant's build time in one transaction. Rebuilding a
 date updates existing rows. Invalid dates return 422; storage failures return
 503 rather than a misleading zero count. The Python endpoint and helper have
 been removed. Snapshot scheduling remains the caller's responsibility.
+
+`GET /v1/finops/forecast` now calculates the monthly projection natively with
+verified tenant identity and `billing:read`. It preserves the existing mean of
+recorded daily costs (missing days are not imputed), projects across the actual
+calendar month, compares the first and second halves for trend, and assigns
+confidence at 7/14 elapsed days. With no recorded costs it returns a zero,
+low-confidence, stable forecast. Previous-month comparison remains nullable.
+The calculation uses a single statement snapshot and decimal arithmetic,
+excludes future usage/snapshots, and uses live usage instead of a duplicate
+snapshot for today. UTC month boundaries include leap years and year rollover.
+Database failure returns 503. The Python forecast endpoint, service method,
+and response model have been removed.

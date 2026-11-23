@@ -28,18 +28,6 @@ router = APIRouter(prefix='/v1/finops', tags=['finops'])
 # ========================================
 
 
-class CostForecastResponse(BaseModel):
-    tenant_id: str
-    period: str
-    projected_cost_dollars: float
-    daily_average_dollars: float
-    days_in_period: int
-    days_elapsed: int
-    confidence: str
-    trend: str
-    pct_change_vs_last_period: Optional[float] = None
-
-
 class CostAnomalyResponse(BaseModel):
     anomaly_type: str
     severity: str
@@ -94,24 +82,6 @@ def _get_tenant_id(user: UserSession) -> str:
     if not tenant_id:
         raise HTTPException(status_code=400, detail='No tenant associated')
     return tenant_id
-
-
-# ========================================
-# Forecast & Analytics
-# ========================================
-
-
-@router.get('/forecast', response_model=CostForecastResponse)
-async def get_cost_forecast(
-    user: UserSession = Depends(require_auth),
-    finops: FinOpsService = Depends(get_finops_service),
-):
-    """Get projected end-of-month cost based on usage trends."""
-    tenant_id = _get_tenant_id(user)
-    forecast = await finops.forecast_monthly_cost(tenant_id)
-    if not forecast:
-        raise HTTPException(status_code=404, detail='Not enough data for forecast')
-    return forecast
 
 
 # ========================================

@@ -4,10 +4,7 @@ FinOps Service for Multi-Tenant AI Cost Management.
 Provides:
 - Budget enforcement middleware (pre-request block/throttle)
 - Cost anomaly detection (statistical + threshold-based)
-- Spending forecasting (linear projection from daily snapshots)
-- Cost optimization recommendations (model downgrades, caching)
 - Budget policy evaluation and alerting
-- Daily snapshot aggregation
 - Auto top-up trigger logic
 
 All monetary values are in micro-cents (10,000 micro-cents = 1 cent)
@@ -57,20 +54,6 @@ class BudgetPolicyResult:
     current_spend_cents: float
     limit_cents: int
     action: str
-
-
-@dataclass
-class CostForecast:
-    """Projected cost for a given period."""
-    tenant_id: str
-    period: str  # 'monthly'
-    projected_cost_dollars: float
-    daily_average_dollars: float
-    days_in_period: int
-    days_elapsed: int
-    confidence: str  # 'low', 'medium', 'high'
-    trend: str  # 'increasing', 'decreasing', 'stable'
-    pct_change_vs_last_period: Optional[float] = None
 
 
 @dataclass
@@ -393,133 +376,6 @@ class FinOpsService:
         except Exception as e:
             logger.error(f'Anomaly detection error: {e}')
             return []
-
-    # =========================================================================
-    # Cost Forecasting
-    # =========================================================================
-
-    async def forecast_monthly_cost(
-        self,
-        tenant_id: str,
-    ) -> Optional[CostForecast]:
-        """
-        Project end-of-month cost based on daily snapshots and current usage.
-
-        Uses weighted linear projection: recent days weighted more heavily.
-        """
-        pool = await get_pool()
-        if not pool:
-            return None
-
-        try:
-            async with pool.acquire() as conn:
-                today = date.today()
-                month_start = today.replace(day=1)
-                days_elapsed = (today - month_start).days + 1
-
-                # Days in current month
-                if today.month == 12:
-                    next_month = today.replace(year=today.year + 1, month=1, day=1)
-                else:
-                    next_month = today.replace(month=today.month + 1, day=1)
-                days_in_month = (next_month - month_start).days
-
-                # Get daily costs this month from snapshots
-                daily_costs = await conn.fetch(
-                    """
-                    SELECT snapshot_date, SUM(total_cost_micro_cents) as daily_cost
-                    FROM daily_cost_snapshots
-                    WHERE tenant_id = $1 AND snapshot_date >= $2
-                    GROUP BY snapshot_date
-                    ORDER BY snapshot_date
-                    """,
-                    tenant_id, month_start,
-                )
-
-                # Also get today's running total (not yet in snapshots)
-                today_cost = await conn.fetchval(
-                    """
-                    SELECT COALESCE(SUM(cost_micro_cents), 0)
-                    FROM token_usage
-                    WHERE tenant_id = $1
-                      AND created_at >= $2::DATE::TIMESTAMPTZ
-                    """,
-                    tenant_id, today,
-                )
-
-                all_costs = [float(row['daily_cost']) for row in daily_costs]
-                if today_cost:
-                    all_costs.append(float(today_cost))
-
-                if not all_costs:
-                    return CostForecast(
-                        tenant_id=tenant_id,
-                        period='monthly',
-                        projected_cost_dollars=0,
-                        daily_average_dollars=0,
-                        days_in_period=days_in_month,
-                        days_elapsed=days_elapsed,
-                        confidence='low',
-                        trend='stable',
-                    )
-
-                daily_avg = sum(all_costs) / len(all_costs)
-                projected = daily_avg * days_in_month
-
-                # Determine trend
-                if len(all_costs) >= 3:
-                    first_half = all_costs[:len(all_costs) // 2]
-                    second_half = all_costs[len(all_costs) // 2:]
-                    first_avg = sum(first_half) / len(first_half) if first_half else 0
-                    second_avg = sum(second_half) / len(second_half) if second_half else 0
-                    if second_avg > first_avg * 1.15:
-                        trend = 'increasing'
-                    elif second_avg < first_avg * 0.85:
-                        trend = 'decreasing'
-                    else:
-                        trend = 'stable'
-                else:
-                    trend = 'stable'
-
-                # Confidence based on data points
-                if days_elapsed >= 14:
-                    confidence = 'high'
-                elif days_elapsed >= 7:
-                    confidence = 'medium'
-                else:
-                    confidence = 'low'
-
-                # Compare to last month
-                last_month_start = (month_start - timedelta(days=1)).replace(day=1)
-                last_month_total = await conn.fetchval(
-                    """
-                    SELECT COALESCE(SUM(total_cost_micro_cents), 0)
-                    FROM daily_cost_snapshots
-                    WHERE tenant_id = $1
-                      AND snapshot_date >= $2 AND snapshot_date < $3
-                    """,
-                    tenant_id, last_month_start, month_start,
-                )
-
-                pct_change = None
-                if last_month_total and last_month_total > 0:
-                    pct_change = ((projected - float(last_month_total)) / float(last_month_total)) * 100
-
-                return CostForecast(
-                    tenant_id=tenant_id,
-                    period='monthly',
-                    projected_cost_dollars=projected / MICRO_CENTS_PER_DOLLAR,
-                    daily_average_dollars=daily_avg / MICRO_CENTS_PER_DOLLAR,
-                    days_in_period=days_in_month,
-                    days_elapsed=days_elapsed,
-                    confidence=confidence,
-                    trend=trend,
-                    pct_change_vs_last_period=round(pct_change, 1) if pct_change is not None else None,
-                )
-
-        except Exception as e:
-            logger.error(f'Forecasting error: {e}')
-            return None
 
     # =========================================================================
     # Budget Policy Management

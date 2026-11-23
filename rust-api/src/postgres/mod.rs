@@ -534,3 +534,5 @@ pub mod finops_recommendations;
 pub mod finops_generate;
 
 pub mod finops_snapshots;
+
+pub mod finops_forecast;

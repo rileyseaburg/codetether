@@ -25,7 +25,6 @@ import pytest
 from a2a_server.finops import (
     CostAlert,
     CostAnomaly,
-    CostForecast,
     FinOpsService,
     BudgetPolicyResult,
     _stddev,
@@ -257,59 +256,6 @@ async def test_detect_anomalies_no_pool():
 
 
 # =========================================================================
-# Async Tests: Forecasting
-# =========================================================================
-
-
-@pytest.mark.asyncio
-async def test_forecast_no_pool():
-    """Should return None when DB pool unavailable."""
-    with patch('a2a_server.finops.get_pool', return_value=None):
-        svc = FinOpsService()
-        result = await svc.forecast_monthly_cost('tenant-1')
-        assert result is None
-
-
-@pytest.mark.asyncio
-async def test_forecast_no_data():
-    """Should return zero forecast when no usage data."""
-    async with _mock_pool() as (pool, conn):
-        conn.fetch.return_value = []
-        conn.fetchval.side_effect = [0, 0]  # today_cost, last_month
-        with patch('a2a_server.finops.get_pool', return_value=pool):
-            svc = FinOpsService()
-            result = await svc.forecast_monthly_cost('tenant-1')
-            assert result is not None
-            assert result.projected_cost_dollars == 0
-            assert result.confidence == 'low'
-            assert result.trend == 'stable'
-
-
-@pytest.mark.asyncio
-async def test_forecast_with_data():
-    """Should project cost based on daily averages."""
-    async with _mock_pool() as (pool, conn):
-        today = date.today()
-        month_start = today.replace(day=1)
-        days_elapsed = (today - month_start).days + 1
-
-        # Simulate 5 days at $10/day = $50 total, ~$300/month projection
-        fake_daily = [
-            {'snapshot_date': month_start + timedelta(days=i), 'daily_cost': 10_000_000}
-            for i in range(min(5, days_elapsed))
-        ]
-        conn.fetch.return_value = fake_daily
-        conn.fetchval.side_effect = [10_000_000, 0]  # today, last_month
-
-        with patch('a2a_server.finops.get_pool', return_value=pool):
-            svc = FinOpsService()
-            result = await svc.forecast_monthly_cost('tenant-1')
-            assert result is not None
-            assert result.projected_cost_dollars > 0
-            assert result.daily_average_dollars == 10.0
-
-
-# =========================================================================
 # Async Tests: Budget Policy Management
 # =========================================================================
 
@@ -387,20 +333,6 @@ class TestDataClasses(unittest.TestCase):
         )
         assert alert.alert_type == 'anomaly'
         assert alert.metadata == {}
-
-    def test_cost_forecast(self):
-        forecast = CostForecast(
-            tenant_id='t1',
-            period='monthly',
-            projected_cost_dollars=150.0,
-            daily_average_dollars=5.0,
-            days_in_period=30,
-            days_elapsed=15,
-            confidence='high',
-            trend='stable',
-        )
-        assert forecast.projected_cost_dollars == 150.0
-        assert forecast.pct_change_vs_last_period is None
 
     def test_cost_anomaly(self):
         anomaly = CostAnomaly(

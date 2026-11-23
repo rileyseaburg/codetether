@@ -8341,4 +8341,81 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
     snapshot.headers.clear();
     assert_eq!(runtime.handle(&snapshot, now).unwrap().status, 401);
     connection.batch("DELETE FROM token_usage WHERE provider='snapshot-test'; DELETE FROM daily_cost_snapshots WHERE provider='snapshot-test'").unwrap();
+    let forecast_time = codetether_api::timestamp::Timestamp::from_value(&Value::String(
+        "2024-02-15T12:00:00Z".into(),
+    ))
+    .unwrap();
+    connection.batch("INSERT INTO daily_cost_snapshots(tenant_id,snapshot_date,provider,model,total_cost_micro_cents) VALUES ('t1','2024-02-01','forecast-test','model',1000000),('t1','2024-02-02','forecast-test','model',2000000),('t1','2024-02-03','forecast-test','model',3000000),('t1','2024-02-15','forecast-test','model',999000000),('t1','2024-02-16','forecast-test','model',999000000),('t1','2024-01-01','forecast-test','model',29000000),('t2','2024-02-01','forecast-test','model',999000000); INSERT INTO token_usage(tenant_id,provider,model,cost_micro_cents,created_at) VALUES ('t1','forecast-test','model',6000000,'2024-02-15T10:00:00Z'),('t1','forecast-test','model',999000000,'2024-02-15T13:00:00Z'),('t2','forecast-test','model',999000000,'2024-02-15T10:00:00Z');").unwrap();
+    let forecast = |time: &codetether_api::timestamp::Timestamp| {
+        let response = runtime
+            .handle(&request("/v1/finops/forecast"), time)
+            .unwrap();
+        assert_eq!(
+            response.status,
+            200,
+            "{}",
+            String::from_utf8_lossy(&response.body)
+        );
+        let Value::Object(row) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        row
+    };
+    let report = forecast(&forecast_time);
+    assert_eq!(report["days_in_period"], Value::from(29_u64));
+    assert_eq!(report["days_elapsed"], Value::from(15_u64));
+    assert_eq!(
+        json::encode(&report["projected_cost_dollars"])
+            .parse::<f64>()
+            .unwrap(),
+        87.0
+    );
+    assert_eq!(
+        json::encode(&report["daily_average_dollars"])
+            .parse::<f64>()
+            .unwrap(),
+        3.0
+    );
+    assert_eq!(
+        json::encode(&report["pct_change_vs_last_period"])
+            .parse::<f64>()
+            .unwrap(),
+        200.0
+    );
+    assert_eq!(report["confidence"], Value::String("high".into()));
+    assert_eq!(report["trend"], Value::String("increasing".into()));
+    connection.batch("UPDATE daily_cost_snapshots SET total_cost_micro_cents=9000000 WHERE tenant_id='t1' AND provider='forecast-test' AND snapshot_date IN ('2024-02-01','2024-02-02')").unwrap();
+    assert_eq!(
+        forecast(&forecast_time)["trend"],
+        Value::String("decreasing".into())
+    );
+    for (date, confidence) in [
+        ("2024-02-06T12:00:00Z", "low"),
+        ("2024-02-07T12:00:00Z", "medium"),
+        ("2024-02-14T12:00:00Z", "high"),
+    ] {
+        let time =
+            codetether_api::timestamp::Timestamp::from_value(&Value::String(date.into())).unwrap();
+        assert_eq!(
+            forecast(&time)["confidence"],
+            Value::String(confidence.into())
+        );
+    }
+    let empty_time = codetether_api::timestamp::Timestamp::from_value(&Value::String(
+        "2050-12-31T12:00:00Z".into(),
+    ))
+    .unwrap();
+    let empty = forecast(&empty_time);
+    assert_eq!(empty["days_in_period"], Value::from(31_u64));
+    assert_eq!(empty["confidence"], Value::String("low".into()));
+    assert_eq!(empty["trend"], Value::String("stable".into()));
+    assert_eq!(empty["pct_change_vs_last_period"], Value::Null);
+    assert_eq!(
+        json::encode(&empty["projected_cost_dollars"])
+            .parse::<f64>()
+            .unwrap(),
+        0.0
+    );
+    connection.batch("DELETE FROM token_usage WHERE provider='forecast-test'; DELETE FROM daily_cost_snapshots WHERE provider='forecast-test'").unwrap();
 }
