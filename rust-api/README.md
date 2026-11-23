@@ -2198,3 +2198,18 @@ rechecked at completion. Other operation results are stored without changing
 subscription entitlements; webhook processing owns those changes. This internal
 storage layer requires caller authorization and validated Stripe results. Tenant
 mutation routes are not wired to it yet and remain in Python.
+
+`POST /v1/billing/portal` now runs in Rust. Its Python route, models, and unused
+Stripe wrapper are removed. Enable it with `CODETETHER_TENANT_PORTAL_ENABLED=true`,
+the Stripe gateway address/token, and `CODETETHER_BILLING_RETURN_ORIGINS`.
+The flag is independent of user portal/checkout and tenant read flags.
+The request remains `{"return_url":"https://app.example/account"}` and the response
+remains `{"portal_url":"https://billing.stripe.com/..."}`.
+
+The tenant route requires `billing:write`; the user self-billing permission does
+not grant access to tenant billing. It commits a tenant operation claim before
+calling Stripe, rechecks live identity and billing links, and persists the
+validated result. Supply and reuse `Idempotency-Key` for safe request replay.
+An unknown attempt blocks new tenant billing mutations until reconciliation.
+Changed customer/subscription links invalidate cached results. Setup, tenant
+checkout, cancellation, and plan changes remain to be migrated.

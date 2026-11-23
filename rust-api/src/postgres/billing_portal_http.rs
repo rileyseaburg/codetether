@@ -20,6 +20,7 @@ pub struct Config {
     origins: Vec<String>,
     portal_enabled: bool,
     checkout_enabled: bool,
+    tenant_portal_enabled: bool,
 }
 impl Config {
     pub fn new(client: LocalClient, origins: Vec<String>) -> Result<Self, Error> {
@@ -34,7 +35,12 @@ impl Config {
             origins,
             portal_enabled: true,
             checkout_enabled: false,
+            tenant_portal_enabled: false,
         })
+    }
+    pub fn with_tenant_portal(mut self, enabled: bool) -> Self {
+        self.tenant_portal_enabled = enabled;
+        self
     }
     pub fn with_routes(mut self, portal: bool, checkout: bool) -> Self {
         self.portal_enabled = portal;
@@ -55,7 +61,14 @@ pub fn handle(
         return r;
     }
     let checkout = request.path() == CHECKOUT_PATH;
-    let path = if checkout { CHECKOUT_PATH } else { PATH };
+    let tenant_portal = request.path() == super::tenant_portal::PATH;
+    let path = if checkout {
+        CHECKOUT_PATH
+    } else if tenant_portal {
+        super::tenant_portal::PATH
+    } else {
+        PATH
+    };
     if request.target != path || request.body.len() > 16384 {
         return failure(422, "invalid_portal_request");
     }
@@ -68,7 +81,10 @@ pub fn handle(
     else {
         return failure(422, "invalid_portal_request");
     };
-    if (checkout && !config.checkout_enabled) || (!checkout && !config.portal_enabled) {
+    if (checkout && !config.checkout_enabled)
+        || (tenant_portal && !config.tenant_portal_enabled)
+        || (!checkout && !tenant_portal && !config.portal_enabled)
+    {
         return failure(503, "billing_route_not_configured");
     }
     let fields = if checkout {
@@ -114,7 +130,19 @@ pub fn handle(
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let result = if checkout {
+    let result = if tenant_portal {
+        super::tenant_portal::create(
+            &services,
+            identity,
+            billing_portal::Request {
+                operation: &key,
+                return_url: value("return_url"),
+                allowed_origins: &origins,
+            },
+            now,
+            &config.client,
+        )
+    } else if checkout {
         billing_checkout::create(
             &services,
             identity,

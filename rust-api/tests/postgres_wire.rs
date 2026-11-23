@@ -2327,6 +2327,7 @@ fn exercise_conversation_runtime(
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
+    exercise_tenant_portal(db, &runtime, now);
     exercise_billing_portal(db, &runtime, now);
     exercise_billing_checkout(db, &runtime, now);
     exercise_user_billing_status(db, &runtime);
@@ -10674,4 +10675,29 @@ fn exercise_tenant_billing_operations(db:&Database,config:&codetether_api::postg
     let change=||Operation{id:"tenant-change",kind:Kind::Change,..cancel()};assert!(matches!(ops::claim(config,change(),now).unwrap(),Claim::Acquired));
     c.batch("UPDATE tenants SET stripe_subscription_id='sub_replaced' WHERE id='billing-ops'").unwrap();assert_eq!(ops::complete(config,change(),&result,now),Err(Error::Conflict));
     c.batch("DELETE FROM tenant_billing_operations WHERE tenant_id='billing-ops'; DELETE FROM tenants WHERE id='billing-ops'").unwrap();
+}
+
+fn exercise_tenant_portal<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{self,Object,Value},http::{self,Header,client::LocalClient},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{billing_portal_http::{handle,Config},tenant_portal::PATH,loop_http::Services}};
+    use std::io::{BufReader,Write};
+    struct Identity(&'static str);
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{let Value::Object(mut o)=json::parse(r#"{"user_id":"tenant-portal-admin","tenant_id":"tenant-portal","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap() else{panic!()};o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)}}
+    let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name,stripe_customer_id,stripe_subscription_id) VALUES ('tenant-portal','tenant-portal','cus_tenant_portal','sub_tenant_portal')").unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let config=Config::new(LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(5)).unwrap().with_bearer("test-gateway").unwrap(),vec!["https://app.example".into()]).unwrap().with_routes(false,false).with_tenant_portal(true);
+    let mut req=http::Request{method:"POST".into(),target:PATH.into(),headers:vec![Header{name:"idempotency-key".into(),value:b"tenant-portal-one".to_vec()}],trailers:vec![],body:br#"{"return_url":"https://app.example/account"}"#.to_vec()};
+    let run=|req:&http::Request,role|handle(req,&Identity(role),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},now,Some(&config));
+    assert_eq!(run(&req,"viewer").status,403);
+    let gateway=std::thread::spawn(move||{
+        for index in 0..2 {
+            let (mut socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();let request=http::read_request(&mut BufReader::new(&mut socket)).unwrap();assert_eq!(request.target,"/v1/billing_portal/sessions");assert!(String::from_utf8(request.body).unwrap().contains("customer=cus_tenant_portal"));
+            let (status,body)=if index==0{(200,r#"{"id":"bps_tenant_portal","object":"billing_portal.session","customer":"cus_tenant_portal","url":"https://billing.stripe.com/session/tenant"}"#)}else{(500,r#"{"error":{}}"#)};
+            write!(socket,"HTTP/1.1 {status} Response\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let response=run(&req,"admin");assert_eq!(response.status,200);assert_eq!(json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap(),json::parse(r#"{"portal_url":"https://billing.stripe.com/session/tenant"}"#).unwrap());
+    assert_eq!(run(&req,"admin").status,200);
+    req.headers[0].value=b"tenant-portal-two".to_vec();assert_eq!(run(&req,"admin").status,503);gateway.join().unwrap();
+    req.headers[0].value=b"tenant-portal-three".to_vec();assert_eq!(run(&req,"admin").status,409);
+    c.batch("UPDATE tenants SET stripe_customer_id='cus_other' WHERE id='tenant-portal'").unwrap();req.headers[0].value=b"tenant-portal-one".to_vec();assert_eq!(run(&req,"admin").status,409);
+    c.batch("DELETE FROM tenant_billing_operations WHERE tenant_id='tenant-portal'; DELETE FROM tenants WHERE id='tenant-portal'").unwrap();
 }

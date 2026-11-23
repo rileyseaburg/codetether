@@ -3,7 +3,7 @@ Billing REST API for A2A Server.
 
 Provides endpoints for subscription billing, customer management, and usage tracking:
 - Setup Stripe customers for tenants
-- Create checkout and billing portal sessions
+- Create checkout sessions (portal sessions are native)
 - Manage subscriptions (view, cancel, change)
 - Usage and invoice reads have moved to rust-api
 """
@@ -65,20 +65,6 @@ class CheckoutResponse(BaseModel):
     """Response model for checkout session."""
 
     checkout_url: str = Field(..., description='Stripe Checkout session URL')
-
-
-class PortalRequest(BaseModel):
-    """Request model for billing portal session."""
-
-    return_url: str = Field(
-        ..., description='URL to return to after portal session'
-    )
-
-
-class PortalResponse(BaseModel):
-    """Response model for billing portal session."""
-
-    portal_url: str = Field(..., description='Stripe Billing Portal URL')
 
 
 class SubscriptionResponse(BaseModel):
@@ -238,50 +224,6 @@ async def create_checkout(
         raise HTTPException(status_code=500, detail=str(e))
 
     return CheckoutResponse(checkout_url=checkout_url)
-
-
-@router.post('/portal', response_model=PortalResponse)
-async def create_portal(
-    request: PortalRequest,
-    user: UserSession = Depends(require_auth),
-    billing: BillingService = Depends(get_billing_service),
-):
-    """
-    Create a Stripe Billing Portal session.
-
-    Allows customers to manage payment methods, view invoices, and cancel subscriptions.
-    """
-    tenant_id = getattr(user, 'tenant_id', None)
-    if not tenant_id:
-        raise HTTPException(
-            status_code=400, detail='No tenant associated with this user'
-        )
-
-    tenant = await get_tenant_by_id(tenant_id)
-    if not tenant:
-        raise HTTPException(status_code=404, detail='Tenant not found')
-
-    customer_id = tenant.get('stripe_customer_id')
-    if not customer_id:
-        raise HTTPException(
-            status_code=400,
-            detail='Billing not set up. Call /v1/billing/setup first.',
-        )
-
-    try:
-        portal_url = await billing.create_billing_portal_session(
-            customer_id=customer_id,
-            return_url=request.return_url,
-        )
-    except CustomerNotFoundError:
-        raise HTTPException(
-            status_code=400, detail='Customer not found in Stripe'
-        )
-    except BillingServiceError as e:
-        logger.error(f'Failed to create portal session: {e}')
-        raise HTTPException(status_code=500, detail=str(e))
-
-    return PortalResponse(portal_url=portal_url)
 
 
 @router.post('/subscription/cancel', response_model=SubscriptionResponse)

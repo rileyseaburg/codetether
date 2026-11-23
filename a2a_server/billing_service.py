@@ -444,45 +444,8 @@ class BillingService:
         }
 
     # =========================================================================
-    # Billing Portal
+    # Checkout sessions
     # =========================================================================
-
-    async def create_billing_portal_session(
-        self, customer_id: str, return_url: str
-    ) -> str:
-        """
-        Create a Stripe Billing Portal session.
-
-        Args:
-            customer_id: Stripe customer ID
-            return_url: URL to return to after the session
-
-        Returns:
-            Portal session URL
-        """
-        try:
-            session = await self._run_sync(
-                stripe.billing_portal.Session.create,
-                customer=customer_id,
-                return_url=return_url,
-            )
-            logger.info(
-                f'Created billing portal session for customer {customer_id}'
-            )
-            return session.url
-        except stripe.InvalidRequestError as e:
-            if 'No such customer' in str(e):
-                raise CustomerNotFoundError(f'Customer {customer_id} not found')
-            raise BillingServiceError(
-                f'Failed to create billing portal session: {e}'
-            )
-        except stripe.StripeError as e:
-            logger.error(
-                f'Failed to create billing portal session for {customer_id}: {e}'
-            )
-            raise BillingServiceError(
-                f'Failed to create billing portal session: {e}'
-            )
 
     async def create_checkout_session(
         self,
