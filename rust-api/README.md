@@ -9345,3 +9345,24 @@ The unused Python `database.py` monitor save/list/count/stat helpers and their
 row converter have been removed. Native persistence, reads, import and
 statistics replace that database access surface. The separate Python
 `MonitoringService` remains until its active producers and stream are migrated.
+
+### Native monitoring interventions
+
+`POST /v1/monitor/intervene` is now served by the native runtime. It requires
+`monitor:write` and the existing JSON fields `agent_id`, `message`, and
+`timestamp`. The caller's timestamp remains a required compatibility field;
+the stored and returned timestamp comes from trusted server time. Message
+content is limited to 64,000 UTF-8 bytes, agent IDs to 512 bytes, and the JSON
+body to 128 KiB. Unknown fields and query parameters are rejected.
+
+The intervention row and its `Human Operator` log entry commit together under
+the tenant lock. Identity and policy are checked again before commit. A failed
+log insert or revoked authorization rolls back both records. The target name
+is resolved only within the caller's tenant; unknown IDs retain the legacy
+`Unknown` display name. The response retains `{success,intervention}`.
+
+This endpoint records a human intervention, as the old handler did; it does not
+deliver or execute agent input. No new agent protocol is introduced. A failed
+commit acknowledgement has an uncertain outcome and the HTTP layer does not
+automatically retry. The remaining Python handler is retained until native
+monitor streaming can publish these durable records to its subscribers.

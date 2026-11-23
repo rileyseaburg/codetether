@@ -21172,6 +21172,17 @@ fn exercise_monitor_reads<A:codetether_api::postgres::conversation_runtime::Auth
     struct Identity(std::cell::Cell<usize>);
     impl IdentityVerifier for Identity {fn verify(&self)->Result<Object,AccessError>{let n=self.0.get();self.0.set(n+1);let Value::Object(mut user)=json::parse(r#"{"user_id":"test","roles":["admin"],"tenant_id":"t1","auth_source":"keycloak","scopes":[]}"#).unwrap()else{panic!()};if n>0{user.insert("tenant_id".into(),Value::String("t2".into()));}Ok(user)}}
     let response=monitor_http::handle(&req("/v1/monitor/messages"),&Identity(std::cell::Cell::new(0)),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles});assert_eq!(response.status,403);assert!(!String::from_utf8_lossy(&response.body).contains("literal"));
+    let mut intervention=req("/v1/monitor/intervene");intervention.method="POST".into();intervention.body=br#"{"agent_id":"monitor-http-agent","message":"Please review","timestamp":"client-time-is-ignored"}"#.to_vec();
+    struct MonitorViewer;
+    impl IdentityVerifier for MonitorViewer {fn verify(&self)->Result<Object,AccessError>{let Value::Object(v)=json::parse(r#"{"user_id":"viewer","roles":["viewer"],"tenant_id":"t1","auth_source":"keycloak","scopes":[]}"#).unwrap()else{panic!()};Ok(v)}}
+    assert_eq!(codetether_api::postgres::monitor_intervention::handle(&intervention,&MonitorViewer,Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},now).status,403);
+    let response=runtime.handle(&intervention,now).unwrap();assert_eq!(response.status,200);
+    let Value::Object(response)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};assert_eq!(response["success"],Value::Bool(true));let Value::Object(saved)=&response["intervention"]else{panic!()};assert_eq!(saved["timestamp"],Value::String(now.isoformat()));
+    assert_eq!(c.query("SELECT content FROM monitor_messages WHERE tenant_id='t1' AND metadata->>'target_agent'='monitor-http-agent'",&[]).unwrap().rows,vec![vec![Some("Intervention to Monitored: Please review".into())]]);
+    intervention.body=br#"{"agent_id":"agent","message":"missing timestamp"}"#.to_vec();assert_eq!(runtime.handle(&intervention,now).unwrap().status,422);
+    intervention.method="GET".into();assert_eq!(runtime.handle(&intervention,now).unwrap().status,405);
+    intervention.headers.clear();assert_eq!(runtime.handle(&intervention,now).unwrap().status,401);
+    c.batch("DELETE FROM monitor_messages WHERE tenant_id='t1' AND metadata->>'target_agent'='monitor-http-agent'; DELETE FROM monitor_interventions WHERE tenant_id='t1' AND agent_id='monitor-http-agent'").unwrap();
     c.batch("UPDATE monitor_messages SET content=repeat('x',2200000) WHERE id='monitor-http-a'").unwrap();assert_eq!(runtime.handle(&req("/v1/monitor/messages"),now).unwrap().status,503);
     c.batch("DELETE FROM monitor_agents WHERE id='monitor-http-agent'; DELETE FROM monitor_interventions WHERE id LIKE 'monitor-http-%'").unwrap();
     c.batch("DELETE FROM monitor_messages WHERE id LIKE 'monitor-http-%'").unwrap();
@@ -21234,4 +21245,28 @@ fn monitor_registry_preserves_tenant_and_transaction_boundaries() {
     let Value::Object(stats)=json::parse(output.rows[0][0].as_deref().unwrap()).unwrap()else{panic!()};
     let Value::Number(avg)=&stats["avg_response_time"]else{panic!()};assert_eq!(avg.as_str().parse::<f64>().unwrap(),10.0);
     assert_eq!(stats["tokens"],Value::from(101_i64));assert_eq!(stats["total_messages"],Value::from(102_i64));assert_eq!(stats["tool_calls"],Value::from(0_i64));
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated monitor intervention"]
+fn monitor_intervention_and_log_commit_together() {
+    use codetether_api::{timestamp::Timestamp,postgres::{usage,monitor_intervention as intervention,execution_claim::Error}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name) VALUES ('monitor-input-a','monitor-input-a'),('monitor-input-b','monitor-input-b'); INSERT INTO monitor_agents(tenant_id,id,name) VALUES ('monitor-input-a','agent','Own name'),('monitor-input-b','agent','Other name'),('monitor-input-b','foreign-only','Hidden name')").unwrap();
+    let now=Timestamp::now_naive_utc().unwrap();
+    assert!(intervention::record(&config,"absent","agent","Hello",&now,|_|panic!("missing tenant")).unwrap().is_none());
+    let mut checks=0;
+    assert!(matches!(intervention::record(&config,"monitor-input-a","agent","Denied",&now,|_|{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    for table in ["monitor_messages","monitor_interventions"] {assert_eq!(c.query(&format!("SELECT count(*)::text FROM {table}"),&[]).unwrap().rows,vec![vec![Some("0".into())]]);}
+    c.batch("ALTER TABLE monitor_messages ADD CONSTRAINT reject_monitor_test CHECK(content NOT LIKE '%force-log-failure%')").unwrap();
+    assert!(matches!(intervention::record(&config,"monitor-input-a","agent","force-log-failure",&now,|_|Ok(())),Err(Error::Unavailable)));
+    assert_eq!(c.query("SELECT count(*)::text FROM monitor_interventions",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.batch("ALTER TABLE monitor_messages DROP CONSTRAINT reject_monitor_test").unwrap();
+    intervention::record(&config,"monitor-input-a","agent","Hello",&now,|_|Ok(())).unwrap().unwrap();
+    intervention::record(&config,"monitor-input-a","foreign-only","No disclosure",&now,|_|Ok(())).unwrap().unwrap();
+    assert_eq!(c.query("SELECT content FROM monitor_messages WHERE tenant_id='monitor-input-a' ORDER BY cursor",&[]).unwrap().rows,vec![vec![Some("Intervention to Own name: Hello".into())],vec![Some("Intervention to Unknown: No disclosure".into())]]);
+    assert_eq!(c.query("SELECT count(*)::text FROM monitor_interventions WHERE tenant_id='monitor-input-a'",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+    assert_eq!(c.query("SELECT count(*)::text FROM monitor_messages WHERE tenant_id='monitor-input-b'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
 }

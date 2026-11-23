@@ -84,9 +84,10 @@ impl Query {
         Some(result)
     }
 }
-fn authorize(
+pub(super) fn authorize(
     identity: &impl IdentityVerifier,
     services: &Services<'_>,
+    action: &str,
 ) -> Result<(String, String), Error> {
     let user = identity.verify().map_err(|_| Error::Forbidden)?;
     let Some(Value::String(tenant)) = user.get("tenant_id") else {
@@ -97,7 +98,7 @@ fn authorize(
     }
     let input = build_input(
         &user,
-        "monitor:read",
+        action,
         &Object::from([
             ("tenant_id".into(), Value::String(tenant.clone())),
             ("type".into(), Value::String("monitor".into())),
@@ -126,7 +127,7 @@ pub fn handle(
     services: Services<'_>,
 ) -> Response {
     let result = (|| -> Result<Response, Error> {
-        let scope = authorize(identity, &services)?;
+        let scope = authorize(identity, &services, "monitor:read")?;
         if !recognizes(request.path()) {
             return Ok(failure(404, "not_found"));
         }
@@ -212,7 +213,7 @@ pub fn handle(
                 items
             }
         };
-        if authorize(identity, &services)? != scope {
+        if authorize(identity, &services, "monitor:read")? != scope {
             return Err(Error::Forbidden);
         }
         command(&mut conn, "ROLLBACK", Transaction::Idle)?;
