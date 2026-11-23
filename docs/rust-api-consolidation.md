@@ -2896,3 +2896,17 @@ The native API still requires configured identity, policy and PostgreSQL service
 its readiness gate remains incomplete. Remaining Python application modules and
 requirements are retained for the ongoing migration, but are no longer packaged
 as an installable CodeTether distribution.
+
+## Remove the legacy Python worker
+
+Removed the deprecated Python worker implementation, Python installer, JSON
+configuration examples and `a2a-agent-worker.service` unit. `worker-legacy`
+is no longer a Make target. The separate Rust agent remains the execution
+implementation; the retained `install-codetether-worker.sh` and its native
+systemd unit remain at their existing paths for deployment callers.
+
+Corrected the retained installer's source and built-binary paths to resolve
+`../../codetether-agent` from `legacy/agent_worker`. Worker documentation now
+uses the native setup. Installed services and old data are not altered by
+this change. The installer retains its explicit enabled-service migration
+step; old Python JSON configuration and caches are not automatically imported.

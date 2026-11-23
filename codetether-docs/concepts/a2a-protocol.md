@@ -262,13 +262,10 @@ When a worker registers as an agent, it gets two identities:
 
 ### Worker Configuration
 
-```bash
-# Register worker as a discoverable agent
-python -m legacy.agent_worker.worker \
-  --agent-name code-reviewer \
-  --agent-description "Python code review specialist" \
-  --server https://api.codetether.run
-```
+Use the Rust worker from the separate `codetether-agent/` repository. The
+Python worker module is retired. See [Agent Worker](../features/agent-worker.md)
+for current setup and the native API reference for validated agent-card
+registration and tenant-scoped discovery.
 
 ### Routing Example
 

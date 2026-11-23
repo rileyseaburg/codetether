@@ -113,7 +113,7 @@ if [[ -n "$BINARY_PATH" ]]; then
 
 elif [[ "$FROM_CARGO" -eq 1 ]]; then
     # Build from source
-    AGENT_DIR="$SCRIPT_DIR/../codetether-agent"
+    AGENT_DIR="$SCRIPT_DIR/../../codetether-agent"
     if [[ ! -d "$AGENT_DIR" ]]; then
         log_error "codetether-agent source not found at $AGENT_DIR"
         exit 1
@@ -134,7 +134,7 @@ else
     FOUND=0
 
     # Check workspace debug build first (preferred during active local development)
-    WORKSPACE_DEBUG_BIN="$SCRIPT_DIR/../codetether-agent/target/debug/codetether"
+    WORKSPACE_DEBUG_BIN="$SCRIPT_DIR/../../codetether-agent/target/debug/codetether"
     if [[ -f "$WORKSPACE_DEBUG_BIN" ]]; then
         cp "$WORKSPACE_DEBUG_BIN" "$INSTALL_DIR/bin/codetether"
         chmod +x "$INSTALL_DIR/bin/codetether"
@@ -143,7 +143,7 @@ else
     fi
 
     # Check workspace release build
-    WORKSPACE_BIN="$SCRIPT_DIR/../codetether-agent/target/release/codetether"
+    WORKSPACE_BIN="$SCRIPT_DIR/../../codetether-agent/target/release/codetether"
     if [[ -f "$WORKSPACE_BIN" ]]; then
         cp "$WORKSPACE_BIN" "$INSTALL_DIR/bin/codetether"
         chmod +x "$INSTALL_DIR/bin/codetether"

@@ -571,16 +571,6 @@ annotation-browser-worker: ## Run a browser-enabled worker for Artifact/Feather 
 	BROWSERCTL_BASE="$$BROWSER_BASE" BROWSERCTL_TOKEN="$$BROWSER_TOKEN" \
 	"$$CODETETHER_CMD" worker --server "$(ANNOTATION_SERVER_URL)" --codebases "$(ANNOTATION_WORKSPACE)" --auto-approve "$(ANNOTATION_AUTO_APPROVE)" --name "$(ANNOTATION_WORKER_NAME)" --no-http-server
 
-.PHONY: worker-legacy
-worker-legacy: ## [DEPRECATED] Run legacy Python worker only when ALLOW_LEGACY_PY_WORKER=1
-	@if [ "$(ALLOW_LEGACY_PY_WORKER)" != "1" ]; then \
-		echo "❌ Python worker is deprecated and disabled by default."; \
-		echo "   Use Rust codetether-agent via: make worker"; \
-		echo "   To force legacy worker once: make worker-legacy ALLOW_LEGACY_PY_WORKER=1"; \
-		exit 1; \
-	fi
-	$(PYTHON) legacy/agent_worker/worker.py --server http://localhost:$(PORT) --mcp-url http://localhost:$(PORT) --name "local-worker" --worker-id "local-worker-1" --codebase A2A-Server-MCP:.
-
 # Keycloak utilities
 .PHONY: keycloak-client
 keycloak-client: ## Create/update Keycloak OIDC client via kcadm.sh (requires KEYCLOAK_* env vars)
