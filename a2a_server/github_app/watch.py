@@ -8,9 +8,9 @@ replaced by the event-driven task lifecycle:
      creates the follow-up build task.
   3. Build task completes → pr_final_comment / issue_final_comment posts the
      result on the GitHub issue/PR.
-  4. For long-running tasks, github_progress_service posts periodic progress
-     comments on the issue (every 5 minutes) using the github_issue_url stored
-     in task metadata.
+  4. Periodic progress publication runs in the native Rust GitHub workflow.
+     It requires an immutable native admission; these legacy tasks are not
+     automatically enrolled from mutable task metadata.
   5. If a worker dies, task_reaper detects the missed heartbeat and requeues
      the task (up to max_attempts). On permanent failure, it posts a comment.
 

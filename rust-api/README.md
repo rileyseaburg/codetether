@@ -477,8 +477,8 @@ failure halts the worker with its phase and error, while the latest completed
 report remains available. Shutdown wakes interval waits and joins an in-flight
 cycle. The API can own these workers through `CODETETHER_GITHUB_WORKER_FILE`,
 using Vault Transit signing and the explicit configuration described below.
-Full configured-workflow verification is still required before retiring the
-Python progress service.
+The Python progress service has been removed. Legacy runs without native
+admissions still require explicit migration before receiving progress comments.
 
 `github::progress_comment` formats the separate periodic issue-comment view
 from stored run progress: a 20-cell bar, UTC elapsed time, resume count, and the
@@ -10070,6 +10070,11 @@ cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test postgre
 This requires Docker with the local `postgres:16-alpine` image, OPA, and Node
 (for the test signer's built-in crypto). No production service is contacted.
 The test covers progress for a native admitted task, not every workflow
-transition or legacy run lacking an admission. Those paths still need coverage
-and a cutover decision before removing the remaining Python progress service.
-Do not enable both progress publishers for the same work.
+transition or legacy run lacking an admission. The Python progress service,
+its startup hooks, and its separate GitHub authentication helper have been
+removed. Progress publication is configured only through the native worker;
+`GITHUB_PROGRESS_ENABLED` and `GITHUB_PROGRESS_INTERVAL_SECONDS` no longer apply.
+Existing task/run rows and their progress fields are preserved. Legacy runs
+without immutable native admissions are not automatically published from
+mutable task metadata; explicit migration of those runs remains outstanding.
+This is a known cutover gap, not completion of the overall migration.

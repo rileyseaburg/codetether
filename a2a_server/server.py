@@ -196,28 +196,7 @@ class A2AServer:
         self._setup_routes()
 
 
-        # Start GitHub progress reporter for fire-and-forget task comments
-        @self.app.on_event('startup')
-        async def start_github_progress():
-            try:
-                from .github_progress_service import (
-                    start_github_progress_reporter,
-                )
-
-                await start_github_progress_reporter()
-            except Exception as e:
-                logger.warning(f'Failed to start GitHub progress reporter: {e}')
-
-        @self.app.on_event('shutdown')
-        async def stop_github_progress():
-            try:
-                from .github_progress_service import (
-                    stop_github_progress_reporter,
-                )
-
-                await stop_github_progress_reporter()
-            except Exception:
-                pass
+        # GitHub progress publication runs in the native Rust workflow host.
 
         # Start proactive rule engine for event-driven/scheduled agent triggers
         @self.app.on_event('startup')

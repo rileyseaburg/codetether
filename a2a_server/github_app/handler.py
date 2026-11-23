@@ -12,7 +12,7 @@ Task lifecycle:
   2. Persistent worker claims task via SSE notification
   3. Clone completes → pr/issue_prepare_completion creates build task
   4. Build completes → pr/issue_final_comment posts result
-  5. github_progress_service posts comments every 5 min while running
+  5. Native GitHub admissions receive periodic progress from the Rust host
   6. task_reaper detects silent workers, requeues from checkpoint
 """
 

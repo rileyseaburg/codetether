@@ -2702,3 +2702,20 @@ The native ingress is `postgres/github_webhook.rs`, mounted by
 `postgres/conversation_runtime.rs`. This removes duplicate Python code; it
 does not claim that the remaining GitHub integration has completed cutover.
 `git_service.store_git_credential_record` remains for Forgejo's active caller.
+
+## Python GitHub progress publisher retired
+
+The configured native worker now has executable integration coverage with
+PostgreSQL, OPA, real test RSA signing through a Vault gateway, installation
+token exchange, progress publication, credential expiry, and restart duplicate
+suppression. Removed `github_progress_service.py`,
+`github_progress_reporter.py`, their Python server lifecycle callbacks, the
+unused standalone `github_app_auth.py`, and the harvester's obsolete
+`GITHUB_PROGRESS_ENABLED` setting. The mounted Python webhook package retains
+its own authentication implementation.
+
+The replacement requires `CODETETHER_GITHUB_WORKER_FILE` and an immutable
+native GitHub admission. No task/run data was deleted. Legacy metadata-only
+runs are not automatically trusted or enrolled; explicit migration for those
+runs is still outstanding. The lift-and-shift removes the duplicate publisher
+now, with this gap tracked rather than silently retaining Python execution.

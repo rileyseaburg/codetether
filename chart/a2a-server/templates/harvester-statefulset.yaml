@@ -124,8 +124,6 @@ spec:
               value: {{ .Values.harvester.leaseSeconds | default 3600 | quote }}
             - name: PERSISTENT_WORKER_MAX_TIMEOUT
               value: {{ .Values.harvester.maxTimeout | default 604800 | quote }}
-            - name: GITHUB_PROGRESS_ENABLED
-              value: "true"
             - name: CODETETHER_HARVESTER_ENABLED
               value: "true"
             - name: CODETETHER_WORKER_A2A_MDNS
