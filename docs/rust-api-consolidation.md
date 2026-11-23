@@ -1493,3 +1493,20 @@ remove obsolete Python and old wire models as those replacements land. Preserve
 stored data and verify authentication, authorization and execution rather than
 adding compatibility adapters. Initial A2A 1.0 message/part codecs are now in
 `protocol::v1`; endpoint and task lifecycle integration remains unfinished.
+
+### Native timezone transition reader
+
+The std-only cron module now reads bounded system TZif files following
+[RFC 9636](https://www.rfc-editor.org/rfc/rfc9636.html). It selects the 64-bit
+block in versions 2–4, validates transition ordering and indexes, preserves
+second-resolution offsets, and recognizes unspecified local-time records.
+System zone names cannot escape the administrator-controlled zoneinfo tree.
+Leap-aware files are explicitly unsupported rather than interpreted as Unix
+timestamps.
+
+Tests cover version 1–4 fixtures, post-2038 transitions, exact transition
+boundaries, truncated/malformed input, and the installed New York spring
+transition. POSIX footer recurrence evaluation and integration with cron
+occurrence selection remain unfinished: requests requiring a footer return an
+explicit error. The API entry point and development command still require
+cutover; this reader does not retire a Python service by itself.
