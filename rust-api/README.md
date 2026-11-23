@@ -3589,3 +3589,19 @@ after successful transcript/lifecycle publication. They report completed, failed
 or cancelled status without claiming review, CI, or merge success. Active and
 Temporal-owned tasks are skipped. Review/fix follow-ups and Temporal signals
 still require migration.
+
+Rust's `temporal::Client` implements Temporal's existing
+[`SignalWorkflowExecution` HTTP binding](https://github.com/temporalio/api/blob/main/temporal/api/workflowservice/v1/service.proto).
+It targets `/api/v1/namespaces/{namespace}/workflows/forgejo-agent-task-{id}/signal/task_terminal`
+and sends the existing Python `ForgejoTaskTerminalSignal` fields as a single
+`json/plain` payload with standard Base64 byte encoding. Empty verdicts remain
+strings. The transport accepts only terminal statuses and known stage/verdict
+values, uses an explicitly configured loopback HTTP frontend/TLS gateway with a
+bearer credential, and checks authorization immediately before sending. The
+Temporal gRPC port is not an HTTP endpoint.
+
+Callers must persist the request ID and exact payload before sending and reuse
+both on retries. The transport makes one attempt; ambiguous responses remain
+`OutcomeUnknown`. A successful response means server acceptance, not workflow
+processing. Runtime wiring, durable signal tracking, and replacement of the
+Python Temporal workflow/activity workers remain unfinished.

@@ -59,3 +59,6 @@ pub mod agent_identity;
 pub mod knative_event;
 
 pub mod knative_worker;
+
+mod base64;
+pub mod temporal;
