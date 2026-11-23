@@ -11,17 +11,22 @@ use crate::{
         input::{RoleConfig, build_input},
     },
 };
+pub const PREVIEW: &str = "/v1/email/preview";
 pub const TEST: &str = "/v1/email/test";
 pub const PARSE: &str = "/v1/email/inbound/parse-test";
 pub const EXTRACT: &str = "/v1/email/inbound/extract-reply";
 pub struct Config {
     routing: Routing,
+    domain: String,
+    prefix: String,
     format: String,
 }
 impl Config {
     pub fn new(domain: &str, prefix: &str) -> Option<Self> {
         Some(Self {
             routing: Routing::new(domain, prefix).ok()?,
+            domain: domain.into(),
+            prefix: prefix.into(),
             format: format!("{prefix}+{{session_id}}+{{codebase_id}}@{domain}"),
         })
     }
@@ -32,7 +37,13 @@ impl Config {
     }
 }
 pub fn recognizes(path: &str) -> bool {
-    matches!(path, TEST | PARSE | EXTRACT)
+    matches!(path, TEST | PREVIEW | PARSE | EXTRACT) || retired(path)
+}
+fn retired(path: &str) -> bool {
+    matches!(
+        path,
+        "/v1/email/test/send" | "/v1/email/test/emails" | "/v1/email/inbound/test"
+    ) || path.starts_with("/v1/email/test/emails/")
 }
 pub fn handle(
     request: &Request,
@@ -48,6 +59,41 @@ pub fn handle(
     };
     if allowed() != Some(true) {
         return failure(403, "email_debug_forbidden");
+    }
+    if request.path() == PREVIEW {
+        if request.method != "POST" {
+            return failure(405, "method_not_allowed");
+        }
+        let Ok(Some(delivery)) = super::email_config::Config::from_environment() else {
+            return failure(503, "email_delivery_not_configured");
+        };
+        let Ok(content) = crate::notifications::email::Config::new(
+            &delivery.from,
+            &delivery.worker,
+            config.map(|c| c.domain.as_str()),
+            config.map(|c| c.prefix.as_str()).unwrap_or("task"),
+        ) else {
+            return failure(503, "invalid_email_configuration");
+        };
+        let response = super::email_preview::render(request, &content);
+        return if allowed() == Some(true) {
+            response
+        } else {
+            failure(403, "email_debug_forbidden")
+        };
+    }
+    if retired(request.path()) {
+        return no_store(Response::json(
+            410,
+            &Value::Object(Object::from([
+                (
+                    "error".into(),
+                    Value::String("email_simulator_retired".into()),
+                ),
+                ("preview".into(), Value::String(PREVIEW.into())),
+                ("inbound".into(), Value::String("/v1/email/inbound".into())),
+            ])),
+        ));
     }
     let result = match request.path() {
         TEST => {

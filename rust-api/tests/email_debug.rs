@@ -93,6 +93,35 @@ fn diagnostics_share_production_parsers_and_require_live_admin_authority() {
     let roles = RoleConfig::default();
     let call =
         |req: &Request, who: &Identity| email_debug::handle(req, who, &opa, &roles, Some(&config));
+    for path in [
+        "/v1/email/test/send",
+        "/v1/email/test/emails",
+        "/v1/email/test/emails/id",
+        "/v1/email/inbound/test",
+    ] {
+        assert!(email_debug::recognizes(path));
+        assert_eq!(
+            call(
+                &request("POST", path, "private body"),
+                &identity("admin", false)
+            )
+            .status,
+            410
+        );
+        assert_eq!(
+            call(&request("POST", path, ""), &identity("viewer", false)).status,
+            403
+        );
+    }
+    assert!(email_debug::recognizes("/v1/email/preview"));
+    assert_eq!(
+        call(
+            &request("POST", "/v1/email/preview", "{}"),
+            &identity("viewer", false)
+        )
+        .status,
+        403
+    );
     let diagnostic = request("POST", TEST, "");
     let response = call(&diagnostic, &identity("admin", false));
     assert_eq!(response.status, 200);

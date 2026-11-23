@@ -57,7 +57,6 @@ from .monitor_api import (
 from .worker_sse import worker_sse_router
 from .forgejo_webhooks import forgejo_webhook_router
 from .email_inbound import email_router
-from .email_api import email_api_router
 from .tenant_middleware import TenantContextMiddleware
 from .policy_middleware import PolicyAuthorizationMiddleware
 from .okr_api import okr_router
@@ -449,9 +448,6 @@ class A2AServer:
 
         # Include email inbound webhook routes for reply-based task continuation
         self.app.include_router(email_router)
-
-        # Include email debugging and testing routes
-        self.app.include_router(email_api_router)
 
         # Include tenant management routes
 

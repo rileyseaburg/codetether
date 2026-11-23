@@ -7984,3 +7984,32 @@ using static codes. It discloses no credential paths, sender addresses, tenant
 identifiers, or underlying configuration errors. Responses disable caching and
 recheck authorization before returning. Consumers of the old `configured` and
 `sendgrid_*` fields must use the new explicit fields.
+
+### Email previews and removal of the Python simulator
+
+The email-debug API is now entirely native; `a2a_server/email_api.py`, its router
+mount, and its implementation-specific Python tests are removed.
+`POST /v1/email/preview` requires authenticated `email:admin` authority and a valid
+`CODETETHER_EMAIL_DELIVERY_FILE`. It renders through the production
+`notifications::email::Config::build` function, without sending or storing mail.
+It accepts JSON containing required `task_id` and `title`, and optional `status`
+(`completed`, `failed`, `needs_input`), `result`, `error`, `duration_ms`,
+`session_id`, `codebase_id`, and `to_email`. The default recipient is
+`preview@example.invalid`; the sender and worker name come from the delivery
+binding. Reply routing uses the configured inbound domain and prefix. Requests
+are bounded to one MiB, with duplicate/unknown fields and invalid types rejected.
+
+The response is `{ "sent": false, "envelope": ... }`, where `envelope` is the
+actual SendGrid-compatible payload the native renderer would produce. This
+replaces the old separate HTML/text preview template and optimistic
+`would_send` flag. No delivery health claim is made. Authorization is rechecked
+before returning the rendered envelope and responses disable caching.
+
+The process-local fake mailbox (`/v1/email/test/send`, `/v1/email/test/emails`,
+and its item routes) and the alternate task-creation shortcut
+`/v1/email/inbound/test` are retired with authenticated 410 responses. Use
+`/v1/email/preview` for inspection, the existing parse/extract diagnostics for
+reply parsing, and `/v1/email/inbound` for real authenticated continuation tasks.
+No simulator records are migrated: these were transient process-local fixtures.
+Native tests verify preview/delivery envelope parity for all three statuses,
+escaping, routing, malformed requests, and live OPA restrictions on retired routes.

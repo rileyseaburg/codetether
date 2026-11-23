@@ -530,6 +530,7 @@ pub mod email_inbound;
 
 pub mod email_http;
 pub mod email_debug;
+pub mod email_preview;
 
 pub mod a2a_http;
 
