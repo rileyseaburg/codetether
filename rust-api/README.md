@@ -218,8 +218,13 @@ or a failed commit rolls back the whole admission. `Runtime::admit_github_fix` n
 same-repository open PR snapshot including head/base commits, and rechecks the
 local candidate and authorization around that read. A changed branch/head or
 invalid snapshot creates no task. Valid proof reaches atomic admission with
-fresh token and workspace checks. Replay returns the same task/run. Automatic
-candidate scheduling and fix completion handling remain unfinished.
+fresh token and workspace checks. Replay returns the same task/run. `Runtime::process_github_fixes` now discovers a bounded batch of up to 32
+completed reviews with confirmed publications and no prior fix admission. It
+matches the published body to the current verdict and delegates each candidate
+to the live-proof admission path. Migration 113 rotates candidate checks so stale
+or invalid remote PRs do not permanently hold up newer candidates. Each result
+is reported independently. Startup wiring and fix completion handling remain
+unfinished.
 
 ## Agent provenance verifier
 

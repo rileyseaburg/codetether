@@ -16904,11 +16904,19 @@ fn exercise_github_fix_runtime<A:codetether_api::postgres::conversation_runtime:
         }
     });
     let gateway=Gateway{address,token};
-    assert_eq!(runtime.admit_github_fix(binding,&gateway,&completed.task,credential).unwrap(),Outcome::Stale);
-    assert_eq!(runtime.admit_github_fix(binding,&gateway,&completed.task,credential).unwrap(),Outcome::Unverified);
+    use codetether_api::postgres::{github_fix_scheduler::pending,execution_claim::Error};
+    assert!(matches!(pending(&runtime.database,binding,0,|_|Ok(())),Err(Error::Invalid)));
+    assert!(matches!(pending(&runtime.database,binding,32,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    assert_eq!(pending(&runtime.database,binding,32,|_|Ok(())).unwrap(),vec![completed.task.clone()]);
+    let outcomes=runtime.process_github_fixes(binding,&gateway,credential,32).unwrap();
+    assert_eq!(outcomes.len(),1);assert_eq!(outcomes[0].review_task,completed.task);assert!(matches!(outcomes[0].result,Ok(Outcome::Stale)));
+    let outcomes=runtime.process_github_fixes(binding,&gateway,credential,32).unwrap();
+    assert_eq!(outcomes.len(),1);assert!(matches!(outcomes[0].result,Ok(Outcome::Unverified)));
     let mut c=runtime.database.connect().unwrap();
     assert_eq!(c.query("SELECT count(*)::text FROM github_fix_admissions",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
-    let Outcome::Admitted(admitted)=runtime.admit_github_fix(binding,&gateway,&completed.task,credential).unwrap() else {panic!("admitted")};assert!(admitted.created);
+    let mut outcomes=runtime.process_github_fixes(binding,&gateway,credential,32).unwrap();assert_eq!(outcomes.len(),1);
+    let Outcome::Admitted(admitted)=outcomes.remove(0).result.unwrap() else {panic!("admitted")};assert!(admitted.created);
+    assert!(runtime.process_github_fixes(binding,&gateway,credential,32).unwrap().is_empty());
     let Outcome::Admitted(replay)=runtime.admit_github_fix(binding,&gateway,&completed.task,credential).unwrap() else {panic!("replayed")};assert!(!replay.created);assert_eq!(replay.task,admitted.task);assert_eq!(replay.run,admitted.run);
     server.join().unwrap();
     c.query("DELETE FROM task_runs WHERE id=$1",&[Some(&admitted.run)]).unwrap();c.query("DELETE FROM tasks WHERE id=$1",&[Some(&admitted.task)]).unwrap();c.batch("DELETE FROM github_fix_admissions").unwrap();
