@@ -3805,3 +3805,13 @@ and the configured worker's `review-readonly` capability. Tasks use the existing
 chunk tasks may remain active per owner. Concurrent retries return the same
 committed task/run; changed request details conflict. Post-commit wakeup and
 runtime activity wiring remain separate work.
+
+The runtime now exposes authenticated `prepare_forgejo_owner` and
+`dispatch_forgejo_chunk` entry points for native owner activities. Both pin and
+reverify the signed service identity, enforce task policy and workspace write
+permission, and honor `FORGEJO_AUTOMATION_PAUSED_PRS` on authorization checks.
+Chunk dispatch also checks the current PR head, binds the billed user to the
+verified identity, and rechecks the owner attempt before post-commit publication
+and worker wakeup. Failed wakeup leaves the committed run queued; retries reuse
+the same task/run and retry notification. These are internal runtime methods;
+owner scheduling, cancellation, and aggregation still need to call them.

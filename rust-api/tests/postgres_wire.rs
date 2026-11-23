@@ -2573,6 +2573,7 @@ fn exercise_conversation_runtime(
     }
 
     exercise_forgejo_worker(db, &runtime);
+    exercise_forgejo_review_owner(db, &runtime);
     calls.store(0, Ordering::SeqCst);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -13896,4 +13897,41 @@ fn forgejo_review_preparation_reuses_diff_and_refreshes_ci() {
     assert_eq!(stored.chunks[0].text,"+change\n");
     let row=c.query("SELECT metadata->'review_context'->'ci'->0->>'status',metadata->>'review_safe_worker',jsonb_array_length(metadata->'review_manifest')::text FROM tasks WHERE id='prepare-owner'",&[]).unwrap();
     assert_eq!(row.rows,vec![vec![Some("failure".into()),Some("safe-reviewer".into()),Some("1".into())]]);
+}
+
+fn exercise_forgejo_review_owner<A: codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>) {
+    use codetether_api::{postgres::{forgejo_review_snapshot::Scope,forgejo_review_prepare::{Options,Outcome},forgejo_chunk_admission,execution_claim::Error},forgejo::client::Client,http::{Request,Header}};
+    let mut c=db.connect();
+    let added=c.query("INSERT INTO users(id,email,password_hash,tenant_id,status,tasks_limit,concurrency_limit) VALUES('test','owner-runtime@example.test','unused','t1','active',1000,1000) ON CONFLICT(id) DO NOTHING",&[]).unwrap().command=="INSERT 0 1";
+    c.batch(r#"INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES('runtime-owner','t1','Owner','Review','working','{"source":"forgejo-review-owner","review_owner":true,"repo":"owner/repo","pr_number":9,"pr_head_sha":"1234567890123456789012345678901234567890"}');
+        INSERT INTO workers(worker_id,name,tenant_id,capabilities) VALUES('runtime-review-worker','runtime-reviewer','t1','["review-readonly"]');"#).unwrap();
+    let scope=Scope{tenant:"t1",owner:"runtime-owner",repository:"owner/repo",number:9,head:"1234567890123456789012345678901234567890"};
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client=Client::new(listener.local_addr().unwrap(),"synthetic",scope.repository,7).unwrap();
+    let credential=Request{method:"POST".into(),target:"/internal/review-owner".into(),headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}],trailers:vec![],body:vec![]};
+    let invalid=Request{method:"POST".into(),target:"/internal/review-owner".into(),headers:vec![],trailers:vec![],body:vec![]};
+    let options=Options{worker:"runtime-reviewer",attempt:1};
+    assert!(matches!(runtime.prepare_forgejo_owner(&scope,"w1",&client,&options,&invalid),Err(Error::Forbidden)));
+    let server=std::thread::spawn(move || {
+        for path in ["pulls/9","pulls/9.diff","pulls/9","commits/1234567890123456789012345678901234567890/status?page=1&limit=50","pulls/9","pulls/9","pulls/9"] {
+            let (socket,_)=listener.accept().unwrap();let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(request.method,"GET");assert_eq!(request.target,format!("/api/v1/repos/owner/repo/{path}"));
+            let body=if path.ends_with(".diff") {"+change\n"}else if path.starts_with("commits/") {r#"{"total_count":0,"sha":"","statuses":[]}"#}else{r#"{"number":9,"state":"open","head":{"sha":"1234567890123456789012345678901234567890","ref":"work"},"base":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"title":"Change","body":"Details","html_url":"https://forgejo.example/pr/9"}"#};
+            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    assert_eq!(runtime.prepare_forgejo_owner(&scope,"w1",&client,&options,&credential).unwrap(),Outcome::Prepared{chunks:1,reused:false});
+    let chunk=forgejo_chunk_admission::Options{user:"test",workspace:"w1",model:"provider:model",attempt:1,index:1};
+    let wrong_user=forgejo_chunk_admission::Options{user:"someone-else",..chunk};
+    assert!(matches!(runtime.dispatch_forgejo_chunk(&scope,&client,&wrong_user,&credential),Err(Error::Forbidden)));
+    let first=runtime.dispatch_forgejo_chunk(&scope,&client,&chunk,&credential).unwrap();
+    let retry=runtime.dispatch_forgejo_chunk(&scope,&client,&chunk,&credential).unwrap();
+    assert!(first.created);assert!(!retry.created);assert_eq!(first.task_id,retry.task_id);assert_eq!(first.run_id,retry.run_id);
+    assert!(!first.notified); // This fixture intentionally fails publication after recording it.
+    server.join().unwrap();
+    assert_eq!(c.query("SELECT status FROM task_runs WHERE id=$1",&[Some(&first.run_id)]).unwrap().rows,vec![vec![Some("queued".into())]]);
+    c.query("DELETE FROM task_runs WHERE id=$1",&[Some(&first.run_id)]).unwrap();
+    c.query("DELETE FROM tasks WHERE id=$1",&[Some(&first.task_id)]).unwrap();
+    c.batch("DELETE FROM forgejo_review_chunk_admissions WHERE owner_task_id='runtime-owner'; DELETE FROM tasks WHERE id='runtime-owner'; DELETE FROM workers WHERE worker_id='runtime-review-worker'").unwrap();
+    if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
 }

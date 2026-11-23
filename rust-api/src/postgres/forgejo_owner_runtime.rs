@@ -1,0 +1,201 @@
+//! Authenticated native review-owner activity entry points.
+use super::{
+    Transaction,
+    conversation_runtime::{Authenticate, Runtime},
+    execution_claim::{Error, command, one, text},
+    forgejo_chunk_admission, forgejo_review_prepare,
+    forgejo_review_snapshot::{self as snapshots, Scope},
+    forgejo_runtime::verified,
+};
+use crate::{
+    execution::Status,
+    forgejo::client::Client,
+    http::Request,
+    json::{Object, Value},
+    policy::{Rule, input::build_input},
+    timestamp::Timestamp,
+};
+pub struct Dispatched {
+    pub task_id: String,
+    pub run_id: String,
+    pub created: bool,
+    pub notified: bool,
+}
+struct Authorization<'a, A> {
+    runtime: &'a Runtime<A>,
+    scope: &'a Scope<'a>,
+    workspace: &'a str,
+    request: &'a Request,
+    subject: String,
+}
+impl<A: Authenticate> Authorization<'_, A> {
+    fn check(&self, owner: &Object, workspace: &Object) -> Result<(), Error> {
+        let holds = std::env::var("FORGEJO_AUTOMATION_PAUSED_PRS").unwrap_or_default();
+        if paused(&holds, self.scope.repository, self.scope.number) {
+            return Err(Error::Forbidden);
+        }
+        let user = verified(self.runtime, self.request, self.scope.tenant)
+            .map_err(|_| Error::Forbidden)?;
+        if text(&user, "user_id")? != Some(self.subject.as_str())
+            || text(workspace, "id")? != Some(self.workspace)
+            || text(workspace, "tenant_id")? != Some(self.scope.tenant)
+        {
+            return Err(Error::Forbidden);
+        }
+        let mut resource = owner.clone();
+        resource.insert("type".into(), Value::String("task".into()));
+        let input = build_input(&user, "tasks:write", &resource, &self.runtime.roles)
+            .map_err(|_| Error::Forbidden)?;
+        match self.runtime.opa.evaluate(Rule::Access, &input) {
+            Ok(true) => (),
+            Ok(false) => return Err(Error::Forbidden),
+            Err(_) => return Err(Error::Unavailable),
+        }
+        let identity = self
+            .runtime
+            .authentication
+            .authenticate(self.request)
+            .map_err(|_| Error::Forbidden)?;
+        let bound = self
+            .runtime
+            .authorize_rule_workspace(&identity, self.workspace)?;
+        if !bound.may_write()
+            || bound.tenant_id() != self.scope.tenant
+            || Some(bound.path()) != text(workspace, "path")?
+        {
+            return Err(Error::Forbidden);
+        }
+        Ok(())
+    }
+    fn workspace(&self) -> Result<Object, Error> {
+        let mut c = self
+            .runtime
+            .database
+            .connect()
+            .map_err(|_| Error::Unavailable)?;
+        command(&mut c, "BEGIN", Transaction::InTransaction)?;
+        let workspace = one(
+            &mut c,
+            "SELECT to_jsonb(w) FROM workspaces w WHERE id=$1 AND tenant_id=$2",
+            &[Some(self.workspace), Some(self.scope.tenant)],
+        )?
+        .ok_or(Error::Forbidden)?;
+        command(&mut c, "ROLLBACK", Transaction::Idle)?;
+        Ok(workspace)
+    }
+    fn recheck(&self, attempt: u64) -> Result<(), Error> {
+        let mut c = self
+            .runtime
+            .database
+            .connect()
+            .map_err(|_| Error::Unavailable)?;
+        command(&mut c, "BEGIN", Transaction::InTransaction)?;
+        let owner = snapshots::owner(&mut c, self.scope)?;
+        self.check(&owner, &self.workspace()?)?;
+        if text(&owner, "status")? != Some("working") {
+            return Err(Error::Conflict);
+        }
+        let Some(Value::Object(meta)) = owner.get("metadata") else {
+            return Err(Error::Invalid);
+        };
+        if meta.get("review_attempt") != Some(&attempt.into()) {
+            return Err(Error::Conflict);
+        }
+        command(&mut c, "ROLLBACK", Transaction::Idle)
+    }
+}
+impl<A: Authenticate> Runtime<A> {
+    pub fn prepare_forgejo_owner(
+        &self,
+        scope: &Scope<'_>,
+        workspace: &str,
+        client: &Client,
+        options: &forgejo_review_prepare::Options<'_>,
+        credential: &Request,
+    ) -> Result<forgejo_review_prepare::Outcome, Error> {
+        let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?.to_owned();
+        let auth = Authorization {
+            runtime: self,
+            scope,
+            workspace,
+            request: credential,
+            subject,
+        };
+        forgejo_review_prepare::prepare(&self.database, scope, client, options, |owner| {
+            auth.check(owner, &auth.workspace()?)
+        })
+    }
+    pub fn dispatch_forgejo_chunk(
+        &self,
+        scope: &Scope<'_>,
+        client: &Client,
+        options: &forgejo_chunk_admission::Options<'_>,
+        credential: &Request,
+    ) -> Result<Dispatched, Error> {
+        let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?.to_owned();
+        if subject != options.user {
+            return Err(Error::Forbidden);
+        }
+        let auth = Authorization {
+            runtime: self,
+            scope,
+            workspace: options.workspace,
+            request: credential,
+            subject,
+        };
+        if client.repository() != scope.repository {
+            return Err(Error::Invalid);
+        }
+        let mut denied = None;
+        let head = client.bound_review_head(scope.number, scope.head, || {
+            auth.recheck(options.attempt).map_err(|e| {
+                denied = Some(e);
+                crate::forgejo::publisher::Error::Unavailable
+            })
+        });
+        if let Some(error) = denied {
+            return Err(error);
+        }
+        head.map_err(|_| Error::Unavailable)?;
+        let now = Timestamp::now_naive_utc().map_err(|_| Error::Unavailable)?;
+        let admitted = forgejo_chunk_admission::admit(
+            &self.database,
+            scope,
+            options,
+            &now,
+            |owner, workspace| auth.check(owner, workspace),
+        )?;
+        let notified = if admitted.task.status() == Status::Pending {
+            auth.recheck(options.attempt)?;
+            let published = self.execution_publisher.publish(&admitted.task).is_ok();
+            let notified =
+                super::dispatch_create::notify(self, scope.tenant, &admitted.task).is_ok();
+            published && notified
+        } else {
+            true
+        };
+        Ok(Dispatched {
+            task_id: admitted.task.id().into(),
+            run_id: admitted.run_id,
+            created: admitted.created,
+            notified,
+        })
+    }
+}
+fn paused(holds: &str, repository: &str, number: u64) -> bool {
+    let key = format!("{repository}#{number}").to_lowercase();
+    holds.split(',').any(|s| s.trim().to_lowercase() == key)
+}
+#[cfg(test)]
+mod tests {
+    use super::paused;
+    #[test]
+    fn pause_matches_only_the_named_pr() {
+        assert!(paused(" other/repo#1, OWNER/REPO#9 ", "owner/repo", 9));
+        assert!(!paused("owner/repo#90", "owner/repo", 9));
+        assert!(!paused("owner/repo#9", "owner/other", 9));
+        assert!(!paused("", "owner/repo", 9));
+    }
+}
