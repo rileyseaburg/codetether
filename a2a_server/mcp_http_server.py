@@ -268,81 +268,6 @@ class MCPHTTPServer:
                 },
             },
             {
-                'name': 'create_task',
-                'description': "Create a new task in the task queue. Tasks start with 'pending' status and can be picked up by worker agents. Returns: task_id (use with get_task/cancel_task), title, description, status, and created_at timestamp. Task lifecycle: pending → working → completed/failed/cancelled.",
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'title': {
-                            'type': 'string',
-                            'description': 'Task title',
-                        },
-                        'description': {
-                            'type': 'string',
-                            'description': 'Detailed task description',
-                        },
-                        'codebase_id': {
-                            'type': 'string',
-                            'description': 'Target codebase ID (default: global)',
-                        },
-                        'agent_type': {
-                            'type': 'string',
-                            'enum': ['build', 'plan', 'general', 'explore', 'forage'],
-                            'description': 'Agent type (default: build)',
-                        },
-                        'model': {
-                            'type': 'string',
-                            'enum': [
-                                'default',
-                                'claude-sonnet',
-                                'claude-sonnet-4',
-                                'sonnet',
-                                'claude-opus',
-                                'claude-opus-4-6',
-                                'opus',
-                                'claude-haiku',
-                                'haiku',
-                                'minimax',
-                                'minimax-m2',
-                                'minimax-m2.1',
-                                'm2.1',
-                                'gpt-5.2',
-                                'gpt-4',
-                                'gpt-4o',
-                                'gpt-4-turbo',
-                                'gpt-4.1',
-                                'o1',
-                                'o1-mini',
-                                'o3',
-                                'o3-mini',
-                                'gemini',
-                                'gemini-pro',
-                                'gemini-3-pro',
-                                'gemini-2.5-pro',
-                                'gemini-flash',
-                                'gemini-2.5-flash',
-                                'grok',
-                                'grok-3',
-                            ],
-                            'description': 'Model to use for this task. Use friendly names like "minimax", "claude-sonnet", "gemini" - they are automatically mapped to the correct provider/model-id format.',
-                        },
-                        'model_ref': {
-                            'type': 'string',
-                            'description': 'Normalized model identifier (provider:model). Takes precedence over model when both are provided.',
-                        },
-                        'worker_personality': {
-                            'type': 'string',
-                            'description': 'Optional worker personality/profile for orchestration policy routing.',
-                        },
-                        'priority': {
-                            'type': 'integer',
-                            'description': 'Priority level (higher = more urgent, default: 0)',
-                        },
-                    },
-                    'required': ['title'],
-                },
-            },
-            {
                 'name': 'get_messages',
                 'description': 'Retrieve conversation history from the monitoring system. Filter by conversation_id to get a specific thread. Returns messages with: id, timestamp, type (human/agent), agent_name, content, and metadata. Use to review past interactions.',
                 'inputSchema': {
@@ -744,17 +669,6 @@ class MCPHTTPServer:
                 )
 
         # REST API endpoints for task queue (used by monitor UI)
-        @self.app.post('/mcp/v1/tasks')
-        async def create_task_rest(request: Request):
-            """REST endpoint to create a task."""
-            try:
-                body = await request.json()
-                result = await self._create_task(body)
-                return result
-            except Exception as e:
-                logger.error(f'Error creating task: {e}')
-                raise HTTPException(status_code=500, detail=str(e))
-
         @self.app.put('/mcp/v1/tasks/{task_id}')
         async def update_task_rest(task_id: str, request: Request):
             """REST endpoint to update task status."""
@@ -808,8 +722,6 @@ class MCPHTTPServer:
             elif tool_name == 'send_to_agent':
                 return await self._send_to_agent(arguments)
 
-            elif tool_name == 'create_task':
-                return await self._create_task(arguments)
 
             elif tool_name == 'get_messages':
                 return await self._get_messages(arguments)
@@ -1446,129 +1358,6 @@ class MCPHTTPServer:
         }
 
         return result
-
-    async def _create_task(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """Create a new task."""
-        from .monitor_api import get_agent_bridge
-        from .agent_bridge import AgentTaskStatus, resolve_model
-
-        title = args.get('title')
-        description = args.get('description', '')
-        codebase_id = self._resolve_codebase_id(
-            args.get('codebase_id', 'global')
-        )
-        agent_type = args.get('agent_type', 'build')
-        priority = args.get('priority', 0)
-        # Resolve user-friendly model name to full provider/model-id
-        model_input = args.get('model')
-        model = resolve_model(model_input) if model_input else None
-        model_ref_input = args.get('model_ref')
-
-        base_metadata = {
-            'source': 'create_task',
-        }
-        if isinstance(args.get('metadata'), dict):
-            base_metadata.update(untrusted_mcp_metadata(args, base_metadata))
-
-        routing_decision, routed_metadata = orchestrate_task_route(
-            prompt=description,
-            agent_type=agent_type,
-            metadata=base_metadata,
-            model=model,
-            model_ref=model_ref_input,
-            worker_personality=args.get('worker_personality'),
-        )
-        model_ref = routing_decision.model_ref
-        effective_model = routed_metadata.get('model') or model
-
-        bridge = get_agent_bridge()
-        if bridge is None:
-            return {'error': 'Agent bridge not available'}
-
-        task = await bridge.create_task(
-            codebase_id=codebase_id,
-            title=title,
-            prompt=description,
-            agent_type=agent_type,
-            priority=priority,
-            model=effective_model,
-            metadata=routed_metadata,
-            model_ref=model_ref,
-        )
-
-        if task is None:
-            return {'error': 'Failed to create task'}
-
-        # Notify SSE-connected workers of the new task
-        task_data = {
-            'id': task.id,
-            'title': task.title,
-            'description': task.prompt,
-            'codebase_id': task.codebase_id,
-            'agent_type': task.agent_type,
-            'model': task.model,
-            'model_ref': task.metadata.get('model_ref'),
-            'priority': task.priority,
-            'status': task.status.value,
-            'created_at': task.created_at.isoformat(),
-            'metadata': task.metadata,
-            'target_agent_name': task.target_agent_name,
-        }
-        try:
-            notified = await notify_workers_of_new_task(task_data)
-            logger.info(
-                f'Task {task.id} created, notified {len(notified)} SSE workers'
-            )
-        except Exception as e:
-            logger.warning(
-                f'Failed to notify SSE workers of task {task.id}: {e}'
-            )
-
-        # Enqueue for hosted workers (if task queue is available)
-        # This enables the mid-market "submit and get email" flow
-        run_id = None
-        if TASK_QUEUE_AVAILABLE and enqueue_task:
-            try:
-                # Extract user_id from args if available (set by auth middleware)
-                user_id = args.get('_user_id')
-                notify_email = args.get('notify_email')
-                template_id = args.get('template_id')
-                automation_id = args.get('automation_id')
-
-                task_run = await enqueue_task(
-                    task_id=task.id,
-                    user_id=user_id,
-                    template_id=template_id,
-                    automation_id=automation_id,
-                    priority=priority,
-                    notify_email=notify_email,
-                    target_agent_name=routing_decision.target_agent_name,
-                    model_ref=model_ref,
-                )
-                if task_run:
-                    run_id = task_run.id
-                    logger.info(f'Task {task.id} enqueued as run {run_id}')
-            except Exception as e:
-                logger.warning(f'Failed to enqueue task {task.id}: {e}')
-
-        return {
-            'success': True,
-            'task_id': task.id,
-            'run_id': run_id,  # Include run_id if enqueued
-            'title': task.title,
-            'description': task.prompt,
-            'codebase_id': task.codebase_id,
-            'model': task.model,
-            'model_ref': task.metadata.get('model_ref'),
-            'routing': {
-                'complexity': routing_decision.complexity,
-                'model_tier': routing_decision.model_tier,
-                'target_agent_name': routing_decision.target_agent_name,
-                'worker_personality': routing_decision.worker_personality,
-            },
-            'status': task.status.value,
-            'created_at': task.created_at.isoformat(),
-        }
 
     async def _get_current_codebase(self) -> Dict[str, Any]:
         """Get the current codebase context from the bridge."""

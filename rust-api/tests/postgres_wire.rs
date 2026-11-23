@@ -2926,6 +2926,28 @@ fn exercise_conversation_runtime(
     assert_eq!(mcp("tools/call",Some("list_models"),"{}",false,false).status,401);
     db.connect().batch("DELETE FROM workers WHERE worker_id IN ('catalog-a','catalog-b','catalog-foreign')").unwrap();
     db.connect().batch("INSERT INTO workspaces(id,name,path,tenant_id,description) VALUES ('mcp-space-a','MCP A','/mcp/shared','t1','Owned description'),('list','MCP Reserved','/mcp/shared','t1','Reserved description'),('mcp-space-private','Private workspace','/private','t2','Private description')").unwrap();
+    {
+        use codetether_api::json::{self, Value};
+        let args = r#"{"codebase_id":"mcp-space-a","title":"MCP submit","description":"Native submitted work","priority":3}"#;
+        assert_eq!(mcp("tools/call",Some("create_task"),args,false,false).status,401);
+        assert_eq!(mcp("tools/call",Some("create_task"),r#"{"codebase_id":"mcp-space-private","title":"No access"}"#,true,false).status,403);
+        assert_eq!(mcp("tools/call",Some("create_task"),r#"{"title":"Missing workspace"}"#,true,false).status,400);
+        assert_eq!(mcp("tools/call",Some("create_task"),r#"{"codebase_id":"mcp-space-a","title":"Forged","metadata":{"tenant_id":"t2"}}"#,true,false).status,400);
+        let created=mcp("tools/call",Some("create_task"),args,true,false);assert_eq!(created.status,200);
+        let Value::Object(created)=json::parse(std::str::from_utf8(&created.body).unwrap()).unwrap() else {panic!()};
+        let Value::Object(result)=&created["result"] else {panic!()};assert_eq!(result["isError"],Value::Bool(false));
+        let Value::Object(body)=&result["structuredContent"] else {panic!()};
+        assert_eq!(body["success"],Value::Bool(true));assert_eq!(body["description"],Value::String("Native submitted work".into()));
+        let Value::String(id)=&body["task_id"] else {panic!()};
+        assert_eq!(client.get_json(&format!("/mcp/v1/tasks/{id}")).unwrap().status,200);
+        let created=client.post_json("/mcp/v1/tasks",br#"{"codebase_id":"mcp-space-a","title":"HTTP submit"}"#).unwrap();assert_eq!(created.status,201);
+        let mut connection=db.connect();
+        assert_eq!(connection.query("SELECT count(*)::text FROM tasks WHERE workspace_id='mcp-space-a' AND tenant_id='t1' AND metadata->>'user_id'='test'",&[]).unwrap().rows[0][0].as_deref(),Some("2"));
+        connection.batch("CREATE FUNCTION fail_mcp_submit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER fail_mcp_submit AFTER INSERT ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.title='MCP submit') EXECUTE FUNCTION fail_mcp_submit()").unwrap();
+        let failed=mcp("tools/call",Some("create_task"),args,true,false);assert_eq!(failed.status,200);
+        let failed=String::from_utf8(failed.body).unwrap();assert!(failed.contains("creation_outcome_unknown"));assert!(failed.contains("task_id"));assert!(failed.contains("\"isError\":true"));
+        connection.batch("DROP TRIGGER fail_mcp_submit ON tasks; DROP FUNCTION fail_mcp_submit(); DELETE FROM tasks WHERE workspace_id='mcp-space-a'").unwrap();
+    }
     let spaces=mcp("tools/call",Some("list_codebases"),"{}",true,false);assert_eq!(spaces.status,200);
     let spaces=String::from_utf8(spaces.body).unwrap();
     for expected in ["mcp-space-a","MCP Reserved","Owned description","codebase_id","count"]{assert!(spaces.contains(expected),"{spaces}");}

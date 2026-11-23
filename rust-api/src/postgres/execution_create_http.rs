@@ -167,6 +167,15 @@ pub fn handle<P: Publisher>(
     else {
         return failure(422, "invalid_submission");
     };
+    let legacy = request.path() == "/mcp/v1/tasks";
+    let body = if legacy {
+        match super::mcp_task_create::normalize(&body) {
+            Ok(body) => body,
+            Err(()) => return failure(422, "invalid_submission"),
+        }
+    } else {
+        body
+    };
     let (workspace, prepared) = match prepare(&body, &user, services.routing) {
         Ok(value) => value,
         Err(()) => return failure(422, "invalid_submission"),
@@ -223,7 +232,14 @@ pub fn handle<P: Publisher>(
     };
     match execution_create::create(config, &workspace, &prepared, &id, now, &publish) {
         Ok(created) => {
-            let mut response = no_store(Response::json(201, &created.task.to_value()));
+            let mut response = no_store(Response::json(
+                201,
+                &if legacy {
+                    super::mcp_task_create::project(&created.task)
+                } else {
+                    created.task.to_value()
+                },
+            ));
             response
                 .headers
                 .push(("Location".into(), format!("/v1/agent/tasks/{id}")));

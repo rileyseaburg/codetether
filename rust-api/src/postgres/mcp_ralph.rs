@@ -50,6 +50,7 @@ pub fn invoke<A>(
             | "get_agent"
             | "refresh_agent_heartbeat"
             | "discover_agents"
+            | "create_task"
     ) {
         return None;
     }
@@ -121,6 +122,9 @@ pub fn invoke<A>(
                     .and_then(|config| config.registry.as_ref()),
                 now,
             );
+        }
+        if name == "create_task" {
+            return super::mcp_task_create::invoke(args, runtime, &Verified(user), now);
         }
         if name == "discover_agents" {
             return super::mcp_agent_discovery::invoke(args, runtime, &Verified(user), now);
@@ -384,6 +388,7 @@ fn definitions() -> Value {
 ]"#).expect("static tool schemas");
     if let Value::Array(entries) = &mut tools {
         entries.push(super::mcp_models::definition());
+        entries.push(super::mcp_task_create::definition());
         entries.extend(super::mcp_workspaces::definitions());
         entries.extend(super::mcp_queue::definitions());
         entries.extend(crate::mcp::catalog::definitions());

@@ -5743,6 +5743,25 @@ These reads accept the native pagination contract: default limit 100, maximum
 200, and offset up to 4,096, with count describing the returned page. Lists
 accept status, codebase_id (or workspace_id), and worker_id; `working` is an
 alias for the running filter. Invalid or duplicate filters are rejected.
-Authorization and dependency errors fail closed. The Python task-creation
-and status-update aliases remain pending migration; this change only retires
-the reads and the unused Python cancellation helper.
+Authorization and dependency errors fail closed. The Python status-update
+alias remains pending migration; the native creation path is described below.
+
+MCP `create_task` and `POST /mcp/v1/tasks` now use the native task-submission
+transaction, workspace authorization, routing selection, and worker notifications.
+The Python creation tool, HTTP route, and helper are removed. Both entry points
+require `codebase_id` and `title`; `description` becomes the execution prompt,
+falling back to the title when omitted or empty. There is no implicit global
+workspace. Optional fields are `agent_type`, `priority`, `model`, `model_ref`,
+`worker_personality`, and `target_agent_name`.
+
+The native contract rejects unrecognized fields, including arbitrary metadata,
+identity overrides, and the old email/template/automation enqueue arguments.
+Verified tenant and user identity supply routing metadata. Workers claim the
+persisted task through the native execution lifecycle; submission does not
+independently enqueue a second legacy task run. The response contains `task_id`,
+`success`, task details, and `run_id: null` because execution has not started.
+HTTP returns 201; MCP returns the same data as structured content. Notification
+and publication failures remain visible as HTTP headers or MCP result fields.
+An uncertain commit returns `creation_outcome_unknown` and its generated task ID;
+MCP retains that failure as an error result so callers can reconcile without
+blindly resubmitting. The existing `/v1/agent/tasks` submission contract is unchanged.
