@@ -2332,3 +2332,21 @@ low-ROAS event payloads are persisted with the cycle result.
 The runtime poller, low-ROAS rule dispatch, reconciliation interface and status
 route still need wiring before this replaces Python startup. The durable runner
 is not automatically enabled by this change.
+
+The native runtime can now own the marketing automation poller. Enable it with
+`MARKETING_AUTOMATION_ENABLED=true` and configure:
+
+- `CODETETHER_SERVICE_TOKEN_FILE`: absolute path to the live-verified global-admin service token.
+- `CODETETHER_MARKETING_GATEWAY_ADDR` and `CODETETHER_MARKETING_GATEWAY_TOKEN`: the loopback web gateway and its credential.
+- `GOOGLE_ADS_INTERNAL_API_KEY`: the key forwarded to web marketing actions.
+- `MARKETING_POLL_INTERVAL_SECONDS` (default 3600), `MARKETING_DAILY_BUDGET_DOLLARS` (50), and `MARKETING_MAX_VIDEOS_PER_WEEK` (3).
+- `CODETETHER_MARKETING_INITIAL_DELAY_SECONDS` (default 30).
+
+The worker uses durable cycle admission and action reservations. Unknown results,
+revoked access, admission conflicts, or unavailable persistence halt it rather
+than generating fresh IDs and retrying uncertain work. Runtime shutdown joins
+the worker; an in-flight gateway call may take up to its 300-second timeout.
+Proactive health reflects whether its thread is running. Low-ROAS rule-event
+delivery and the dedicated marketing-status response remain to migrate, so the
+Python automation module is still present. Enable only one implementation in a
+deployment while completing that cutover.

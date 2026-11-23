@@ -31,7 +31,14 @@ struct FunnelSnapshots {
     options: codetether_api::postgres::funnel_worker::Options,
 }
 
+struct MarketingAutomation {
+    token: std::path::PathBuf,
+    actions: codetether_api::marketing::http::Actions,
+    options: codetether_api::postgres::marketing_worker::Options,
+}
+
 pub struct Application {
+    marketing_automation: Option<MarketingAutomation>,
     tenant_billing: Option<codetether_api::http::client::LocalClient>,
     billing_portal: Option<codetether_api::postgres::billing_portal_http::Config>,
     billing: Option<Billing>,
@@ -141,6 +148,24 @@ impl Application {
             let origins=required("CODETETHER_BILLING_RETURN_ORIGINS")?.split(',').map(|s|s.trim().to_owned()).collect();
             Some(codetether_api::postgres::billing_portal_http::Config::new(client,origins).map_err(|_|"invalid CODETETHER_BILLING_RETURN_ORIGINS")?.with_routes(portal_enabled,checkout_enabled).with_tenant_portal(tenant_portal_enabled).with_tenant_checkout(tenant_checkout_enabled))
         }else{None};
+        let marketing_automation=match optional("MARKETING_AUTOMATION_ENABLED")?.as_deref(){
+            None|Some("false")=>None,
+            Some("true")=>{
+                let path=std::path::PathBuf::from(token.as_ref().ok_or("marketing automation requires CODETETHER_SERVICE_TOKEN_FILE")?);
+                if !path.is_absolute(){return Err("marketing automation requires an absolute service token path".into());}
+                let address=required("CODETETHER_MARKETING_GATEWAY_ADDR")?.parse::<std::net::SocketAddr>().map_err(|_|"invalid marketing gateway address")?;
+                if address.port()==0{return Err("marketing gateway port must be nonzero".into());}
+                let client=codetether_api::http::client::LocalClient::new(address,std::time::Duration::from_secs(300)).map_err(|_|"marketing gateway must be loopback")?.with_bearer(&required("CODETETHER_MARKETING_GATEWAY_TOKEN")?).map_err(|_|"invalid marketing gateway token")?;
+                let integer=|key:&str,default:u64,min:u64,max:u64|->Result<u64,String>{let value=optional(key)?.map(|s|s.parse::<u64>()).transpose().map_err(|_|format!("invalid {key}"))?.unwrap_or(default);if value<min||value>max{return Err(format!("{key} must be {min}..{max}"));}Ok(value)};
+                let actions=codetether_api::marketing::http::Actions::new(client,required("GOOGLE_ADS_INTERNAL_API_KEY")?,integer("MARKETING_DAILY_BUDGET_DOLLARS",50,1,1000000)? as u32).map_err(|_|"invalid marketing action configuration")?;
+                Some(MarketingAutomation{token:path,actions,options:codetether_api::postgres::marketing_worker::Options{
+                    interval:std::time::Duration::from_secs(integer("MARKETING_POLL_INTERVAL_SECONDS",3600,1,86400)?),
+                    initial_delay:std::time::Duration::from_secs(integer("CODETETHER_MARKETING_INITIAL_DELAY_SECONDS",30,0,86400)?),
+                    max_videos:integer("MARKETING_MAX_VIDEOS_PER_WEEK",3,0,1000)? as u32,
+                }})
+            }
+            _=>return Err("MARKETING_AUTOMATION_ENABLED must be true or false".into()),
+        };
         let billing = match optional("CODETETHER_BILLING_WORKER_ENABLED")?.as_deref() {
             None | Some("false") => None,
             Some("true") => {
@@ -282,6 +307,7 @@ impl Application {
         Ok(Self {
             tenant_billing,
             billing_portal,
+            marketing_automation,
             billing,
             funnel,
             reconciliation,
@@ -339,6 +365,11 @@ impl Application {
             client
                 .ping()
                 .map_err(|_| "health event Redis connection failed")?;
+        }
+        if let Some(config)=self.marketing_automation {
+            let identity=Arc::new(codetether_api::postgres::keycloak_service::ServiceIdentity::new(runtime.authentication.users.clone(),config.token).map_err(|_|"marketing service credential verification failed")?);
+            runtime.start_marketing_worker(identity,config.options,config.actions).map_err(|_|"marketing automation startup failed")?;
+            eprintln!("Started authorized marketing automation worker");
         }
         if let Some(config)=self.billing {
             let identity=Arc::new(codetether_api::postgres::keycloak_service::ServiceIdentity::new(runtime.authentication.users.clone(),config.token).map_err(|_|"background service credential verification failed")?);

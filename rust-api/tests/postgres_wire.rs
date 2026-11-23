@@ -2306,6 +2306,7 @@ fn exercise_conversation_runtime(
     exercise_stripe_meter(db, &runtime.database, now);
     exercise_meter_report_command(db);
     exercise_marketing_automation(db, &runtime, now);
+    exercise_marketing_worker(db, &runtime);
     exercise_billing_usage(db, &runtime, now);
     {
         use codetether_api::{http::{Request,Header},json};
@@ -10846,4 +10847,23 @@ fn exercise_marketing_automation<A>(db:&Database,runtime:&codetether_api::postgr
     assert_eq!(run(services(),&Identity("admin"),"auto-blocked",1,now,&mut fake),Err(Error::Conflict));assert_eq!(fake.actions.len(),count);
     assert_eq!(c.query("SELECT status FROM marketing_automation_runs WHERE id='auto-unknown'",&[]).unwrap().rows,vec![vec![Some("unknown".into())]]);
     c.batch("DELETE FROM marketing_automation_actions; DELETE FROM marketing_automation_runs; DELETE FROM marketing_automation_quota; DELETE FROM autonomous_decisions WHERE source='marketing_automation' AND id LIKE 'automation:auto-%'").unwrap();
+}
+
+fn exercise_marketing_worker<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+    use codetether_api::{json::{self,Object,Value},marketing::{Action,Executor,Failure,Step},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{conversation_runtime::Runtime,marketing_worker::Options,execution_claim::Error}};
+    struct Identity(&'static str);
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{let Value::Object(mut o)=json::parse(r#"{"user_id":"marketing-worker-admin","tenant_id":"t1","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap()else{panic!()};o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)}}
+    struct Fake(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    impl Executor for Fake{fn execute(&mut self,step:&Step)->Result<Value,Failure>{self.0.fetch_add(1,std::sync::atomic::Ordering::SeqCst);if matches!(step.action,Action::AdSync{..}){Err(Failure::Unknown("timeout".into()))}else{Ok(Value::Object(Object::new()))}}}
+    let mut local=Runtime{tenant_billing:None,billing_portal:None,execution_publisher:runtime.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:runtime.database.clone(),opa:runtime.opa.clone(),roles:runtime.roles.clone(),workers:runtime.workers.clone(),routing:runtime.routing.clone(),local_bearer:None,local_runtime:None};
+    let calls=std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let options=||Options{interval:Duration::from_secs(3600),initial_delay:Duration::ZERO,max_videos:3};
+    assert_eq!(local.start_marketing_worker(std::sync::Arc::new(Identity("viewer")),options(),Fake(calls.clone())),Err(Error::Forbidden));
+    local.start_marketing_worker(std::sync::Arc::new(Identity("admin")),options(),Fake(calls.clone())).unwrap();
+    let deadline=std::time::Instant::now()+Duration::from_secs(5);
+    loop{let state=local.loops.marketing_status().unwrap().unwrap();if state.halted.is_some(){assert_eq!(state.halted,Some(Error::OutcomeUnknown));assert_eq!(state.cycles,1);assert!(state.last_run.is_some());break;}assert!(std::time::Instant::now()<deadline,"marketing worker did not halt");std::thread::sleep(Duration::from_millis(10));}
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst),2);
+    assert_eq!(local.loops.stop_marketing().unwrap().unwrap().halted,Some(Error::OutcomeUnknown));
+    assert!(local.loops.marketing_status().unwrap().is_none());
+    db.connect().batch("DELETE FROM marketing_automation_actions WHERE run_id IN (SELECT id FROM marketing_automation_runs WHERE actor_id='marketing-worker-admin'); DELETE FROM marketing_automation_runs WHERE actor_id='marketing-worker-admin'; DELETE FROM autonomous_decisions WHERE source='marketing_automation' AND user_id='marketing-worker-admin'; DELETE FROM marketing_automation_quota").unwrap();
 }

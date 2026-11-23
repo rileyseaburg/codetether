@@ -136,6 +136,12 @@ fn nested_id(row: &Object, key: &str, id: &str) -> bool {
     matches!(row.get(key),Some(Value::Object(v)) if matches!(v.get(id),Some(Value::String(s)) if !s.is_empty()))
 }
 
+impl super::Executor for Actions {
+    fn execute(&mut self, step: &super::Step) -> Result<Value, Failure> {
+        self.run(step.action)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

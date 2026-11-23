@@ -23,6 +23,7 @@ struct Service {
 }
 #[derive(Default)]
 pub struct Services {
+    marketing: Option<super::marketing_worker::Worker>,
     billing: Option<super::billing_worker::Worker>,
     funnel: Option<super::funnel_worker::Worker>,
     cron_reconcile: BTreeMap<String, super::cron_reconcile_worker::Worker>,
@@ -38,6 +39,8 @@ pub struct Status {
     pub delivery: Delivery,
 }
 impl Services {
+    pub fn marketing_status(&self)->Result<Option<super::marketing_worker::Status>,Error>{self.marketing.as_ref().map(|w|w.status()).transpose()}
+    pub fn stop_marketing(&mut self)->Result<Option<super::marketing_worker::Status>,Error>{let Some(mut worker)=self.marketing.take() else{return Ok(None)};worker.shutdown()?;worker.status().map(Some)}
     pub fn billing_status(&self)->Result<Option<super::billing_worker::Status>,Error>{self.billing.as_ref().map(|w|w.status()).transpose()}
     pub fn stop_billing(&mut self)->Result<Option<super::billing_worker::Status>,Error>{let Some(mut worker)=self.billing.take() else{return Ok(None)};worker.shutdown()?;worker.status().map(Some)}
 
@@ -69,6 +72,7 @@ impl Services {
                 ("reason".into(),Value::String("native_service_not_started".into())),
             ])));
         }
+        if let Some(worker)=&self.marketing { result.insert("marketing_automation".into(),Value::Object(worker.health())); }
         result
     }
     pub fn cron_reconcile_status(&self, tenant: &str) -> Result<Option<super::cron_reconcile_worker::Status>, Error> {
@@ -177,6 +181,7 @@ impl Services {
     }
     pub fn shutdown(&mut self) -> Result<(), Error> {
         let mut failed = false;
+        if let Some(mut worker)=self.marketing.take(){failed |= worker.shutdown().is_err();}
         if let Some(mut worker)=self.billing.take(){failed |= worker.shutdown().is_err();}
         if let Some(mut worker)=self.funnel.take() {failed |= worker.shutdown().is_err();}
         for (_, mut worker) in std::mem::take(&mut self.cron_reconcile) { failed |= worker.shutdown().is_err(); }
@@ -208,6 +213,12 @@ impl Services {
 // Worker::drop joins threads when the runtime-owned services are dropped.
 
 impl<A> Runtime<A> {
+    pub fn start_marketing_worker<I:IdentityVerifier+Send+Sync+'static,E:crate::marketing::Executor+Send+'static>(&mut self,identity:Arc<I>,options:super::marketing_worker::Options,executor:E)->Result<(),Error>{
+        if self.loops.marketing.is_some(){return Err(Error::Conflict);}
+        let context=Runtime {tenant_billing:None,billing_portal:None,execution_publisher:self.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:self.database.clone(),opa:self.opa.clone(),roles:self.roles.clone(),workers:self.workers.clone(),routing:self.routing.clone(),local_bearer:None,local_runtime:None};
+        self.loops.marketing=Some(super::marketing_worker::Worker::start(context,identity,options,executor)?);Ok(())
+    }
+
     pub fn start_billing_worker<I:IdentityVerifier+Send+Sync+'static>(&mut self,identity:Arc<I>,options:super::billing_worker::Options,stripe:crate::http::client::LocalClient,cluster:Option<crate::http::client::LocalClient>,marketing:Option<crate::http::client::LocalClient>)->Result<(),Error>{
         if self.loops.billing.is_some(){return Err(Error::Conflict);}
         let context=Runtime {tenant_billing:None,billing_portal:None,execution_publisher:self.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:self.database.clone(),opa:self.opa.clone(),roles:self.roles.clone(),workers:self.workers.clone(),routing:self.routing.clone(),local_bearer:None,local_runtime:None};
