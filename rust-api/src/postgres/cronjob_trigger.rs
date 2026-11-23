@@ -1,4 +1,4 @@
-//! Manual cron dispatch with current identity, workspace, and budget admission.
+//! Manual and scheduled cron dispatch with current identity, workspace, and budget admission.
 use super::{
     Transaction,
     conversation_runtime::Runtime,
@@ -18,9 +18,11 @@ use crate::{
     timestamp::Timestamp,
 };
 pub fn route(path: &str) -> Option<String> {
+    let suffix = path
+        .strip_prefix("/v1/cronjobs/")?
+        .strip_suffix("/trigger")?;
     crate::conversations::worker_sync_http::segment(
-        path.strip_prefix("/v1/cronjobs/")?
-            .strip_suffix("/trigger")?,
+        suffix.strip_prefix("internal/").unwrap_or(suffix),
     )
 }
 pub fn handle<A>(
@@ -29,6 +31,7 @@ pub fn handle<A>(
     identity: &impl IdentityVerifier,
     now: &Timestamp,
 ) -> Response {
+    let scheduled = request.path().starts_with("/v1/cronjobs/internal/");
     let (tenant, user) = match authorize(
         identity,
         &Services {
@@ -113,8 +116,12 @@ pub fn handle<A>(
             run_id: &run,
             task_id: &task,
             now,
-            trigger: Trigger::Manual,
-            user_id: Some(&user),
+            trigger: if scheduled {
+                Trigger::Scheduled
+            } else {
+                Trigger::Manual
+            },
+            user_id: if scheduled { None } else { Some(&user) },
         },
         &publish,
     ) {
@@ -126,6 +133,7 @@ pub fn handle<A>(
                     "message".into(),
                     Value::String("Cronjob triggered successfully".into()),
                 ),
+                ("job_id".into(), Value::String(id)),
                 ("task_id".into(), Value::String(task)),
                 ("run_id".into(), Value::String(run)),
                 ("routing".into(), result.routing),

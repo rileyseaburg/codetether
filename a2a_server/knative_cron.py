@@ -241,7 +241,7 @@ class KnativeCronManager:
                             'set -euo pipefail; '
                             'curl -fsS --max-time 30 -X POST '
                             '"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger" '
-                            '-H "X-Cron-Signature: ${CRON_INTERNAL_TOKEN}" '
+                            '-H "Authorization: Bearer ${CRON_INTERNAL_TOKEN}" '
                             '-H "Content-Type: application/json"'
                         ),
                     ],

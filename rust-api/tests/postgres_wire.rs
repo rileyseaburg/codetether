@@ -9373,6 +9373,19 @@ fn exercise_cronjob_trigger<A:codetether_api::postgres::conversation_runtime::Au
     let mut anonymous=request(job);anonymous.headers.clear();
     assert_eq!(runtime.handle(&anonymous,now).unwrap().status,401);
     assert_eq!(conn.query("SELECT run_count::text FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap().rows,vec![vec![Some("1".into())]]);
+    conn.query("UPDATE cronjobs SET task_template=jsonb_build_object('codebase_id','w1') WHERE id=$1",&[Some(job)]).unwrap();
+    let mut internal=request(job);internal.target=format!("/v1/cronjobs/internal/{job}/trigger");
+    assert_eq!(runtime.handle(&internal,now).unwrap().status,409);
+    let mut shared_only=request(job);shared_only.target=internal.target.clone();shared_only.headers=vec![Header{name:"x-cron-signature".into(),value:b"shared-only".to_vec()}];
+    assert_eq!(runtime.handle(&shared_only,now).unwrap().status,401);
+    conn.query("UPDATE cronjobs SET task_template=jsonb_build_object('codebase_id','w1','prompt','Internal scheduled'),enabled=true,next_run_at='2000-01-01' WHERE id=$1",&[Some(job)]).unwrap();
+    let result=runtime.handle(&internal,now).unwrap();assert_eq!(result.status,200,"{}",String::from_utf8_lossy(&result.body));
+    let Value::Object(result)=json::parse(std::str::from_utf8(&result.body).unwrap()).unwrap()else{panic!()};
+    let Value::String(internal_task)=&result["task_id"]else{panic!()};
+    assert_eq!(conn.query("SELECT metadata->>'trigger_mode' FROM tasks WHERE id=$1",&[Some(internal_task)]).unwrap().rows,vec![vec![Some("scheduled".into())]]);
+    assert_eq!(runtime.handle(&internal,now).unwrap().status,409);
+    conn.query("DELETE FROM cronjob_runs WHERE task_id=$1",&[Some(internal_task)]).unwrap();
+    conn.query("DELETE FROM tasks WHERE id=$1",&[Some(internal_task)]).unwrap();
     struct CronIdentity;
     impl codetether_api::policy::access::IdentityVerifier for CronIdentity {
         fn verify(&self)->Result<json::Object,codetether_api::protocol::rpc::tasks::AccessError>{

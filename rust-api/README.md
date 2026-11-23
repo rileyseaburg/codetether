@@ -1579,3 +1579,20 @@ The Python `cron_scheduler.py` and its server startup/shutdown hooks are now
 removed. Configure scheduling in the Rust API explicitly using the app or
 Knative settings above. Python still owns the internal trigger handler and
 Knative create/update/delete paths until their replacements are complete.
+
+The internal scheduler trigger `POST /v1/cronjobs/internal/{id}/trigger` now
+uses the native authenticated dispatch path. It requires a verified bearer
+identity with cron/task/workspace permissions, applies tenant spending checks,
+and dispatches only enabled, due jobs. Concurrent or repeated triggers recheck
+the next occurrence under the job lock; skipped triggers return 409.
+
+Generated Kubernetes CronJobs now send `Authorization: Bearer` using
+`CRON_INTERNAL_TOKEN`. That value must be a valid signed access token for the
+job's tenant, not an arbitrary shared secret. The old `X-Cron-Signature` header
+alone grants no access. Point `CRON_TRIGGER_BASE_URL` at the native API's trusted
+transport, and rotate/reconcile the generated job credential before it expires.
+The background reconciler's file-based identity and the trigger token are
+separate credentials; changing one does not rotate the other.
+
+The Python internal trigger handler and its cron dispatch helper are removed.
+Python cron API code now remains only for Knative CRUD reconciliation paths.

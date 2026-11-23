@@ -5,17 +5,14 @@ Provides CRUD operations for cronjobs and execution history.
 """
 
 import logging
-import os
-import uuid
 from datetime import datetime
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from . import database as db
 from .user_auth import require_user
-from .cron_dispatch import dispatch_cron_task
 from .knative_cron import (
     KnativeCronError,
     delete_cronjob_resource,
@@ -168,107 +165,6 @@ def _with_runtime_metadata(
     if scheduler_namespace or scheduler_resource_name:
         payload['scheduler_last_synced_at'] = datetime.utcnow()
     return payload
-
-
-async def _execute_cronjob_run(
-    conn,
-    job: Dict[str, Any],
-    *,
-    trigger_mode: str,
-    tenant_id: Optional[str] = None,
-    user_id: Optional[str] = None,
-) -> Dict[str, Any]:
-    """
-    Execute a cronjob once and persist run metadata.
-
-    Shared by manual and internal scheduler-triggered execution paths.
-    """
-    run_id = str(uuid.uuid4())
-    resolved_tenant_id = tenant_id if tenant_id is not None else job.get('tenant_id')
-    resolved_user_id = user_id if user_id is not None else job.get('user_id')
-
-    await conn.execute(
-        """
-        INSERT INTO cronjob_runs (id, cronjob_id, tenant_id, status, started_at)
-        VALUES ($1, $2, $3, 'running', NOW())
-        """,
-        run_id,
-        job['id'],
-        resolved_tenant_id,
-    )
-
-    try:
-        task_id, routing = await dispatch_cron_task(
-            job_id=job['id'],
-            run_id=run_id,
-            job_name=job['name'],
-            task_template=job.get('task_template') or {},
-            tenant_id=resolved_tenant_id,
-            user_id=resolved_user_id,
-            trigger_mode=trigger_mode,
-        )
-
-        next_run = await calculate_next_run(
-            job.get('cron_expression') or '* * * * *',
-            job.get('timezone') or 'UTC',
-        )
-
-        await conn.execute(
-            """
-            UPDATE cronjobs
-            SET last_run_at = NOW(),
-                next_run_at = $2,
-                run_count = run_count + 1,
-                updated_at = NOW()
-            WHERE id = $1
-            """,
-            job['id'],
-            next_run,
-        )
-
-        await conn.execute(
-            """
-            UPDATE cronjob_runs
-            SET status = 'completed',
-                completed_at = NOW(),
-                duration_ms = EXTRACT(EPOCH FROM (NOW() - started_at)) * 1000,
-                task_id = $2
-            WHERE id = $1
-            """,
-            run_id,
-            task_id,
-        )
-
-        return {
-            'run_id': run_id,
-            'task_id': task_id,
-            'routing': routing,
-            'next_run_at': next_run.isoformat() if next_run else None,
-        }
-
-    except Exception as e:
-        await conn.execute(
-            """
-            UPDATE cronjob_runs
-            SET status = 'failed',
-                completed_at = NOW(),
-                duration_ms = EXTRACT(EPOCH FROM (NOW() - started_at)) * 1000,
-                error_message = $2
-            WHERE id = $1
-            """,
-            run_id,
-            str(e),
-        )
-        await conn.execute(
-            """
-            UPDATE cronjobs
-            SET error_count = error_count + 1,
-                updated_at = NOW()
-            WHERE id = $1
-            """,
-            job['id'],
-        )
-        raise
 
 
 # ============================================================================
@@ -542,59 +438,3 @@ async def toggle_cronjob(
                     scheduler_resource_name=sync_name,
                 )
             )
-
-
-@router.post('/internal/{job_id}/trigger')
-async def trigger_cronjob_internal(
-    job_id: str,
-    signature: Optional[str] = Header(None, alias='X-Cron-Signature'),
-):
-    """
-    Internal scheduler endpoint for Kubernetes CronJobs.
-
-    Secured by a shared token via `CRON_INTERNAL_TOKEN`.
-    """
-    expected_signature = os.environ.get('CRON_INTERNAL_TOKEN', '').strip()
-    if not expected_signature:
-        raise HTTPException(
-            status_code=503,
-            detail='CRON_INTERNAL_TOKEN is not configured',
-        )
-    if signature != expected_signature:
-        raise HTTPException(status_code=401, detail='Invalid scheduler token')
-
-    pool = await db.get_pool()
-    if not pool:
-        raise HTTPException(status_code=500, detail='Database not available')
-
-    async with pool.acquire() as conn:
-        job = await conn.fetchrow(
-            'SELECT * FROM cronjobs WHERE id = $1',
-            job_id,
-        )
-        if not job:
-            raise HTTPException(status_code=404, detail='Cronjob not found')
-        job_dict = dict(job)
-        if not job_dict.get('enabled', True):
-            raise HTTPException(status_code=409, detail='Cronjob is disabled')
-
-        try:
-            result = await _execute_cronjob_run(
-                conn,
-                job_dict,
-                trigger_mode='scheduled',
-                tenant_id=job_dict.get('tenant_id'),
-                user_id=job_dict.get('user_id'),
-            )
-            return {
-                'success': True,
-                'job_id': job_id,
-                'run_id': result['run_id'],
-                'task_id': result['task_id'],
-                'next_run_at': result['next_run_at'],
-            }
-        except Exception as e:
-            raise HTTPException(
-                status_code=500,
-                detail=f'Failed to run scheduled cronjob: {e}',
-            ) from e
