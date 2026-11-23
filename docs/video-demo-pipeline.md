@@ -71,19 +71,33 @@ Credits: 500 remaining (as of Jan 24, 2026)
 
 ### Quick Generation
 
-```python
-# Using the creatify_video.py module
-from a2a_server.creatify_video import generate_video_ad
+The active integration is the server-side TypeScript client in
+[web/src/lib/creatify/client.ts](../web/src/lib/creatify/client.ts). The unused
+Python copy has been retired. Set `CREATIFY_API_KEY` in the web server's
+environment as `API_ID:API_KEY`; never expose it in browser code.
 
-result = await generate_video_ad(
-    url="https://codetether.run",
-    aspect_ratio="9x16",  # Vertical for Stories/Reels
-    script="Your custom script here",
-    wait_for_completion=True
-)
+From server-side code in the web application:
 
-print(f"Video URL: {result.video_url}")
+```typescript
+import { generateVideoAd } from '@/lib/creatify/client';
+
+const result = await generateVideoAd({
+    url: 'https://codetether.run',
+    aspectRatio: '9:16',
+    script: 'Your custom script here',
+    waitForCompletion: true,
+});
+
+if (result.status === 'done') {
+    console.log(result.video_url);
+}
 ```
+
+The Facebook and Google video-pipeline routes already use this client. This
+removes duplicate Python code; moving this integration into the Rust API is
+still pending. The provider examples below are historical notes, not a
+verification of the current external API.
+
 
 ### Manual API Flow
 
@@ -158,24 +172,26 @@ Get deliverables by email.
 CYPRESS_API_URL=https://api.codetether.run \
   npx cypress run --spec "cypress/e2e/ralph-demo.cy.js"
 
-# 2. Generate marketing video from recording
-python3 << 'EOF'
-import asyncio
-from a2a_server.creatify_video import generate_codetether_video_ad
+# 2. Run generation from server-side web code (example below).
 
-async def main():
-    result = await generate_codetether_video_ad(
-        script_style="problem_focused",
-        aspect_ratio="9x16"
-    )
-    print(f"Video: {result.video_url}")
-
-asyncio.run(main())
-EOF
-
-# 3. Download and review
+# 3. Download the completed result for review
 curl -o demo-video.mp4 "VIDEO_URL_HERE"
 ```
+
+For a predefined script, server-side web code can call:
+
+```typescript
+import { generateCodetetherVideoAd } from '@/lib/creatify/client';
+
+const result = await generateCodetetherVideoAd('problem_focused', '9:16');
+if (result.status === 'done') {
+    console.log(result.video_url);
+}
+```
+
+This preset generates from the product URL and script. It does not upload or
+incorporate the Cypress recording automatically.
+
 
 ## Costs
 

@@ -2663,3 +2663,25 @@ failures also leave events pending.
 This operation accepts an explicitly supplied installation token and configured
 gateway. Startup scheduling, credential refresh/signing, guidance/result delivery,
 and GitHub clone completion still need wiring before full execution is available.
+
+## Unused Python model and video helpers retired
+
+Reference checks across tracked application, tooling, test, and documentation
+sources found no runtime callers of `a2a_server/model_resolver.py`. Its unused
+fallback-chain implementation is removed. This does not remove the model
+configuration consumed directly by `a2a_executor.py`, or claim that executor
+has migrated.
+
+The Python Creatify client also had no application or tooling callers; its only
+active usage examples were in `docs/video-demo-pipeline.md`. The web application's
+Google and Facebook video-pipeline routes already use
+`web/src/lib/creatify/client.ts`. The duplicate Python client is removed and the
+examples now reference that existing server-side client. This is duplicate-code
+retirement, not a native Rust implementation of Creatify. Provider calls and
+external video generation were not executed as part of this removal.
+
+The reference audit excluded archived source snapshots and the independent
+`codetether-agent` repository. Historical changelog entries and source archives
+are preserved. Screenshot capture remains a separate Python tool pending
+migration. HTTP/SQL health probes, event/threshold rule callbacks, and the
+optional Agents SDK runner also remain live Python paths and were not removed.

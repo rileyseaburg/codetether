@@ -2,7 +2,7 @@
  * Creatify AI Video Generation Client (TypeScript)
  *
  * Generates video ads from URLs or product details using Creatify's API.
- * Port of a2a_server/creatify_video.py for use in the Next.js marketing site.
+ * Server-side client used by the Next.js video-pipeline routes.
  *
  * API Docs: https://docs.creatify.ai/api-reference
  *
