@@ -2647,7 +2647,7 @@ The response preserves the UI's OPA-role list, Keycloak-role list, missing-role
 list, and metadata fields.
 
 The Python role-catalog route and its response model are removed.
-User listing and role assignment remain under migration. Tests cover native
+Role assignment remains under migration. Tests cover native
 HTTP pagination/repeated-page rejection, permission denial, realm precedence,
 cross-realm tenant lookup, unmapped realms, and response filtering.
 
@@ -2671,3 +2671,29 @@ to the bounded initial catalog scan and per-request timeout.
 The Python synchronization route and response model are removed. Tests cover
 creation verification, conflicts, upstream failures, mismatched results,
 permission denial, realm selection, and repeated synchronization.
+
+### Keycloak user listing and role snapshots
+
+`GET /v1/admin/rbac/users` now uses native Rust to fetch Keycloak users and
+their direct realm roles. It retains `realm_name`, `search`, `limit` (1–200),
+and `offset` (0–1,000,000). The realm defaults to the verified identity's realm,
+then `KEYCLOAK_REALM`. The response total is the returned page size, matching
+the existing UI contract. Only explicit profile fields and role names are
+returned; arbitrary Keycloak attributes are excluded.
+
+Both admin permissions are required, and authorization is rechecked before
+every Keycloak request and before committing snapshots. A failed or malformed
+user/role lookup fails the whole request without overwriting stored roles.
+The read phase has a 30-second work budget plus the in-flight request timeout.
+
+For a mapped tenant, the handler compares the previously stored OPA roles,
+then commits all page snapshots in one tenant-scoped PostgreSQL transaction.
+`db_synced` describes that prior comparison; `metadata.postgres_synced`
+reports whether this request committed snapshots. Unmapped realms return
+null comparison status and do not persist snapshots. Role snapshots remain
+observations, not an authorization substitute for verified identity and OPA.
+
+The Python user-list route, response models, snapshot-read helper, and unused
+Keycloak user-list/role-read methods are removed. Native tests cover permission
+denial, malformed identities, pagination/search, profile filtering, durable
+snapshots, repeat reads, and upstream failure without snapshot replacement.

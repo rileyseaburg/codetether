@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from .database import RLS_ENABLED as DB_RLS_ENABLED, get_tenant_by_realm, tenant_scope
@@ -25,34 +25,6 @@ router = APIRouter(prefix='/v1/admin', tags=['Admin'])
 # ========================================
 # Response Models
 # ========================================
-
-
-class RBACUserSummary(BaseModel):
-    """User row in RBAC user management list."""
-
-    id: str
-    email: str
-    username: str
-    first_name: Optional[str] = None
-    last_name: Optional[str] = None
-    name: Optional[str] = None
-    enabled: bool = True
-    email_verified: bool = False
-    roles: List[str] = []
-    opa_roles: List[str] = []
-    db_opa_roles: List[str] = []
-    db_synced: Optional[bool] = None
-
-
-class RBACUserListResponse(BaseModel):
-    """Response model for RBAC user listing."""
-
-    realm_name: str
-    users: List[RBACUserSummary]
-    total: int
-    limit: int
-    offset: int
-    metadata: Dict[str, Any]
 
 
 class RBACUserRoleUpdateRequest(BaseModel):
@@ -119,41 +91,6 @@ async def _resolve_tenant_id_for_realm(
     if tenant and tenant.get('id'):
         return str(tenant['id'])
     return None
-
-
-async def _fetch_postgres_rbac_roles(
-    tenant_id: Optional[str], user_ids: List[str]
-) -> Dict[str, List[str]]:
-    if not tenant_id or not user_ids:
-        return {}
-
-    try:
-        async with tenant_scope(tenant_id) as conn:
-            rows = await conn.fetch(
-                """
-                SELECT user_id, roles
-                FROM rbac_user_roles
-                WHERE tenant_id = $1
-                  AND user_id = ANY($2::TEXT[])
-                """,
-                tenant_id,
-                user_ids,
-            )
-    except Exception as e:
-        logger.warning(f'Failed to fetch Postgres RBAC role snapshots: {e}')
-        return {}
-
-    role_map: Dict[str, List[str]] = {}
-    for row in rows:
-        roles = row['roles'] or []
-        role_map[str(row['user_id'])] = sorted(
-            {
-                role.strip()
-                for role in roles
-                if isinstance(role, str) and role.strip()
-            }
-        )
-    return role_map
 
 
 async def _upsert_postgres_rbac_roles(
@@ -251,117 +188,6 @@ def _load_policy_data_or_error() -> Dict[str, Any]:
         )
 
     return data
-
-
-@router.get('/rbac/users', response_model=RBACUserListResponse)
-async def list_rbac_users(
-    realm_name: Optional[str] = Query(default=None),
-    search: Optional[str] = Query(default=None),
-    limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
-    admin: UserSession = Depends(require_admin),
-    _: Dict[str, Any] = Depends(require_permission('admin:manage_users')),
-):
-    """List Keycloak users and their OPA-managed role assignments."""
-    resolved_realm = _resolve_realm_name(admin, realm_name)
-    service = KeycloakTenantService()
-    opa_roles = set(_opa_role_names())
-    tenant_id = await _resolve_tenant_id_for_realm(admin, resolved_realm)
-
-    try:
-        users = await service.list_realm_users(
-            resolved_realm, search=search, first=offset, max_results=limit
-        )
-    except KeycloakTenantServiceError as e:
-        raise HTTPException(status_code=502, detail=str(e)) from e
-
-    import asyncio
-
-    user_ids = [str(user.get('id')) for user in users if user.get('id')]
-    role_lists = await asyncio.gather(
-        *[
-            service.get_user_realm_roles(resolved_realm, user_id)
-            for user_id in user_ids
-        ],
-        return_exceptions=True,
-    )
-    roles_by_user_id: Dict[str, List[str]] = {}
-    for idx, role_list in enumerate(role_lists):
-        if isinstance(role_list, Exception):
-            roles_by_user_id[user_ids[idx]] = []
-        else:
-            roles_by_user_id[user_ids[idx]] = role_list
-
-    db_roles_by_user_id = await _fetch_postgres_rbac_roles(tenant_id, user_ids)
-    snapshots_to_upsert: List[Dict[str, Any]] = []
-
-    rows: List[RBACUserSummary] = []
-    for user in users:
-        user_id = str(user.get('id') or '')
-        user_roles = roles_by_user_id.get(user_id, [])
-        opa_user_roles = [role for role in user_roles if role in opa_roles]
-        db_opa_roles = [
-            role
-            for role in db_roles_by_user_id.get(user_id, [])
-            if role in opa_roles
-        ]
-        db_synced: Optional[bool]
-        if tenant_id:
-            db_synced = sorted(opa_user_roles) == sorted(db_opa_roles)
-        else:
-            db_synced = None
-        first_name = user.get('firstName')
-        last_name = user.get('lastName')
-        full_name = ' '.join(
-            part for part in [first_name, last_name] if isinstance(part, str) and part
-        ) or None
-        snapshots_to_upsert.append(
-            {
-                'user_id': user_id,
-                'email': str(user.get('email') or ''),
-                'roles': opa_user_roles,
-                'source': 'keycloak_sync',
-            }
-        )
-        rows.append(
-            RBACUserSummary(
-                id=user_id,
-                email=str(user.get('email') or ''),
-                username=str(user.get('username') or ''),
-                first_name=first_name,
-                last_name=last_name,
-                name=full_name,
-                enabled=bool(user.get('enabled', True)),
-                email_verified=bool(user.get('emailVerified', False)),
-                roles=user_roles,
-                opa_roles=opa_user_roles,
-                db_opa_roles=db_opa_roles,
-                db_synced=db_synced,
-            )
-        )
-
-    postgres_synced = await _upsert_postgres_rbac_roles(
-        tenant_id=tenant_id,
-        realm_name=resolved_realm,
-        entries=snapshots_to_upsert,
-        updated_by=admin.email,
-    )
-
-    return RBACUserListResponse(
-        realm_name=resolved_realm,
-        users=rows,
-        total=len(rows),
-        limit=limit,
-        offset=offset,
-        metadata={
-            'opa_roles': sorted(opa_roles),
-            'tenant_id': tenant_id,
-            'postgres_rls_enabled': DB_RLS_ENABLED,
-            'postgres_sync_enabled': bool(tenant_id),
-            'postgres_synced': postgres_synced,
-            'postgres_table': 'rbac_user_roles',
-        },
-    )
 
 
 @router.put('/rbac/users/{user_id}/roles', response_model=RBACUserRoleUpdateResponse)

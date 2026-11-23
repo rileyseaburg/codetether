@@ -137,7 +137,7 @@ impl<A: Authenticate> Runtime<A> {
         let conversion_stats = path == super::conversion_stats::PATH;
         let conversion_retry = path == super::conversion_retry::PATH;
         let funnel_state = path == super::funnel_state::PATH;
-        let admin_rbac = matches!(path, super::admin_rbac::ROLES | super::admin_rbac::SYNC);
+        let admin_rbac = matches!(path, super::admin_rbac::ROLES | super::admin_rbac::SYNC | super::admin_rbac_users::USERS);
         let admin_policy = super::admin_policy::matches(path);
         let admin_instance_control = super::admin_instance_control::matches(path);
         let admin_dashboard = matches!(path, super::admin_dashboard::DASHBOARD | super::admin_dashboard::INSTANCES);

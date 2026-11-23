@@ -679,3 +679,5 @@ mod admin_instance_delete;
 pub mod admin_policy;
 
 pub mod admin_rbac;
+
+pub mod admin_rbac_users;

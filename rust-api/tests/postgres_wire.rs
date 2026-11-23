@@ -2338,6 +2338,7 @@ fn exercise_conversation_runtime(
     exercise_admin_instance_delete(db,&runtime);
     exercise_admin_policy(&runtime);
     exercise_admin_rbac(&runtime);
+    exercise_admin_rbac_users(db,&runtime);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -11311,4 +11312,53 @@ fn exercise_admin_rbac<A>(runtime:&codetether_api::postgres::conversation_runtim
   fs::remove_dir_all(dir).unwrap();
   server.join().unwrap();
  });
+}
+
+fn exercise_admin_rbac_users<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+ use codetether_api::{json::{self,Object,Value},http::{Request,client::LocalClient},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{admin_rbac_users::{handle,USERS},loop_http::Services}};
+ struct Identity(&'static str);
+ impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{
+  let Value::Object(mut o)=json::parse(r#"{"user_id":"users-admin","tenant_id":"t1","realm_name":"r1","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap()else{panic!()};
+  o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)
+ }}
+ let services=||Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles};
+ let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
+ let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap();
+ let policy=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../policies/data.json");
+ let call=|target:&str,role|handle(&Request{method:"GET".into(),target:target.into(),headers:vec![],trailers:vec![],body:vec![]},&Identity(role),services(),&client,"r2",&policy);
+ assert_eq!(call(USERS,"viewer").status,403);
+ assert_eq!(call(&format!("{USERS}?limit=201"),"admin").status,422);
+ assert_eq!(call(&format!("{USERS}?search=x&search=y"),"admin").status,422);
+ std::thread::scope(|scope|{
+  let server=scope.spawn(||{
+   for step in 0..6{
+    let deadline=Instant::now()+Duration::from_secs(10);
+    let (mut socket,_)=loop{match listener.accept(){Ok(s)=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
+    socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let request=codetether_api::http::read_request(&mut std::io::BufReader::new(&socket)).unwrap();
+    let body=if step%2==0{
+     assert_eq!(request.target,"/admin/realms/r1/users?first=2&max=5&search=a%2Bb");
+     r#"[{"id":"native-rbac-user","email":"example@test.invalid","username":"example","firstName":"Example","lastName":"User","enabled":true,"emailVerified":true,"attributes":{"secret":"never-return"}}]"#
+    }else{
+     assert_eq!(request.target,"/admin/realms/r1/users/native-rbac-user/role-mappings/realm");
+     r#"[{"id":"role-viewer","name":"viewer","clientRole":false},{"id":"role-extra","name":"realm-extra","clientRole":false}]"#
+    };
+    codetether_api::http::write_response(&mut socket,&codetether_api::http::Response::json(if step==5{500}else{200},&json::parse(body).unwrap()),false).unwrap();
+   }
+  });
+  for synced in [false,true]{
+   let response=call(&format!("{USERS}?limit=5&offset=2&search=a%2Bb"),"admin");assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+   let source=std::str::from_utf8(&response.body).unwrap();assert!(!source.contains("never-return"));
+   let Value::Object(data)=json::parse(source).unwrap()else{panic!()};
+   let Some(Value::Array(users))=data.get("users")else{panic!()};let Value::Object(user)=&users[0]else{panic!()};
+   assert_eq!(user.get("db_synced"),Some(&Value::Bool(synced)));
+   assert_eq!(user.get("name"),Some(&Value::String("Example User".into())));
+   assert_eq!(user.get("opa_roles"),Some(&json::parse(r#"["viewer"]"#).unwrap()));
+  }
+  assert_eq!(call(&format!("{USERS}?limit=5&offset=2&search=a%2Bb"),"admin").status,503);
+  server.join().unwrap();
+ });
+ let mut c=db.connect();
+ assert_eq!(c.query("SELECT roles::text FROM rbac_user_roles WHERE tenant_id='t1' AND user_id='native-rbac-user'",&[]).unwrap().rows,vec![vec![Some("{viewer}".into())]]);
+ c.batch("DELETE FROM rbac_user_roles WHERE tenant_id='t1' AND user_id='native-rbac-user'").unwrap();
 }

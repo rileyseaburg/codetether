@@ -69,6 +69,9 @@ pub fn handle(
     fallback: &str,
     policy_path: &Path,
 ) -> Response {
+    if request.path() == super::admin_rbac_users::USERS {
+        return super::admin_rbac_users::handle(request, identity, services, client, fallback, policy_path);
+    }
     let user = match allowed(identity, &services) {
         Ok(u) => u,
         Err(e) => return failed(e),
