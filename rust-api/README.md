@@ -377,8 +377,14 @@ a result, and update receipts must retain the known check ID.
 It pins tenant and subject, requires a live workflow-state callback, and checks
 token validity and workspace policy before sending. Update preflight verifies
 the remote check before PATCHing. Known rejections, uncertain responses, and
-failed result commits remain distinct. Task-lifecycle wiring for rich Checks
-remains pending.
+failed result commits remain distinct.
+`Runtime::report_github_task_check` uses the same trusted admission/task/run
+snapshot as commit statuses. It creates a check for the first observed phase,
+then updates only the confirmed native check ID. Each phase has a deterministic
+operation key. Replays verify identity and non-timestamp payload fields and
+return the recorded outcome without another write, so a regenerated fallback
+timestamp does not cause duplicate publication. Snapshot equality is rechecked
+throughout a new publication attempt. Rich-check batch scheduling remains pending.
 `github::check_redaction` supplies bounded text and recursive metadata filters
 for that renderer. It removes URL user information and sensitive query values,
 common GitHub tokens, credential assignments, private-key blocks, and sensitive

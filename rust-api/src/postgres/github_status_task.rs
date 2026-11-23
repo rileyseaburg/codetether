@@ -24,12 +24,35 @@ pub struct Prepared {
     pub operation: String,
     pub publication: Publication,
 }
+pub(super) struct Snapshot {
+    pub suffix: String,
+    pub plan: check_plan::Plan,
+}
 pub fn prepare(
     config: &Config,
     binding: &Binding<'_>,
     task_id: &str,
-    mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<Prepared, Error> {
+    let snapshot = prepare_plan(
+        config,
+        binding,
+        task_id,
+        &Timestamp::now_naive_utc().map_err(|_| Error::Unavailable)?,
+        authorize,
+    )?;
+    Ok(Prepared {
+        operation: format!("status:{}", snapshot.suffix),
+        publication: Publication::from_plan(&snapshot.plan).map_err(|_| Error::Invalid)?,
+    })
+}
+pub(super) fn prepare_plan(
+    config: &Config,
+    binding: &Binding<'_>,
+    task_id: &str,
+    now: &Timestamp,
+    mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Snapshot, Error> {
     if task_id.is_empty() || task_id.len() > 100 || task_id.chars().any(char::is_control) {
         return Err(Error::Invalid);
     }
@@ -94,17 +117,10 @@ pub fn prepare(
         | (Some("cancelled"), Some("cancelled")) => (Phase::Completed, "completed"),
         _ => return Err(Error::Conflict),
     };
-    let plan = check_plan::build(
-        &task,
-        metadata,
-        phase,
-        &Timestamp::now_naive_utc().map_err(|_| Error::Unavailable)?,
-    )
-    .map_err(|_| Error::Invalid)?;
-    let publication = Publication::from_plan(&plan).map_err(|_| Error::Invalid)?;
-    let prepared = Prepared {
-        operation: format!("status:{task_id}:{run_id}:{label}"),
-        publication,
+    let plan = check_plan::build(&task, metadata, phase, now).map_err(|_| Error::Invalid)?;
+    let prepared = Snapshot {
+        suffix: format!("{task_id}:{run_id}:{label}"),
+        plan,
     };
     authorize(&workspace)?;
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
