@@ -37,3 +37,4 @@ pub mod merge_observation;
 pub mod merge_transport;
 
 pub mod job_environment;
+pub mod job_reclamation;

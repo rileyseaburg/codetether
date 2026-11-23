@@ -22,7 +22,7 @@ fn child<'a>(o: &'a Object, k: &str) -> Result<&'a Object, Error> {
         _ => Err(Error::Unavailable),
     }
 }
-fn branch(s: &str) -> bool {
+pub(super) fn branch(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= 1024
         && !s.starts_with('-')

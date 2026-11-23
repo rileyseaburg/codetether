@@ -156,3 +156,119 @@ fn rejected_input_and_revoked_authority_prevent_network_access() {
     ));
     handle.join().unwrap();
 }
+
+fn audit(s: &str) -> codetether_api::json::Object {
+    let Value::Object(o) = codetether_api::json::parse(s).unwrap() else {
+        panic!()
+    };
+    o
+}
+const LOCAL_AUDIT: &str = r#"{"workspace_clean":true,"stash_empty":true,"audit_diagnostic":"audit_local_refs_only","local_branch_heads":{"refs/heads/repair":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#;
+const REPAIR: &str =
+    r#"{"name":"repair","commit":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#;
+const AHEAD: &str =
+    r#"{"name":"repair","commit":{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}"#;
+const COMPARE: &str = "/api/v1/repos/org/repo/compare/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+#[test]
+fn cleanup_requires_remote_reachability_not_commit_existence() {
+    for (body, expected) in [
+        (r#"{"total_commits":0,"commits":[]}"#, true),
+        (r#"{"total_commits":1,"commits":[{}]}"#, false),
+        (r#"{"total_commits":0,"commits":[{}]}"#, false),
+    ] {
+        let mut replies = vec![
+            ("/api/v1/repos/org/repo/branches/repair", 200, AHEAD),
+            (COMPARE, 200, body),
+        ];
+        if !expected {
+            replies.extend([
+                ("/api/v1/repos/org/repo", 200, REPO),
+                ("/api/v1/repos/org/repo/branches/main", 404, "{}"),
+            ]);
+        }
+        let (client, handle) = server(replies);
+        assert_eq!(
+            client
+                .job_audit_remote(&audit(LOCAL_AUDIT), None, || Ok(()))
+                .unwrap(),
+            expected
+        );
+        handle.join().unwrap();
+    }
+}
+#[test]
+fn cleanup_checks_all_branches_and_permits_unpushed_base_only_branch() {
+    let evidence = audit(
+        r#"{"workspace_clean":true,"stash_empty":true,"audit_diagnostic":"audit_local_refs_only","local_branch_heads":{"refs/heads/repair":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","refs/heads/topic":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}"#,
+    );
+    let (client, handle) = server(vec![
+        ("/api/v1/repos/org/repo/branches/repair", 200, REPAIR),
+        ("/api/v1/repos/org/repo/branches/topic", 404, "{}"),
+        ("/api/v1/repos/org/repo", 200, REPO),
+        (
+            "/api/v1/repos/org/repo/branches/main",
+            200,
+            r#"{"name":"main","commit":{"id":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}"#,
+        ),
+    ]);
+    assert!(client.job_audit_remote(&evidence, None, || Ok(())).unwrap());
+    handle.join().unwrap();
+}
+#[test]
+fn cleanup_rejects_malformed_dirty_or_untrusted_local_audits_without_requests() {
+    let (client, handle) = server(vec![]);
+    for (key, value) in [
+        ("workspace_clean", Value::Bool(false)),
+        ("stash_empty", Value::Bool(false)),
+        ("audit_diagnostic", Value::String("unchecked".into())),
+        ("local_branch_heads", Value::String("invalid".into())),
+        (
+            "local_branch_heads",
+            Value::Object(audit(
+                r#"{"refs/remotes/origin/main":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#,
+            )),
+        ),
+    ] {
+        let mut evidence = audit(LOCAL_AUDIT);
+        evidence.insert(key.into(), value);
+        assert!(
+            !client
+                .job_audit_remote(&evidence, None, || panic!(
+                    "no network authorization for invalid audit"
+                ))
+                .unwrap()
+        );
+    }
+    handle.join().unwrap();
+}
+#[test]
+fn cleanup_legacy_audit_is_conservative_and_rechecks_authorization() {
+    let evidence =
+        audit(r#"{"cleanup_eligible":true,"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}"#);
+    let (client, handle) = server(vec![("/api/v1/repos/org/repo/branches/repair", 200, AHEAD)]);
+    assert!(
+        !client
+            .job_audit_remote(&evidence, Some("repair"), || Ok(()))
+            .unwrap()
+    );
+    handle.join().unwrap();
+    let (client, handle) = server(vec![(
+        "/api/v1/repos/org/repo/branches/repair",
+        200,
+        REPAIR,
+    )]);
+    let mut checks = 0;
+    assert!(matches!(
+        client.job_audit_remote(&audit(LOCAL_AUDIT), None, || {
+            checks += 1;
+            if checks == 2 {
+                Err(Error::Unavailable)
+            } else {
+                Ok(())
+            }
+        }),
+        Err(Error::Unavailable)
+    ));
+    assert_eq!(checks, 2);
+    handle.join().unwrap();
+}

@@ -4509,3 +4509,23 @@ response, recovery without duplicate submission, revoked tenant ownership,
 head mismatch before admission and preservation of SPIRE initialization.
 Scheduler wiring, terminal observation/cleanup and controller cutover remain
 unfinished; the Python finite-Job controller is still active.
+
+Finite-Job cleanup now has native decision and remote-proof components.
+`task_jobs::terminal::observe` collects bounded container termination messages,
+retains prior evidence when no new evidence exists, and never treats Job
+completion as task success. It reports a failure for a still-active task whose
+Job ended. Read-only work and absent Pods can release terminal tasks; failed
+coding work needs positive evidence that initialization failed before the
+worker started. Completed coding work requires a successful remote Git audit.
+The caller must supply a complete, ownership-checked Pod list, persist the
+observation, and recheck authorization before applying any cleanup patch.
+
+`Client::job_audit_remote` verifies every recorded local branch against current
+Forgejo refs. An exact tip match or a reverse comparison with zero commits
+proves reachability; an unpushed base-only branch may instead be reachable from
+the repository's verified default branch. Dirty workspaces, nonempty stashes,
+malformed audits, and more than 32 branches cannot authorize reclamation.
+Legacy audits retain their stricter exact-tip rule. Reads check authorization
+before and after HTTP requests; API failures do not become proof of durability.
+These components do not yet run the cleanup loop: Pod transport, transactional
+evidence storage, TTL patching and scheduler integration remain outstanding.
