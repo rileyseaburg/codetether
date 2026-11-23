@@ -3958,3 +3958,44 @@ Both retry runtime entry points verify the current PR head and permissions.
 The progression integration covers a second attempt reusing the original diff.
 Automatic retry signaling from settled CI checks, retry-window scheduling,
 older-head cleanup, and remote cancellation-status publication still remain.
+
+The application-owned Forgejo worker can now schedule review owners directly.
+Add `review_owners` to the file selected by
+`CODETETHER_FORGEJO_PUBLICATION_FILE`:
+
+```json
+{
+  "address": "127.0.0.1:3000",
+  "forgejo_token_file": "/run/secrets/forgejo-token",
+  "service_token_file": "/run/secrets/review-service-token",
+  "interval_seconds": 15,
+  "bindings": [],
+  "review_owners": [
+    {
+      "tenant_id": "tenant-id",
+      "workspace_id": "workspace-id",
+      "repository": "owner/repository",
+      "pr_number": 9,
+      "worker": "read-only-review-worker",
+      "model": "provider:model"
+    }
+  ]
+}
+```
+
+These entries explicitly enroll PRs. Each serial tick reads the current PR,
+cancels obsolete live owners within the configured tenant/workspace, creates or
+attaches to the current owner, activates an eligible retry, and advances review
+work. Closed PRs cancel live owners in that scope. Empty publication bindings
+are allowed when owner jobs exist. Duplicate PR enrollment and overlapping
+legacy review jobs are rejected.
+
+Credentials are reloaded between jobs; service identity is pinned at startup
+and revocation stops the worker. A deferred PR does not prevent other enrolled
+PRs from receiving ticks. Shutdown uses the existing worker wakeup and join.
+The existing application startup loads this configuration after migrations.
+
+This supplies background scheduling for explicitly enrolled PRs. Webhook-driven
+enrollment, CI-triggered retries, recovery coding workflows, and remote
+cancellation-status publication still require migration before removing the
+Python review-owner integration.

@@ -34,6 +34,11 @@ impl Worker {
                     .ok_or("Forgejo service identity missing")?,
             );
         }
+        let mut owner_subjects=Vec::new();
+        for job in &config.owners {
+            let user=verified(&host,&request,&job.tenant).map_err(|_|"Forgejo owner service credential verification failed")?;
+            owner_subjects.push(user.get("user_id").cloned().ok_or("Forgejo owner service identity missing")?);
+        }
         token(&config).map_err(|_| "Forgejo token unavailable")?;
         drop(host);
         let stop = Arc::new((Mutex::new(false), Condvar::new()));
@@ -142,6 +147,18 @@ impl Worker {
                                 return;
                             }
                             Err(error) => eprintln!("Forgejo publication deferred: {error:?}"),
+                        }
+                    }
+                    for (job,subject) in config.owners.iter().zip(&owner_subjects) {
+                        if stopped(&signal) {return;}
+                        let Some(host)=runtime.upgrade() else {return;};
+                        let Ok(request)=credential(&config) else {eprintln!("Forgejo owner worker halted: credential unavailable");return;};
+                        let Ok(user)=verified(&host,&request,&job.tenant) else {eprintln!("Forgejo owner worker halted: credential rejected");return;};
+                        if user.get("user_id")!=Some(subject) {eprintln!("Forgejo owner worker halted: identity changed");return;}
+                        let Ok(token)=token(&config) else {eprintln!("Forgejo owner worker halted: token unavailable");return;};
+                        let Ok(client)=crate::forgejo::client::Client::new(config.address,&token,&job.repository,1) else {return;};
+                        if let Err(error)=host.tick_forgejo_owner(job,&client,&request) {
+                            eprintln!("Forgejo owner tick deferred: {error:?}");
                         }
                     }
                     let (lock, wake) = &*signal;

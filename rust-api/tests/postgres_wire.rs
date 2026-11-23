@@ -2575,6 +2575,7 @@ fn exercise_conversation_runtime(
     exercise_forgejo_worker(db, &runtime);
     exercise_forgejo_review_owner(db, &runtime);
     exercise_forgejo_owner_progress(db, &runtime);
+    exercise_forgejo_owner_scheduler(db, &runtime);
     calls.store(0, Ordering::SeqCst);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -14464,4 +14465,77 @@ fn forgejo_retry_requests_are_consumed_once() {
     assert_eq!(retry::activate(&config,&scope,|_|Ok(())).unwrap(),None);
     retry::request(&config,&scope,6,|_|Ok(())).unwrap();
     assert_eq!(retry::activate(&config,&scope,|_|Ok(())).unwrap(),Some(3));
+}
+
+fn exercise_forgejo_owner_scheduler<A: codetether_api::postgres::conversation_runtime::Authenticate + Send + Sync + 'static>(
+    db:&Database,runtime:&std::sync::Arc<codetether_api::postgres::conversation_runtime::Runtime<A>>,
+) {
+    use codetether_api::{forgejo::{config::Config,owner_identity::identities},postgres::forgejo_worker::Worker,json::{self,Value}};
+    use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+    let mut c=db.connect();
+    let added=c.query("INSERT INTO users(id,email,password_hash,tenant_id,status,tasks_limit,concurrency_limit) VALUES('test','scheduler@example.test','unused','t1','active',1000,1000) ON CONFLICT(id) DO NOTHING",&[]).unwrap().command=="INSERT 0 1";
+    c.batch(r#"INSERT INTO workers(worker_id,name,tenant_id,capabilities) VALUES('scheduler-worker','scheduler-worker','t1','["review-readonly"]');
+      INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES('obsolete-scheduled-owner','t1','w1','T','P','working','{"source":"forgejo-review-owner","review_owner":true,"repo":"owner/repo","pr_number":9,"pr_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}');"#).unwrap();
+    let folder=directory("owner-scheduler");let service=folder.join("service");let token=folder.join("token");let configuration=folder.join("config.json");
+    fs::write(&service,"synthetic-test-credential").unwrap();fs::write(&token,"synthetic").unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();let address=listener.local_addr().unwrap();
+    fs::write(&configuration,format!(r#"{{"address":"{address}","forgejo_token_file":"{}","service_token_file":"{}","interval_seconds":1,"bindings":[],"review_owners":[{{"tenant_id":"t1","workspace_id":"w1","repository":"owner/repo","pr_number":9,"worker":"scheduler-worker","model":"provider:model"}}]}}"#,token.display(),service.display())).unwrap();
+    let stop=Arc::new(AtomicBool::new(false));let stopped=stop.clone();
+    let server=std::thread::spawn(move || {
+        let mut posts=0;
+        while !stopped.load(Ordering::SeqCst) {
+            let socket=match listener.accept() {
+                Ok((s,_))=>s,
+                Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{std::thread::sleep(Duration::from_millis(5));continue},
+                Err(e)=>panic!("{e}"),
+            };
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();
+            let path=request.target.as_str();
+            let (code,body)=if request.method=="POST" {
+                posts+=1;
+                let Value::Object(mut p)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
+                let code=if path.ends_with("/reviews") {
+                    assert_eq!(p.remove("event"),Some(Value::String("COMMENT".into())));p.insert("state".into(),Value::String("COMMENT".into()));200
+                } else {
+                    assert!(path.contains("/statuses/"));let state=p.remove("state").unwrap();p.insert("status".into(),state);201
+                };
+                p.insert("id".into(),(posts as u64).into());(code,json::encode(&Value::Object(p)))
+            } else {
+                assert_eq!(request.method,"GET");
+                (200,if path.ends_with("/pulls/9") {
+                    r#"{"number":9,"state":"open","head":{"sha":"1234567890123456789012345678901234567890","ref":"work"},"base":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"title":"Change","body":"Details","html_url":"https://forgejo.example/pr/9"}"#.into()
+                }else if path.ends_with(".diff"){"+change\n".into()}
+                else if path.contains("/status?"){r#"{"total_count":0,"sha":"","statuses":[]}"#.into()}
+                else {assert!(path.contains("/reviews?"));"[]".into()})
+            };
+            write!(reader.get_mut(),"HTTP/1.1 {code} Response\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+        posts
+    });
+    let mut worker=Worker::start(Arc::downgrade(runtime),Config::load(&configuration).unwrap()).unwrap();
+    let (owner,_)=identities("owner/repo",9,"1234567890123456789012345678901234567890").unwrap();
+    let deadline=Instant::now()+Duration::from_secs(30);
+    loop {
+        c.query("UPDATE tasks SET status='completed',result=jsonb_build_object('reviewed_chunk_sha256',metadata->>'review_chunk_sha256','summary','Evidence','verdict','APPROVED','findings','[]'::jsonb)::text WHERE metadata->>'review_owner_id'=$1",&[Some(&owner)]).unwrap();
+        c.query("UPDATE task_runs SET status='completed' WHERE task_id IN (SELECT task_id FROM forgejo_review_chunk_admissions WHERE owner_task_id=$1)",&[Some(&owner)]).unwrap();
+        if c.query("SELECT status FROM tasks WHERE id=$1",&[Some(&owner)]).unwrap().rows==vec![vec![Some("completed".into())]] {break;}
+        assert!(!worker.is_finished(),"scheduler unexpectedly stopped");assert!(Instant::now()<deadline,"owner scheduler did not complete");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(c.query("SELECT status FROM tasks WHERE id='obsolete-scheduled-owner'",&[]).unwrap().rows,vec![vec![Some("cancelled".into())]]);
+    fs::write(&service,"revoked").unwrap();
+    let deadline=Instant::now()+Duration::from_secs(10);
+    while !worker.is_finished() {assert!(Instant::now()<deadline,"scheduler did not stop on revocation");std::thread::sleep(Duration::from_millis(20));}
+    worker.shutdown();stop.store(true,Ordering::SeqCst);assert_eq!(server.join().unwrap(),3);
+    c.query("DELETE FROM task_runs WHERE task_id IN (SELECT task_id FROM forgejo_review_chunk_admissions WHERE owner_task_id=$1)",&[Some(&owner)]).unwrap();
+    c.query("DELETE FROM tasks WHERE metadata->>'review_owner_id'=$1",&[Some(&owner)]).unwrap();
+    for table in ["forgejo_review_chunk_admissions","forgejo_review_decisions","forgejo_owner_pending","forgejo_owner_deadlines","forgejo_owner_retries"] {
+        c.query(&format!("DELETE FROM {table} WHERE owner_task_id=$1"),&[Some(&owner)]).unwrap();
+    }
+    c.query("DELETE FROM tasks WHERE id=$1 OR id='obsolete-scheduled-owner'",&[Some(&owner)]).unwrap();
+    c.batch("DELETE FROM workers WHERE worker_id='scheduler-worker'").unwrap();
+    if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
+    fs::remove_dir_all(folder).unwrap();
 }

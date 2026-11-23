@@ -22,7 +22,10 @@ pub fn cancel(
         return Err(Error::Invalid);
     };
     if attempt == 0
-        || meta.get("review_attempt") != Some(&attempt.into())
+        || match meta.get("review_attempt") {
+            Some(value) => value != &attempt.into(),
+            None => attempt != 1,
+        }
         || !matches!(
             text(&owner, "status")?,
             Some("working" | "pending" | "running" | "cancelled")

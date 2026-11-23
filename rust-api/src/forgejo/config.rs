@@ -30,12 +30,21 @@ pub(crate) struct Review {
     pub(crate) priority: u32,
     pub(crate) timeout: u32,
 }
+pub(crate) struct OwnerReview {
+    pub(crate) tenant: String,
+    pub(crate) workspace: String,
+    pub(crate) repository: String,
+    pub(crate) number: u64,
+    pub(crate) worker: String,
+    pub(crate) model: String,
+}
 pub struct Config {
     pub(crate) address: SocketAddr,
     pub(crate) forgejo_token: PathBuf,
     pub(crate) service_token: PathBuf,
     pub(crate) interval: Duration,
     pub(crate) bindings: Vec<Binding>,
+    pub(crate) owners: Vec<OwnerReview>,
 }
 impl Config {
     pub fn from_environment() -> Result<Option<Self>, String> {
@@ -51,8 +60,13 @@ impl Config {
         Self::parse(&source).map_err(|_| "invalid Forgejo publication configuration".into())
     }
     fn parse(source: &str) -> Result<Self, ()> {
-        let Value::Object(root) = json::parse(source).map_err(|_| ())? else {
+        let Value::Object(mut root) = json::parse(source).map_err(|_| ())? else {
             return Err(());
+        };
+        let owner_rows = match root.remove("review_owners") {
+            None => Vec::new(),
+            Some(Value::Array(rows)) if rows.len()<=128 => rows,
+            _ => return Err(()),
         };
         fields(
             &root,
@@ -80,7 +94,7 @@ impl Config {
         let Some(Value::Array(rows)) = root.get("bindings") else {
             return Err(());
         };
-        if rows.is_empty() || rows.len() > 128 {
+        if (rows.is_empty() && owner_rows.is_empty()) || rows.len()+owner_rows.len() > 128 {
             return Err(());
         }
         let mut bindings = Vec::new();
@@ -191,12 +205,30 @@ impl Config {
                 review,
             });
         }
+        let mut owners=Vec::new();
+        let mut owner_keys=std::collections::BTreeSet::new();
+        for row in owner_rows {
+            let Value::Object(row)=row else {return Err(())};
+            fields(&row,&["tenant_id","workspace_id","repository","pr_number","worker","model"])?;
+            let tenant=string(&row,"tenant_id")?.to_owned();
+            let workspace=string(&row,"workspace_id")?.to_owned();
+            let repository=string(&row,"repository")?.to_owned();
+            let number=number(&row,"pr_number")?;
+            let worker=string(&row,"worker")?.to_owned();
+            let model=string(&row,"model")?.to_owned();
+            super::client::Client::new(address,"validation-only",&repository,1).map_err(|_|())?;
+            if number==0 || number>i64::MAX as u64 || worker.len()>255 || model.len()>255
+                || !owner_keys.insert((repository.clone(),number))
+                || bindings.iter().any(|b| b.repository==repository && b.review.as_ref().is_some_and(|r|r.number==number)) {return Err(())}
+            owners.push(OwnerReview{tenant,workspace,repository,number,worker,model});
+        }
         Ok(Self {
             address,
             forgejo_token,
             service_token,
             interval: Duration::from_secs(interval),
             bindings,
+            owners,
         })
     }
 }
@@ -245,6 +277,18 @@ fn number(object: &Object, key: &str) -> Result<u64, ()> {
 mod tests {
     use super::*;
     const VALID: &str = r#"{"address":"127.0.0.1:3000","forgejo_token_file":"/run/forgejo-token","service_token_file":"/run/service-token","interval_seconds":20,"bindings":[{"tenant_id":"t","task_id":"task","repository":"owner/repo","remote_task_id":1}]}"#;
+    #[test]
+    fn owner_jobs_are_explicit_bounded_and_unique() {
+        let source=r#"{"address":"127.0.0.1:3000","forgejo_token_file":"/run/f","service_token_file":"/run/s","interval_seconds":15,"bindings":[],"review_owners":[{"tenant_id":"t","workspace_id":"w","repository":"owner/repo","pr_number":9,"worker":"safe","model":"provider:model"}]}"#;
+        let config=Config::parse(source).unwrap();
+        assert_eq!(config.owners.len(),1);assert!(config.bindings.is_empty());
+        assert!(Config::parse(&source.replace("\"pr_number\":9","\"pr_number\":0")).is_err());
+        assert!(Config::parse(&source.replace("\"worker\":\"safe\"","\"typo\":\"safe\"")).is_err());
+        let mut root=match json::parse(source).unwrap() {Value::Object(o)=>o,_=>panic!()};
+        let Value::Array(mut rows)=root.remove("review_owners").unwrap() else {panic!()};
+        rows.push(rows[0].clone());root.insert("review_owners".into(),Value::Array(rows));
+        assert!(Config::parse(&json::encode(&Value::Object(root))).is_err());
+    }
     #[test]
     fn strict_configuration_requires_unique_trusted_destinations() {
         let config = Config::parse(VALID).unwrap();
