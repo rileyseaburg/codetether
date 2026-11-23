@@ -4032,3 +4032,23 @@ requires the same open, ready PR head, current attempt, cancellation fence, and
 current authorization; completed reviews cannot be overwritten through this path.
 Cancelling chunks while keeping their owner active does not publish cancellation:
 that owner still proceeds to its blocked review result.
+
+Signed review-event intake now has a native runtime entry point,
+`accept_forgejo_review_event`. It follows the existing
+[Forgejo webhook protocol](https://forgejo.org/docs/latest/user/repository/webhooks/):
+HMAC-SHA256 over the exact request body, with Forgejo or Gitea signature/event
+headers. Duplicate or conflicting headers are rejected. It supports review
+creation/synchronization, explicit review requests, and closure; bot-authored
+review requests are ignored.
+
+The endpoint binding supplies the tenant, repository, workspace, worker, and
+model. Intake verifies service identity and automation/workspace authorization
+before atomically persisting enrollment and an immutable event receipt. Receipt
+identity uses the signed body digest, so replacing an unsigned delivery ID cannot
+trigger another retry. Replays return the existing receipt; changing the binding
+for an enrolled PR requires explicit reconciliation instead of silently moving
+its work.
+
+This is durable intake infrastructure, not yet the public webhook cutover.
+HTTP route wiring and consumption of these receipts by the review scheduler
+remain necessary; the Python webhook handler remains in place until then.

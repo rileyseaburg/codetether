@@ -794,3 +794,5 @@ pub mod forgejo_owner_retry;
 pub mod forgejo_owner_job;
 
 pub mod forgejo_owner_ci;
+
+pub mod forgejo_review_inbox;

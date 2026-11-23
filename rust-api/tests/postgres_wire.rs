@@ -2576,6 +2576,7 @@ fn exercise_conversation_runtime(
     exercise_forgejo_review_owner(db, &runtime);
     exercise_forgejo_owner_progress(db, &runtime);
     exercise_forgejo_owner_scheduler(db, &runtime);
+    exercise_forgejo_review_intake(db, &runtime);
     calls.store(0, Ordering::SeqCst);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -14626,4 +14627,60 @@ fn forgejo_ci_retry_is_atomic_and_deduplicated() {
 
     assert_eq!(c.query("SELECT requested_epoch::text FROM forgejo_owner_retries",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
     assert_eq!(c.query("SELECT states->>'CI',requested_epoch::text FROM forgejo_owner_ci_retries",&[]).unwrap().rows,vec![vec![Some("failure".into()),Some("2".into())]]);
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; signed review event intake"]
+fn forgejo_review_intake_is_atomic_and_deduplicated() {
+    use codetether_api::{forgejo::webhook,postgres::{forgejo_review_inbox::{self as inbox,Binding},usage,execution_claim::Error},http::{Request,Header}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('inbox-tenant','inbox'); INSERT INTO workspaces(id,tenant_id,name,path) VALUES('inbox-workspace','inbox-tenant','Inbox','/inbox')").unwrap();
+    let mut request=Request{method:"POST".into(),target:"/v1/webhooks/forgejo".into(),headers:vec![
+        Header{name:"X-Forgejo-Event".into(),value:"pull_request".into()},
+        Header{name:"X-Forgejo-Signature".into(),value:"0bf16c2b5912f7ba391a02c2d9d5eb67bd9ea45aacd9d534b72927defced23e1".into()},
+    ],trailers:vec![],body:br#"{"action":"opened","repository":{"full_name":"owner/repo"},"pull_request":{"number":9}}"#.to_vec()};
+    let event=webhook::verify(&request,b"synthetic-webhook-secret").unwrap().unwrap();
+    let binding=Binding{tenant:"inbox-tenant",repository:"owner/repo",workspace:"inbox-workspace",worker:"safe-reviewer",model:"provider:model"};
+    let mut calls=0;
+    assert!(matches!(inbox::accept(&config,&binding,&event,|_|{calls+=1;if calls==2 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    for table in ["forgejo_review_inbox","forgejo_review_enrollments"] {
+        assert_eq!(c.query(&format!("SELECT count(*)::text FROM {table}"),&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    }
+    assert!(inbox::accept(&config,&binding,&event,|_|Ok(())).unwrap());
+    request.headers.push(Header{name:"X-Forgejo-Delivery".into(),value:"different-unsigned-delivery".into()});
+    let replay=webhook::verify(&request,b"synthetic-webhook-secret").unwrap().unwrap();
+    assert!(!inbox::accept(&config,&binding,&replay,|_|Ok(())).unwrap());
+    let changed=Binding{model:"other:model",..binding};
+    assert!(matches!(inbox::accept(&config,&changed,&event,|_|Ok(())),Err(Error::Conflict)));
+    let other=Binding{tenant:"other",..binding};
+    assert!(matches!(inbox::accept(&config,&other,&event,|_|Ok(())),Err(Error::Forbidden)));
+    let wrong=Binding{repository:"other/repo",..binding};
+    assert!(matches!(inbox::accept(&config,&wrong,&event,|_|Ok(())),Err(Error::Invalid)));
+    assert_eq!(c.query("SELECT action,consumed_at IS NULL FROM forgejo_review_inbox",&[]).unwrap().rows,vec![vec![Some("reconcile".into()),Some("t".into())]]);
+    assert_eq!(c.query("SELECT model FROM forgejo_review_enrollments",&[]).unwrap().rows,vec![vec![Some("provider:model".into())]]);
+}
+
+fn exercise_forgejo_review_intake<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>) {
+    use codetether_api::{postgres::{forgejo_review_inbox::Binding,execution_claim::Error},http::{Request,Header}};
+    let mut c=db.connect();
+    let added=c.query("INSERT INTO users(id,email,password_hash,tenant_id,status,tasks_limit,concurrency_limit) VALUES('test','inbox@example.test','unused','t1','active',1000,1000) ON CONFLICT(id) DO NOTHING",&[]).unwrap().command=="INSERT 0 1";
+    let mut request=Request{method:"POST".into(),target:"/v1/webhooks/forgejo".into(),trailers:vec![],headers:vec![
+        Header{name:"X-Forgejo-Event".into(),value:"pull_request".into()},
+        Header{name:"X-Forgejo-Signature".into(),value:"0bf16c2b5912f7ba391a02c2d9d5eb67bd9ea45aacd9d534b72927defced23e1".into()},
+    ],body:br#"{"action":"opened","repository":{"full_name":"owner/repo"},"pull_request":{"number":9}}"#.to_vec()};
+    let mut credential=Request{method:"POST".into(),target:"/".into(),trailers:vec![],headers:vec![],body:vec![]};
+    let binding=Binding{tenant:"t1",repository:"owner/repo",workspace:"w1",worker:"safe-reviewer",model:"provider:model"};
+    assert!(matches!(runtime.accept_forgejo_review_event(&binding,&request,b"synthetic-webhook-secret",&credential),Err(Error::Forbidden)));
+    credential.headers.push(Header{name:"Authorization".into(),value:"Bearer synthetic-test-credential".into()});
+    assert_eq!(runtime.accept_forgejo_review_event(&binding,&request,b"synthetic-webhook-secret",&credential).unwrap(),Some(true));
+    assert_eq!(runtime.accept_forgejo_review_event(&binding,&request,b"synthetic-webhook-secret",&credential).unwrap(),Some(false));
+    let foreign=Binding{workspace:"w2",..binding};
+    assert!(matches!(runtime.accept_forgejo_review_event(&foreign,&request,b"synthetic-webhook-secret",&credential),Err(Error::Forbidden)));
+    request.body.push(b' ');
+    assert!(matches!(runtime.accept_forgejo_review_event(&binding,&request,b"synthetic-webhook-secret",&credential),Err(Error::Forbidden)));
+    c.batch("DELETE FROM forgejo_review_inbox WHERE tenant_id='t1'; DELETE FROM forgejo_review_enrollments WHERE tenant_id='t1'").unwrap();
+    if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
 }
