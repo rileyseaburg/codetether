@@ -10056,7 +10056,20 @@ The worker runs the full admitted repository workflow, including progress,
 review and completion handling; `auto_merge` must explicitly enable merges.
 Shutdown signals every worker before joining its in-flight cycle.
 
-The host configuration and denied-identity lifecycle are tested. A complete
-configured workflow through Vault and the GitHub gateway still needs end-to-end
-verification before the remaining Python progress service is removed. Do not
-enable both progress publishers for the same work.
+The configured progress path is tested through the actual API executable,
+PostgreSQL, OPA, and local Vault/GitHub gateways. The test performs real RSA
+signing with an ephemeral test key, checks each outbound credential, confirms
+one progress comment, expires the service token, and restarts the executable
+to verify that the durable ledger suppresses duplicate comments. Run it with:
+
+```bash
+cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test postgres_wire \
+  executable_github_worker_signs_and_publishes_progress_once -- --ignored --exact
+```
+
+This requires Docker with the local `postgres:16-alpine` image, OPA, and Node
+(for the test signer's built-in crypto). No production service is contacted.
+The test covers progress for a native admitted task, not every workflow
+transition or legacy run lacking an admission. Those paths still need coverage
+and a cutover decision before removing the remaining Python progress service.
+Do not enable both progress publishers for the same work.

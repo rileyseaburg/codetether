@@ -21617,3 +21617,12 @@ fn native_rule_events_resume_without_duplicate_tasks() {
 fn executable_event_recovery_uses_pinned_signed_identity() {
     exercise_executable_service("events");
 }
+
+#[path = "support/github_host.rs"]
+mod github_host_support;
+
+#[test]
+#[ignore = "requires Docker, postgres:16-alpine, OPA and Node; configured native GitHub worker"]
+fn executable_github_worker_signs_and_publishes_progress_once() {
+    github_host_support::exercise();
+}
