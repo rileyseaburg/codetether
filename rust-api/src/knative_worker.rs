@@ -216,3 +216,5 @@ pub mod volume;
 pub mod configmap;
 
 pub mod delete;
+
+pub mod inventory;

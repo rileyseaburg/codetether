@@ -3457,3 +3457,21 @@ Runtime status retains cycle count, the latest report, and the latest error.
 This timer processes native provisioning receipts only. It does not supersede
 legacy/orphan discovery yet, and the Python garbage collector remains pending
 that migration. Do not enable both collectors against the same workers.
+
+`knative_worker::inventory::Pager` adds bounded Service discovery for the
+remaining legacy/orphan cleanup migration. It uses the Knative Serving v1 list
+endpoint with an explicit namespace, tenant/session label selector, and 1–128
+items per page. Continuation tokens are percent-encoded. Each page validates
+resource ownership, Service identity, UID/version, creation/deletion timestamps,
+and the existing readiness observation rules. Duplicate sessions, repeated
+continuation tokens, changed collection versions, malformed responses, and
+oversized pages fail without advancing the cursor.
+
+A pager allows at most 128 pages and 16,384 workers. HTTP 410 reports an expired
+snapshot; callers must explicitly start a new inventory rather than combine
+pages from different snapshots. Other gateway errors are not empty inventories.
+This follows Kubernetes [list continuation semantics](https://kubernetes.io/docs/reference/using-api/api-concepts/).
+These are observations only: database ownership/activity checks, paired Trigger
+UID discovery, and durable cleanup admission are still required before deleting
+legacy or orphan resources. The Python listing path remains until that wiring
+is complete.
