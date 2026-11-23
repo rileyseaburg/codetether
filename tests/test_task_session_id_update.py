@@ -20,7 +20,7 @@ from a2a_server.agent_bridge import AgentBridge, AgentTaskStatus
 async def test_bridge_running_updates_preserve_started_at_and_set_session_id(
     tmp_path,
 ):
-    bridge = AgentBridge(auto_start=False)
+    bridge = AgentBridge()
 
     cb = await bridge.register_codebase(
         name='test',

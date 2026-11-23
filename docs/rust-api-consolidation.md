@@ -3036,3 +3036,17 @@ records, which can share paths across tenants or worker machines.
 No database rows or Redis keys are changed by this removal. Explicit authorized
 workspace deletion remains a separate operation. Existing database migration
 and configuration edits are preserved independently of this cleanup.
+
+## Remove unused Python local-agent supervision
+
+Removed the legacy bridge's subprocess launcher, port allocator, stop method,
+provider-model HTTP client, binary path detection and unused configurable
+initialization aliases. No live Python route called these paths after native
+local-agent migration. Constructing the bridge no longer searches the host
+filesystem or invokes `which` to find an executable.
+
+The remaining bridge supports Python task/workspace persistence and callbacks
+until its producers are migrated. Native local-agent runtime configuration,
+process ownership and model discovery remain authoritative. The independent
+Python hosted worker still requires its own migration; this cleanup does not
+claim its subprocess execution has been removed.

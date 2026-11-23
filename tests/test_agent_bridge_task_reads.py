@@ -9,7 +9,7 @@ from a2a_server.agent_bridge import AgentBridge, AgentTask, AgentTaskStatus
 async def test_get_task_refreshes_stale_replica_cache_from_database(
     monkeypatch,
 ):
-    bridge = AgentBridge(auto_start=False)
+    bridge = AgentBridge()
     cached = AgentTask(
         id='task-review',
         codebase_id='global',

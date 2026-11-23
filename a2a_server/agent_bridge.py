@@ -1,9 +1,9 @@
 """
 Agent Bridge - Integrates CodeTether agent with A2A Server
 
-This module provides a bridge between the A2A protocol server and the
-CodeTether agent, allowing web UI triggers to start AI agents working
-on registered workspaces.
+This module retains task and workspace persistence for Python producers
+during migration. Local process supervision and model discovery are owned
+by the native Rust API.
 
 Architecture:
 - Workers sync workspaces, tasks, and sessions to PostgreSQL (via database.py)
@@ -22,7 +22,6 @@ import asyncio
 import json
 import logging
 import os
-import subprocess
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -30,7 +29,6 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Callable
 
-import aiohttp
 
 # Import PostgreSQL database module
 from . import database as db
@@ -38,20 +36,6 @@ from .task_execution_persistence import persist_task_execution
 
 
 logger = logging.getLogger(__name__)
-
-# Agent host configuration - allows container to connect to host VM's agent
-# Accepts AGENT_HOST/AGENT_PORT (preferred) or legacy OPENCODE_HOST/OPENCODE_PORT
-AGENT_HOST = os.environ.get(
-    'AGENT_HOST', os.environ.get('OPENCODE_HOST', 'localhost')
-)
-AGENT_DEFAULT_PORT = int(
-    os.environ.get('AGENT_PORT', os.environ.get('OPENCODE_PORT', '9777'))
-)
-
-# Backward-compatible aliases
-# Legacy OPENCODE_HOST removed
-# Legacy OPENCODE_DEFAULT_PORT removed
-
 
 class AgentStatus(str, Enum):
     """Status of a CodeTether agent instance."""
@@ -259,27 +243,8 @@ class AgentBridge:
     poll for tasks.
     """
 
-    def __init__(
-        self,
-        agent_bin: Optional[str] = None,
-        default_port: int = None,
-        auto_start: bool = True,
-        agent_host: Optional[str] = None,
-    ):
-        """
-        Initialize the Agent bridge.
-
-        Args:
-            agent_bin: Path to codetether agent binary (auto-detected if None)
-            default_port: Default port for agent server
-            auto_start: Whether to auto-start agent when triggering
-            agent_host: Host where agent API is running (for container->host)
-        """
-        self.agent_bin = agent_bin or self._find_agent_binary()
-        self.default_port = default_port or AGENT_DEFAULT_PORT
-        self.auto_start = auto_start
-        self.agent_host = agent_host or AGENT_HOST
-
+    def __init__(self):
+        """Initialize persistence caches for remaining Python producers."""
         # In-memory caches (populated from PostgreSQL on demand)
         self._codebases: Dict[str, RegisteredCodebase] = {}
         self._tasks: Dict[str, AgentTask] = {}  # task_id -> task
@@ -288,33 +253,12 @@ class AgentBridge:
         ] = {}  # codebase_id -> [task_ids]
 
 
-        # Active agent processes
-        self._processes: Dict[str, subprocess.Popen] = {}
-
-        # Port allocations
-        self._port_allocations: Dict[str, int] = {}
-        self._next_port = self.default_port
-
         # Event callbacks
         self._on_status_change: List[Callable] = []
         self._on_message: List[Callable] = []
         self._on_task_update: List[Callable] = []
 
-        # HTTP session for API calls
-        self._session: Optional[aiohttp.ClientSession] = None
-
-        logger.info(f'Agent bridge initialized with binary: {self.agent_bin}')
-        logger.info(f'Agent host: {self.agent_host}:{self.default_port}')
-        logger.info('Using PostgreSQL database for persistence')
-
-    def _get_agent_base_url(self, port: Optional[int] = None) -> str:
-        """
-        Get the base URL for agent API.
-
-        Uses configured agent_host to allow container->host communication.
-        """
-        p = port or self.default_port
-        return f'http://{self.agent_host}:{p}'
+        logger.info('Legacy bridge using PostgreSQL persistence')
 
     async def _save_codebase(self, codebase: RegisteredCodebase):
         """Save or update a codebase in PostgreSQL."""
@@ -591,74 +535,6 @@ class AgentBridge:
             logger.error(f'Failed to load tasks from PostgreSQL: {e}')
         return []
 
-    async def _update_codebase_status(
-        self, codebase: RegisteredCodebase, status: AgentStatus
-    ):
-        """Update codebase status and persist to PostgreSQL."""
-        codebase.status = status
-        await self._save_codebase(codebase)
-
-    def _find_agent_binary(self) -> str:
-        """Find the codetether agent binary in common locations."""
-        # Check environment variable first
-        env_bin = os.environ.get('AGENT_BIN_PATH')
-        if env_bin and os.path.exists(env_bin):
-            return env_bin
-
-        # Check common locations for codetether agent binary
-        locations = [
-            # Cargo-installed codetether binaries
-            str(Path.home() / '.cargo' / 'bin' / 'codetether-mcp-serve'),
-            str(Path.home() / '.cargo' / 'bin' / 'codetether'),
-            # System paths
-            '/usr/local/bin/codetether-mcp-serve',
-            '/usr/local/bin/codetether',
-            '/usr/bin/codetether-mcp-serve',
-            '/usr/bin/codetether',
-            # User paths
-            str(Path.home() / '.local' / 'bin' / 'codetether-mcp-serve'),
-            str(Path.home() / '.local' / 'bin' / 'codetether'),
-            str(Path.home() / 'bin' / 'codetether'),
-        ]
-
-        for loc in locations:
-            if Path(loc).exists() and os.access(loc, os.X_OK):
-                return loc
-
-        # Try which command
-        for binary_name in ['codetether-mcp-serve', 'codetether']:
-            try:
-                result = subprocess.run(
-                    ['which', binary_name], capture_output=True, text=True
-                )
-                if result.returncode == 0:
-                    return result.stdout.strip()
-            except Exception:
-                pass
-
-        # Fallback to just "codetether" (assume in PATH)
-        return 'codetether'
-
-    # Backward-compatible alias
-
-    async def _get_session(self) -> aiohttp.ClientSession:
-        """Get or create HTTP session."""
-        if self._session is None or self._session.closed:
-            self._session = aiohttp.ClientSession(
-                timeout=aiohttp.ClientTimeout(total=30)
-            )
-        return self._session
-
-    async def close(self):
-        """Close the bridge and cleanup resources."""
-        # Stop all running processes
-        for codebase_id in list(self._processes.keys()):
-            await self.stop_agent(codebase_id)
-
-        # Close HTTP session
-        if self._session and not self._session.closed:
-            await self._session.close()
-
     async def register_codebase(
         self,
         name: str,
@@ -812,164 +688,6 @@ class AgentBridge:
 
     def list_workspaces(self) -> List[RegisteredCodebase]:
         return self.list_codebases()
-
-    def _allocate_port(self, codebase_id: str) -> int:
-        """Allocate a port for an agent instance."""
-        if codebase_id in self._port_allocations:
-            return self._port_allocations[codebase_id]
-
-        port = self._next_port
-        self._port_allocations[codebase_id] = port
-        self._next_port += 1
-        return port
-
-    async def _start_agent_server(self, codebase: RegisteredCodebase) -> int:
-        """
-        Start an agent server for a codebase.
-
-        Returns the port number.
-        """
-        port = self._allocate_port(codebase.id)
-
-        # Build command
-        cmd = [
-            self.agent_bin,
-            'serve',
-            '--port',
-            str(port),
-        ]
-
-        logger.info(f'Starting agent server for {codebase.name} on port {port}')
-        logger.debug(f'Command: {" ".join(cmd)}')
-
-        try:
-            # Start process in the codebase directory
-            process = subprocess.Popen(
-                cmd,
-                cwd=codebase.path,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env={**os.environ, 'NO_COLOR': '1'},
-            )
-
-            self._processes[codebase.id] = process
-            codebase.agent_port = port
-            await self._update_codebase_status(codebase, AgentStatus.RUNNING)
-
-            # Wait a moment for server to start
-            await asyncio.sleep(2)
-
-            # Verify server is running
-            if process.poll() is not None:
-                # Process exited
-                stderr = (
-                    process.stderr.read().decode() if process.stderr else ''
-                )
-                raise RuntimeError(f'Agent server failed to start: {stderr}')
-
-            logger.info(f'Agent server started successfully on port {port}')
-            return port
-
-        except Exception as e:
-            logger.error(f'Failed to start agent server: {e}')
-            await self._update_codebase_status(codebase, AgentStatus.ERROR)
-            raise
-
-    async def stop_agent(self, codebase_id: str) -> bool:
-        """Stop a running agent."""
-        codebase = self._codebases.get(codebase_id)
-        if not codebase:
-            return False
-
-        process = self._processes.get(codebase_id)
-        if process:
-            try:
-                process.terminate()
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-
-            del self._processes[codebase_id]
-
-        await self._update_codebase_status(codebase, AgentStatus.STOPPED)
-        codebase.agent_port = None
-
-        # Free port allocation
-        if codebase_id in self._port_allocations:
-            del self._port_allocations[codebase_id]
-
-        logger.info(f'Stopped agent for {codebase.name}')
-        return True
-
-    async def get_available_models(self) -> List[Dict[str, Any]]:
-        """
-        Fetch available models from agent.
-
-        Tries to query an active agent instance. If none are running,
-        it may start a temporary one or fall back to reading config.
-        """
-        # 1. Try to find an active agent instance
-        active_port = None
-        for codebase in self._codebases.values():
-            if codebase.agent_port and codebase.status == AgentStatus.RUNNING:
-                active_port = codebase.agent_port
-                break
-
-        if not active_port:
-            # Try default port
-            active_port = self.default_port
-
-        try:
-            base_url = self._get_agent_base_url(active_port)
-            session = await self._get_session()
-
-            async with session.get(f'{base_url}/provider') as resp:
-                if resp.status == 200:
-                    data = await resp.json()
-                    # Transform agent provider/model format to A2A format
-                    models = []
-                    all_providers = data.get('all', [])
-                    for provider in all_providers:
-                        provider_id = provider.get('id')
-                        provider_name = provider.get('name', provider_id)
-                        for model_id, model_info in provider.get(
-                            'models', {}
-                        ).items():
-                            models.append(
-                                {
-                                    'id': f'{provider_id}/{model_id}',
-                                    'name': model_info.get('name', model_id),
-                                    'provider': provider_name,
-                                    'capabilities': {
-                                        'reasoning': model_info.get(
-                                            'reasoning', False
-                                        ),
-                                        'attachment': model_info.get(
-                                            'attachment', False
-                                        ),
-                                        'tool_call': model_info.get(
-                                            'tool_call', False
-                                        ),
-                                    },
-                                }
-                            )
-
-                    # Sort models: Gemini 3 Flash first, then by provider
-                    models.sort(
-                        key=lambda x: (
-                            0 if 'gemini-3-flash' in x['id'].lower() else 1,
-                            x['provider'],
-                            x['name'],
-                        )
-                    )
-
-                    return models
-        except Exception as e:
-            logger.debug(f'Failed to fetch models from agent API: {e}')
-
-        return []
-
-
 
     def on_status_change(self, callback: Callable):
         """Register a callback for status changes."""
@@ -1271,38 +989,6 @@ def get_bridge() -> AgentBridge:
     return _bridge
 
 
-def init_bridge(
-    agent_bin: Optional[str] = None,
-    default_port: int = None,
-    auto_start: bool = True,
-    agent_host: Optional[str] = None,
-) -> AgentBridge:
-    """Initialize the global Agent bridge instance."""
-    global _bridge
-    _bridge = AgentBridge(
-        agent_bin=agent_bin,
-        default_port=default_port or AGENT_DEFAULT_PORT,
-        auto_start=auto_start,
-        agent_host=agent_host,
-    )
-    return _bridge
-
-
 def get_agent_bridge() -> AgentBridge:
     """Get the global AgentBridge instance."""
     return get_bridge()
-
-
-def init_agent_bridge(
-    agent_bin: Optional[str] = None,
-    default_port: int = None,
-    auto_start: bool = True,
-    agent_host: Optional[str] = None,
-) -> AgentBridge:
-    """Initialize the global AgentBridge instance."""
-    return init_bridge(
-        agent_bin=agent_bin,
-        default_port=default_port,
-        auto_start=auto_start,
-        agent_host=agent_host,
-    )
