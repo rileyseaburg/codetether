@@ -443,10 +443,13 @@ Unrelated task-run updates do not extend native claim leases.
 This is retryable, at-least-once delivery, not exactly-once delivery: a provider
 may accept a request before its response or the database receipt is lost. A
 revoked credential cannot record a receipt even if delivery already occurred.
-External HTTPS remains to be connected; Python
-notification code is still present. Do not run legacy Python and native
-notification senders against the same runs: legacy receipts have no claim-token
-fencing. Background notification delivery is disabled unless explicitly configured below.
+External HTTPS remains to be connected. Rust now owns task-run notification
+delivery: the hosted Python worker no longer sends or retries these messages.
+Migration 043 removes the legacy unfenced claim/receipt functions while preserving
+existing run data and retry state. Older hosted-worker binaries must be stopped
+before applying this migration. Separate Python task-reaper and worker-SSE email
+entry points still remain to migrate. Background notification delivery is
+disabled unless explicitly configured below.
 
 The native `notification_webhook::Webhook` sender and
 `Runtime::deliver_webhook` support an explicitly configured literal loopback HTTP
@@ -540,3 +543,7 @@ around the email API key is trimmed. Invalid or missing provider credentials
 stop the worker before claiming another run. Bounds are the same as the webhook
 binding. Both bindings can run together and their attempt state is independent.
 Configuration changes require restarting the server.
+
+During the lift-and-shift, configure the Rust notification bindings when running
+hosted task execution. The Python hosted worker only commits terminal run state;
+without a configured Rust delivery worker those notifications remain queued.

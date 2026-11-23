@@ -7027,7 +7027,7 @@ fn notification_claims_fence_receipts_and_bound_retries() {
     let config = Config { password: db.password(), endpoint: db.endpoint(), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
     codetether_api::migrations::run(
         codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),
-        &codetether_api::migrations::bundled(),
+        &codetether_api::migrations::bundled().into_iter().filter(|m| !m.name.starts_with("043_")).collect::<Vec<_>>(),
     ).unwrap();
     let mut setup = db.connect();
     setup.batch("INSERT INTO tenants(id,realm_name) VALUES ('nt','nt'),('foreign','foreign');
@@ -7039,6 +7039,16 @@ fn notification_claims_fence_receipts_and_bound_retries() {
         ('changed','notification-task','nt','completed','a@example.test',NULL),
         ('legacy-pending','notification-task','nt','completed','a@example.test',NULL);
         UPDATE task_runs SET notification_status='pending', notification_attempts=1, updated_at='2026-01-01T00:00:00Z' WHERE id='legacy-pending';").unwrap();
+    // Upgrade populated legacy state without losing delivery attempts or payloads.
+    let before=setup.query("SELECT row_to_json(r)::text FROM task_runs r ORDER BY id",&[]).unwrap().rows;
+    codetether_api::migrations::run(
+        codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),
+        &codetether_api::migrations::bundled(),
+    ).unwrap();
+    assert_eq!(before,setup.query("SELECT row_to_json(r)::text FROM task_runs r ORDER BY id",&[]).unwrap().rows);
+    for signature in ["get_pending_notification_retries(integer)","claim_notification_for_send(text,integer)","mark_notification_sent(text)","mark_notification_failed(text,text,integer)","claim_webhook_for_send(text,integer)","mark_webhook_sent(text)","mark_webhook_failed(text,text,integer)"] {
+        assert_eq!(setup.query("SELECT to_regprocedure($1)::text",&[Some(signature)]).unwrap().rows,vec![vec![None]],"{signature}");
+    }
     let time = |seconds| Timestamp::from_epoch_seconds(1767225600.0 + seconds).unwrap();
     assert!(matches!(notifications::claim(&config,"foreign","notification-run",Channel::Email,&time(0.0)),Err(Error::Forbidden)));
     assert!(matches!(notifications::claim(&config,"nt","mismatch",Channel::Email,&time(0.0)),Err(Error::Forbidden)));
