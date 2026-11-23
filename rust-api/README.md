@@ -365,8 +365,8 @@ the head and external task ID; updates first GET the check and verify its
 repository, head, name, external ID, and App slug. Authorization runs immediately
 before each write. Success requires a matching receipt including output and
 state; malformed responses and lost connections remain uncertain, with no retry
-or status fallback. This transport accepts prepared output: structured output
-rendering, durable publication state, commit-status fallback, and workflow hooks
+or status fallback. This transport accepts prepared output: durable publication
+state, commit-status fallback, and workflow hooks
 still need to be ported before removing the Python check publisher.
 `github::check_redaction` supplies bounded text and recursive metadata filters
 for that renderer. It removes URL user information and sensitive query values,
@@ -376,6 +376,15 @@ also removed. Recursion, item counts, and aggregate text size are bounded;
 Markdown output escapes HTML and truncates on UTF-8 boundaries with a visible
 marker. This filter supplements schema allowlists; it is not a guarantee that
 arbitrary output contains no secrets.
+`github::check_output` builds the existing `codetether.checks.v1` structure and
+the title, summary, and JSON evidence block consumed by the Checks API. Task
+fields and separately supplied workflow metadata are allowlisted; raw tool
+arguments/results and unrelated metadata are omitted. Steps, tools, evidence,
+and provenance pass through the redaction filters. Collections and rendered
+sections retain their display limits, with byte-bounded UTF-8 output accepted
+by the transport. Malformed object-valued display fields are omitted rather
+than stringified into public output. The caller must supply trusted routing
+metadata and persist/authorize the publication separately.
 
 ## Agent provenance verifier
 

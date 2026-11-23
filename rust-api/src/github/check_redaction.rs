@@ -290,7 +290,11 @@ fn walk(
                 } else {
                     walk(value, redactions, depth + 1, budget, bytes)?
                 };
-                out.insert(key.clone(), cleaned);
+                let cleaned_key = redact(key)?;
+                if cleaned_key != *key {
+                    redactions.insert("secret_pattern".into());
+                }
+                out.insert(cleaned_key, cleaned);
             }
             Value::Object(out)
         }
