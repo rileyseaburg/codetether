@@ -565,7 +565,25 @@ instructions. Subjects are limited to 4 KiB and bodies to 1 MiB. HTML-only repli
 are not converted to executable task text.
 
 These helpers do not authenticate a sender or create tasks. The inbound HTTP
-adapter, authenticated tenant/session authorization, durable deduplication and
-continuation-task transaction still need connecting before the Python inbound
+adapter, sender-to-tenant identity binding and retained delivery receipts still
+need connecting to the authorized continuation writer before the Python inbound
 handler can be retired. An address containing a session ID is not proof that the
 sender may resume that session.
+
+`notifications::continuation::prepare` now converts a parsed reply and an
+already-authorized writable session binding into the existing durable resume
+write. It preserves the email prompt, subject, sender metadata, model selection
+and `resume_session_id`; it does not infer identity from the sender address or
+fall back to a global workspace. Supplied session/workspace identifiers must
+match the binding. The database rechecks current session, workspace and worker
+tenant ownership during insertion, and publication runs only after commit.
+
+Task IDs are derived from the verified provider delivery ID and bound tenant.
+Retries, including retries with changed content, cannot create or publish a
+second task while that task ID remains stored. Duplicate insertion returns a
+rejection rather than claiming delivery or execution success. The eventual
+ingress adapter must distinguish replay from new input and preserve delivery
+identity across retries; permanent deduplication after task deletion requires a
+separate retained delivery record. This writer queues the prompt in the task,
+as the Python inbound flow did, without separately appending a conversation
+message before the task commits.

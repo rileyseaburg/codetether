@@ -1541,12 +1541,39 @@ fn exercise_native_resume(
             }),
         Err(CommitError::Denied)
     ));
+    use codetether_api::notifications::{continuation, reply};
+    let email_routing=reply::Routing::new("inbound.example.test","task").unwrap();
+    let recipient=email_routing.build(binding.id(),Some(binding.workspace().id())).unwrap();
+    let mut email_reply=email_routing.prepare(&recipient,"Re: Continue","Yes\n> stale instruction",&std::collections::BTreeMap::new()).unwrap();
+    let prepare_email=|reply: &reply::Reply| continuation::prepare(binding,continuation::Delivery {id:"provider-delivery-one",from:"sender@example.test",reply},&Config::default(),now);
+    let created=prepare_email(&email_reply).unwrap().commit(database,|task| {
+        let rows=probe.query("SELECT tenant_id, metadata->>'resume_session_id', metadata->>'source', prompt FROM tasks WHERE id=$1",&[Some(task.id())]).unwrap().rows;
+        assert_eq!(rows[0][0].as_deref(),Some("t1"));
+        assert_eq!(rows[0][1].as_deref(),Some(binding.id()));
+        assert_eq!(rows[0][2].as_deref(),Some("email_reply"));
+        assert!(rows[0][3].as_deref().unwrap().ends_with("Yes"));
+        assert!(!rows[0][3].as_deref().unwrap().contains("stale instruction"));
+        Ok::<(),()>(())
+    }).unwrap();
+    let email_task_id=created.task.id().to_owned();
+    // Retry and changed-content replay cannot enqueue a second task.
+    email_reply.text="Changed reply".into();
+    assert!(matches!(prepare_email(&email_reply).unwrap().commit(database,|_| -> Result<(),()> {panic!("duplicate email published")}),Err(CommitError::Denied)));
+    assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE id=$1",&[Some(&email_task_id)]).unwrap().rows,vec![vec![Some("1".into())]]);
+    email_reply.target.session="foreign-session".into();
+    assert!(matches!(prepare_email(&email_reply),Err(continuation::Error::WrongScope)));
+    email_reply.target.session=binding.id().into();
+    email_reply.target.workspace=Some("foreign-workspace".into());
+    assert!(matches!(prepare_email(&email_reply),Err(continuation::Error::WrongScope)));
+    email_reply.target.workspace=Some(binding.workspace().id().into());
+    let email_after_transfer=continuation::prepare(binding,continuation::Delivery {id:"provider-delivery-two",from:"sender@example.test",reply:&email_reply},&Config::default(),now).unwrap();
     probe
         .query(
             "UPDATE workers SET tenant_id='t2' WHERE worker_id='worker-two'",
             &[],
         )
         .unwrap();
+    assert!(matches!(email_after_transfer.commit(database,|_| -> Result<(),()> {panic!("transferred email published")}),Err(CommitError::Denied)));
     assert_eq!(
         resume_target::resolve(binding, database),
         Err(resume_target::Error::WrongScope)
