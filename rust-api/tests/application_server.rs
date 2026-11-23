@@ -52,6 +52,7 @@ fn runtime(calls: Arc<AtomicUsize>, dropped: Arc<AtomicBool>) -> Runtime<Authent
         // No dependency is reachable. Anonymous API requests must not attempt
         // database access or policy evaluation before authentication.
         database: usage::Config {
+            password: None,
             endpoint: usage::Endpoint::Unix("/nonexistent/codetether-test-socket".into()),
             user: "test".into(),
             database: "test".into(),

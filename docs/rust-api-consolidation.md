@@ -2034,3 +2034,35 @@ Results: SCRAM unit tests 4 passed; regular wire tests 5 passed (10 integration
 tests intentionally excluded from that run); SCRAM/PostgreSQL/migration test
 passed; existing trust/TCP/migration regression passed; strict all-target
 Clippy and scoped whitespace checks passed.
+
+## Shared SCRAM connection configuration (2026-11-23)
+
+`postgres::usage::Config` now carries an optional validated `Password`, so all
+runtime code using `Config::connect` can require SCRAM over either supported
+local transport. The credential has no Debug or Display implementation; clones
+share its backing storage without fetching ambient environment variables.
+Omitting it preserves explicit peer/trust connections. Invalid passwords are
+rejected during construction; a wrong or missing password never triggers an
+automatic fallback from SCRAM to trust.
+
+Worker event streams now clone the entire connection configuration, retaining
+credentials for their subsequent ownership and revocation checks. Executable
+startup constructs this same configuration and passes it to the migration
+adapter, removing separate password-specific migration constructors.
+
+A new runtime regression requires SCRAM on every TCP connection while retaining
+Unix trust only for fixture setup and legacy low-level test helpers. It runs
+the existing tenant-isolation, task lifecycle, session, worker stream, workspace,
+profile, rule, health, and background-service assertions through that shared
+configuration. Separate tests exercise credential-preserving clones on Unix and
+TCP, wrong/missing credentials, and executable migrations.
+
+This supersedes the preceding entry's limitation about runtime credential
+configuration. It does not resolve API credential verification, remote TLS,
+Unicode SASLprep, or the remaining Python application cutover.
+
+Validation: the SCRAM-backed runtime regression passed in 105.29 seconds;
+credential-cloning and executable-migration integration passed in 4.54 seconds.
+`./rust-api/check.sh check` passed the dependency guard, strict all-target
+Clippy, and 321 regular tests (16 integration tests excluded from that run).
+Scoped whitespace checks passed.

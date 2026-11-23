@@ -122,14 +122,31 @@ impl Endpoint {
     }
 }
 #[derive(Clone)]
+pub struct Password(std::sync::Arc<str>);
+impl Password {
+    /// Explicit SCRAM credential. Not printable via Debug/Display. Cloning
+    /// shares storage; it does not read ambient environment variables.
+    pub fn new(value: String) -> Result<Self, super::Error> {
+        if !super::scram::valid_password(&value) { return Err(super::Error::InvalidInput); }
+        Ok(Self(value.into()))
+    }
+}
+#[derive(Clone)]
 pub struct Config {
     pub endpoint: Endpoint,
+    pub password: Option<Password>,
     pub user: String,
     pub database: String,
     pub timeout: Duration,
 }
 impl Config {
     pub fn connect(&self) -> Result<Session, super::Error> {
+        if let Some(password) = &self.password {
+            return match &self.endpoint {
+                Endpoint::Unix(path) => Session::connect_password(path, &self.user, &self.database, &password.0, self.timeout),
+                Endpoint::Tcp(address) => Session::connect_tcp_password(*address, &self.user, &self.database, &password.0, self.timeout),
+            };
+        }
         match &self.endpoint {
             Endpoint::Unix(path) => Session::connect(path, &self.user, &self.database, self.timeout),
             Endpoint::Tcp(address) => Session::connect_tcp(*address, &self.user, &self.database, self.timeout),

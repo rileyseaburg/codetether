@@ -79,6 +79,7 @@ struct Database {
     id: String,
     dir: PathBuf,
     tcp: Option<std::net::SocketAddr>,
+    scram: bool,
 }
 impl Drop for Database {
     fn drop(&mut self) {
@@ -125,6 +126,7 @@ impl Database {
             id: String::from_utf8(output.stdout).unwrap().trim().into(),
             dir,
             tcp: None,
+            scram: false,
         };
         if tcp {
             let port=Command::new("docker").args(["port",&db.id,"5432/tcp"]).output().unwrap();
@@ -165,6 +167,28 @@ impl Database {
     fn endpoint(&self) -> codetether_api::postgres::usage::Endpoint {
         use codetether_api::postgres::usage::Endpoint;
         self.tcp.map(Endpoint::Tcp).unwrap_or_else(||Endpoint::Unix(self.dir.join(".s.PGSQL.5432")))
+    }
+    fn password(&self) -> Option<codetether_api::postgres::usage::Password> {
+        self.scram.then(|| codetether_api::postgres::usage::Password::new("synthetic-runtime-password".into()).unwrap())
+    }
+    fn enable_scram(&mut self) {
+        let mut admin = self.connect();
+        admin.query("SET password_encryption='scram-sha-256'", &[]).unwrap();
+        admin.query("ALTER ROLE postgres PASSWORD 'synthetic-runtime-password'", &[]).unwrap();
+        let changed = Command::new("docker").args([
+            "exec", &self.id, "sh", "-c",
+            "printf '%s\\n' 'local all all trust' 'host all all all scram-sha-256' > /var/lib/postgresql/data/pg_hba.conf",
+        ]).output().unwrap();
+        assert!(changed.status.success());
+        admin.query("SELECT pg_reload_conf()", &[]).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if Session::connect_tcp_password(self.tcp.unwrap(), "postgres", "postgres", "synthetic-runtime-password", Duration::from_secs(2)).is_ok() {break;}
+            assert!(Instant::now()<deadline, "SCRAM reload failed");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        self.scram = true;
+        assert!(matches!(Session::connect_tcp(self.tcp.unwrap(), "postgres", "postgres", Duration::from_secs(2)), Err(Error::UnsupportedAuth)));
     }
     fn connect(&self) -> Session {
         Session::connect(
@@ -559,6 +583,14 @@ fn native_runtime_over_tcp_rechecks_tenant_ownership() {
     exercise_runtime_transport(true);
 }
 fn exercise_runtime_transport(tcp: bool) {
+    exercise_runtime_authentication(tcp, false);
+}
+#[test]
+#[ignore = "requires Docker, local postgres:16-alpine image and OPA; SCRAM-authenticated runtime"]
+fn native_runtime_over_scram_rechecks_tenant_ownership() {
+    exercise_runtime_authentication(true, true);
+}
+fn exercise_runtime_authentication(tcp: bool, scram: bool) {
     use codetether_api::{
         conversations::access::{self, SessionResolver, WorkspaceResolver},
         json::{self, Object, Value},
@@ -609,7 +641,8 @@ fn exercise_runtime_transport(tcp: bool) {
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(20));
     }
-    let db = Database::start_transport(tcp);
+    let mut db = Database::start_transport(tcp);
+    if scram { db.enable_scram(); }
     let mut setup = db.connect();
     let migration_plan = codetether_api::migrations::discover(
         &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../a2a_server/migrations"),
@@ -864,7 +897,7 @@ fn exercise_runtime_transport(tcp: bool) {
             first_port: port,
             last_port: port,
             database: codetether_api::postgres::usage::Config {
-                endpoint: db.endpoint(), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(60),
+                password: db.password(), endpoint: db.endpoint(), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(60),
             },
             startup_timeout: Duration::from_secs(3),
         })
@@ -1075,7 +1108,7 @@ fn exercise_runtime_transport(tcp: bool) {
         )
         .unwrap();
         let usage = usage::Config {
-            endpoint: db.endpoint(),
+            password: db.password(), endpoint: db.endpoint(),
             user: "postgres".into(),
             database: "postgres".into(),
             timeout: Duration::from_secs(5),
@@ -1107,7 +1140,7 @@ fn exercise_runtime_transport(tcp: bool) {
         request.body = br#"{"worker_id":"worker-two","messages":[{"id":"native-http-message","role":"user","content":"Synced over HTTP"}]}"#.to_vec();
         assert_eq!(endpoint.handle(&request, &now).unwrap().status, 200);
         let unavailable_usage = usage::Config {
-            endpoint: codetether_api::postgres::usage::Endpoint::Unix(db.dir.join("missing-socket")),
+            password: db.password(), endpoint: codetether_api::postgres::usage::Endpoint::Unix(db.dir.join("missing-socket")),
             user: "postgres".into(),
             database: "postgres".into(),
             timeout: Duration::from_secs(1),
@@ -2174,7 +2207,7 @@ fn exercise_conversation_runtime(
             calls: calls.clone(),
         },
         database: usage::Config {
-            endpoint: db.endpoint(),
+            password: db.password(), endpoint: db.endpoint(),
             user: "postgres".into(),
             database: "postgres".into(),
             timeout: Duration::from_secs(5),
@@ -3135,7 +3168,7 @@ fn exercise_native_execution_http(
         allowed_origins: &[],
     };
     let config = usage::Config {
-        endpoint: db.endpoint(),
+        password: db.password(), endpoint: db.endpoint(),
         user: "postgres".into(),
         database: "postgres".into(),
         timeout: Duration::from_secs(5),
@@ -3222,7 +3255,7 @@ fn exercise_native_execution_http(
     };
     assert_eq!(result["isError"], Value::Bool(true));
     let unavailable = usage::Config {
-        endpoint: codetether_api::postgres::usage::Endpoint::Unix(db.dir.join("missing-socket")),
+        password: db.password(), endpoint: codetether_api::postgres::usage::Endpoint::Unix(db.dir.join("missing-socket")),
         user: "postgres".into(),
         database: "postgres".into(),
         timeout: Duration::from_secs(1),
@@ -3267,7 +3300,7 @@ fn exercise_native_tenant_lookup(db: &Database, user: &codetether_api::json::Obj
     }
     let roles = RoleConfig::default();
     let config = usage::Config {
-        endpoint: db.endpoint(),
+        password: db.password(), endpoint: db.endpoint(),
         user: "postgres".into(),
         database: "postgres".into(),
         timeout: Duration::from_secs(5),
@@ -3318,7 +3351,7 @@ fn exercise_native_tenant_lookup(db: &Database, user: &codetether_api::json::Obj
         }
     }
     let unavailable = usage::Config {
-        endpoint: codetether_api::postgres::usage::Endpoint::Unix(db.dir.join("missing-socket")),
+        password: db.password(), endpoint: codetether_api::postgres::usage::Endpoint::Unix(db.dir.join("missing-socket")),
         ..config
     };
     assert_eq!(
@@ -3339,7 +3372,7 @@ fn exercise_native_tenant_lookup(db: &Database, user: &codetether_api::json::Obj
         .query("UPDATE tenants SET plan=NULL WHERE id='t1'", &[])
         .unwrap();
     let config = usage::Config {
-        endpoint: db.endpoint(),
+        password: db.password(), endpoint: db.endpoint(),
         ..unavailable
     };
     assert_eq!(
@@ -3363,7 +3396,7 @@ fn exercise_worker_registration(db: &Database, now: &codetether_api::timestamp::
         },
     };
     let config = usage::Config {
-        endpoint: db.endpoint(),
+        password: db.password(), endpoint: db.endpoint(),
         user: "postgres".into(),
         database: "postgres".into(),
         timeout: Duration::from_secs(5),
@@ -3508,7 +3541,7 @@ fn exercise_worker_unregistration(db: &Database, now: &codetether_api::timestamp
         }
     }
     let config = usage::Config {
-        endpoint: db.endpoint(),
+        password: db.password(), endpoint: db.endpoint(),
         user: "postgres".into(),
         database: "postgres".into(),
         timeout: Duration::from_secs(5),
@@ -3619,7 +3652,7 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
         },
     };
     let config = usage::Config {
-        endpoint: db.endpoint(),
+        password: db.password(), endpoint: db.endpoint(),
         user: "postgres".into(),
         database: "postgres".into(),
         timeout: Duration::from_secs(5),
@@ -3873,7 +3906,7 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
 fn exercise_timeout_worker(db: &Database) {
     use codetether_api::postgres::{timeout_worker::{Error, Worker}, usage::Config};
     use std::sync::{Arc, atomic::{AtomicUsize, Ordering}, mpsc};
-    let config = || Config { endpoint: db.endpoint(), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
+    let config = || Config { password: db.password(), endpoint: db.endpoint(), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
     let mut probe = db.connect();
     probe.batch("INSERT INTO tenants(id,realm_name) VALUES ('timeout-service','timeout-service'); INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('service-expired-one','timeout-service','Expired','Prompt','running'),('service-future','timeout-service','Future','Prompt','running'); INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('service-run-one','service-expired-one','timeout-service','running','2000-01-01',60),('service-run-future','service-future','timeout-service','running','2099-01-01',60);").unwrap();
     probe.batch(r#"INSERT INTO perpetual_loops(id,tenant_id,persona_slug,iterations_today,iterations_today_reset_at,cost_today_reset_at) VALUES ('service-feedback','timeout-service','test',7,'2000-01-01','2000-01-01'); INSERT INTO tasks(id,title,prompt,tenant_id,status,result,metadata) VALUES ('service-feedback-task','Feedback','Prompt','timeout-service','completed','{"next_state":{"recovered":true}}','{"perpetual_loop_id":"service-feedback"}'); INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,task_id) VALUES ('service-feedback-iteration','service-feedback',2,'service-feedback-task'); INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,started_at) VALUES ('service-orphan-iteration','service-feedback',1,'2000-01-01');"#).unwrap();
@@ -3936,7 +3969,7 @@ fn exercise_timeout_worker(db: &Database) {
 
 fn exercise_task_creation(db: &Database, workspace: &codetether_api::conversations::access::WorkspaceBinding, read_only: &codetether_api::conversations::access::WorkspaceBinding, now: &codetether_api::timestamp::Timestamp) {
     use codetether_api::{dispatch::{self, Job}, execution::AgentTask, json::{self, Value}, postgres::{execution_create::create, execution_claim::Error, usage::Config}, routing};
-    let config = Config { endpoint: db.endpoint(), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
+    let config = Config { password: db.password(), endpoint: db.endpoint(), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
     let template = json::parse(r#"{"codebase_id":"create-workspace","title":"New task","prompt":"Build it","priority":3,"status":"completed","worker_id":"forged"}"#).unwrap();
     let prepared = dispatch::prepare(&routing::Config::default(), Job { id: "schedule", run_id: "invocation", name: "Create", template: &template, tenant_id: Some("t1"), user_id: None, trigger_mode: "manual" }).unwrap();
     let published = std::cell::Cell::new(0);
@@ -4012,7 +4045,7 @@ fn exercise_worker_event_revocation(db: &Database, now: &codetether_api::timesta
             Ok(worker_sync::WorkerIdentity { id: "event-worker".into(), tenant: "t1".into() })
         }
     }
-    let config = usage::Config { endpoint: db.endpoint(), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
+    let config = usage::Config { password: db.password(), endpoint: db.endpoint(), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
     let request = Request { method: "GET".into(), target: worker_events::PATH.into(), headers: vec![], trailers: vec![], body: vec![] };
     let mut probe = db.connect();
     for change in ["DELETE FROM workers WHERE worker_id='event-worker'", "UPDATE workers SET status='inactive' WHERE worker_id='event-worker'", "UPDATE workers SET tenant_id='t2' WHERE worker_id='event-worker'", "UPDATE workers SET capabilities='[\"changed\"]' WHERE worker_id='event-worker'"] {
@@ -4032,7 +4065,7 @@ fn exercise_worker_event_revocation(db: &Database, now: &codetether_api::timesta
 
 fn exercise_pending_queue(db: &Database, now: &codetether_api::timestamp::Timestamp) {
     use codetether_api::{conversations::worker_sync::WorkerIdentity, json::Value, postgres::{usage, worker_pending, execution_claim}};
-    let config = usage::Config { endpoint: db.endpoint(), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
+    let config = usage::Config { password: db.password(), endpoint: db.endpoint(), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
     let worker = WorkerIdentity { id: "queue-worker".into(), tenant: "t1".into() };
     let mut probe = db.connect();
     probe.batch(r#"
@@ -4130,7 +4163,7 @@ fn exercise_pending_queue(db: &Database, now: &codetether_api::timestamp::Timest
 
 fn exercise_transient_release(db: &Database, now: &codetether_api::timestamp::Timestamp) {
     use codetether_api::{conversations::worker_sync::WorkerIdentity, execution::AgentTask, json::Value, postgres::{usage, execution_claim, execution_finish::{release_and_publish, Completion}, worker_pending}, retry::Policy, timestamp::Timestamp};
-    let config = usage::Config { endpoint: db.endpoint(), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
+    let config = usage::Config { password: db.password(), endpoint: db.endpoint(), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
     let worker = WorkerIdentity { id: "release-worker".into(), tenant: "t1".into() };
     let mut probe = db.connect();
     probe.batch("INSERT INTO workers(worker_id,name,tenant_id,status,capabilities) VALUES ('release-worker','Release','t1','active','[]'); INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('release-own','Release','/release','t1','release-worker'); INSERT INTO tasks(id,title,prompt,tenant_id,workspace_id,status,metadata) VALUES ('release-task','Release','Prompt','t1','release-own','pending','{}');").unwrap();
@@ -4181,7 +4214,7 @@ fn exercise_loop_feedback(db: &Database, now: &codetether_api::timestamp::Timest
     exercise_health_metrics(db);
     exercise_loop_orphans(db);
     use codetether_api::{conversations::worker_sync::WorkerIdentity, execution::AgentTask, json::Value, postgres::{usage, execution_claim, execution_finish::{finish_and_publish, Completion}, loop_completion}};
-    let config=usage::Config { endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5) };
+    let config=usage::Config { password: db.password(), endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5) };
     let worker=WorkerIdentity { id:"worker-two".into(),tenant:"t1".into() };
     let mut probe=db.connect();
     probe.batch(r#"INSERT INTO perpetual_loops(id,tenant_id,persona_slug,state) VALUES ('feedback-loop','t1','test','{}'); INSERT INTO tasks(id,title,prompt,status,tenant_id,metadata) VALUES ('feedback-task','Feedback','Prompt','pending','t1','{"perpetual_loop_id":"feedback-loop"}'); INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,task_id) VALUES ('feedback-iteration','feedback-loop',1,'feedback-task');"#).unwrap();
@@ -4217,7 +4250,7 @@ fn exercise_loop_feedback(db: &Database, now: &codetether_api::timestamp::Timest
 
 fn exercise_loop_daily_reset(db: &Database) {
     use codetether_api::{postgres::{usage::Config, loop_maintenance::reset_daily, execution_claim::Error}, timestamp::Timestamp};
-    let config = Config { endpoint: db.endpoint(), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
+    let config = Config { password: db.password(), endpoint: db.endpoint(), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
     let mut probe = db.connect();
     probe.batch("INSERT INTO tenants(id,realm_name) VALUES ('daily-reset','daily-reset'); INSERT INTO perpetual_loops(id,tenant_id,persona_slug,status,iterations_today,cost_today_cents,iterations_today_reset_at,cost_today_reset_at,cost_total_cents,iteration_count) VALUES ('daily-a','daily-reset','test','budget_exhausted',8,500,'2026-01-02 23:59:59Z','2026-01-02 23:59:59Z',900,30), ('daily-b','daily-reset','test','budget_exhausted',9,500,'2026-01-02 23:59:59Z','2026-01-03 00:00:00Z',900,30), ('daily-paused','daily-reset','test','paused',8,500,'2026-01-02','2026-01-02',900,30), ('daily-foreign','t2','test','running',8,500,'2026-01-02','2026-01-02',900,30);").unwrap();
     let before=Timestamp::from_value(&codetether_api::json::Value::String("2026-01-02T23:59:59Z".into())).unwrap();
@@ -4238,7 +4271,7 @@ fn exercise_loop_daily_reset(db: &Database) {
 
 fn exercise_loop_dispatch(db: &Database, workspace: &codetether_api::conversations::access::WorkspaceBinding, read_only: &codetether_api::conversations::access::WorkspaceBinding, now: &codetether_api::timestamp::Timestamp) {
     use codetether_api::{execution::AgentTask, postgres::{usage::Config, loop_dispatch::{dispatch, Iteration}, execution_claim::Error}, routing};
-    let config=Config { endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5) };
+    let config=Config { password: db.password(), endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5) };
     let mut probe=db.connect();
     probe.batch(r#"INSERT INTO perpetual_loops(id,tenant_id,workspace_id,persona_slug,state,cost_today_cents) VALUES ('dispatch-loop','t1','create-workspace','test','{"previous":7}',400); CREATE FUNCTION reject_loop_dispatch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='dispatch-loop' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_loop_dispatch AFTER UPDATE ON perpetual_loops DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_loop_dispatch();"#).unwrap();
     let calls=std::cell::Cell::new(0);
@@ -4288,7 +4321,7 @@ fn exercise_loop_worker(db: &Database, workspace: codetether_api::conversations:
     use codetether_api::{execution::AgentTask, postgres::{usage::Config, loop_worker::{poll, Worker, Options}}, routing};
     use std::sync::{Arc, mpsc};
     let workspace=Arc::new(workspace);
-    let config=||Config { endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5) };
+    let config=||Config { password: db.password(), endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5) };
     let options=Options { interval:Duration::from_millis(20),limit:1,downgrade_threshold:0.8 };
     let mut probe=db.connect();
     probe.batch("INSERT INTO perpetual_loops(id,tenant_id,workspace_id,persona_slug,user_id,max_iterations_per_day) VALUES ('poll-a-denied','t1','create-workspace','test','missing-user',1),('poll-b-due','t1','create-workspace','test',NULL,1);").unwrap();
@@ -4391,7 +4424,7 @@ fn exercise_runtime_loops<A>(db: &Database, runtime: &mut codetether_api::postgr
 
 fn exercise_loop_orphans(db: &Database) {
     use codetether_api::{json::Value, postgres::{usage::Config, loop_maintenance::recover_orphans, execution_claim::Error}, timestamp::Timestamp};
-    let config=Config { endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5) };
+    let config=Config { password: db.password(), endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5) };
     let now=Timestamp::from_value(&Value::String("2026-01-03T00:10:00Z".into())).unwrap();
     let mut probe=db.connect();
     probe.batch(r#"INSERT INTO tenants(id,realm_name) VALUES ('orphan-owner','orphan-owner');
@@ -4768,7 +4801,7 @@ fn exercise_health_crud(db:&Database,address:std::net::SocketAddr) {
 
 fn exercise_health_queue(db:&Database) {
     use codetether_api::{json::{Object,Value},postgres::{usage::Config,health_queue::{sweep,Event,Report},execution_claim::Error},timestamp::Timestamp};
-    let config=Config{endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    let config=Config{password: db.password(), endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
     let now=Timestamp::from_value(&Value::String("2026-01-03T00:00:00Z".into())).unwrap();
     let mut probe=db.connect();
     probe.batch(r#"INSERT INTO tenants(id,realm_name) VALUES ('queue-health','queue-health');
@@ -4889,7 +4922,7 @@ fn exercise_runtime_health<A>(db:&Database,runtime:&mut codetether_api::postgres
 
 fn exercise_rule_dispatch(db:&Database,workspace:&codetether_api::conversations::access::WorkspaceBinding,read_only:&codetether_api::conversations::access::WorkspaceBinding,now:&codetether_api::timestamp::Timestamp){
     use codetether_api::{execution::AgentTask,json::{self},postgres::{usage::Config,rule_dispatch::{dispatch,Request,Trigger},execution_claim::Error},routing};
-    let config=Config{endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    let config=Config{password: db.password(), endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
     let mut probe=db.connect();
     probe.batch(r#"INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action) VALUES
         ('native-rule-event','t1','event','event','{"event_type":"task.updated","filter":{"status":["failed","cancelled"],"scope":"build"}}','{"codebase_id":"create-workspace","prompt":"Investigate failure","metadata":{"user_id":"forged","tenant_id":"t2","rule_id":"forged"}}'),
@@ -4966,7 +4999,7 @@ fn exercise_rule_dispatch(db:&Database,workspace:&codetether_api::conversations:
 
 fn exercise_rule_scan(db:&Database,workspace:&codetether_api::conversations::access::WorkspaceBinding,read_only:&codetether_api::conversations::access::WorkspaceBinding,now:&codetether_api::timestamp::Timestamp){
     use codetether_api::{execution::AgentTask,json::{self},postgres::{usage::Config,rule_scan::{evaluate,Evaluation},rule_dispatch::Trigger,execution_claim::Error},routing};
-    let config=Config{endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    let config=Config{password: db.password(), endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
     let mut probe=db.connect();
     probe.batch(r#"INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action) VALUES
         ('scan-a-invalid','t1','invalid','event','{"event_type":"scan","filter":"invalid"}','{"codebase_id":"create-workspace","prompt":"invalid"}'),
@@ -5347,7 +5380,7 @@ fn exercise_rule_mutations(db:&Database,address:std::net::SocketAddr){
 
 fn exercise_cron_rules(db:&Database,workspace:&codetether_api::conversations::access::WorkspaceBinding,now:&codetether_api::timestamp::Timestamp) {
     use codetether_api::{execution::AgentTask,postgres::{usage::Config,rule_dispatch::{dispatch,Request,Trigger},rule_scan::{evaluate,Evaluation},execution_claim::Error},routing};
-    let config=Config{endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    let config=Config{password: db.password(), endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
     let mut probe=db.connect();
     probe.batch(r#"INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action,cooldown_seconds) VALUES
         ('cron-test-main','t1','Cron','cron','{"cron_expression":"* * * * *"}','{"codebase_id":"create-workspace","prompt":"Cron work"}',0);
@@ -5525,7 +5558,7 @@ fn exercise_rule_creation(db:&Database,address:std::net::SocketAddr) {
 
 fn exercise_health_metrics(db:&Database) {
     use codetether_api::{json::Value,postgres::{usage::Config,health_queue::{sweep,Event,Report},execution_claim::Error},timestamp::Timestamp};
-    let config=Config{endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    let config=Config{password: db.password(), endpoint: db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
     let now=Timestamp::from_value(&Value::String("2026-01-03T00:00:00Z".into())).unwrap();
     let mut probe=db.connect();
     probe.batch(r#"INSERT INTO tenants(id,realm_name) VALUES ('health-metric','health-metric'),('health-no-samples','health-no-samples');
@@ -6099,6 +6132,20 @@ fn scram_authenticates_real_postgres_over_unix_and_tcp() {
     assert_eq!(unix.query("SELECT current_user::text", &[]).unwrap().rows[0][0].as_deref(), Some("scram_test"));
     assert!(matches!(Session::connect_tcp_password(address, "scram_test", "postgres", "wrong", Duration::from_secs(5)), Err(Error::Server(code)) if &code==b"28P01"));
     assert!(matches!(Session::connect_tcp(address, "scram_test", "postgres", Duration::from_secs(5)), Err(Error::UnsupportedAuth)));
+    use codetether_api::postgres::usage::{Config, Endpoint, Password};
+    for endpoint in [Endpoint::Tcp(address), Endpoint::Unix(db.dir.join(".s.PGSQL.5432"))] {
+        let config = Config {
+            endpoint, user: "scram_test".into(), database: "postgres".into(),
+            password: Some(Password::new("synthetic =, SCRAM password".into()).unwrap()),
+            timeout: Duration::from_secs(5),
+        };
+        let mut cloned = config.clone();
+        assert_eq!(cloned.connect().unwrap().query("SELECT current_user::text", &[]).unwrap().rows[0][0].as_deref(), Some("scram_test"));
+        cloned.password = Some(Password::new("wrong".into()).unwrap());
+        assert!(matches!(cloned.connect(), Err(Error::Server(code)) if &code==b"28P01"));
+        cloned.password = None;
+        assert!(matches!(cloned.connect(), Err(Error::UnsupportedAuth)));
+    }
     admin.query("ALTER ROLE scram_test SUPERUSER", &[]).unwrap();
     let migrate = |password: Option<&str>| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_codetether-api"));

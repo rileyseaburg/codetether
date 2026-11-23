@@ -68,8 +68,11 @@ The shared application runtime accepts the same transport choice
 through postgres::usage::Config.endpoint (Endpoint::Unix or Endpoint::Tcp).
 Handlers, billing transactions, background services, and local-agent
 reservations open connections through that configuration.
-Password configuration for those shared runtime connections is not yet wired;
-the password option currently covers executable startup migrations only.
+Set `Config.password` to `Some(Password::new(value)?)` to require SCRAM on
+shared runtime connections; `None` retains explicit peer/trust behavior.
+The credential has no Debug/Display representation and clones share its
+storage. Worker streams and background services retain the credential when
+cloning the configuration. Startup migrations use this same connection path.
 
 ## Shared application runtime
 

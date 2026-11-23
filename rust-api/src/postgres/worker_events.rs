@@ -109,12 +109,7 @@ pub fn handle(
         Ok(stream) => stream,
         Err(_) => return failure(401, "worker_credential_expired"),
     };
-    let config = Config {
-        endpoint: config.endpoint.clone(),
-        user: config.user.clone(),
-        database: config.database.clone(),
-        timeout: config.timeout,
-    };
+    let config = config.clone();
     let connected = match Event::json(
         Some("connected"),
         None,
@@ -236,6 +231,7 @@ mod tests {
             body: vec![],
         };
         let config = Config {
+            password: None,
             endpoint: crate::postgres::usage::Endpoint::Unix(
                 "/nonexistent/stream-auth-test".into(),
             ),

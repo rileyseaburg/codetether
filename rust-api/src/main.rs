@@ -129,32 +129,19 @@ fn migrate(settings: &BTreeMap<String, String>) -> Result<(), String> {
             .map_err(|error| format!("migration discovery failed: {error:?}"))?,
         None => migrations::bundled(),
     };
-    let connection = if let Some(password) = password.as_deref() {
-        if let Some(address) = address {
-            postgres::migrations::Database::connect_tcp_password(
-                address, user, database, password, Duration::from_secs(60),
-            )
-        } else {
-            postgres::migrations::Database::connect_password(
-                Path::new(socket.expect("validated socket")), user, database, password, Duration::from_secs(60),
-            )
-        }
-    } else if let Some(address) = address {
-        postgres::migrations::Database::connect_tcp(
-            address,
-            user,
-            database,
-            Duration::from_secs(60),
-        )
-    } else {
-        postgres::migrations::Database::connect(
-            Path::new(socket.expect("validated socket")),
-            user,
-            database,
-            Duration::from_secs(60),
-        )
-    }
-    .map_err(|error| format!("migration connection failed: {error:?}"))?;
+    let config = postgres::usage::Config {
+        endpoint: match address {
+            Some(address) => postgres::usage::Endpoint::Tcp(address),
+            None => postgres::usage::Endpoint::Unix(socket.expect("validated socket").into()),
+        },
+        password: password.map(postgres::usage::Password::new).transpose()
+            .map_err(|_| "invalid PostgreSQL password (printable ASCII required)")?,
+        user: user.into(),
+        database: database.into(),
+        timeout: Duration::from_secs(60),
+    };
+    let connection = postgres::migrations::Database::from_config(&config)
+        .map_err(|error| format!("migration connection failed: {error:?}"))?;
     let report = migrations::run(connection, &plan)
         .map_err(|error| format!("database migration failed: {error:?}"))?;
     eprintln!(
