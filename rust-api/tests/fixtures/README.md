@@ -135,6 +135,12 @@ the token was signed and independently verified with `openssl dgst -sha256`
 before capture. The private key was discarded and is not in the fixture. These
 tests now verify parsing, key selection, and the native RS256 signature check.
 
+`github-app-session.json` contains two synthetic GitHub App JWT signing inputs
+at Unix seconds 1000 and 4570, their signatures, compact tokens, and a public
+JWKS. A temporary 2048-bit RSA key signed them using OpenSSL SHA-256/PKCS#1 v1.5;
+each signature was independently verified before capture. The private key was
+discarded. OpenSSL is a fixture-generation tool, not a runtime or test dependency.
+
 `rs256-verification.json` was generated with Node's built-in OpenSSL-backed
 crypto module using temporary 2048-bit (exponent 3), 4096-bit, and 8192-bit
 (exponent 65537) RSA keys. Only public keys and synthetic signed messages are

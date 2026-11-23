@@ -28,3 +28,5 @@ pub mod merge;
 pub mod merge_plan;
 
 pub mod merge_verify;
+
+pub mod session;

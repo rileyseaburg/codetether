@@ -1,0 +1,28 @@
+{
+  "jwks": {
+    "keys": [
+      {
+        "kty": "RSA",
+        "kid": "",
+        "alg": "RS256",
+        "use": "sig",
+        "n": "wwmvv-ckl5KZCewrynSufJDUqNItRhJ7JZeCOdKsc-fyfQ8aQ-deWo4PgXTPhSIVE6xCmJQPqxK8SJJ1Dzy7bYhpppfI8TCibtOkmlg84JbVqKs2a5M4J19cMfqW_RcnsTQzJIcjR8F3vDDQ2t_88C4hvtsfmR7uDpHuxzN9ZvURRi8SQEZSfc-6vFcbSHnubfWiOstDU-A2ulorh9WclR3OZulnk8DdhCy945jD8W2kusV4m6TaVvX5lMUgZHJLp9RrCZ424J0azL8DULJMSCexwLsKs-tqEhDgV-OZjSftXeuctm6zJXtS8KyCETd2FQLqW1CnVuJUvBMhrmbJqQ",
+        "e": "AQAB"
+      }
+    ]
+  },
+  "samples": [
+    {
+      "now": 1000,
+      "input": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpYXQiOjk0MCwiZXhwIjoxNTQwLCJpc3MiOiJJdjEuZXhhbXBsZSJ9",
+      "signature": "IWfuQlltNQ9ohXv0fNrJjO66talK3GOLBEllnbd0WsWWi1FzGcY_VJftefCG2vNZhTaf0g8YLkIx5jCc54TImNkEa0NWVljZwaQQCqIb0Nb7DVgjuySuNfcAo8hBu5zHhHKEWnYN-EGXxzD65sqLGthV0vrpntsN6Lh--fGWfU3tTcWig7pHIcF3N3X5piSsT_EIfAA29YOy1LBoeaijTshe6fwwYjCJMten1a_Uv9JBAOWebSS6ycWFHspWbDjPe6u-9c8FR-1CnbT5WJEuegO2Gl-YxtARDebfutA0OClRUDB_TtQ40rplSYEPcG3ZHIQTd-AFiOfj-dxIbHFyww",
+      "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpYXQiOjk0MCwiZXhwIjoxNTQwLCJpc3MiOiJJdjEuZXhhbXBsZSJ9.IWfuQlltNQ9ohXv0fNrJjO66talK3GOLBEllnbd0WsWWi1FzGcY_VJftefCG2vNZhTaf0g8YLkIx5jCc54TImNkEa0NWVljZwaQQCqIb0Nb7DVgjuySuNfcAo8hBu5zHhHKEWnYN-EGXxzD65sqLGthV0vrpntsN6Lh--fGWfU3tTcWig7pHIcF3N3X5piSsT_EIfAA29YOy1LBoeaijTshe6fwwYjCJMten1a_Uv9JBAOWebSS6ycWFHspWbDjPe6u-9c8FR-1CnbT5WJEuegO2Gl-YxtARDebfutA0OClRUDB_TtQ40rplSYEPcG3ZHIQTd-AFiOfj-dxIbHFyww"
+    },
+    {
+      "now": 4570,
+      "input": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpYXQiOjQ1MTAsImV4cCI6NTExMCwiaXNzIjoiSXYxLmV4YW1wbGUifQ",
+      "signature": "D_Zou8gBCGEqQjB5Zoyb6ruVyD5AUlH1mh91zVOBotqwLpyXn2F-zcNAAs9Cv3CVmrfkPaow1-tJTATKo42gTdC3KQFTv4EZ9FVZAx8Irghb8UJKdRAtmecHbjWyt4HMkTmf2OSjxQV3l-bEOvk3rSL1Ao8F2UZB3huGE_DiBD8tpgHxEByEjXjGVC10oTpWMd3B72SQnmP2nBoo5GI6lGzhQVHoj0vTv3-oqxb8zqdpsyzXFv-OyILuwSspV6sr4C6OE3gyQr5mTCmWsNaC2rfXb8OrrbzMhRfpUY1dln6RxLzVKB6gf2ikB_7Z0kvnko2u6F5BPk1cmoXTz79BQg",
+      "token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJpYXQiOjQ1MTAsImV4cCI6NTExMCwiaXNzIjoiSXYxLmV4YW1wbGUifQ.D_Zou8gBCGEqQjB5Zoyb6ruVyD5AUlH1mh91zVOBotqwLpyXn2F-zcNAAs9Cv3CVmrfkPaow1-tJTATKo42gTdC3KQFTv4EZ9FVZAx8Irghb8UJKdRAtmecHbjWyt4HMkTmf2OSjxQV3l-bEOvk3rSL1Ao8F2UZB3huGE_DiBD8tpgHxEByEjXjGVC10oTpWMd3B72SQnmP2nBoo5GI6lGzhQVHoj0vTv3-oqxb8zqdpsyzXFv-OyILuwSspV6sr4C6OE3gyQr5mTCmWsNaC2rfXb8OrrbzMhRfpUY1dln6RxLzVKB6gf2ikB_7Z0kvnko2u6F5BPk1cmoXTz79BQg"
+    }
+  ]
+}
