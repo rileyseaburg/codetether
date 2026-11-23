@@ -283,6 +283,7 @@ pub fn handle<A: Authenticate + Send + Sync + 'static>(
 
 #[derive(Default)]
 struct Progress {
+    terminal_hash: Option<[u8; 32]>,
     cursor: i64,
     status: Option<Value>,
     result_hash: Option<[u8; 32]>,
@@ -290,6 +291,7 @@ struct Progress {
 }
 #[derive(Default)]
 struct State {
+    offline: bool,
     tasks: VecDeque<Object>,
     progress: BTreeMap<String, Progress>,
     next_after: Option<String>,
@@ -299,6 +301,8 @@ struct State {
 }
 impl State {
     fn load(&mut self, page: workspace_event_source::Page) {
+        self.offline =
+            !matches!(page.workspace.get("worker_id"),Some(Value::String(s)) if !s.is_empty());
         self.tasks = page.tasks.into();
         self.next_after = page.next_after;
         self.scan_done = self.next_after.is_none();
@@ -367,6 +371,54 @@ impl State {
             }
             return Err(invalid());
         }
+        let failed = status == &Value::String("failed".into());
+        let completed = status == &Value::String("completed".into());
+        if failed || (self.offline && completed) {
+            let result = row.get("result").cloned().unwrap_or(Value::Null);
+            let error = optional(row, "error").filter(|s| !s.is_empty());
+            if error.is_some() || (result != Value::Null && result != Value::String(String::new()))
+            {
+                let payload = Value::Object(Object::from([
+                    (
+                        "type".into(),
+                        Value::String(if failed { "error" } else { "status" }.into()),
+                    ),
+                    (
+                        "message".into(),
+                        Value::String(
+                            if failed {
+                                error.unwrap_or("Task failed")
+                            } else {
+                                "Task completed"
+                            }
+                            .into(),
+                        ),
+                    ),
+                    ("task_id".into(), Value::String(id.clone())),
+                    (
+                        "title".into(),
+                        row.get("title").cloned().unwrap_or(Value::Null),
+                    ),
+                    (
+                        "session_id".into(),
+                        row.get("session_id").cloned().unwrap_or(Value::Null),
+                    ),
+                    (
+                        "resume_session_id".into(),
+                        row.get("session_id").cloned().unwrap_or(Value::Null),
+                    ),
+                    ("result".into(), result),
+                ]));
+                let hash = crate::hash::sha256(json::encode(&payload).as_bytes());
+                if progress.terminal_hash != Some(hash) {
+                    progress.terminal_hash = Some(hash);
+                    return frame("message", payload).map(Some);
+                }
+            }
+            self.tasks.pop_front();
+            return Ok(None);
+        }
+        progress.terminal_hash = None;
         if status == &Value::String("completed".into()) {
             if let Some(result) = row
                 .get("result")
@@ -430,5 +482,43 @@ impl State {
         }
         self.tasks.pop_front();
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn row(error: &str) -> Object {
+        Object::from([
+            ("id".into(), Value::String("task".into())),
+            ("status".into(), Value::String("failed".into())),
+            ("output_cursor".into(), Value::from(0_i64)),
+            ("title".into(), Value::String("Failed task".into())),
+            ("error".into(), Value::String(error.into())),
+            ("session_id".into(), Value::String("session".into())),
+        ])
+    }
+    #[test]
+    fn failed_payload_is_emitted_once_and_changes_are_not_lost() {
+        let mut state = State::default();
+        state.tasks.push_back(row("first error"));
+        let first = state
+            .next(|_, _| panic!("no output to fetch"), "workspace")
+            .unwrap()
+            .unwrap();
+        let text = std::str::from_utf8(first.as_bytes()).unwrap();
+        assert!(text.contains("first error"));
+        assert!(text.contains("session"));
+        assert!(text.starts_with("event: message\n"));
+        assert!(state.next(|_, _| panic!(), "workspace").unwrap().is_none());
+        state.tasks.push_back(row("first error"));
+        assert!(state.next(|_, _| panic!(), "workspace").unwrap().is_none());
+        state.tasks.push_back(row("updated error"));
+        let changed = state.next(|_, _| panic!(), "workspace").unwrap().unwrap();
+        assert!(
+            std::str::from_utf8(changed.as_bytes())
+                .unwrap()
+                .contains("updated error")
+        );
     }
 }

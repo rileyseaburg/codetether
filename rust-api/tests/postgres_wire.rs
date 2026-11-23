@@ -21039,6 +21039,7 @@ fn exercise_workspace_stream<A:codetether_api::postgres::conversation_runtime::A
     c.batch(r#"INSERT INTO workspaces(id,name,path,tenant_id,status) VALUES ('stream-workspace','Stream','/stream','t1','active'),('stream-foreign','Foreign','/foreign','t2','active');
     INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,result,metadata) VALUES ('workspace-stream-task','t1','stream-workspace','Stream','Prompt','completed','[{"type":"text","content":"completed-result"}]','{"resume_session_id":"stream-session"}');
     INSERT INTO task_output_chunks(task_id,cursor,worker_id,output,timestamp) VALUES ('workspace-stream-task',1,'worker','first-workspace-output','2026-01-01'),('workspace-stream-task',2,'worker','second-workspace-output','2026-01-02');"#).unwrap();
+    c.batch("INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,error) VALUES ('workspace-stream-z-failed','t1','stream-workspace','Failed','Prompt','failed','terminal-failure-message')").unwrap();
     let request=|path:&str|Request{method:"GET".into(),target:path.into(),headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}],body:vec![],trailers:vec![]};
     let path="/v1/agent/workspaces/stream-workspace/events";
     let Outgoing::Buffered(r)=runtime.respond_shared(request("/v1/agent/workspaces/stream-foreign/events"),now)else{panic!()};assert_eq!(r.status,404);
@@ -21047,11 +21048,15 @@ fn exercise_workspace_stream<A:codetether_api::postgres::conversation_runtime::A
     let mut bad=request(path);bad.headers.push(Header{name:"last-event-id".into(),value:b"1".to_vec()});let Outgoing::Buffered(r)=runtime.respond_shared(bad,now)else{panic!()};assert_eq!(r.status,422);
     let Outgoing::Buffered(r)=runtime.respond_shared(request(&format!("{path}?token=secret")),now)else{panic!()};assert_eq!(r.status,422);
     for path in [path,"/v1/agent/codebases/stream-workspace/events"] {
+        let offline=path.contains("/codebases/");
+        c.query("UPDATE workspaces SET worker_id=$1 WHERE id='stream-workspace'",&[if offline {None}else{Some("worker-two")}]).unwrap();
         let Outgoing::Events(stream)=runtime.respond_shared(request(path),now)else{panic!("workspace stream did not open")};
         let body=receive_native_resume_stream(stream.with_deadline(std::time::SystemTime::now()+Duration::from_millis(1400)).unwrap());
         for needle in ["event: connected","first-workspace-output","second-workspace-output","completed-result","stream-session"] {assert!(body.contains(needle),"missing {needle}: {body}");}
         assert_eq!(body.matches("first-workspace-output").count(),1);
         assert_eq!(body.matches("completed-result").count(),1);
+        assert_eq!(body.matches("terminal-failure-message").count(),1);
+        assert_eq!(body.contains("Task completed"),offline);
         assert!(body.find("second-workspace-output").unwrap()<body.find("completed-result").unwrap());
     }
     let Outgoing::Events(stream)=runtime.respond_shared(request("/v1/agent/workspaces/global/events"),now)else{panic!()};
@@ -21063,7 +21068,7 @@ fn exercise_workspace_stream<A:codetether_api::postgres::conversation_runtime::A
     let Outgoing::Events(stream)=runtime.respond_shared(request(path),now)else{panic!()};
     c.batch("UPDATE tasks SET workspace_id='stream-foreign',tenant_id='t2' WHERE id='workspace-stream-task'").unwrap();
     let body=receive_native_resume_stream(stream);assert!(!body.contains("first-workspace-output"));assert!(!body.contains("completed-result"));
-    c.batch("DELETE FROM tasks WHERE id='workspace-stream-task'; DELETE FROM workspaces WHERE id IN ('stream-workspace','stream-foreign')").unwrap();
+    c.batch("DELETE FROM tasks WHERE id IN ('workspace-stream-task','workspace-stream-z-failed'); DELETE FROM workspaces WHERE id IN ('stream-workspace','stream-foreign')").unwrap();
 }
 
 fn exercise_local_workspace_stream<A:codetether_api::postgres::conversation_runtime::Authenticate+Send+Sync+'static>(db:&Database,runtime:&std::sync::Arc<codetether_api::postgres::conversation_runtime::Runtime<A>>,now:&codetether_api::timestamp::Timestamp){

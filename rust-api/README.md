@@ -9104,8 +9104,8 @@ are skipped, matching the legacy handling where applicable.
 The `workspace_events` integration test checks 30 frozen payloads produced by
 Python's `transform_agent_event` and `_parse_agent_output_line`, plus frame bounds
 and header injection. The fixture is data only; the Rust tests do not run Python.
-The native durable workspace stream uses this formatter. The Python workspace
-SSE routes remain pending final parity review and retirement.
+The native durable workspace stream uses this formatter. The superseded Python
+workspace SSE routes and event formatters have been removed.
 
 ### Workspace-scoped output replay
 
@@ -9161,9 +9161,8 @@ discovery page retains its existing 100-candidate/2-MiB limits.
 Reconnect starts a fresh replay. No global output cursor is inferred across
 tasks; `Last-Event-ID`, query parameters, and request bodies are rejected. The
 handler covers durable worker/task events. The compatibility local-agent `/event`
-proxy is described below; the remaining Python stream retirement is outstanding;
-the Python routes have not yet been deleted. This does not complete the overall
-application cutover.
+proxy is described below. The superseded Python routes have been removed.
+This does not complete the overall application cutover.
 
 ### Incremental upstream SSE decoding
 
@@ -9222,6 +9221,23 @@ there is no automatic reconnect to a different process. An explicit native
 process runtime is not assumed to implement this compatibility endpoint and
 currently returns `native_local_events_not_configured` for this path.
 
-The Python workspace stream remains pending final parity review and retirement;
-this completes the native proxy for the existing local compatibility endpoint,
-not native-process event publication or the full application cutover.
+The superseded Python workspace stream has been removed. The native proxy
+supports the existing local compatibility endpoint; native-process event
+publication and the full application cutover remain separate work.
+
+
+### Python workspace stream retirement
+
+Both Python workspace-event URL handlers, their event projection functions, the
+process-local task output cache, and unused Redis worker-list/read helpers have
+been removed. The native shared HTTP runtime owns the workspace and codebase
+SSE aliases for durable task output and the authenticated local compatibility
+proxy. The frozen projection fixture continues to test the prior Python format.
+
+Offline workspaces receive the legacy completion message containing the stored
+result, task title, and session IDs. Failed tasks emit an error message with
+stored failure details after their discovered output. Terminal payload hashes
+suppress repeats within a connection while allowing changed failure details to
+be delivered. Reconnect replays stored history, as described above. Native
+PostgreSQL integration covers remote and offline delivery, failures, aliases,
+and access changes; Python tests cover the remaining webhook/completion callers.

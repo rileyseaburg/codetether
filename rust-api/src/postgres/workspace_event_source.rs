@@ -74,7 +74,7 @@ pub fn page(
             Err(error) => return Err(error),
         }
         let payload = one(&mut conn,
-            "WITH payload AS (SELECT jsonb_build_object('id',id,'title',title,'status',status,'worker_id',worker_id,'session_id',COALESCE(to_jsonb(tasks)->>'session_id',metadata->>'resume_session_id'),'result',result,'output_cursor',COALESCE((SELECT MAX(cursor) FROM task_output_chunks WHERE task_id=tasks.id),0)) AS body FROM tasks WHERE id=$1 AND tenant_id=$2 AND workspace_id=$3) SELECT CASE WHEN octet_length(body::text)>2097152 THEN jsonb_build_object('__oversized',true) ELSE body END FROM payload",
+            "WITH payload AS (SELECT jsonb_build_object('id',id,'title',title,'status',status,'worker_id',worker_id,'session_id',COALESCE(to_jsonb(tasks)->>'session_id',metadata->>'resume_session_id'),'result',result,'error',to_jsonb(tasks)->'error','output_cursor',COALESCE((SELECT MAX(cursor) FROM task_output_chunks WHERE task_id=tasks.id),0)) AS body FROM tasks WHERE id=$1 AND tenant_id=$2 AND workspace_id=$3) SELECT CASE WHEN octet_length(body::text)>2097152 THEN jsonb_build_object('__oversized',true) ELSE body END FROM payload",
             &[Some(id),Some(tenant),Some(workspace)])?.ok_or(Error::Unavailable)?;
         if payload.get("__oversized") == Some(&Value::Bool(true)) {
             return Err(Error::Unavailable);
