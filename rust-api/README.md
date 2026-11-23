@@ -8246,3 +8246,20 @@ catalog of registered advertisements, not a claim that a worker is currently
 connected. Pricing and other arbitrary advertisement fields are not returned.
 Query parameters and request bodies are rejected. The duplicate Python model
 routes have been removed; provider credential management remains separate.
+
+### Provider configuration catalog
+
+`GET /v1/agent/providers` now has one definition: an authenticated,
+`agent:read`-authorized catalog of supported provider configuration forms for the
+settings UI. Its `providers` entries retain `id`, `name`, `description`, `npm`,
+`has_base_url`, `requires_base_url`, `has_models`, and `auth_type` from the existing
+settings contract. The `npm` value is legacy worker configuration metadata, not a
+Rust dependency. `source` is `supported_configurations`; the catalog makes no
+claim that a provider credential has been saved or verified.
+
+The two conflicting Python handlers for this URL have been removed. The global
+Vault inventory response formerly shadowed the settings response and is no
+longer exposed here. The catalog does not read secrets or contact providers.
+User-specific credential storage/status routes are a separate migration concern;
+this change does not delete their stored credentials or claim to migrate them.
+Actual model discovery remains `/v1/agent/models`, backed by tenant workers.

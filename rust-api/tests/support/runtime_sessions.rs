@@ -242,5 +242,55 @@ pub(super) fn exercise(db: &Database, config: &Config, opa: &Opa) {
     let empty = models("/v1/agent/models", "GET", false);
     assert_eq!(empty.status, 200);
     assert_eq!(decode(&empty)["default"], Value::Null);
+    let providers = |target: &str, method: &str, revoke| {
+        codetether_api::postgres::provider_catalog::handle(
+            &Request {
+                method: method.into(),
+                target: target.into(),
+                headers: vec![],
+                trailers: vec![],
+                body: vec![],
+            },
+            &Identity {
+                tenant: "runtime-tenant",
+                revoke,
+                calls: Cell::new(0),
+            },
+            Services {
+                database: config,
+                opa,
+                roles: &roles,
+            },
+        )
+    };
+    let path = "/v1/agent/providers";
+    let response = providers(path, "GET", false);
+    assert_eq!(response.status, 200);
+    let body = decode(&response);
+    assert_eq!(
+        body["source"],
+        Value::String("supported_configurations".into())
+    );
+    let Value::Array(items) = &body["providers"] else {
+        panic!()
+    };
+    assert_eq!(items.len(), 11);
+    for item in items {
+        let Value::Object(item) = item else { panic!() };
+        assert!(matches!(item.get("id"), Some(Value::String(s)) if !s.is_empty()));
+        assert!(matches!(item.get("name"), Some(Value::String(s)) if !s.is_empty()));
+        assert!(matches!(
+            item.get("requires_base_url"),
+            Some(Value::Bool(_))
+        ));
+        assert!(!item.contains_key("api_key"));
+        assert!(!item.contains_key("configured"));
+    }
+    assert_eq!(providers(path, "GET", true).status, 403);
+    assert_eq!(providers(path, "POST", false).status, 405);
+    assert_eq!(
+        providers("/v1/agent/providers?user_id=other", "GET", false).status,
+        422
+    );
     c.batch("DELETE FROM workspaces WHERE id IN ('runtime-workspace','runtime-foreign'); DELETE FROM tenants WHERE id IN ('runtime-tenant','runtime-other')").unwrap();
 }

@@ -1,0 +1,115 @@
+{
+  "providers": [
+    {
+      "id": "anthropic",
+      "name": "Anthropic",
+      "description": "Claude models (Opus, Sonnet, Haiku)",
+      "npm": "@ai-sdk/anthropic",
+      "has_base_url": false,
+      "requires_base_url": false,
+      "has_models": false,
+      "auth_type": "api"
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "description": "GPT-4, GPT-3.5, and other OpenAI models",
+      "npm": "@ai-sdk/openai",
+      "has_base_url": false,
+      "requires_base_url": false,
+      "has_models": false,
+      "auth_type": "api"
+    },
+    {
+      "id": "google",
+      "name": "Google AI",
+      "description": "Gemini and other Google AI models",
+      "npm": "@ai-sdk/google",
+      "has_base_url": false,
+      "requires_base_url": false,
+      "has_models": false,
+      "auth_type": "api"
+    },
+    {
+      "id": "minimax",
+      "name": "MiniMax",
+      "description": "MiniMax M2 models (Anthropic-compatible API)",
+      "npm": "@ai-sdk/anthropic",
+      "has_base_url": true,
+      "requires_base_url": false,
+      "has_models": false,
+      "auth_type": "api"
+    },
+    {
+      "id": "minimax-m2",
+      "name": "MiniMax M2",
+      "description": "MiniMax M2.1 early access",
+      "npm": "@ai-sdk/anthropic",
+      "has_base_url": true,
+      "requires_base_url": false,
+      "has_models": true,
+      "auth_type": "api"
+    },
+    {
+      "id": "azure",
+      "name": "Azure OpenAI",
+      "description": "Azure-hosted OpenAI models",
+      "npm": "@ai-sdk/azure",
+      "has_base_url": false,
+      "requires_base_url": false,
+      "has_models": false,
+      "auth_type": "api"
+    },
+    {
+      "id": "azure-anthropic",
+      "name": "Azure AI Foundry (Anthropic)",
+      "description": "Claude models via Azure AI Foundry",
+      "npm": "@ai-sdk/anthropic",
+      "has_base_url": false,
+      "requires_base_url": true,
+      "has_models": false,
+      "auth_type": "api"
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "description": "DeepSeek Coder and Chat models",
+      "npm": "@ai-sdk/openai-compatible",
+      "has_base_url": true,
+      "requires_base_url": false,
+      "has_models": false,
+      "auth_type": "api"
+    },
+    {
+      "id": "groq",
+      "name": "Groq",
+      "description": "Fast inference with Groq",
+      "npm": "@ai-sdk/groq",
+      "has_base_url": false,
+      "requires_base_url": false,
+      "has_models": false,
+      "auth_type": "api"
+    },
+    {
+      "id": "github-copilot",
+      "name": "GitHub Copilot",
+      "description": "GitHub Copilot (requires OAuth)",
+      "npm": "@ai-sdk/github-copilot",
+      "has_base_url": false,
+      "requires_base_url": false,
+      "has_models": false,
+      "auth_type": "oauth"
+    },
+    {
+      "id": "zai-coding-plan",
+      "name": "Z.AI Coding Plan",
+      "description": "Z.AI GLM models",
+      "npm": "@ai-sdk/openai-compatible",
+      "has_base_url": true,
+      "requires_base_url": false,
+      "has_models": false,
+      "auth_type": "api"
+    }
+  ],
+  "source": "supported_configurations"
+}

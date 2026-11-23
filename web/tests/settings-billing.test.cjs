@@ -480,3 +480,16 @@ test.each([Settings, Billing])(
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
   },
 )
+test('native provider catalog drives the settings form and required URL fields', async () => {
+  const catalog = JSON.parse(require('fs').readFileSync(
+    require('path').join(__dirname, '../../rust-api/src/postgres/provider_catalog.json'), 'utf8',
+  ))
+  api.client.get.mockResolvedValue({ data: catalog })
+  await keyForm('azure-anthropic')
+  expect(screen.getByLabelText('Provider')).toHaveValue('azure-anthropic')
+  expect(screen.getByLabelText('Base URL (required)')).toBeInTheDocument()
+  expect(api.client.get).toHaveBeenCalledWith({ url: '/v1/agent/providers' })
+  for (const provider of catalog.providers) {
+    expect(screen.getByRole('option', { name: `${provider.name} - ${provider.description}`.trim() })).toHaveValue(provider.id)
+  }
+})

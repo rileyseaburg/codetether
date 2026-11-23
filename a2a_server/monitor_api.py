@@ -1855,59 +1855,6 @@ def _require_ingest_auth(request: Request) -> None:
         raise HTTPException(status_code=403, detail='Invalid token')
 
 
-@agent_router_alias.get('/providers')
-async def list_providers():
-    """List available AI providers from HashiCorp Vault (source of truth).
-
-    Reads the configured providers from Vault at secret/codetether/providers/,
-    cross-references with worker model data for model counts, and returns
-    a structured list of providers with metadata.
-    """
-    from .vault_client import get_vault_client
-
-    vault = get_vault_client()
-
-    # 1. List providers from Vault (source of truth)
-    vault_providers = await vault.list_secrets('codetether/providers')
-    # Remove trailing slashes and filter out 'test'
-    vault_provider_ids = [
-        p.rstrip('/') for p in vault_providers if p.rstrip('/') != 'test'
-    ]
-
-    # 2. Get unique model counts per provider from workers (deduplicate by model ID)
-    workers = await list_workers()
-    provider_model_ids: Dict[str, set] = {}
-    for worker in workers:
-        for m in worker.get('models', []):
-            pid = m.get('provider_id', '')
-            mid = m.get('id', '')
-            if pid in vault_provider_ids and mid:
-                if pid not in provider_model_ids:
-                    provider_model_ids[pid] = set()
-                provider_model_ids[pid].add(mid)
-
-    # 3. Read provider metadata from Vault (has api_key, base_url, etc.)
-    provider_details = []
-    for pid in sorted(vault_provider_ids):
-        secret = await vault.read_secret(f'codetether/providers/{pid}')
-        has_api_key = bool(secret and secret.get('api_key'))
-        has_base_url = bool(secret and secret.get('base_url'))
-        provider_details.append(
-            {
-                'provider_id': pid,
-                'configured': has_api_key,
-                'has_base_url': has_base_url,
-                'model_count': len(provider_model_ids.get(pid, set())),
-            }
-        )
-
-    return {
-        'providers': provider_details,
-        'total': len(provider_details),
-        'source': 'vault',
-    }
-
-
 def _normalize_workspace_path(path: Optional[str]) -> Optional[str]:
     if not path or not isinstance(path, str):
         return None
@@ -5276,26 +5223,6 @@ class APIKeyCreate(BaseModel):
     api_key: str
     provider_name: Optional[str] = None  # Display name
     base_url: Optional[str] = None  # Custom base URL for provider
-
-
-@agent_router_alias.get('/providers')
-async def list_configured_providers():
-    """List all known LLM providers with their configuration."""
-    return {
-        'providers': [
-            {
-                'id': pid,
-                'name': pconfig.get('name', pid),
-                'description': pconfig.get('description', ''),
-                'npm': pconfig.get('npm'),
-                'has_base_url': 'base_url' in pconfig,
-                'requires_base_url': pconfig.get('requires_base_url', False),
-                'has_models': 'models' in pconfig,
-                'auth_type': pconfig.get('auth_type', 'api'),
-            }
-            for pid, pconfig in KNOWN_PROVIDERS.items()
-        ]
-    }
 
 
 @agent_router_alias.get('/vault/status')
