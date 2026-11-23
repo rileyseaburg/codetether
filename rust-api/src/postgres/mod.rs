@@ -756,3 +756,5 @@ pub mod forgejo_terminal;
 pub mod temporal_signals;
 
 pub mod forgejo_review_admission;
+
+pub mod forgejo_review_runtime;

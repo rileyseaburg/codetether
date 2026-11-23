@@ -7579,6 +7579,39 @@ fn exercise_forgejo_worker<A: codetether_api::postgres::conversation_runtime::Au
     while !worker.is_finished(){assert!(Instant::now()<deadline,"Temporal publisher did not halt");std::thread::sleep(Duration::from_millis(20));}
     worker.shutdown();server.join().unwrap();
     assert_eq!(setup.query("SELECT state,payload->>'verdict',run_id FROM temporal_terminal_signals WHERE task_id='forgejo-worker-task'",&[]).unwrap().rows,vec![vec![Some("accepted".into()),Some("BLOCKED".into()),Some("run-123".into())]]);
+    // A completed coding task automatically admits exactly one review run.
+    fs::write(&service,"synthetic-test-credential").unwrap();
+    let added_user=setup.query("INSERT INTO users(id,email,password_hash,tenant_id,status,tasks_limit,concurrency_limit) VALUES('test','forgejo-admission@example.test','unused','t1','active',1000,1000) ON CONFLICT(id) DO NOTHING",&[]).unwrap().command=="INSERT 0 1";
+    setup.batch("UPDATE tasks SET metadata=metadata || '{\"temporal_orchestrated\":false,\"workflow_stage\":\"code\",\"workspace_id\":\"w1\",\"pr_number\":9}'::jsonb WHERE id='forgejo-worker-task'").unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let review_address=listener.local_addr().unwrap();listener.set_nonblocking(true).unwrap();
+    let settings=fs::read_to_string(&configuration).unwrap().replace(&temporal_address.to_string(),&review_address.to_string()).replace("\"terminal_issue\":9",r#""terminal_issue":9,"review":{"number":9,"model":"provider:model","priority":7,"timeout_seconds":3600}"#);
+    fs::write(&configuration,settings).unwrap();
+    let server_service=service.clone();
+    let server=std::thread::spawn(move || {
+        let mut event_id=String::new();
+        for (index,method) in ["GET","POST","PATCH","GET","GET","PATCH","GET"].iter().enumerate(){
+            let deadline=Instant::now()+Duration::from_secs(20);
+            let socket=loop {match listener.accept(){Ok((socket,_))=>break socket,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(10));},Err(e)=>panic!("{e}")}};
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(&request.method,method);
+            let body=match index {
+                0=>r#"{"events":[]}"#.to_owned(),
+                1=>{let Value::Object(data)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};let Value::String(id)=&data["external_id"] else {panic!()};event_id=id.clone();r#"{"id":1,"sequence":1}"#.to_owned()},
+                3|6=>{assert_eq!(request.target,"/api/v1/repos/owner/repo/pulls/9");r#"{"number":9,"state":"open","head":{"sha":"1234567890123456789012345678901234567890","ref":"work"},"title":"Review me","body":"Details","html_url":"https://forgejo.example/pr/9"}"#.to_owned()},
+                4=>format!(r#"{{"events":[{{"external_id":"{event_id}","sequence":1}}]}}"#),
+                _=>r#"{"id":7,"external_task_id":"forgejo-worker-task","external_session_id":"forgejo-worker-session"}"#.to_owned(),
+            };
+            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            if index==6{fs::write(&server_service,"revoked-credential").unwrap();}
+        }
+    });
+    let mut worker=Worker::start(std::sync::Arc::downgrade(runtime),Config::load(&configuration).unwrap()).unwrap();
+    let deadline=Instant::now()+Duration::from_secs(20);
+    while !worker.is_finished(){assert!(Instant::now()<deadline,"Review publisher did not halt");std::thread::sleep(Duration::from_millis(20));}
+    worker.shutdown();server.join().unwrap();
+    assert_eq!(setup.query("SELECT t.status,r.status,r.model_ref FROM forgejo_review_admissions j JOIN tasks t ON t.id=j.task_id JOIN task_runs r ON r.id=j.run_id WHERE j.parent_task_id='forgejo-worker-task'",&[]).unwrap().rows,vec![vec![Some("pending".into()),Some("queued".into()),Some("provider:model".into())]]);
+    setup.batch("DELETE FROM task_runs WHERE id IN (SELECT run_id FROM forgejo_review_admissions WHERE parent_task_id='forgejo-worker-task'); DELETE FROM tasks WHERE id IN (SELECT task_id FROM forgejo_review_admissions WHERE parent_task_id='forgejo-worker-task'); DELETE FROM forgejo_review_admissions WHERE parent_task_id='forgejo-worker-task'").unwrap();
+    if added_user {setup.batch("DELETE FROM users WHERE id='test'").unwrap();}
     fs::write(&service,"synthetic-test-credential").unwrap();
     let updated=fs::read_to_string(&configuration).unwrap().replace("\"interval_seconds\":1","\"interval_seconds\":3600");
     fs::write(&configuration,updated).unwrap();

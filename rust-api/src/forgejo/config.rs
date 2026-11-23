@@ -16,12 +16,19 @@ pub(crate) struct Binding {
     pub(crate) terminal_lifecycle: bool,
     pub(crate) terminal_issue: Option<u64>,
     pub(crate) temporal: Option<Temporal>,
+    pub(crate) review: Option<Review>,
 }
 pub(crate) struct Temporal {
     pub(crate) address: SocketAddr,
     pub(crate) namespace: String,
     pub(crate) run_id: String,
     pub(crate) token_file: PathBuf,
+}
+pub(crate) struct Review {
+    pub(crate) number: u64,
+    pub(crate) model: String,
+    pub(crate) priority: u32,
+    pub(crate) timeout: u32,
 }
 pub struct Config {
     pub(crate) address: SocketAddr,
@@ -84,6 +91,34 @@ impl Config {
                 return Err(());
             };
             let mut required = row.clone();
+            let review = match required.remove("review") {
+                None => None,
+                Some(Value::Object(settings)) => {
+                    fields(
+                        &settings,
+                        &["number", "model", "priority", "timeout_seconds"],
+                    )?;
+                    let pr_number = number(&settings, "number")?;
+                    let model = string(&settings, "model")?.to_owned();
+                    let priority = number(&settings, "priority")?;
+                    let timeout = number(&settings, "timeout_seconds")?;
+                    if pr_number == 0
+                        || pr_number > i64::MAX as u64
+                        || model.len() > 255
+                        || priority > 100
+                        || !(1..=604800).contains(&timeout)
+                    {
+                        return Err(());
+                    }
+                    Some(Review {
+                        number: pr_number,
+                        model,
+                        priority: priority as u32,
+                        timeout: timeout as u32,
+                    })
+                }
+                _ => return Err(()),
+            };
             let temporal = match required.remove("temporal") {
                 None => None,
                 Some(Value::Object(settings)) => {
@@ -153,6 +188,7 @@ impl Config {
                 terminal_lifecycle,
                 terminal_issue,
                 temporal,
+                review,
             });
         }
         Ok(Self {
@@ -216,10 +252,19 @@ mod tests {
         assert!(!config.bindings[0].terminal_lifecycle);
         assert_eq!(config.bindings[0].terminal_issue, None);
         assert!(config.bindings[0].temporal.is_none());
+        assert!(config.bindings[0].review.is_none());
+        let review=VALID.replace("\"remote_task_id\":1",r#""remote_task_id":1,"review":{"number":9,"model":"provider:model","priority":7,"timeout_seconds":3600}"#);
+        assert!(Config::parse(&review).unwrap().bindings[0].review.is_some());
+        assert!(Config::parse(&review.replace("\"number\":9", "\"number\":0")).is_err());
+
         let temporal = VALID.replace("\"remote_task_id\":1", r#""remote_task_id":1,"temporal":{"address":"127.0.0.1:8233","namespace":"default","run_id":"run-1","token_file":"/run/temporal-token"}"#);
-        assert!(Config::parse(&temporal).unwrap().bindings[0].temporal.is_some());
-        assert!(Config::parse(&temporal.replace("/run/temporal-token","relative")).is_err());
-        assert!(Config::parse(&temporal.replace("127.0.0.1:8233","192.0.2.1:8233")).is_err());
+        assert!(
+            Config::parse(&temporal).unwrap().bindings[0]
+                .temporal
+                .is_some()
+        );
+        assert!(Config::parse(&temporal.replace("/run/temporal-token", "relative")).is_err());
+        assert!(Config::parse(&temporal.replace("127.0.0.1:8233", "192.0.2.1:8233")).is_err());
 
         let issue = VALID.replace(
             "\"remote_task_id\":1",
