@@ -21,6 +21,12 @@ fn attempt(owner: &Object) -> Result<u64, Error> {
         _ => Err(Error::Invalid),
     }
 }
+/// Called with the owner locked. Reconciliation updates never move this window.
+pub(super) fn window_open(c: &mut super::Session, scope: &Scope<'_>) -> Result<bool, Error> {
+    let row=one(c,"SELECT jsonb_build_object('open',COALESCE(completed_at+INTERVAL '7 days'>NOW(),false)) FROM tasks WHERE id=$1 AND tenant_id=$2",
+        &[Some(scope.owner),Some(scope.tenant)])?.ok_or(Error::Conflict)?;
+    Ok(row.get("open") == Some(&Value::Bool(true)))
+}
 pub fn request(
     config: &Config,
     scope: &Scope<'_>,
@@ -35,6 +41,13 @@ pub fn request(
     let owner = snapshots::owner(&mut c, scope)?;
     authorize(&owner)?;
     let current = attempt(&owner)?;
+    if matches!(
+        text(&owner, "status")?,
+        Some("completed" | "failed" | "cancelled")
+    ) && !window_open(&mut c, scope)?
+    {
+        return Err(Error::Conflict);
+    }
     if epoch <= current {
         command(&mut c, "ROLLBACK", Transaction::Idle)?;
         return Ok(current);
@@ -63,6 +76,10 @@ pub fn activate(
         text(&owner, "status")?,
         Some("completed" | "failed" | "cancelled")
     ) {
+        command(&mut c, "ROLLBACK", Transaction::Idle)?;
+        return Ok(None);
+    }
+    if !window_open(&mut c, scope)? {
         command(&mut c, "ROLLBACK", Transaction::Idle)?;
         return Ok(None);
     }

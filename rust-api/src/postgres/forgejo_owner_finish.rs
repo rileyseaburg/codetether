@@ -182,7 +182,7 @@ pub fn finish(
     }
     one(&mut c,"WITH d AS (UPDATE forgejo_review_decisions SET state='published',status_state='delivered',status_id=$4::bigint WHERE tenant_id=$1 AND owner_task_id=$2 AND attempt=$3::bigint AND (status_id IS NULL OR status_id=$4::bigint) RETURNING owner_task_id) SELECT to_jsonb(d) FROM d",
         &[Some(scope.tenant),Some(scope.owner),Some(&attempt.to_string()),Some(&id.to_string())])?.ok_or(Error::Conflict)?;
-    c.query("UPDATE tasks SET status=$3,result=$4,error=$5,metadata=metadata || jsonb_build_object('review_verdict',$6::text,'review_published',true),updated_at=NOW() WHERE tenant_id=$1 AND id=$2",
+    c.query("UPDATE tasks SET status=$3,result=$4,error=$5,completed_at=COALESCE(completed_at,NOW()),metadata=metadata || jsonb_build_object('review_verdict',$6::text,'review_published',true),updated_at=NOW() WHERE tenant_id=$1 AND id=$2",
         &[Some(scope.tenant),Some(scope.owner),Some(if verdict=="BLOCKED" {"failed"}else{"completed"}),Some(&result),if verdict=="BLOCKED" {Some("review_blocked")}else{None},Some(verdict)]).map_err(|_|Error::Unavailable)?;
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(id)

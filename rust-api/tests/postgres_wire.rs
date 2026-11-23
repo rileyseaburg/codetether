@@ -14450,10 +14450,13 @@ fn forgejo_retry_requests_are_consumed_once() {
     use codetether_api::postgres::{forgejo_owner_retry as retry,forgejo_owner_progress::{self,Progress},forgejo_review_snapshot::Scope,usage,execution_claim::Error};
     let db=Database::start_transport(true);
     let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
-    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled().into_iter().filter(|m| !m.name.starts_with("095_")).collect::<Vec<_>>()).unwrap();
     let mut c=db.connect();
     c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('retry-tenant','retry');
       INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES('retry-owner','retry-tenant','T','P','working','{"source":"forgejo-review-owner","review_owner":true,"repo":"owner/repo","pr_number":9,"pr_head_sha":"1234567890123456789012345678901234567890","review_attempt":1,"review_context":{},"review_safe_worker":"worker","review_verdict":"BLOCKED","review_published":true}');"#).unwrap();
+    c.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata,created_at,updated_at,completed_at) SELECT 'historical-owner',tenant_id,title,prompt,'failed',metadata,'2026-01-01','2026-01-02',NULL FROM tasks WHERE id='retry-owner'; INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata,created_at,updated_at,completed_at) SELECT 'dated-owner',tenant_id,title,prompt,'failed',metadata,'2026-01-01','2026-01-03','2026-01-02' FROM tasks WHERE id='retry-owner'").unwrap();
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    assert_eq!(c.query("SELECT id,to_char(completed_at,'YYYY-MM-DD') FROM tasks WHERE id!='retry-owner' ORDER BY id",&[]).unwrap().rows,vec![vec![Some("dated-owner".into()),Some("2026-01-02".into())],vec![Some("historical-owner".into()),Some("2026-01-02".into())]]);
     let scope=Scope{tenant:"retry-tenant",owner:"retry-owner",repository:"owner/repo",number:9,head:"1234567890123456789012345678901234567890"};
     let mut calls=0;
     assert!(matches!(retry::request(&config,&scope,5,|_|{calls+=1;if calls>1 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
@@ -14461,7 +14464,7 @@ fn forgejo_retry_requests_are_consumed_once() {
     assert_eq!(retry::request(&config,&scope,5,|_|Ok(())).unwrap(),5);
     assert_eq!(retry::request(&config,&scope,2,|_|Ok(())).unwrap(),5);
     assert_eq!(retry::activate(&config,&scope,|_|Ok(())).unwrap(),None);
-    c.batch("UPDATE tasks SET status='failed' WHERE id='retry-owner'").unwrap();
+    c.batch("UPDATE tasks SET status='failed',completed_at=NOW() WHERE id='retry-owner'").unwrap();
     let mut calls=0;
     assert!(matches!(retry::activate(&config,&scope,|_|{calls+=1;if calls>1 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
     assert_eq!(c.query("SELECT consumed_epoch::text FROM forgejo_owner_retries",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
@@ -14476,10 +14479,15 @@ fn forgejo_retry_requests_are_consumed_once() {
     assert_eq!(activated.iter().filter(|n|**n==Some(2)).count(),1);
     assert_eq!(c.query("SELECT status,metadata->>'review_attempt',(metadata ? 'review_context')::text,(metadata ? 'review_published')::text FROM tasks WHERE id='retry-owner'",&[]).unwrap().rows,vec![vec![Some("working".into()),Some("2".into()),Some("false".into()),Some("false".into())]]);
     assert!(matches!(forgejo_owner_progress::load(&config,&scope,2,|_|Ok(())).unwrap(),Progress::Prepare));
-    c.batch("UPDATE tasks SET status='failed' WHERE id='retry-owner'").unwrap();
+    c.batch("UPDATE tasks SET status='failed',completed_at=NOW() WHERE id='retry-owner'").unwrap();
     assert_eq!(retry::activate(&config,&scope,|_|Ok(())).unwrap(),None);
     retry::request(&config,&scope,6,|_|Ok(())).unwrap();
     assert_eq!(retry::activate(&config,&scope,|_|Ok(())).unwrap(),Some(3));
+    c.batch("UPDATE tasks SET status='failed',completed_at=NOW()-INTERVAL '8 days',updated_at=NOW() WHERE id='retry-owner'").unwrap();
+    assert!(matches!(retry::request(&config,&scope,7,|_|Ok(())),Err(Error::Conflict)));
+    c.batch("UPDATE forgejo_owner_retries SET requested_epoch=8").unwrap();
+    assert_eq!(retry::activate(&config,&scope,|_|Ok(())).unwrap(),None);
+
 }
 
 fn exercise_forgejo_owner_scheduler<A: codetether_api::postgres::conversation_runtime::Authenticate + Send + Sync + 'static>(
@@ -14566,6 +14574,7 @@ fn forgejo_ci_retry_is_atomic_and_deduplicated() {
     c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('ci-tenant','ci');
       INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES('ci-owner','ci-tenant','T','P','failed','{"source":"forgejo-review-owner","review_owner":true,"repo":"owner/repo","pr_number":9,"pr_head_sha":"1234567890123456789012345678901234567890","review_attempt":1,"review_verdict":"BLOCKED","recovery_task_id":"ci-writer","review_context":{"ci":[{"context":"CI","status":"pending"}]}}'),
       ('ci-writer','ci-tenant','T','P','running','{}');"#).unwrap();
+    c.batch("UPDATE tasks SET completed_at=NOW() WHERE id='ci-owner'").unwrap();
     let scope=Scope{tenant:"ci-tenant",owner:"ci-owner",repository:"owner/repo",number:9,head:"1234567890123456789012345678901234567890"};
     let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let client=Client::new(listener.local_addr().unwrap(),"synthetic","owner/repo",1).unwrap();
@@ -14597,6 +14606,9 @@ fn forgejo_ci_retry_is_atomic_and_deduplicated() {
     assert!(ci::queue(&config,&scope,&client,&required,|_|Ok(())).unwrap());
     assert!(!ci::queue(&config,&scope,&client,&required,|_|Ok(())).unwrap());
     server.join().unwrap();
+    c.batch("UPDATE tasks SET completed_at=NOW()-INTERVAL '8 days',updated_at=NOW() WHERE id='ci-owner'").unwrap();
+    assert!(!ci::queue(&config,&scope,&client,&required,|_|Ok(())).unwrap());
+
     assert_eq!(c.query("SELECT requested_epoch::text FROM forgejo_owner_retries",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
     assert_eq!(c.query("SELECT states->>'CI',requested_epoch::text FROM forgejo_owner_ci_retries",&[]).unwrap().rows,vec![vec![Some("failure".into()),Some("2".into())]]);
 }

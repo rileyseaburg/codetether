@@ -4016,3 +4016,14 @@ and authorization are rechecked around the complete status scan.
 
 Webhook enrollment, recovery coding workflows, retry-window policy, and remote
 cancellation-status publication remain to be migrated.
+
+Review retry eligibility now expires seven days after the owner's recorded
+completion time. Finalization records that time atomically with the result;
+reconciliation and CI-history updates do not extend it. Explicit retry requests
+outside the window are rejected, while scheduled activation and automatic CI
+retry checks leave expired owners unchanged. A new attempt clears the previous
+completion time.
+
+The migration fills missing completion timestamps only for existing terminal
+review owners, using their last update/creation time. Existing completion times
+are preserved; records with no usable time are not treated as freshly completed.

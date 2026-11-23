@@ -22,6 +22,9 @@ fn candidate(
     if text(&t, "status")? != Some("failed") || text(m, "review_verdict")? != Some("BLOCKED") {
         return Ok(None);
     }
+    if !super::forgejo_owner_retry::window_open(c, scope)? {
+        return Ok(None);
+    }
     if let Some(id) = text(m, "recovery_task_id")?
         && let Some(writer) = one(
             c,
