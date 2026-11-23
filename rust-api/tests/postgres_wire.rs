@@ -7565,3 +7565,29 @@ fn native_a2a_stream_accepts_finished_submission_but_not_finished_subscription()
         assert!(!output.contains("private prompt"));
     }
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated database"]
+fn native_registry_diagnostic_reports_only_aggregates_with_read_only_role() {
+    use codetether_api::json;
+    let db=Database::start();
+    let mut connection=db.connect();
+    connection.batch("CREATE TABLE workers(last_seen timestamptz, models jsonb); CREATE TABLE workspaces(agent_config jsonb); CREATE ROLE diagnostic_reader LOGIN; GRANT SELECT ON workers, workspaces TO diagnostic_reader;").unwrap();
+    let url=format!("postgresql://diagnostic_reader@{}/postgres",db.dir.to_str().unwrap().replace('/',"%2F"));
+    let run=|| Command::new(env!("CARGO_BIN_EXE_codetether-db-diagnostics")).env_clear().env("DATABASE_URL",&url).arg("--worker-registry-size").output().unwrap();
+    let empty=run();
+    assert!(empty.status.success(),"{}",String::from_utf8_lossy(&empty.stderr));
+    let output=String::from_utf8(empty.stdout).unwrap();
+    let rows:Vec<_>=output.lines().map(|s|json::parse(s).unwrap()).collect();
+    assert_eq!(rows,vec![json::parse("[]").unwrap(),json::parse(r#"{"workspaces":0,"config_bytes":0}"#).unwrap()]);
+    connection.batch(r#"INSERT INTO workers VALUES (NOW(),'"never-emit"'),(NOW()-INTERVAL '2 days',NULL),(NULL,'[]'); INSERT INTO workspaces VALUES ('"secret"'),(NULL);"#).unwrap();
+    let populated=run();
+    assert!(populated.status.success(),"{}",String::from_utf8_lossy(&populated.stderr));
+    let output=String::from_utf8(populated.stdout).unwrap();
+    assert!(!output.contains("never-emit")); assert!(!output.contains("secret"));
+    let rows:Vec<_>=output.lines().map(|s|json::parse(s).unwrap()).collect();
+    assert_eq!(rows,vec![json::parse(r#"[{"recent":false,"workers":1,"model_json_bytes":0,"largest_catalog_bytes":0},{"recent":true,"workers":1,"model_json_bytes":12,"largest_catalog_bytes":12},{"recent":null,"workers":1,"model_json_bytes":2,"largest_catalog_bytes":2}]"#).unwrap(),json::parse(r#"{"workspaces":2,"config_bytes":8}"#).unwrap()]);
+    connection.batch("REVOKE SELECT ON workers FROM diagnostic_reader").unwrap();
+    let denied=run(); assert!(!denied.status.success()); assert!(denied.stdout.is_empty());
+    assert!(!String::from_utf8_lossy(&denied.stderr).contains(&url));
+}

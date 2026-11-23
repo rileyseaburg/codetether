@@ -800,3 +800,14 @@ by [RFC 9745](https://datatracker.ietf.org/doc/html/rfc9745#section-2.1), replac
 the former boolean value. Query strings are not echoed. The native route
 requires no identity or database lookup; the Python retirement router and its
 Python tests have been removed in favor of HTTP transport and hosting tests.
+
+Run `make check-worker-registry-size` or `scripts/check-worker-registry-size`
+for aggregate worker-registry storage diagnostics. The Rust command reads
+`DATABASE_URL` (falling back to `A2A_DATABASE_URL`), prints counts and catalog
+byte sizes grouped by activity in the last 24 hours, then workspace counts and
+configuration byte sizes. Both JSON lines come from one read-only snapshot,
+with a 15-second statement timeout. It does not apply migrations or print
+worker payloads. A database role with SELECT on `workers` and `workspaces` is
+sufficient. As with the native API, database connections require a Unix socket
+or loopback TCP; external PostgreSQL TLS is not yet supported. This replaces
+`scripts/check_worker_registry_size.py` and its asyncpg dependency.

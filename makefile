@@ -1380,3 +1380,7 @@ policy-test-all: policy-test policy-test-rust
 	@echo "🔒 Running Python policy integration tests..."
 	OPA_LOCAL_MODE=true python -m pytest tests/test_policy.py tests/test_policy_middleware.py -v
 	@echo "✅ All policy tests passed!"
+
+.PHONY: check-worker-registry-size
+check-worker-registry-size: ## Print aggregate worker registry storage sizes using Rust
+	@./scripts/check-worker-registry-size
