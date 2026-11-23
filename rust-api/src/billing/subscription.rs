@@ -142,6 +142,147 @@ fn normalize(
         ("cancel_at_period_end".into(), Value::Bool(cancel)),
     ])))
 }
+/// Verified remote ownership snapshot. Constructed only by a successful read.
+pub struct Owned {
+    subscription: String,
+    customer: String,
+    body: Object,
+}
+#[derive(Clone, Copy)]
+pub enum Mutation<'a> {
+    Cancel { at_period_end: bool },
+    Change { price: &'a str },
+}
+pub fn prepare(client: &LocalClient, subscription: &str, customer: &str) -> Result<Owned, Error> {
+    if !id(subscription, "sub_") || !id(customer, "cus_") {
+        return Err(Error);
+    }
+    let response = client
+        .get_json(&format!("/v1/subscriptions/{subscription}"))
+        .map_err(|_| Error)?;
+    if response.status != 200 {
+        return Err(Error);
+    }
+    let Value::Object(body) =
+        json::parse(std::str::from_utf8(&response.body).map_err(|_| Error)?).map_err(|_| Error)?
+    else {
+        return Err(Error);
+    };
+    normalize(&body, subscription, customer, "free")?;
+    Ok(Owned {
+        subscription: subscription.into(),
+        customer: customer.into(),
+        body,
+    })
+}
+fn first_item(body: &Object) -> Result<&Object, Error> {
+    let Some(Value::Object(items)) = body.get("items") else {
+        return Err(Error);
+    };
+    let Some(Value::Array(items)) = items.get("data") else {
+        return Err(Error);
+    };
+    match items.first() {
+        Some(Value::Object(item)) => Ok(item),
+        _ => Err(Error),
+    }
+}
+/// The caller must durably claim the operation and recheck authorization before this call.
+pub fn mutate(
+    client: &LocalClient,
+    key: &str,
+    owned: &Owned,
+    change: Mutation<'_>,
+    plan: &str,
+) -> Result<Value, super::stripe_sessions::Error> {
+    use super::stripe_sessions::{self, Error as E};
+    if key.is_empty()
+        || key.len() > 255
+        || !key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    {
+        return Err(E::Invalid);
+    }
+    let path = format!("/v1/subscriptions/{}", owned.subscription);
+    let body = match change {
+        Mutation::Cancel {
+            at_period_end: true,
+        } => stripe_sessions::post(client, &path, key, &[("cancel_at_period_end", "true")])?,
+        Mutation::Cancel {
+            at_period_end: false,
+        } => {
+            // Stripe DELETE is idempotent; the local durable claim still forbids blind replay.
+            let response = client
+                .delete_json(&path, b"")
+                .map_err(|_| E::OutcomeUnknown)?;
+            if (400..500).contains(&response.status) {
+                return Err(E::Rejected(response.status));
+            }
+            if response.status != 200 {
+                return Err(E::OutcomeUnknown);
+            }
+            match std::str::from_utf8(&response.body)
+                .ok()
+                .and_then(|s| json::parse(s).ok())
+            {
+                Some(Value::Object(body)) => body,
+                _ => return Err(E::OutcomeUnknown),
+            }
+        }
+        Mutation::Change { price } => {
+            if !id(price, "price_") {
+                return Err(E::Invalid);
+            }
+            let item = first_item(&owned.body).map_err(|_| E::Invalid)?;
+            let item_id = text(item, "id").map_err(|_| E::Invalid)?;
+            if !id(item_id, "si_") {
+                return Err(E::Invalid);
+            }
+            stripe_sessions::post(
+                client,
+                &path,
+                key,
+                &[
+                    ("items[0][id]", item_id),
+                    ("items[0][price]", price),
+                    ("proration_behavior", "create_prorations"),
+                ],
+            )?
+        }
+    };
+    let result = normalize(&body, &owned.subscription, &owned.customer, plan)
+        .map_err(|_| E::OutcomeUnknown)?;
+    match change {
+        Mutation::Cancel {
+            at_period_end: true,
+        } if body.get("cancel_at_period_end") != Some(&Value::Bool(true)) => {
+            return Err(E::OutcomeUnknown);
+        }
+        Mutation::Cancel {
+            at_period_end: false,
+        } if text(&body, "status") != Ok("canceled") => return Err(E::OutcomeUnknown),
+        Mutation::Change { price } => {
+            let item = first_item(&body).map_err(|_| E::OutcomeUnknown)?;
+            let actual = match item.get("price") {
+                Some(Value::String(s)) => s.as_str(),
+                Some(Value::Object(o)) => text(o, "id").map_err(|_| E::OutcomeUnknown)?,
+                _ => return Err(E::OutcomeUnknown),
+            };
+            if actual != price
+                || text(item, "id")
+                    != text(
+                        first_item(&owned.body).map_err(|_| E::OutcomeUnknown)?,
+                        "id",
+                    )
+            {
+                return Err(E::OutcomeUnknown);
+            }
+        }
+        _ => {}
+    }
+    Ok(result)
+}
 #[cfg(test)]
 mod tests {
     use super::*;

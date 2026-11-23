@@ -2250,3 +2250,30 @@ The superseded Python setup route and unused customer create/retrieve/update
 SDK wrappers have been removed. Gateway transport tests and PostgreSQL/OPA
 integration cover initial setup, customer reuse, deletion replacement, and
 foreign-tenant rejection. Live Stripe deployment has not been exercised.
+
+Tenant subscription mutations are served by Rust under
+`CODETETHER_TENANT_BILLING_ENABLED=true`:
+
+- `POST /v1/billing/subscription/cancel` accepts `at_period_end` (default true).
+- `POST /v1/billing/subscription/change` accepts `new_plan` (pro or enterprise).
+
+Both require `billing:write`, verify the remote subscription's customer before
+mutation, and recheck the tenant's customer/subscription links around the call.
+They use Stripe's standard subscription endpoints: immediate cancellation uses
+DELETE; deferred cancellation and price changes use form-encoded POST. Price
+changes retain `proration_behavior=create_prorations`. Returned subscription
+state uses current item-level billing periods and the existing four response
+fields. See Stripe's [cancellation](https://docs.stripe.com/api/subscriptions/cancel)
+and [update](https://docs.stripe.com/api/subscriptions/update) contracts.
+
+Supply `Idempotency-Key` to recover the same completed response after a client
+retry. Without it, the server generates and returns a key. The tenant operation
+ledger commits before any outbound mutation; unresolved outcomes block new
+mutations until reconciliation. Confirmed read failures never trigger a mutation.
+Webhooks remain responsible for local subscription entitlement changes.
+
+The Python billing API module and its server registration have been removed,
+along with the unused subscription SDK wrappers. The PostgreSQL/OPA integration
+fixture verifies both cancellation modes, prorated changes, completed replay,
+and suppression of retries after uncertain responses. Legacy metered-usage
+reporting remains in Python; real Stripe mutations have not been tested.

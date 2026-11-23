@@ -286,3 +286,50 @@ fn tenant_customers_preserve_ownership_and_distinguish_missing_from_failure() {
     );
     server.join().unwrap();
 }
+
+#[test]
+fn subscription_mutations_reject_wrong_ownership_and_unapplied_changes() {
+    use codetether_api::billing::subscription::{self, Mutation};
+    let original = r#"{"id":"sub_one","object":"subscription","customer":"cus_one","status":"active","cancel_at_period_end":false,"items":{"data":[{"id":"si_one","price":"price_old"}]}}"#;
+    let (client, server) = gateway(200, original);
+    assert!(subscription::prepare(&client, "sub_one", "cus_other").is_err());
+    server.join().unwrap();
+    let (client, server) = gateway(200, original);
+    let owned = subscription::prepare(&client, "sub_one", "cus_one").unwrap();
+    server.join().unwrap();
+    for action in [
+        Mutation::Cancel {
+            at_period_end: true,
+        },
+        Mutation::Cancel {
+            at_period_end: false,
+        },
+        Mutation::Change { price: "price_new" },
+    ] {
+        let (client, server) = gateway(200, original);
+        assert!(matches!(
+            subscription::mutate(&client, "change-one", &owned, action, "free"),
+            Err(Error::OutcomeUnknown)
+        ));
+        server.join().unwrap();
+    }
+    let (client, server) = gateway(
+        200,
+        &original
+            .replace("cus_one", "cus_other")
+            .replace("false", "true"),
+    );
+    assert!(matches!(
+        subscription::mutate(
+            &client,
+            "cancel-one",
+            &owned,
+            Mutation::Cancel {
+                at_period_end: true
+            },
+            "free"
+        ),
+        Err(Error::OutcomeUnknown)
+    ));
+    server.join().unwrap();
+}

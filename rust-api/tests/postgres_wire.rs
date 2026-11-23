@@ -2330,6 +2330,7 @@ fn exercise_conversation_runtime(
     exercise_tenant_portal(db, &runtime, now);
     exercise_tenant_checkout(db, &runtime, now);
     exercise_tenant_setup(db, &runtime, now);
+    exercise_tenant_subscription_write(db, &runtime, now);
     exercise_billing_portal(db, &runtime, now);
     exercise_billing_checkout(db, &runtime, now);
     exercise_user_billing_status(db, &runtime);
@@ -10755,4 +10756,33 @@ fn exercise_tenant_setup<A>(db:&Database,runtime:&codetether_api::postgres::conv
     }
     assert_eq!(run("admin").status,503);gateway.join().unwrap();
     c.batch("DO $$ BEGIN IF (SELECT stripe_customer_id FROM tenants WHERE id='tenant-setup') != 'cus_replaced' OR (SELECT count(*) FROM tenant_billing_operations WHERE tenant_id='tenant-setup' AND status='completed') != 2 THEN RAISE EXCEPTION 'customer setup not committed'; END IF; END $$; DELETE FROM tenant_billing_operations WHERE tenant_id='tenant-setup'; DELETE FROM tenants WHERE id='tenant-setup'").unwrap();
+}
+
+fn exercise_tenant_subscription_write<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{self,Object,Value},http::{self,Header,client::LocalClient},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{tenant_subscription_write::{handle,CANCEL,CHANGE},loop_http::Services}};
+    use std::io::{BufReader,Write};
+    struct Identity(&'static str);
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{let Value::Object(mut o)=json::parse(r#"{"user_id":"tenant-sub-admin","tenant_id":"tenant-sub-write","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap() else{panic!()};o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)}}
+    let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name,stripe_customer_id,stripe_subscription_id,plan) VALUES ('tenant-sub-write','tenant-sub-write','cus_subwrite','sub_subwrite','pro')").unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(5)).unwrap();
+    let run=|path:&str,body:&str,key:&str,role|handle(&http::Request{method:"POST".into(),target:path.into(),headers:vec![Header{name:"idempotency-key".into(),value:key.as_bytes().to_vec()}],trailers:vec![],body:body.as_bytes().to_vec()},&Identity(role),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},now,Some(&client));
+    assert_eq!(run(CANCEL,"{}","deny","viewer").status,403);
+    assert_eq!(run(CHANGE,r#"{"new_plan":"free"}"#,"bad","admin").status,400);
+    let gateway=std::thread::spawn(move||{
+        for step in 0..8 {
+            let (mut socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();let request=http::read_request(&mut BufReader::new(&mut socket)).unwrap();assert_eq!(request.target,"/v1/subscriptions/sub_subwrite");
+            if step%2==0 {assert_eq!(request.method,"GET");}else if step==5{assert_eq!(request.method,"DELETE");assert!(request.body.is_empty());}else{assert_eq!(request.method,"POST");assert_eq!(request.header_values("Idempotency-Key").count(),1);let form=String::from_utf8(request.body).unwrap();if step==3 {assert_eq!(form,"items%5B0%5D%5Bid%5D=si_one&items%5B0%5D%5Bprice%5D=price_1SoawKE8yr4fu4Jj7iDEjsk6&proration_behavior=create_prorations");}else{assert_eq!(form,"cancel_at_period_end=true");}}
+            let status=if step==7{500}else{200};
+            let body=if step==7{"{}".into()}else{format!(r#"{{"id":"sub_subwrite","object":"subscription","customer":"cus_subwrite","status":"{}","cancel_at_period_end":{},"items":{{"data":[{{"id":"si_one","price":"{}","current_period_end":86400}}]}}}}"#,if step==5{"canceled"}else{"active"},step==1,if step==3{"price_1SoawKE8yr4fu4Jj7iDEjsk6"}else{"price_1SoawKE8yr4fu4JjkHQA2Y2c"})};
+            write!(socket,"HTTP/1.1 {status} Response\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    for (path,body,key,plan,status,cancel) in [(CANCEL,"{}","cancel-later","pro","active",true),(CHANGE,r#"{"new_plan":"enterprise"}"#,"change","enterprise","active",false),(CANCEL,r#"{"at_period_end":false}"#,"cancel-now","pro","canceled",false)] {
+        let response=run(path,body,key,"admin");assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));let Value::Object(o)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};assert_eq!(o.get("plan"),Some(&Value::String(plan.into())));assert_eq!(o.get("status"),Some(&Value::String(status.into())));assert_eq!(o.get("cancel_at_period_end"),Some(&Value::Bool(cancel)));assert_eq!(o.get("current_period_end"),Some(&Value::String("1970-01-02T00:00:00".into())));
+        assert_eq!(run(path,body,key,"admin").body,response.body);
+    }
+    assert_eq!(run(CANCEL,"{}","unknown","admin").status,503);gateway.join().unwrap();
+    assert_eq!(run(CANCEL,"{}","unknown","admin").status,409);
+    assert_eq!(run(CANCEL,"{}","another","admin").status,409);
+    c.batch("DELETE FROM tenant_billing_operations WHERE tenant_id='tenant-sub-write'; DELETE FROM tenants WHERE id='tenant-sub-write'").unwrap();
 }

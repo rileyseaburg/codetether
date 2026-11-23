@@ -648,3 +648,5 @@ pub mod tenant_portal;
 pub mod tenant_checkout;
 
 pub mod tenant_setup;
+
+pub mod tenant_subscription_write;

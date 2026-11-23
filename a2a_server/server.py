@@ -63,7 +63,6 @@ from .email_api import email_api_router
 from .tenant_middleware import TenantContextMiddleware
 from .policy_middleware import PolicyAuthorizationMiddleware
 from .tenant_api import router as tenant_router
-from .billing_api import router as billing_router
 from .user_auth import router as user_auth_router
 from .ralph_api import ralph_router
 from .okr_api import okr_router
@@ -606,7 +605,6 @@ class A2AServer:
         self.app.include_router(tenant_router)
 
         # Include billing API routes for subscription management
-        self.app.include_router(billing_router)
 
         # Include GitHub App webhook + Git credential broker routes
         if (

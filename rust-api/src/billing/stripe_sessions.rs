@@ -67,7 +67,7 @@ fn encode(value: &str) -> String {
     }
     out
 }
-fn post(
+pub(super) fn post(
     client: &LocalClient,
     path: &str,
     key: &str,
