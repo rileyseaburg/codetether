@@ -1706,3 +1706,24 @@ Validation: strict all-target Clippy passed, and the isolated PostgreSQL
 conversation/runtime integration test passed with new coverage for tenant and
 worker isolation, builtins, hidden/native filtering, pagination, malformed
 filters, and individual/aggregate response limits.
+
+### Agent-definition writes (2026-11-23)
+
+The shared runtime now accepts POST on a worker's agent collection and PUT or
+DELETE on its individual definitions. These routes require OPA agent:write,
+lock the tenant-owned worker, and lock an existing custom definition before
+editing or deleting it. Native definitions and definitions belonging to another
+worker or tenant cannot be changed. The server assigns identity and ownership;
+clients cannot set them.
+
+Writes validate a bounded JSON body, preserve omitted fields, allow explicit
+null for optional fields, and return 409 for duplicate worker/name pairs.
+Create/update return the stored definition inside the success/agent envelope.
+A failed or uncertain commit returns 503 with the definition ID. Oversized
+stored responses roll back edits rather than returning success without a
+readable result. The standalone executable and Python cutover remain pending.
+
+Validation passed: strict all-target Clippy and the isolated PostgreSQL
+conversation/runtime integration test, including duplicate-name conflicts,
+cross-tenant/native protection, optional-field clearing, oversized response
+rollback, and deferred commit failure for all three write methods.

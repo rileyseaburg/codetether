@@ -5736,5 +5736,63 @@ fn exercise_agent_definition_reads(db: &Database, address: std::net::SocketAddr)
     probe.batch("UPDATE agent_definitions SET system_prompt=repeat('x',600000) WHERE id IN ('defs-a','defs-b');").unwrap();
     assert_eq!(client.get_json("/v1/agent/workers/defs-own/agents").unwrap().status, 413);
     assert_eq!(client.get_json("/v1/agent/workers/defs-own/agents?limit=1").unwrap().status, 200);
+
+    use std::io::{Write,BufReader};
+    let send=|method:&str,path:&str,body:&str| {
+        let mut socket=std::net::TcpStream::connect(address).unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(socket,"{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer synthetic-test-credential\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        codetether_api::http::client::read_response(&mut BufReader::new(socket)).unwrap()
+    };
+    let collection="/v1/agent/workers/defs-own/agents";
+    for body in [r#"{}"#,r#"{"name":""}"#,r#"{"name":"New","native":true}"#,r#"{"name":"New","tenant_id":"t2"}"#,
+        r#"{"name":"New","mode":"invalid"}"#,r#"{"name":"New","temperature":3}"#,r#"{"name":"New","top_p":1.1}"#,
+        r#"{"name":"New","max_steps":1.5}"#,r#"{"name":"New","hidden":null}"#] {
+        assert_eq!(send("POST",collection,body).status,422,"{body}");
+    }
+    assert_eq!(send("POST","/v1/agent/workers/defs-foreign/agents",r#"{"name":"New"}"#).status,404);
+    let created=send("POST",collection,r#"{"name":"New","temperature":0.7,"top_p":0.9,"max_steps":20,"model":"test","hidden":true}"#);
+    assert_eq!(created.status,201);
+    let Value::Object(created)=json::parse(std::str::from_utf8(&created.body).unwrap()).unwrap() else {panic!("created");};
+    let Value::Object(agent)=&created["agent"] else {panic!("agent");};
+    let Value::String(id)=&agent["id"] else {panic!("id");};
+    assert_eq!(agent["tenant_id"],Value::String("t1".into()));
+    assert_eq!(agent["worker_id"],Value::String("defs-own".into()));
+    assert_eq!(agent["native"],Value::Bool(false));
+    assert_eq!(agent["mode"],Value::String("primary".into()));
+    let detail=format!("{collection}/{id}");
+    assert_eq!(send("POST",collection,r#"{"name":"New"}"#).status,409);
+    assert_eq!(send("PUT",&detail,r#"{"name":"A"}"#).status,409);
+    let updated=send("PUT",&detail,r#"{"model":null,"temperature":null,"max_steps":null,"hidden":false,"mode":"subagent"}"#);
+    assert_eq!(updated.status,200);
+    let Value::Object(updated)=json::parse(std::str::from_utf8(&updated.body).unwrap()).unwrap() else {panic!("updated");};
+    let Value::Object(agent)=&updated["agent"] else {panic!("agent");};
+    assert_eq!(agent["model"],Value::Null);
+    assert_eq!(agent["temperature"],Value::Null);
+    assert_eq!(agent["max_steps"],Value::Null);
+    assert_eq!(agent["hidden"],Value::Bool(false));
+    for blocked in ["defs-b","defs-d","defs-e","missing"] {
+        assert_eq!(send("PUT",&format!("{collection}/{blocked}"),r#"{"name":"Changed"}"#).status,404);
+        assert_eq!(send("DELETE",&format!("{collection}/{blocked}"),"").status,404);
+    }
+    assert_eq!(send("PUT",&format!("/v1/agent/workers/defs-foreign/agents/{id}"),r#"{"name":"Changed"}"#).status,404);
+    assert_eq!(send("PUT",&format!("{detail}?tenant_id=t2"),r#"{"name":"Changed"}"#).status,422);
+    assert_eq!(send("PUT",&format!("{collection}/defs-a"),r#"{"name":"Oversized"}"#).status,200);
+    probe.batch("UPDATE agent_definitions SET system_prompt=repeat('x',1100000) WHERE id='defs-a';").unwrap();
+    assert_eq!(send("PUT",&format!("{collection}/defs-a"),r#"{"name":"Rollback"}"#).status,413);
+    assert_eq!(probe.query("SELECT name FROM agent_definitions WHERE id='defs-a'",&[]).unwrap().rows,vec![vec![Some("Oversized".into())]]);
+    probe.batch("CREATE FUNCTION reject_definition_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER reject_definition_write AFTER INSERT OR UPDATE OR DELETE ON agent_definitions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_definition_write();").unwrap();
+    let failed=send("PUT",&detail,r#"{"name":"Rollback"}"#);
+    assert_eq!(failed.status,503);
+    let Value::Object(failed)=json::parse(std::str::from_utf8(&failed.body).unwrap()).unwrap() else {panic!("error");};
+    assert_eq!(failed["agent_definition_id"],Value::String(id.clone()));
+    assert_eq!(send("DELETE",&detail,"").status,503);
+    assert_eq!(send("POST",collection,r#"{"name":"Rollback new"}"#).status,503);
+    assert_eq!(probe.query("SELECT name FROM agent_definitions WHERE id=$1",&[Some(id)]).unwrap().rows,vec![vec![Some("New".into())]]);
+    assert_eq!(probe.query("SELECT count(*)::text FROM agent_definitions WHERE name='Rollback new'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    probe.batch("DROP TRIGGER reject_definition_write ON agent_definitions; DROP FUNCTION reject_definition_write();").unwrap();
+    assert_eq!(send("DELETE",&detail,"").status,200);
+    assert_eq!(client.get_json(&format!("{path}/{id}")).unwrap().status,404);
+    assert_eq!(send("DELETE",&detail,"").status,404);
     probe.batch("DELETE FROM agent_definitions WHERE id LIKE 'defs-%'; DELETE FROM workers WHERE worker_id LIKE 'defs-%';").unwrap();
 }

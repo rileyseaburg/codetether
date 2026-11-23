@@ -152,7 +152,7 @@ impl<A: Authenticate> Runtime<A> {
         if definitions {
             return super::agent_definition_http::handle(request, &identity, super::loop_http::Services {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
-            });
+            }, now);
         }
         if profiles {
             return super::profile_http::handle(request, &identity, super::loop_http::Services {

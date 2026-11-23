@@ -381,3 +381,5 @@ mod profile_mutation;
 pub mod profile_assignment;
 
 pub mod agent_definition_http;
+
+mod agent_definition_mutation;

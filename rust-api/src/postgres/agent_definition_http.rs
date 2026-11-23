@@ -15,6 +15,7 @@ pub enum Route {
     Collection,
     Worker(String),
     Detail(String),
+    Mutation(String, String),
 }
 pub fn route(path: &str) -> Option<Route> {
     let segment = crate::conversations::worker_sync_http::segment;
@@ -23,6 +24,11 @@ pub fn route(path: &str) -> Option<Route> {
     }
     if let Some(id) = path.strip_prefix("/v1/agent/agents/") {
         return segment(id).map(Route::Detail);
+    }
+    if let Some(rest) = path.strip_prefix("/v1/agent/workers/")
+        && let Some((worker, id)) = rest.split_once("/agents/")
+    {
+        return Some(Route::Mutation(segment(worker)?, segment(id)?));
     }
     segment(
         path.strip_prefix("/v1/agent/workers/")?
@@ -156,15 +162,17 @@ pub fn handle(
     request: &Request,
     identity: &impl IdentityVerifier,
     services: Services<'_>,
+    now: &crate::timestamp::Timestamp,
 ) -> Option<Response> {
     let route = route(request.path())?;
-    Some(read(request, identity, services, route))
+    Some(dispatch(request, identity, services, route, now))
 }
-fn read(
+fn dispatch(
     request: &Request,
     identity: &impl IdentityVerifier,
     services: Services<'_>,
     route: Route,
+    now: &crate::timestamp::Timestamp,
 ) -> Response {
     let user = match identity.verify() {
         Ok(user) => user,
@@ -178,7 +186,11 @@ fn read(
     };
     let input = match build_input(
         &user,
-        "agent:read",
+        if request.method == "GET" {
+            "agent:read"
+        } else {
+            "agent:write"
+        },
         &Object::from([("tenant_id".into(), Value::String(tenant.clone()))]),
         services.roles,
     ) {
@@ -190,10 +202,36 @@ fn read(
         Ok(false) => return failure(403, "forbidden"),
         Err(_) => return failure(503, "policy_unavailable"),
     }
-    if request.method != "GET" {
-        let mut response = failure(405, "method_not_allowed");
-        response.headers.push(("Allow".into(), "GET".into()));
-        return response;
+    match (&route, request.method.as_str()) {
+        (Route::Worker(worker), "POST") => {
+            return super::agent_definition_mutation::handle(
+                request, &user, services, worker, None, now,
+            );
+        }
+        (Route::Mutation(worker, id), "PUT" | "DELETE") => {
+            return super::agent_definition_mutation::handle(
+                request,
+                &user,
+                services,
+                worker,
+                Some(id),
+                now,
+            );
+        }
+        (Route::Collection | Route::Worker(_) | Route::Detail(_), "GET") => (),
+        _ => {
+            let mut response = failure(405, "method_not_allowed");
+            response.headers.push((
+                "Allow".into(),
+                match route {
+                    Route::Worker(_) => "GET, POST",
+                    Route::Mutation(_, _) => "PUT, DELETE",
+                    _ => "GET",
+                }
+                .into(),
+            ));
+            return response;
+        }
     }
     let filter = match Filter::parse(request, &route) {
         Ok(filter) => filter,

@@ -64,6 +64,7 @@ Integration-tested areas include:
 - Five-field cron expressions and named timezones, including recurring DST, skipped times, and repeated times.
 - Health-check CRUD, task-queue probes, and measured tenant task metrics.
 - Persona catalog CRUD and assignment/clearing on tenant-owned workers.
+- Agent-definition catalog reads and custom-definition CRUD on tenant-owned workers.
 
 These are shared runtime capabilities, not routes served by the probe command. Passing tests does not establish full Python parity or production readiness.
 
