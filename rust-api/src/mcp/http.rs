@@ -34,15 +34,19 @@ pub fn parse(request: &HttpRequest, allowed_origins: &[&str]) -> Result<Request,
     }
     let text =
         std::str::from_utf8(&request.body).map_err(|_| reject(400, -32700, "Parse error"))?;
-    let call = Request::parse(text).map_err(|error| Response::json(400, &error.to_value()))?;
+    let call =
+        Request::parse_unversioned(text).map_err(|error| Response::json(400, &error.to_value()))?;
     let mismatch = || {
         Response::json(
             400,
             &failure(Some(call.id.clone()), -32020, "Header mismatch").to_value(),
         )
     };
+    let Some(Value::String(version)) = call.metadata.get(super::PROTOCOL_VERSION) else {
+        unreachable!()
+    };
     for (header, expected) in [
-        ("mcp-protocol-version", super::VERSION),
+        ("mcp-protocol-version", version.as_str()),
         ("mcp-method", call.method.as_str()),
     ] {
         if single(request, header).ok() != Some(expected) {
@@ -70,6 +74,8 @@ pub fn parse(request: &HttpRequest, allowed_origins: &[&str]) -> Result<Request,
             return Err(mismatch());
         }
     }
+    call.require_current()
+        .map_err(|error| Response::json(400, &error.to_value()))?;
     Ok(call)
 }
 

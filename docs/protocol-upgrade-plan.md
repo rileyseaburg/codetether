@@ -1257,3 +1257,16 @@ failed commit leaves the task pending and returns `cancellation_outcome_unknown`
 All-target Clippy passed. Worker polling/claims and lease/checkpoint transactions
 remain separate unfinished integration work, as do production identity and CLI
 activation.
+
+### HTTP version-validation recheck (2026-11-23)
+
+The Rust codecs contain A2A wire version `1.0` and MCP revision `2026-07-28`;
+these are implementation targets, not proof of complete protocol conformance.
+The published [MCP Streamable HTTP specification](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http)
+requires mirrored headers to agree with the request body and defines distinct
+errors for header mismatch (`-32020`) and unsupported versions (`-32022`).
+The HTTP parser now checks header/body consistency before rejecting a version
+it does not support. Matching future versions return the supported-version
+list; missing, duplicated or conflicting version headers return header mismatch.
+The non-HTTP parser continues rejecting unsupported revisions directly. Neither
+path adds the retired initialization handshake or protocol-level sessions.

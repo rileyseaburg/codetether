@@ -155,3 +155,29 @@ fn old_http_methods_and_bad_json_fail_without_session_creation() {
     call.headers[0] = header("Content-Type", "text/plain");
     assert_eq!(error(&call, &[]).status, 415);
 }
+
+#[test]
+fn unsupported_versions_still_require_consistent_headers() {
+    let mut call = request("server/discover", None);
+    call.body = String::from_utf8(call.body)
+        .unwrap()
+        .replace(super::super::VERSION, "2099-01-01")
+        .into_bytes();
+    // A current header with a future body is a mismatch, not version negotiation.
+    assert_mismatch(&call);
+    call.headers
+        .retain(|h| !h.name.eq_ignore_ascii_case("mcp-protocol-version"));
+    assert_mismatch(&call);
+    call.headers
+        .push(header("Mcp-Protocol-Version", "2099-01-01"));
+    let response = error(&call, &[]);
+    assert_eq!(response.status, 400);
+    let body = String::from_utf8(response.body).unwrap();
+    assert!(body.contains("-32022"));
+    assert!(body.contains("2099-01-01"));
+    assert!(body.contains(super::super::VERSION));
+    assert!(body.contains("\"id\":7"));
+    call.headers
+        .push(header("Mcp-Protocol-Version", "2099-01-01"));
+    assert_mismatch(&call);
+}

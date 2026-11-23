@@ -1,10 +1,10 @@
 //! MCP 2026-07-28 request metadata and discovery. Transport bindings and tool
 //! execution are separate; client metadata is never authenticated identity.
 use crate::json::{self, Object, Value};
-pub mod http;
-pub mod task_tools;
 pub mod dispatch;
 mod execution_endpoint;
+pub mod http;
+pub mod task_tools;
 
 pub const VERSION: &str = "2026-07-28";
 pub const PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
@@ -91,6 +91,13 @@ pub struct Request {
 }
 impl Request {
     pub fn parse(text: &str) -> Result<Self, Error> {
+        let request = Self::parse_unversioned(text)?;
+        request.require_current()?;
+        Ok(request)
+    }
+
+    // HTTP validates mirrored headers before deciding whether this version is supported.
+    pub(super) fn parse_unversioned(text: &str) -> Result<Self, Error> {
         let value = json::parse(text).map_err(|_| failure(None, -32700, "Parse error"))?;
         let Value::Object(row) = value else {
             return Err(failure(None, -32600, "Invalid request"));
@@ -125,23 +132,12 @@ impl Request {
         let Some(Value::Object(metadata)) = params.get("_meta") else {
             return Err(invalid());
         };
-        let Some(Value::String(version)) = metadata.get(PROTOCOL_VERSION) else {
+        let Some(Value::String(_)) = metadata.get(PROTOCOL_VERSION) else {
             return Err(invalid());
         };
         let Some(Value::Object(capabilities)) = metadata.get(CLIENT_CAPABILITIES) else {
             return Err(invalid());
         };
-        if version != VERSION {
-            let mut error = failure(id, -32022, "Unsupported protocol version");
-            error.data = Some(Value::Object(Object::from([
-                (
-                    "supported".into(),
-                    Value::Array(vec![Value::String(VERSION.into())]),
-                ),
-                ("requested".into(), Value::String(version.clone())),
-            ])));
-            return Err(error);
-        }
         Ok(Self {
             id: id.unwrap(),
             method: method.clone(),
@@ -149,6 +145,28 @@ impl Request {
             metadata: metadata.clone(),
             client_capabilities: capabilities.clone(),
         })
+    }
+
+    pub(super) fn require_current(&self) -> Result<(), Error> {
+        let Some(Value::String(version)) = self.metadata.get(PROTOCOL_VERSION) else {
+            return Err(failure(Some(self.id.clone()), -32602, "Invalid params"));
+        };
+        if version == VERSION {
+            return Ok(());
+        }
+        let mut error = failure(
+            Some(self.id.clone()),
+            -32022,
+            "Unsupported protocol version",
+        );
+        error.data = Some(Value::Object(Object::from([
+            (
+                "supported".into(),
+                Value::Array(vec![Value::String(VERSION.into())]),
+            ),
+            ("requested".into(), Value::String(version.clone())),
+        ])));
+        Err(error)
     }
 }
 
