@@ -122,6 +122,7 @@ impl<A: Authenticate> Runtime<A> {
         let profiles = super::profile_http::route(path).is_some();
         let rules = super::rule_http::route(path).is_some();
         let health_config = super::health_http::route(path).is_some();
+        let cronjob_history = super::cronjob_history::route(path).is_some();
         let funnel_state = path == super::funnel_state::PATH;
         let proactive_status = path == super::proactive_status::PATH;
         let decisions = path == super::decision_http::PATH || path == super::decision_http::MARKETING_PATH;
@@ -176,6 +177,7 @@ impl<A: Authenticate> Runtime<A> {
             && !workspace_registration
             && !profile_assignment
             && !health_config
+            && !cronjob_history
             && !funnel_state
             && !proactive_status
             && !decisions
@@ -387,6 +389,11 @@ impl<A: Authenticate> Runtime<A> {
             return super::health_http::handle(request,&identity,super::loop_http::Services {
                 database:&self.database,opa:&self.opa,roles:&self.roles,
             },now);
+        }
+        if cronjob_history {
+            return Some(super::cronjob_history::handle(request,&identity,super::loop_http::Services {
+                database:&self.database,opa:&self.opa,roles:&self.roles,
+            }));
         }
         if funnel_state {
             return Some(super::funnel_state::handle(request,&identity,super::loop_http::Services {

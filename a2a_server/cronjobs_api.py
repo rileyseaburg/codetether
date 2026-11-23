@@ -110,37 +110,10 @@ class CronjobResponse(CronjobBase):
         from_attributes = True
 
 
-class CronjobRunResponse(BaseModel):
-    """Model for cronjob run response."""
-
-    id: str
-    cronjob_id: str
-    status: str
-    started_at: Optional[datetime]
-    completed_at: Optional[datetime]
-    duration_ms: Optional[int]
-    output: Optional[str]
-    error_message: Optional[str]
-    task_id: Optional[str]
-    created_at: datetime
-
-    class Config:
-        from_attributes = True
-
-
 class CronjobListResponse(BaseModel):
     """Model for list response."""
 
     items: List[CronjobResponse]
-    total: int
-    page: int
-    page_size: int
-
-
-class CronjobRunListResponse(BaseModel):
-    """Model for run list response."""
-
-    items: List[CronjobRunResponse]
     total: int
     page: int
     page_size: int
@@ -761,59 +734,3 @@ async def trigger_cronjob_internal(
                 status_code=500,
                 detail=f'Failed to run scheduled cronjob: {e}',
             ) from e
-
-
-@router.get('/{job_id}/runs', response_model=CronjobRunListResponse)
-async def get_cronjob_runs(
-    job_id: str,
-    page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
-    current_user: Dict[str, Any] = Depends(require_user),
-):
-    """Get execution history for a cronjob."""
-    _active_cron_driver(strict=False)
-    pool = await db.get_pool()
-    if not pool:
-        raise HTTPException(status_code=500, detail='Database not available')
-
-    offset = (page - 1) * page_size
-
-    async with pool.acquire() as conn:
-        # Verify job exists and belongs to tenant
-        job = await conn.fetchrow(
-            'SELECT id FROM cronjobs WHERE id = $1 AND tenant_id = $2',
-            job_id,
-            current_user.get('tenant_id'),
-        )
-
-        if not job:
-            raise HTTPException(status_code=404, detail='Cronjob not found')
-
-        # Get total count
-        count_row = await conn.fetchrow(
-            'SELECT COUNT(*) FROM cronjob_runs WHERE cronjob_id = $1',
-            job_id,
-        )
-        total = count_row['count'] if count_row else 0
-
-        # Get runs
-        rows = await conn.fetch(
-            """
-            SELECT * FROM cronjob_runs
-            WHERE cronjob_id = $1
-            ORDER BY started_at DESC NULLS LAST
-            LIMIT $2 OFFSET $3
-            """,
-            job_id,
-            page_size,
-            offset,
-        )
-
-        items = [CronjobRunResponse(**dict(row)) for row in rows]
-
-        return CronjobRunListResponse(
-            items=items,
-            total=total,
-            page=page,
-            page_size=page_size,
-        )

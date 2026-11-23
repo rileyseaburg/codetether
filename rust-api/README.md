@@ -1403,3 +1403,14 @@ ISO timestamps are UTC. Invalid schedules or zones return `valid: false`.
 Six/seven-field extensions are not supported. Input is bounded to 4 KiB, with
 100-byte expressions and 50-byte zone names. The Python preview route is removed;
 cronjob CRUD and triggering still require migration.
+
+`GET /v1/cronjobs/{job_id}/runs` now uses native PostgreSQL with
+`cronjobs:read` authorization. Both the parent job and each returned run must
+belong to the verified tenant. The response retains `items`, `total`, `page`, and
+`page_size`; equal start times are ordered by ID and null start times sort last.
+A single query gives a consistent count/page and rejects pages above 900,000
+serialized item bytes before transferring output to Rust. Migration 048 adds
+missing history fields from older bootstrap schemas and carries legacy error
+text and start timestamps forward without changing UUID or text identifiers.
+The Python history route and its response models are removed. Cronjob CRUD and
+execution still remain to migrate.

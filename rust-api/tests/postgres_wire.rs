@@ -2306,6 +2306,7 @@ fn exercise_conversation_runtime(
     exercise_stripe_meter(db, &runtime.database, now);
     exercise_billing_usage(db, &runtime, now);
     exercise_funnel_state(db, &runtime, now);
+    exercise_cronjob_history(db, &runtime, now);
     exercise_workflow_monitor(db, &runtime, now);
     exercise_analytics_reports(db, &runtime, now);
     exercise_crash_reports(db, &runtime, now);
@@ -9117,4 +9118,43 @@ fn exercise_funnel_state<A: codetether_api::postgres::conversation_runtime::Auth
     conn.batch("ALTER TABLE funnel_state_snapshots RENAME TO hidden_funnel_state_snapshots;").unwrap();
     assert_eq!(runtime.handle(&request(),now).unwrap().status,503);
     conn.batch("ALTER TABLE hidden_funnel_state_snapshots RENAME TO funnel_state_snapshots; DELETE FROM funnel_state_snapshots WHERE id LIKE 'funnel-%';").unwrap();
+}
+
+fn exercise_cronjob_history<A: codetether_api::postgres::conversation_runtime::Authenticate>(
+    db: &Database, runtime: &codetether_api::postgres::conversation_runtime::Runtime<A>, now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{http::{Header,Request},json::{self,Value}};
+    let request=|path:&str|Request{method:"GET".into(),target:path.into(),body:vec![],trailers:vec![],headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}]};
+    let path="/v1/cronjobs/11111111-1111-4111-8111-111111111111/runs";
+    let mut conn=db.connect();
+    conn.batch("INSERT INTO cronjobs(id,tenant_id,name,cron_expression) VALUES ('11111111-1111-4111-8111-111111111111','t1','History','* * * * *'),('22222222-2222-4222-8222-222222222222','t2','Foreign','* * * * *'); INSERT INTO cronjob_runs(id,cronjob_id,tenant_id,status,started_at,output) VALUES ('history-a','11111111-1111-4111-8111-111111111111','t1','completed','2026-01-01','one'),('history-b','11111111-1111-4111-8111-111111111111','t1','failed','2026-01-01','two'),('history-null','11111111-1111-4111-8111-111111111111','t1','pending',NULL,NULL),('history-mismatch','11111111-1111-4111-8111-111111111111','t2','completed','2027-01-01','secret'),('history-private','22222222-2222-4222-8222-222222222222','t1','completed','2027-01-01','secret');").unwrap();
+    conn.batch("UPDATE cronjob_runs SET error='legacy failure',error_message=NULL,created_at=NULL WHERE id='history-b';").unwrap();
+    conn.batch(include_str!("../migrations/048_cronjob_history_fields.sql")).unwrap();
+    assert_eq!(conn.query("SELECT error_message,(created_at=started_at)::text FROM cronjob_runs WHERE id='history-b'",&[]).unwrap().rows,vec![vec![Some("legacy failure".into()),Some("true".into())]]);
+    for (page,id) in [(1,"history-a"),(2,"history-b"),(3,"history-null")] {
+        let response=runtime.handle(&request(&format!("{path}?page={page}&page_size=1")),now).unwrap();
+        assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+        let Value::Object(result)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};
+        assert_eq!(result["total"],Value::from(3_i64));
+        assert_eq!(result["page"],Value::from(page as i64));
+        let Value::Array(items)=&result["items"]else{panic!()};
+        let Value::Object(item)=&items[0]else{panic!()};
+        assert_eq!(item["id"],Value::String(id.into()));
+        assert!(!item.contains_key("tenant_id"));
+    }
+    let beyond=runtime.handle(&request(&format!("{path}?page=9&page_size=1")),now).unwrap();
+    assert!(String::from_utf8(beyond.body).unwrap().contains("\"items\":[]"));
+    for other in ["22222222-2222-4222-8222-222222222222","missing"] {
+        assert_eq!(runtime.handle(&request(&format!("/v1/cronjobs/{other}/runs")),now).unwrap().status,404);
+    }
+    for query in ["page=0","page_size=101","page=1&page=2","tenant_id=t2","page=-1"] {
+        assert_eq!(runtime.handle(&request(&format!("{path}?{query}")),now).unwrap().status,422);
+    }
+    let mut anonymous=request(path);anonymous.headers.clear();
+    assert_eq!(runtime.handle(&anonymous,now).unwrap().status,401);
+    let mut post=request(path);post.method="POST".into();
+    assert_eq!(runtime.handle(&post,now).unwrap().status,405);
+    conn.batch("UPDATE cronjob_runs SET output=repeat('x',1000000) WHERE id='history-a';").unwrap();
+    assert_eq!(runtime.handle(&request(path),now).unwrap().status,413);
+    conn.batch("DELETE FROM cronjobs WHERE id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222');").unwrap();
 }
