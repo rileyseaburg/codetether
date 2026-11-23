@@ -2564,3 +2564,31 @@ remains in Python pending its separate UID-preconditioned native implementation.
 PostgreSQL/OPA and local HTTP integration exercise all three controls, verify
 the durable record exists before requests, check replay, and inject an uncertain
 patch response.
+
+### Administrative namespace deletion
+
+Rust now serves `DELETE /v1/admin/instances/{namespace}` through the same
+authorized, durable operation path as scaling. It requires exactly one tenant
+mapping and holds that mapping steady until the operation finishes.
+
+The handler reads the namespace, commits its UID to the operation record
+(migration 066), then sends Kubernetes `DeleteOptions` with that UID as a
+precondition and foreground propagation. A namespace replaced between the read
+and delete cannot satisfy the precondition. Authorization is rechecked before
+both requests. Finalizers are respected; no force deletion is used.
+
+A matching deletion acknowledgement atomically clears the tenant's namespace,
+external URL, and internal URL and marks the operation complete. The response
+says `Instance deletion accepted`: Kubernetes can still be processing
+finalizers. A structured Kubernetes `NotFound` for the exact namespace also
+permits cleanup. A generic proxy 404, changed UID, rejected request, or uncertain
+response preserves the mapping and leaves the operation blocked for
+reconciliation. Completed retries return the recorded result and never send a
+second delete.
+
+The Python delete route is removed. PostgreSQL/OPA and local HTTP integration
+verify durable UID capture before deletion, exact precondition payloads,
+matching acknowledgements, changed-UID rejection, verified absence, generic
+404 rejection, permission checks, mapping cleanup, and replay behavior.
+See [Kubernetes delete preconditions](https://kubernetes.io/docs/reference/kubernetes-api/definitions/delete-options-v1-meta/)
+and [finalizer semantics](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).

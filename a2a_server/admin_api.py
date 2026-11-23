@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from .database import RLS_ENABLED as DB_RLS_ENABLED, get_pool, get_tenant_by_realm, tenant_scope
+from .database import RLS_ENABLED as DB_RLS_ENABLED, get_tenant_by_realm, tenant_scope
 from .keycloak_auth import require_admin, UserSession, KEYCLOAK_REALM
 from .policy import (
     OPA_LOCAL_MODE,
@@ -457,52 +457,6 @@ def _normalize_role(
         permissions=permissions,
         inherits=None,
     )
-
-
-@router.delete('/instances/{namespace}')
-async def delete_instance(
-    namespace: str,
-    admin: UserSession = Depends(require_admin),
-):
-    """Delete a K8s instance permanently."""
-    try:
-        from .k8s_provisioning import k8s_provisioning_service, K8S_AVAILABLE
-
-        if not K8S_AVAILABLE:
-            raise HTTPException(
-                status_code=503, detail='Kubernetes not available'
-            )
-
-        success = await k8s_provisioning_service.delete_instance(namespace)
-
-        if success:
-            logger.info(f'Admin {admin.email} deleted instance {namespace}')
-
-            # Also clear K8s info from tenant
-            pool = await get_pool()
-            if pool:
-                async with pool.acquire() as conn:
-                    await conn.execute(
-                        """
-                        UPDATE tenants 
-                        SET k8s_namespace = NULL, 
-                            k8s_external_url = NULL,
-                            k8s_internal_url = NULL
-                        WHERE k8s_namespace = $1
-                    """,
-                        namespace,
-                    )
-
-            return {'success': True, 'message': 'Instance deleted'}
-        else:
-            raise HTTPException(
-                status_code=500, detail='Failed to delete instance'
-            )
-
-    except ImportError:
-        raise HTTPException(
-            status_code=503, detail='K8s provisioning not available'
-        )
 
 
 # ========================================

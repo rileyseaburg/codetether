@@ -2335,6 +2335,7 @@ fn exercise_conversation_runtime(
     exercise_admin_health(&runtime);
     exercise_admin_dashboard(db,&runtime,now);
     exercise_admin_instance_control(db,&runtime);
+    exercise_admin_instance_delete(db,&runtime);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -11173,4 +11174,61 @@ fn exercise_admin_instance_control<A>(db:&Database,runtime:&codetether_api::post
  assert_eq!(call("resume","control-scale","admin").status,409);
  assert_eq!(c.query("SELECT status FROM admin_instance_operations WHERE id='control-unknown'",&[]).unwrap().rows,vec![vec![Some("unknown".into())]]);
  c.batch("DELETE FROM admin_instance_operations WHERE namespace='control-test'; DELETE FROM tenants WHERE id='control-tenant'").unwrap();
+}
+
+fn exercise_admin_instance_delete<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+ use codetether_api::{json::{self,Object,Value},http::{Request,Header,client::LocalClient},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{admin_instance_control::handle,loop_http::Services}};
+ struct Identity(&'static str);
+ impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{
+  let Value::Object(mut o)=json::parse(r#"{"user_id":"delete-admin","tenant_id":"t1","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap()else{panic!()};
+  o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)
+ }}
+ let services=||Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles};
+ let mut c=db.connect();
+ for mode in ["accepted","mismatch","absent","proxy404"]{
+  let ns=format!("delete-{mode}");let key=format!("operation-{ns}");
+  c.query("INSERT INTO tenants(id,realm_name,k8s_namespace,k8s_external_url,k8s_internal_url) VALUES($1::text,$1::text,$1::text,'https://external','http://internal')",&[Some(&ns)]).unwrap();
+  let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
+  let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap();
+  let request=|key:&str|Request{method:"DELETE".into(),target:format!("/v1/admin/instances/{ns}"),headers:vec![Header{name:"idempotency-key".into(),value:key.as_bytes().to_vec()}],trailers:vec![],body:vec![]};
+  assert_eq!(handle(&request(&key),&Identity("viewer"),services(),&client).status,403);
+  std::thread::scope(|scope|{
+   let server=scope.spawn(||{
+    for step in 0..if matches!(mode,"absent"|"proxy404"){1}else{2}{
+     let deadline=Instant::now()+Duration::from_secs(10);
+     let (mut socket,_)=loop{match listener.accept(){Ok(s)=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline,"missing delete request");std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
+     socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+     let req=codetether_api::http::read_request(&mut std::io::BufReader::new(&socket)).unwrap();
+     assert_eq!(req.target,format!("/api/v1/namespaces/{ns}"));
+     let (status,body)=if step==0{
+      assert_eq!(req.method,"GET");
+      if mode=="absent"{(404,format!(r#"{{"kind":"Status","reason":"NotFound","details":{{"name":"{ns}","kind":"namespaces"}}}}"#))}
+      else if mode=="proxy404"{(404,r#"{"message":"route not found"}"#.into())}
+      else{(200,format!(r#"{{"kind":"Namespace","apiVersion":"v1","metadata":{{"name":"{ns}","uid":"original-uid"}}}}"#))}
+     }else{
+      assert_eq!(req.method,"DELETE");
+      let body=json::parse(std::str::from_utf8(&req.body).unwrap()).unwrap();
+      assert_eq!(body,json::parse(r#"{"apiVersion":"v1","kind":"DeleteOptions","propagationPolicy":"Foreground","preconditions":{"uid":"original-uid"}}"#).unwrap());
+      let mut check=db.connect();
+      assert_eq!(check.query("SELECT namespace_uid,status FROM admin_instance_operations WHERE id=$1",&[Some(&key)]).unwrap().rows,vec![vec![Some("original-uid".into()),Some("running".into())]]);
+      (202,format!(r#"{{"kind":"Namespace","metadata":{{"name":"{ns}","uid":"{}","deletionTimestamp":"2026-11-23T00:00:00Z"}}}}"#,if mode=="mismatch"{"replacement-uid"}else{"original-uid"}))
+     };
+     let body=json::parse(&body).unwrap();codetether_api::http::write_response(&mut socket,&codetether_api::http::Response::json(status,&body),false).unwrap();
+    }
+   });
+   let response=handle(&request(&key),&Identity("admin"),services(),&client);
+   server.join().unwrap();
+   assert_eq!(response.status,if matches!(mode,"accepted"|"absent"){200}else{503},"{mode}: {}",String::from_utf8_lossy(&response.body));
+  });
+  let row=c.query("SELECT k8s_namespace,k8s_external_url,k8s_internal_url FROM tenants WHERE id=$1",&[Some(&ns)]).unwrap().rows.remove(0);
+  if matches!(mode,"accepted"|"absent"){
+   assert_eq!(row,vec![None,None,None]);
+   assert_eq!(handle(&request(&key),&Identity("admin"),services(),&client).status,200);
+  }else{
+   assert_eq!(row[0],Some(ns.clone()));assert!(row[1].is_some());assert!(row[2].is_some());
+   assert_eq!(handle(&request(&format!("{key}-retry")),&Identity("admin"),services(),&client).status,409);
+  }
+  c.query("DELETE FROM admin_instance_operations WHERE id=$1",&[Some(&key)]).unwrap();
+  c.query("DELETE FROM tenants WHERE id=$1",&[Some(&ns)]).unwrap();
+ }
 }

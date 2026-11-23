@@ -16,12 +16,17 @@ pub struct Control {
     namespace: String,
     verb: String,
     tier: Option<String>,
-    action: Action,
+    action: Option<Action>,
 }
 pub fn matches(path: &str) -> bool {
     path.strip_prefix("/v1/admin/instances/")
-        .and_then(|tail| tail.split_once('/'))
-        .is_some_and(|(_, action)| matches!(action, "scale" | "suspend" | "resume"))
+        .is_some_and(|tail| {
+            if let Some((_, action)) = tail.split_once('/') {
+                matches!(action, "scale" | "suspend" | "resume")
+            } else {
+                !tail.is_empty()
+            }
+        })
 }
 impl Control {
     fn parse(request: &Request) -> Result<Self, Error> {
@@ -31,7 +36,7 @@ impl Control {
         let (namespace, verb) = request
             .path()
             .strip_prefix("/v1/admin/instances/")
-            .and_then(|s| s.split_once('/'))
+            .map(|s| s.split_once('/').unwrap_or((s, "delete")))
             .ok_or(Error::Invalid)?;
         if namespace.is_empty()
             || namespace.len() > 63
@@ -47,24 +52,28 @@ impl Control {
             None => None,
             Some((_, q)) => Some(
                 q.strip_prefix("tier=")
-                    .filter(|_| verb != "suspend")
+                    .filter(|_| matches!(verb, "scale" | "resume"))
                     .ok_or(Error::Invalid)?
                     .to_string(),
             ),
         };
         let tier = match verb {
-            "suspend" => None,
+            "suspend" | "delete" => None,
             "resume" => Some(tier.unwrap_or_else(|| "free".into())),
             "scale" => Some(tier.ok_or(Error::Invalid)?),
             _ => return Err(Error::Invalid),
         };
-        let action = match tier.as_deref() {
-            None => Action::Suspend,
-            Some("free") => Action::Scale(Plan::Free),
-            Some("pro") => Action::Scale(Plan::Pro),
-            Some("agency") => Action::Scale(Plan::Agency),
-            Some("enterprise") => Action::Scale(Plan::Enterprise),
-            _ => return Err(Error::Invalid),
+        let action = if verb == "delete" {
+            None
+        } else {
+            Some(match tier.as_deref() {
+                None => Action::Suspend,
+                Some("free") => Action::Scale(Plan::Free),
+                Some("pro") => Action::Scale(Plan::Pro),
+                Some("agency") => Action::Scale(Plan::Agency),
+                Some("enterprise") => Action::Scale(Plan::Enterprise),
+                _ => return Err(Error::Invalid),
+            })
         };
         Ok(Self {
             namespace: namespace.into(),
@@ -84,6 +93,7 @@ impl Control {
     }
     fn result(&self) -> Value {
         let message = match self.verb.as_str() {
+            "delete" => "Instance deletion accepted".into(),
             "suspend" => "Instance suspended".into(),
             "resume" => format!(
                 "Instance resumed at {} tier",
@@ -183,10 +193,24 @@ pub fn run(
         if text(&owner, "namespace")? != Some(&control.namespace) {
             return Err(Error::Conflict);
         }
-        instance_scaling::apply_checked(client, &control.namespace, control.action, || {
-            authorize(identity, &services).map_err(|_| instance_scaling::Error::Unavailable)
-        })
-        .map_err(|_| Error::OutcomeUnknown)?;
+        if let Some(action) = control.action {
+            instance_scaling::apply_checked(client, &control.namespace, action, || {
+                authorize(identity, &services).map_err(|_| instance_scaling::Error::Unavailable)
+            })
+            .map_err(|_| Error::OutcomeUnknown)?;
+        } else {
+            super::admin_instance_delete::execute(
+                identity,
+                &services,
+                client,
+                id,
+                &control.namespace,
+            )?;
+            let cleared=c.query("UPDATE tenants SET k8s_namespace=NULL,k8s_external_url=NULL,k8s_internal_url=NULL WHERE id=$1 AND k8s_namespace=$2",&[Some(&tenant),Some(&control.namespace)]).map_err(|_|Error::OutcomeUnknown)?;
+            if cleared.command != "UPDATE 1" {
+                return Err(Error::OutcomeUnknown);
+            }
+        }
         let value = control.result();
         c.query("UPDATE admin_instance_operations SET status='completed',result=$2::jsonb,updated_at=NOW() WHERE id=$1 AND status='running'",&[Some(id),Some(&json::encode(&value))]).map_err(|_|Error::OutcomeUnknown)?;
         command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
@@ -229,9 +253,18 @@ pub fn handle(
     if let Err(e) = authorize(identity, &services) {
         return failed(e);
     }
-    if request.method != "POST" {
+    let method = if request
+        .path()
+        .strip_prefix("/v1/admin/instances/")
+        .is_some_and(|p| !p.contains('/'))
+    {
+        "DELETE"
+    } else {
+        "POST"
+    };
+    if request.method != method {
         let mut r = failure(405, "method_not_allowed");
-        r.headers.push(("Allow".into(), "POST".into()));
+        r.headers.push(("Allow".into(), method.into()));
         return r;
     }
     let control = match Control::parse(request) {
