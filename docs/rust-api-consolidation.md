@@ -15,6 +15,27 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
+## Bounded rule discovery (2026-11-23)
+
+The native rule scanner now discovers and dispatches one page of event or health
+rules for an authorized workspace. Each page rechecks durable workspace ownership
+and path; health scans also require a tenant-owned, previously executed check.
+Selection excludes disabled rules, foreign tenants, other workspaces, and other
+trigger types/keys. Up to 100 rules are evaluated per call, with one extra ID
+fetched to determine whether a continuation cursor is needed.
+
+Callers carry the same trigger and returned cursor across pages. Malformed or
+denied rules are reported by ID and do not starve later candidates. Each dispatch
+rechecks conditions and ownership under its transaction. An uncertain commit
+stops the page and returns the attempted rule/run/task IDs; the caller must
+inspect those IDs before resuming. Pages are live keyset traversals, not a
+cross-page snapshot or an exactly-once event delivery mechanism.
+
+Integration coverage checks tenant/workspace exclusions, read-only/stale grants,
+pagination past a malformed first rule, cooldown, health ownership, publication
+errors, and stopping before later rules after an uncertain commit. Automatic
+broker subscriptions and health-to-rule callback wiring remain to be integrated.
+
 ## Atomic event and health rule dispatch (2026-11-23)
 
 The native rule dispatcher accepts a writable, authorized workspace binding and

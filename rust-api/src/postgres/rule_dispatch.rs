@@ -15,6 +15,7 @@ use crate::{
     routing,
     timestamp::Timestamp,
 };
+#[derive(Clone, Copy)]
 pub enum Trigger<'a> {
     /// Tenant must come from the authenticated event source, not event data.
     Event {

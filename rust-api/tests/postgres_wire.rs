@@ -1135,6 +1135,7 @@ fn native_conversation_reads_and_writes_recheck_tenant_ownership() {
     exercise_task_creation(&db, &create_binding, &read_binding, &now);
     exercise_loop_dispatch(&db, &create_binding, &read_binding, &now);
     exercise_rule_dispatch(&db, &create_binding, &read_binding, &now);
+    exercise_rule_scan(&db, &create_binding, &read_binding, &now);
     exercise_loop_worker(&db, create_binding, &now);
     {
         use codetether_api::{
@@ -4893,4 +4894,59 @@ fn exercise_rule_dispatch(db:&Database,workspace:&codetether_api::conversations:
     let payload=probe.query("SELECT trigger_payload->>'check_status',trigger_payload->'check_result'->>'stuck_tasks' FROM agent_rule_runs WHERE id='health-rule-task-run'",&[]).unwrap().rows;
     assert_eq!(payload,vec![vec![Some("failed".into()),Some("2".into())]]);
     assert_eq!(probe.query("SELECT trigger_count::text FROM agent_rules WHERE id='native-rule-event'",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+}
+
+fn exercise_rule_scan(db:&Database,workspace:&codetether_api::conversations::access::WorkspaceBinding,read_only:&codetether_api::conversations::access::WorkspaceBinding,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{execution::AgentTask,json::{self},postgres::{usage::Config,rule_scan::{evaluate,Evaluation},rule_dispatch::Trigger,execution_claim::Error},routing};
+    let config=Config{socket:db.dir.join(".s.PGSQL.5432"),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    let mut probe=db.connect();
+    probe.batch(r#"INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action) VALUES
+        ('scan-a-invalid','t1','invalid','event','{"event_type":"scan","filter":"invalid"}','{"codebase_id":"create-workspace","prompt":"invalid"}'),
+        ('scan-b-valid','t1','valid','event','{"event_type":"scan"}','{"codebase_id":"create-workspace","prompt":"valid"}'),
+        ('scan-c-foreign','t2','foreign','event','{"event_type":"scan"}','{"codebase_id":"create-workspace","prompt":"foreign"}'),
+        ('scan-d-workspace','t1','workspace','event','{"event_type":"scan"}','{"codebase_id":"different-workspace","prompt":"workspace"}'),
+        ('scan-e-disabled','t1','disabled','event','{"event_type":"scan"}','{"codebase_id":"create-workspace","prompt":"disabled"}'),
+        ('scan-health','t1','health','threshold','{"health_check_id":"native-rule-check","condition":"status == ''failed''"}','{"codebase_id":"create-workspace","prompt":"health"}');
+        UPDATE agent_rules SET enabled=false WHERE id='scan-e-disabled';"#).unwrap();
+    let data=json::parse("{}").unwrap();
+    let calls=std::cell::Cell::new(0);
+    let publish=|_:&AgentTask|{calls.set(calls.get()+1);Err::<(),()>(())};
+    let page=|after,limit,trigger|evaluate(&config,&routing::Config::default(),Evaluation{workspace,after,limit,now,trigger},&publish);
+    let event=Trigger::Event{tenant:"t1",kind:"scan",data:&data};
+    assert!(matches!(evaluate(&config,&routing::Config::default(),Evaluation{workspace:read_only,after:None,limit:1,now,trigger:event},&publish),Err(Error::Forbidden)));
+    assert!(matches!(page(None,0,event),Err(Error::Invalid)));
+    assert!(matches!(page(None,1,Trigger::Event{tenant:"t2",kind:"scan",data:&data}),Err(Error::Forbidden)));
+    let first=page(None,1,event).unwrap();
+    assert_eq!(first.failed_rules,vec!["scan-a-invalid"]);
+    assert_eq!(first.dispatched,0);
+    assert_eq!(first.next_cursor.as_deref(),Some("scan-a-invalid"));
+    let second=page(first.next_cursor.as_deref(),1,event).unwrap();
+    assert_eq!(second.dispatched,1);
+    assert_eq!(second.publication_failed,1);
+    assert!(second.next_cursor.is_none());
+    assert_eq!(calls.get(),1);
+    assert_eq!(page(Some("scan-a-invalid"),1,event).unwrap().skipped,1);
+    assert!(matches!(page(None,10,Trigger::Health{check_id:"native-rule-foreign-check"}),Err(Error::Forbidden)));
+    let health=page(None,10,Trigger::Health{check_id:"native-rule-check"}).unwrap();
+    assert_eq!(health.dispatched,1);
+    assert_eq!(health.skipped,1); // the previously dispatched native-rule-health is cooling down
+    assert_eq!(calls.get(),2);
+    probe.batch(r#"INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action) VALUES
+        ('scan-uncertain-a','t1','uncertain','event','{"event_type":"uncertain"}','{"codebase_id":"create-workspace","prompt":"uncertain"}'),
+        ('scan-uncertain-b','t1','unprocessed','event','{"event_type":"uncertain"}','{"codebase_id":"create-workspace","prompt":"unprocessed"}');
+        CREATE FUNCTION reject_scan_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='scan-uncertain-a' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$;
+        CREATE CONSTRAINT TRIGGER reject_scan_commit AFTER UPDATE ON agent_rules DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_scan_commit();"#).unwrap();
+    let unknown=page(None,10,Trigger::Event{tenant:"t1",kind:"uncertain",data:&data}).unwrap();
+    let attempt=unknown.uncertain.unwrap();
+    assert_eq!(attempt.rule_id,"scan-uncertain-a");
+    assert!(unknown.next_cursor.is_none());
+    assert_eq!(unknown.dispatched,0);
+    assert_eq!(calls.get(),2);
+    assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE id=$1",&[Some(&attempt.task_id)]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(probe.query("SELECT trigger_count::text FROM agent_rules WHERE id='scan-uncertain-b'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    probe.batch("DROP TRIGGER reject_scan_commit ON agent_rules; DROP FUNCTION reject_scan_commit();").unwrap();
+    // Stored ownership/path still bounds a previously authorized grant.
+    probe.query("UPDATE workspaces SET path=path||'/changed' WHERE id=$1",&[Some(workspace.id())]).unwrap();
+    assert!(matches!(page(None,10,event),Err(Error::Forbidden)));
+    probe.query("UPDATE workspaces SET path=$2 WHERE id=$1",&[Some(workspace.id()),Some(workspace.path())]).unwrap();
 }

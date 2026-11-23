@@ -357,3 +357,5 @@ pub mod health_worker;
 
 mod rule_condition;
 pub mod rule_dispatch;
+
+pub mod rule_scan;
