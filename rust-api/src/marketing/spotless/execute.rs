@@ -90,35 +90,51 @@ pub fn execute(
 ) -> Result<Execution, Error> {
     let request = plan(name, args)?;
     let initial = send(transport, &request, &mut authorize);
-    let activation = if request.activate_on_success {
-        if let Outcome::Success(Value::Object(body)) = &initial {
-            if body.get("success") == Some(&Value::Bool(true)) {
-                if let Some(id) = body.get("id").filter(|id| !super::empty(id)) {
-                    let request = Plan {
-                        gateway: Gateway::Orpc,
-                        method: "POST",
-                        path: "/orpc/automations/updateStatus".into(),
-                        body: Object::from([
-                            ("id".into(), id.clone()),
-                            ("status".into(), Value::String("active".into())),
-                        ]),
-                        activate_on_success: false,
-                    };
-                    Some(send(transport, &request, &mut authorize))
-                } else {
-                    None
-                }
-            } else {
-                None
-            }
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+    let activation = activation_request(&request, &initial)
+        .map(|request| send(transport, &request, &mut authorize));
     Ok(Execution {
         initial,
         activation,
     })
+}
+
+/// Activation is derived only from a successful creation response.
+pub fn activation_request(request: &Plan, initial: &Outcome) -> Option<Plan> {
+    if !request.activate_on_success {
+        return None;
+    }
+    let Outcome::Success(Value::Object(body)) = initial else {
+        return None;
+    };
+    if body.get("success") != Some(&Value::Bool(true)) {
+        return None;
+    }
+    let id = body.get("id").filter(|id| !super::empty(id))?;
+    Some(Plan {
+        gateway: Gateway::Orpc,
+        method: "POST",
+        path: "/orpc/automations/updateStatus".into(),
+        body: Object::from([
+            ("id".into(), id.clone()),
+            ("status".into(), Value::String("active".into())),
+        ]),
+        activate_on_success: false,
+    })
+}
+impl Outcome {
+    pub fn to_value(&self) -> Value {
+        let (state, body, status) = match self {
+            Self::Success(body) => ("success", body.clone(), Value::Null),
+            Self::Rejected { status, body } => {
+                ("rejected", body.clone(), Value::from(u64::from(*status)))
+            }
+            Self::Unknown => ("unknown", Value::Null, Value::Null),
+            Self::Forbidden => ("forbidden", Value::Null, Value::Null),
+        };
+        Value::Object(Object::from([
+            ("state".into(), Value::String(state.into())),
+            ("body".into(), body),
+            ("http_status".into(), status),
+        ]))
+    }
 }

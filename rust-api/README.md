@@ -5998,3 +5998,23 @@ prevent access. Reauthorization is required before every upstream stage.
 Startup loading, durable mutation admission, and MCP dispatch are still pending;
 this file format is the adapter's configuration interface, not yet an active
 server environment setting. These components alone do not enable the tools.
+
+Migration `125_spotless_operations` and `postgres::spotless_operation` add durable
+marketing mutation records keyed by verified tenant, subject, and operation key.
+Admission stores the configured account, tool, and normalized request and commits
+before returning a private execution receipt. A replay returns the stored record
+without a receipt; a changed account, tool, or request conflicts. Attempt tokens
+are excluded from returned records.
+
+Creation and activation have separate journal states. The initial outcome and
+activation request must commit before activation can begin. Activation rechecks
+authorization and atomically claims its stage, so concurrent callers cannot both
+claim it. A failed or uncertain activation preserves the original creation
+result. Unknown commits and interrupted attempts require reconciliation; they
+do not authorize automatic upstream retries. Recording an upstream result uses
+the original private receipt, so a later policy revocation does not erase what
+already happened.
+
+The journal is a storage component, not yet the MCP execution coordinator. Wiring
+it to account authorization, upstream I/O, startup configuration, and MCP result
+projection remains required before retiring the Python marketing adapter.

@@ -2404,6 +2404,7 @@ fn exercise_conversation_runtime(
     exercise_stuck_recovery(db,&mut runtime,now);
     exercise_deadline_recovery(db,&runtime,now);
     exercise_workspace_removal(db,&runtime);
+    exercise_spotless_operations(db,&runtime);
     exercise_task_requeue(db,&runtime,now);
     exercise_stuck_tasks(db,&runtime,now);
     exercise_ralph_logs(db,&runtime,now);
@@ -19215,4 +19216,62 @@ fn exercise_workspace_removal<A>(db:&Database,runtime:&codetether_api::postgres:
         assert_eq!(c.query(query,&[]).unwrap().rows[0][0].as_deref(),Some("0"));
     }
     assert_eq!(workspace_remove::remove(config,&workspace,||true),Err(Error::Forbidden));
+}
+
+fn exercise_spotless_operations<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+    use codetether_api::{json::{Object,Value},marketing::spotless::execute::Outcome,postgres::{spotless_operation::{self as journal,Scope,Admission},execution_claim::Error}};
+    let config=&runtime.database;
+    let scope=Scope{tenant:"t1",user:"marketing-user",key:"create-automation"};
+    let args=Object::from([("name".into(),Value::String("Welcome".into()))]);
+    let admit=||journal::admit(config,scope,"account-one","spotless_create_automation",&args,||true);
+    assert!(matches!(journal::admit(config,scope,"account-one","spotless_create_automation",&args,||false),Err(Error::Forbidden)));
+    let Admission::Started(receipt)=admit().unwrap()else{panic!()};
+    let Admission::Existing(existing)=admit().unwrap()else{panic!()};assert!(!existing.contains_key("attempt_id"));assert_eq!(existing["phase"],Value::String("initial_started".into()));
+    assert!(matches!(journal::admit(config,scope,"account-two","spotless_create_automation",&args,||true),Err(Error::Conflict)));
+    let mut changed=args.clone();changed.insert("name".into(),Value::String("Other".into()));
+    assert!(matches!(journal::admit(config,scope,"account-one","spotless_create_automation",&changed,||true),Err(Error::Conflict)));
+    let outcome=Outcome::Success(Value::Object(Object::from([("success".into(),Value::Bool(true)),("id".into(),Value::String("upstream-created-id".into()))])));
+    assert_eq!(journal::begin_activation(config,&receipt,&outcome,||true),Err(Error::Conflict));
+    let mut c=db.connect();
+    c.batch("CREATE FUNCTION reject_spotless_record() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER reject_spotless_record AFTER UPDATE ON spotless_operations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_spotless_record()").unwrap();
+    assert_eq!(journal::record_initial(config,&receipt,&outcome),Err(Error::OutcomeUnknown));
+    assert_eq!(c.query("SELECT phase FROM spotless_operations WHERE tenant_id='t1' AND user_id='marketing-user'",&[]).unwrap().rows[0][0].as_deref(),Some("initial_started"));
+    c.batch("DROP TRIGGER reject_spotless_record ON spotless_operations; DROP FUNCTION reject_spotless_record()").unwrap();
+    journal::record_initial(config,&receipt,&outcome).unwrap();
+    assert_eq!(journal::record_initial(config,&receipt,&outcome),Err(Error::Conflict));
+    let mut checks=0;assert_eq!(journal::begin_activation(config,&receipt,&outcome,||{checks+=1;checks==1}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT phase FROM spotless_operations WHERE tenant_id='t1' AND user_id='marketing-user'",&[]).unwrap().rows[0][0].as_deref(),Some("activation_ready"));
+    let mut foreign_id=Object::from([("success".into(),Value::Bool(true))]);foreign_id.insert("id".into(),Value::String("wrong-automation".into()));
+    assert_eq!(journal::begin_activation(config,&receipt,&Outcome::Success(Value::Object(foreign_id)),||true),Err(Error::Conflict));
+    let race=std::thread::scope(|threads|{
+        let a=threads.spawn(||journal::begin_activation(config,&receipt,&outcome,||true));
+        let b=threads.spawn(||journal::begin_activation(config,&receipt,&outcome,||true));
+        vec![a.join().unwrap(),b.join().unwrap()]
+    });
+    assert_eq!(race.iter().filter(|r|r.is_ok()).count(),1);assert_eq!(race.iter().filter(|r|matches!(r,Err(Error::Conflict))).count(),1);
+    journal::record_activation(config,&receipt,&Outcome::Unknown).unwrap();
+    assert_eq!(journal::record_activation(config,&receipt,&Outcome::Unknown),Err(Error::Conflict));
+    let Admission::Existing(existing)=admit().unwrap()else{panic!()};
+    assert_eq!(existing["phase"],Value::String("completed".into()));assert_eq!(existing["initial_outcome"],outcome.to_value());assert_eq!(existing["activation_outcome"],Outcome::Unknown.to_value());
+    let other=Scope{tenant:"t2",..scope};assert!(matches!(journal::admit(config,other,"account-other","spotless_create_automation",&args,||true),Ok(Admission::Started(_))));
+    let race_scope=Scope{key:"race",..scope};
+    let race=std::thread::scope(|threads|{
+        let a=threads.spawn(||journal::admit(config,race_scope,"account-one","spotless_create_automation",&args,||true));
+        let b=threads.spawn(||journal::admit(config,race_scope,"account-one","spotless_create_automation",&args,||true));
+        vec![a.join().unwrap().unwrap(),b.join().unwrap().unwrap()]
+    });
+    assert_eq!(race.iter().filter(|r|matches!(r,Admission::Started(_))).count(),1);assert_eq!(race.iter().filter(|r|matches!(r,Admission::Existing(_))).count(),1);
+    let numeric_scope=Scope{key:"numeric",..scope};
+    let Value::Object(numeric)=codetether_api::json::parse(r#"{"campaign_id":"campaign-3","budget":1e2}"#).unwrap()else{panic!()};
+    let Admission::Started(_)=journal::admit(config,numeric_scope,"account-one","spotless_update_campaign_budget",&numeric,||true).unwrap()else{panic!()};
+    let Value::Object(numeric)=codetether_api::json::parse(r#"{"budget":100,"campaign_id":"campaign-3"}"#).unwrap()else{panic!()};
+    assert!(matches!(journal::admit(config,numeric_scope,"account-one","spotless_update_campaign_budget",&numeric,||true),Ok(Admission::Existing(_))));
+    let denied_scope=Scope{key:"revoked",..scope};let mut checks=0;
+    assert!(matches!(journal::admit(config,denied_scope,"account-one","spotless_create_automation",&args,||{checks+=1;checks==1}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM spotless_operations WHERE operation_key='revoked'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    c.batch("CREATE FUNCTION reject_spotless_admit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER reject_spotless_admit AFTER INSERT ON spotless_operations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_spotless_admit()").unwrap();
+    assert!(matches!(journal::admit(config,Scope{key:"uncommitted",..scope},"account-one","spotless_create_automation",&args,||true),Err(Error::OutcomeUnknown)));
+    assert_eq!(c.query("SELECT count(*)::text FROM spotless_operations WHERE operation_key='uncommitted'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    c.batch("DROP TRIGGER reject_spotless_admit ON spotless_operations; DROP FUNCTION reject_spotless_admit()").unwrap();
+    c.batch("DELETE FROM spotless_operations WHERE user_id='marketing-user'").unwrap();
 }
