@@ -8195,4 +8195,54 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
         .batch("DELETE FROM cost_alerts WHERE title='alert-test'")
         .unwrap();
     assert_eq!(summary(runtime)["total"], Value::from(0_u64));
+    connection.batch("INSERT INTO cost_recommendations(id,tenant_id,recommendation_type,title,description,estimated_savings_percent,estimated_savings_cents) VALUES (910001,'t1','test','recommendation-test','own',10,1250),(910002,'t1','test','recommendation-test','own',20,2550),(910003,'t2','test','recommendation-test','foreign',99,99999)").unwrap();
+    let recommendations = read("/v1/finops/recommendations");
+    assert_eq!(recommendations.len(), 2);
+    let Value::Object(first) = &recommendations[0] else {
+        panic!()
+    };
+    assert_eq!(first["id"], Value::from(910002_u64));
+    assert_eq!(first["estimated_savings_cents"], Value::from(2550_u64));
+    assert_eq!(
+        json::encode(&first["estimated_savings_dollars"])
+            .parse::<f64>()
+            .unwrap(),
+        25.5
+    );
+    assert!(read("/v1/finops/recommendations?status=dismissed").is_empty());
+    let mut dismiss = request("/v1/finops/recommendations/910002/dismiss");
+    dismiss.method = "POST".into();
+    dismiss.body = br#"{"reason":"not applicable"}"#.to_vec();
+    assert_eq!(runtime.handle(&dismiss, now).unwrap().status, 200);
+    let saved = connection
+        .query(
+            "SELECT status,dismissed_reason FROM cost_recommendations WHERE id=910002",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(
+        saved.rows[0],
+        vec![Some("dismissed".into()), Some("not applicable".into())]
+    );
+    assert_eq!(read("/v1/finops/recommendations").len(), 1);
+    assert_eq!(read("/v1/finops/recommendations?status=dismissed").len(), 1);
+    dismiss.target = "/v1/finops/recommendations/910003/dismiss".into();
+    assert_eq!(runtime.handle(&dismiss, now).unwrap().status, 404);
+    dismiss.target = "/v1/finops/recommendations/910001/dismiss".into();
+    dismiss.body = br#"{"reason":true}"#.to_vec();
+    assert_eq!(runtime.handle(&dismiss, now).unwrap().status, 422);
+    dismiss.body = b"{}".to_vec();
+    assert_eq!(runtime.handle(&dismiss, now).unwrap().status, 200);
+    dismiss.headers.clear();
+    assert_eq!(runtime.handle(&dismiss, now).unwrap().status, 401);
+    assert_eq!(
+        runtime
+            .handle(&request("/v1/finops/recommendations?status=invalid"), now)
+            .unwrap()
+            .status,
+        422
+    );
+    connection
+        .batch("DELETE FROM cost_recommendations WHERE title='recommendation-test'")
+        .unwrap();
 }

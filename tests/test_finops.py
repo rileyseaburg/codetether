@@ -426,59 +426,6 @@ async def test_build_snapshots_no_pool():
 
 
 # =========================================================================
-# Async Tests: Recommendations Management
-# =========================================================================
-
-
-@pytest.mark.asyncio
-async def test_get_recommendations():
-    """Should return open recommendations."""
-    async with _mock_pool() as (pool, conn):
-        conn.fetch.return_value = [
-            {
-                'id': 1,
-                'recommendation_type': 'model_downgrade',
-                'title': 'Switch opus to sonnet',
-                'description': 'You can save money',
-                'estimated_savings_percent': 40.0,
-                'estimated_savings_cents': 500,
-                'current_model': 'claude-opus-4-6',
-                'suggested_model': 'claude-sonnet-4',
-                'evidence': '{}',
-                'status': 'open',
-                'created_at': datetime.now(tz=timezone.utc),
-            }
-        ]
-        with patch('a2a_server.finops.get_pool', return_value=pool):
-            svc = FinOpsService()
-            recs = await svc.get_recommendations('tenant-1')
-            assert len(recs) == 1
-            assert recs[0]['estimated_savings_dollars'] == 5.0
-
-
-@pytest.mark.asyncio
-async def test_dismiss_recommendation():
-    """Should dismiss a recommendation."""
-    async with _mock_pool() as (pool, conn):
-        conn.execute.return_value = 'UPDATE 1'
-        with patch('a2a_server.finops.get_pool', return_value=pool):
-            svc = FinOpsService()
-            result = await svc.dismiss_recommendation('tenant-1', 1, 'not needed')
-            assert result is True
-
-
-@pytest.mark.asyncio
-async def test_dismiss_recommendation_not_found():
-    """Should return False when recommendation not found."""
-    async with _mock_pool() as (pool, conn):
-        conn.execute.return_value = 'UPDATE 0'
-        with patch('a2a_server.finops.get_pool', return_value=pool):
-            svc = FinOpsService()
-            result = await svc.dismiss_recommendation('tenant-1', 999)
-            assert result is False
-
-
-# =========================================================================
 # Unit Tests: Singleton
 # =========================================================================
 

@@ -79,25 +79,6 @@ class BudgetPolicyResponse(BaseModel):
     created_at: Optional[str] = None
 
 
-class RecommendationResponse(BaseModel):
-    id: int
-    recommendation_type: str
-    title: str
-    description: str
-    estimated_savings_percent: float
-    estimated_savings_dollars: float
-    estimated_savings_cents: int
-    current_model: Optional[str] = None
-    suggested_model: Optional[str] = None
-    evidence: Optional[dict] = None
-    status: str
-    created_at: Optional[str] = None
-
-
-class DismissRecommendationRequest(BaseModel):
-    reason: str = ''
-
-
 class EnforceBudgetResponse(BaseModel):
     allowed: bool
     reason: Optional[str] = None
@@ -245,32 +226,6 @@ async def evaluate_policies(
 # ========================================
 # Optimization Recommendations
 # ========================================
-
-
-@router.get('/recommendations', response_model=List[RecommendationResponse])
-async def get_recommendations(
-    status: str = Query(default='open', description='open, accepted, dismissed, implemented'),
-    user: UserSession = Depends(require_auth),
-    finops: FinOpsService = Depends(get_finops_service),
-):
-    """Get cost optimization recommendations."""
-    tenant_id = _get_tenant_id(user)
-    return await finops.get_recommendations(tenant_id, status=status)
-
-
-@router.post('/recommendations/{recommendation_id}/dismiss')
-async def dismiss_recommendation(
-    recommendation_id: int,
-    request: DismissRecommendationRequest,
-    user: UserSession = Depends(require_auth),
-    finops: FinOpsService = Depends(get_finops_service),
-):
-    """Dismiss a cost optimization recommendation."""
-    tenant_id = _get_tenant_id(user)
-    success = await finops.dismiss_recommendation(tenant_id, recommendation_id, request.reason)
-    if not success:
-        raise HTTPException(status_code=404, detail='Recommendation not found')
-    return {'status': 'dismissed'}
 
 
 @router.post('/recommendations/generate')

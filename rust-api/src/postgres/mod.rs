@@ -528,3 +528,5 @@ pub mod crash_reports;
 pub mod finops_costs;
 
 pub mod finops_alerts;
+
+pub mod finops_recommendations;

@@ -1051,3 +1051,15 @@ alerts regardless of the list limit. Foreign and missing alert IDs return 404;
 malformed IDs/filters return 422, and storage failures return 503. The Python
 alert-generation logic remains until its migration; its API read and
 acknowledgement methods have been removed.
+
+FinOps recommendations can be listed through native
+`GET /v1/finops/recommendations?status=open` and dismissed through
+`POST /v1/finops/recommendations/{id}/dismiss` with a JSON object containing
+an optional `reason`. Listing accepts `open`, `accepted`, `dismissed`, or
+`implemented`, requires `billing:read`, and orders by estimated savings.
+Dismissal requires `billing:write`; both operations enforce the verified tenant.
+Reasons are limited to 8 KiB, bodies to 16 KiB, and IDs must be positive integers.
+Missing or foreign IDs return 404; invalid input returns 422 and database errors
+return 503. Savings dollars use decimal conversion from cents. Recommendation
+generation remains in Python pending migration; its listing and dismissal
+routes and service methods have been removed.
