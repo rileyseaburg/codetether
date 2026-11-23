@@ -954,3 +954,5 @@ pub mod prd_chat;
 mod prd_completion;
 
 mod mcp_ralph;
+
+mod mcp_models;

@@ -5579,3 +5579,14 @@ explicit and have an active authorized Ralph poller. MCP does not inherit the
 Python server's process-wide active workspace. Success retains the legacy run
 summary fields, while uncertain commits retain the generated `run_id`. The
 Python Ralph creation adapter is removed.
+
+MCP `list_models` now reads only the authenticated tenant's registered workers,
+with `workers:read` authorization. It keeps `models`, `providers`, `total`, and
+`by_provider`, supports case-insensitive provider/search filters, and merges
+worker names for repeated model IDs. More recent worker advertisements determine
+a duplicate model's display metadata; output providers and models are sorted.
+String-only legacy advertisements remain supported with an `unknown` provider.
+This is an advertised-model catalog, not a live availability guarantee. Reads
+are bounded to 4,096 workers and a 900 KiB encoded catalog; oversized or invalid
+stored catalogs fail rather than returning a misleading empty list. The Python
+MCP model-discovery adapter is removed.

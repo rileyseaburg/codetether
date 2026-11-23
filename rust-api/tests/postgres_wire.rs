@@ -2799,7 +2799,7 @@ fn exercise_conversation_runtime(
     db.connect().batch("INSERT INTO ralph_runs(id,tenant_id,prd,status) VALUES ('mcp-ralph%25?x','t1','{}','pending'),('mcp-ralph-private','t2','{}','failed')").unwrap();
     let listed=mcp("tools/list",None,"{}",true,false);assert_eq!(listed.status,200);
     let listed=String::from_utf8(listed.body).unwrap();
-    for name in ["ralph_get_run","ralph_list_runs","ralph_cancel_run","prd_chat","prd_list_sessions","get_task"]{assert!(listed.contains(name));}
+    for name in ["ralph_get_run","ralph_list_runs","ralph_cancel_run","prd_chat","prd_list_sessions","list_models","get_task"]{assert!(listed.contains(name));}
     let own=mcp("tools/call",Some("ralph_get_run"),r#"{"run_id":"mcp-ralph%25?x"}"#,true,false);
     assert_eq!(own.status,200);let own=String::from_utf8(own.body).unwrap();assert!(own.contains("mcp-ralph%25?x"));assert!(own.contains("\"isError\":false"));
     let foreign=mcp("tools/call",Some("ralph_get_run"),r#"{"run_id":"mcp-ralph-private"}"#,true,false);
@@ -2852,6 +2852,19 @@ fn exercise_conversation_runtime(
     cancel_db.batch("DELETE FROM ralph_runs WHERE id='mcp-ralph-cancel'; DELETE FROM tasks WHERE id='mcp-ralph-child'; DELETE FROM workers WHERE worker_id='mcp-ralph-worker'; DELETE FROM workspaces WHERE id='mcp-ralph-workspace'").unwrap();
     db.connect().batch("DELETE FROM ralph_runs WHERE id IN ('mcp-ralph%25?x','mcp-ralph-private')").unwrap();
 
+
+    db.connect().batch(r#"INSERT INTO workers(worker_id,name,tenant_id,last_seen,models) VALUES
+    ('catalog-a','Catalog A','t1','2026-02-02','[{"id":"catalog/model","name":"Friendly model","provider":"Native Catalog","provider_id":"nativecatalog"},"nativecatalog/legacy"]'),
+    ('catalog-b','Catalog B','t1','2026-02-01','[{"id":"catalog/model","name":"Old name","provider":"Native Catalog","provider_id":"nativecatalog"}]'),
+    ('catalog-foreign','Private Worker','t2','2026-02-03','[{"id":"private-model","name":"Private model","provider":"Native Catalog","provider_id":"nativecatalog"}]');"#).unwrap();
+    let catalog=mcp("tools/call",Some("list_models"),r#"{"provider":" NATIVECATALOG "}"#,true,false);assert_eq!(catalog.status,200);
+    let catalog=String::from_utf8(catalog.body).unwrap();
+    for expected in ["Catalog A","Catalog B","Friendly model","Native Catalog"]{assert!(catalog.contains(expected),"{catalog}");}
+    assert!(!catalog.contains("Private"));assert!(!catalog.contains("Old name"));assert!(catalog.contains("\"total\":1"));
+    let legacy=mcp("tools/call",Some("list_models"),r#"{"search":"LEGACY"}"#,true,false);assert_eq!(legacy.status,200);let legacy=String::from_utf8(legacy.body).unwrap();assert!(legacy.contains("nativecatalog/legacy"));assert!(legacy.contains("unknown"));
+    assert_eq!(mcp("tools/call",Some("list_models"),r#"{"tenant_id":"t2"}"#,true,false).status,400);
+    assert_eq!(mcp("tools/call",Some("list_models"),"{}",false,false).status,401);
+    db.connect().batch("DELETE FROM workers WHERE worker_id IN ('catalog-a','catalog-b','catalog-foreign')").unwrap();
     exercise_loop_http(db,address);
     db.connect().batch("INSERT INTO workers(worker_id,name,tenant_id,status,last_seen) VALUES ('listing-fresh','Fresh','t1','active','2026-01-03T00:00:00Z'),('listing-stale','Stale','t1','active','2025-01-01T00:00:00Z');
         INSERT INTO workspaces(id,name,path,tenant_id,worker_id,updated_at) VALUES

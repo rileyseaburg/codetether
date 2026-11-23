@@ -37,6 +37,7 @@ pub fn invoke<A>(
             | "prd_chat"
             | "prd_list_sessions"
             | "ralph_create_run"
+            | "list_models"
     ) {
         return None;
     }
@@ -54,6 +55,17 @@ pub fn invoke<A>(
             None => &empty,
             _ => return Err(HandlerError::InvalidParams),
         };
+        if name == "list_models" {
+            return super::mcp_models::invoke(
+                args,
+                &Verified(user),
+                Services {
+                    database: &runtime.database,
+                    opa: &runtime.opa,
+                    roles: &runtime.roles,
+                },
+            );
+        }
         let target = target(name, args)?;
         let request = Request {
             method: if matches!(
@@ -292,14 +304,18 @@ fn output(response: Response, name: &str, args: &Object) -> Result<Object, Handl
     ]))
 }
 fn definitions() -> Value {
-    json::parse(r#"[
+    let mut tools=json::parse(r#"[
  {"name":"ralph_create_run","description":"Start a PRD-driven development run in an explicitly selected workspace with an active Ralph poller.","inputSchema":{"type":"object","properties":{"project":{"type":"string","minLength":1},"branch_name":{"type":"string","minLength":1},"description":{"type":"string"},"codebase_id":{"type":"string","minLength":1},"user_stories":{"type":"array","minItems":1,"items":{"type":"object","properties":{"id":{"type":"string"},"title":{"type":"string"},"description":{"type":"string"},"acceptance_criteria":{"type":"array","items":{"type":"string"}},"priority":{"type":"integer"}},"required":["title","description"],"additionalProperties":false}},"max_iterations":{"type":"integer","minimum":1,"maximum":50,"default":10},"model":{"type":"string"},"run_mode":{"type":"string","enum":["sequential","parallel"]},"max_parallel":{"type":"integer","minimum":1,"maximum":10}},"required":["project","branch_name","user_stories","codebase_id"],"additionalProperties":false}},
  {"name":"prd_chat","description":"Submit a message for AI-assisted PRD creation. Reuse conversation_id and codebase_id to continue a workspace chat.","inputSchema":{"type":"object","properties":{"message":{"type":"string","minLength":1},"conversation_id":{"type":"string"},"codebase_id":{"type":"string"},"model":{"type":"string"},"worker_id":{"type":"string"},"history":{"type":"array","items":{"type":"object","properties":{"role":{"type":"string"},"content":{"type":"string"}},"additionalProperties":false}}},"required":["message"],"additionalProperties":false}},
  {"name":"prd_list_sessions","description":"List PRD chats in an explicitly selected workspace.","inputSchema":{"type":"object","properties":{"codebase_id":{"type":"string","minLength":1,"maxLength":255},"limit":{"type":"integer","minimum":1,"maximum":200,"default":20}},"required":["codebase_id"],"additionalProperties":false}},
  {"name":"ralph_cancel_run","description":"Cancel a Ralph run and revoke its active child execution leases.","inputSchema":{"type":"object","properties":{"run_id":{"type":"string","minLength":1,"maxLength":512}},"required":["run_id"],"additionalProperties":false}},
  {"name":"ralph_get_run","description":"Read a Ralph run in your tenant.","inputSchema":{"type":"object","properties":{"run_id":{"type":"string","minLength":1,"maxLength":512}},"required":["run_id"],"additionalProperties":false}},
  {"name":"ralph_list_runs","description":"List Ralph runs in your tenant, newest first.","inputSchema":{"type":"object","properties":{"status":{"type":"string","enum":["pending","running","completed","failed","cancelled"]},"limit":{"type":"integer","minimum":1,"maximum":200,"default":20}},"additionalProperties":false}}
-]"#).expect("static tool schemas")
+]"#).expect("static tool schemas");
+    if let Value::Array(entries) = &mut tools {
+        entries.push(super::mcp_models::definition());
+    }
+    tools
 }
 
 fn encode_id(id: &str) -> Result<String, HandlerError> {
