@@ -57,6 +57,11 @@ fn period(value: Option<&Value>) -> Result<Option<String>, Error> {
     }
 }
 impl Event {
+    pub(super) fn checkout(id: &str, subscription: &Object) -> Result<Self, Error> {
+        let mut event = Self::parse(id, "customer.subscription.updated", subscription)?;
+        event.kind = "checkout.session.completed".into();
+        Ok(event)
+    }
     pub(super) fn customer(&self) -> &str {
         &self.customer
     }

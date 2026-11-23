@@ -2318,6 +2318,7 @@ fn exercise_conversation_runtime(
     exercise_stripe_user_stage(db, &runtime.database, now);
     exercise_stripe_tenant_stage(db, &runtime.database, now);
     exercise_stripe_invoice(db, &runtime.database, now);
+    exercise_user_checkout(db, &runtime.database, now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_playbook_admission(db, &runtime, now);
     exercise_funnel_state(db, &runtime, now);
@@ -10141,4 +10142,33 @@ fn exercise_stripe_invoice(db:&Database,config:&codetether_api::postgres::usage:
     assert_eq!(conn.query("SELECT count(*)::text FROM stripe_webhook_inbox WHERE event_id LIKE 'evt_invoice%' AND status='completed' AND completed_at IS NOT NULL",&[]).unwrap().rows[0][0].as_deref(),Some("2"));
     assert_eq!(conn.query("SELECT plan FROM tenants WHERE id='invoice-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some("pro"));
     conn.batch("DELETE FROM stripe_invoice_receipts; DELETE FROM stripe_webhook_inbox WHERE event_id LIKE 'evt_invoice%'; DELETE FROM tenants WHERE id='invoice-tenant'").unwrap();
+}
+
+fn exercise_user_checkout(db:&Database,config:&codetether_api::postgres::usage::Config,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{self,Value},postgres::{user_checkout::{process,Outcome},execution_claim::Error}};
+    let mut conn=db.connect();
+    conn.batch(r#"INSERT INTO users(id,email,password_hash,tenant_id,status,tasks_used_this_month) VALUES ('checkout-user','checkout@example.invalid','unused','t1','active',9);
+    INSERT INTO stripe_webhook_inbox(event_id,event_type,payload,received_at,signing_timestamp) VALUES ('evt_checkout_user','checkout.session.completed','{"id":"evt_checkout_user","type":"checkout.session.completed","data":{"object":{"mode":"subscription","client_reference_id":"checkout-user","customer":"cus_checkout_user","subscription":"sub_checkout_user"}}}',now(),1700000000)"#).unwrap();
+    let lookup=|id:&str|{
+        assert_eq!(id,"sub_checkout_user");
+        let mut probe=db.connect();probe.batch("BEGIN; SELECT event_id FROM stripe_webhook_inbox WHERE event_id='evt_checkout_user' FOR UPDATE NOWAIT; ROLLBACK").unwrap();
+        let Value::Object(body)=json::parse(r#"{"id":"sub_checkout_user","object":"subscription","customer":"cus_checkout_user","status":"active","items":{"data":[{"price":{"id":"price_pro_monthly"},"current_period_start":100,"current_period_end":200}]}}"#).unwrap()else{panic!()};Ok(body)
+    };
+    assert_eq!(process(config,"evt_checkout_user",now,|_|Err(Error::Unavailable)),Err(Error::Unavailable));
+    assert_eq!(process(config,"evt_checkout_user",now,|id|{let mut body=lookup(id)?;body.insert("customer".into(),Value::String("cus_other".into()));Ok(body)}),Err(Error::Conflict));
+    conn.batch("CREATE FUNCTION reject_user_checkout() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'checkout commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_user_checkout AFTER UPDATE ON stripe_webhook_inbox DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_user_checkout();").unwrap();
+    assert_eq!(process(config,"evt_checkout_user",now,lookup),Err(Error::OutcomeUnknown));
+    assert_eq!(conn.query("SELECT stripe_customer_id,tasks_used_this_month::text FROM users WHERE id='checkout-user'",&[]).unwrap().rows[0],vec![None,Some("9".into())]);
+    assert!(conn.query("SELECT event_id FROM stripe_events WHERE event_id='evt_checkout_user'",&[]).unwrap().rows.is_empty());
+    assert!(conn.query("SELECT id FROM conversion_events WHERE user_id='checkout-user'",&[]).unwrap().rows.is_empty());
+    conn.batch("DROP TRIGGER reject_user_checkout ON stripe_webhook_inbox; DROP FUNCTION reject_user_checkout();").unwrap();
+    assert_eq!(process(config,"evt_checkout_user",now,lookup),Ok(Outcome::Updated));
+    assert_eq!(process(config,"evt_checkout_user",now,|_|panic!("duplicate must not fetch")),Ok(Outcome::Duplicate));
+    assert_eq!(conn.query("SELECT stripe_customer_id,tier_id,tasks_used_this_month::text FROM users WHERE id='checkout-user'",&[]).unwrap().rows[0],vec![Some("cus_checkout_user".into()),Some("pro".into()),Some("0".into())]);
+    assert_eq!(conn.query("SELECT event_type,user_id FROM stripe_events WHERE event_id='evt_checkout_user'",&[]).unwrap().rows[0],vec![Some("checkout.session.completed".into()),Some("checkout-user".into())]);
+    assert_eq!(conn.query("SELECT count(*)::text FROM conversion_events WHERE user_id='checkout-user'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+    conn.batch(r#"UPDATE users SET stripe_customer_id=NULL WHERE id='checkout-user'; INSERT INTO stripe_webhook_inbox(event_id,event_type,payload,received_at,signing_timestamp) VALUES ('evt_checkout_email','checkout.session.completed','{"id":"evt_checkout_email","type":"checkout.session.completed","data":{"object":{"mode":"subscription","client_reference_id":"missing-user","customer_email":"CHECKOUT@EXAMPLE.INVALID","customer":"cus_checkout_user","subscription":"sub_checkout_user"}}}',now(),1700000000)"#).unwrap();
+    assert_eq!(process(config,"evt_checkout_email",now,lookup),Ok(Outcome::Updated));
+    assert_eq!(conn.query("SELECT stripe_customer_id FROM users WHERE id='checkout-user'",&[]).unwrap().rows[0][0].as_deref(),Some("cus_checkout_user"));
+    conn.batch("DELETE FROM stripe_webhook_inbox WHERE event_id IN ('evt_checkout_user','evt_checkout_email'); DELETE FROM stripe_events WHERE user_id='checkout-user'; DELETE FROM conversion_events WHERE user_id='checkout-user'; DELETE FROM users WHERE id='checkout-user'").unwrap();
 }

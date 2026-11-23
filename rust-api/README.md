@@ -1903,3 +1903,20 @@ the same transaction. Unknown customers can still be recorded. Neither invoice
 handler changes the plan or charges a customer. Delivery notifications were not
 implemented by the Python handlers and are not added here. User checkout lookup,
 instance action execution, and background dispatch remain pending.
+
+`postgres::user_checkout::process` performs user checkout synchronization from
+an authenticated inbox event. The trusted lookup runs without database locks;
+its subscription and customer IDs must match the checkout. The processor then
+locks and rechecks the inbox payload, resolves the user by reference, customer,
+or email, and commits the customer link, tier/usage update, conversion receipt,
+and user-stage marker together. An existing different customer link is rejected.
+Lookup and transaction failures leave the event retryable. Completed stages skip
+lookup entirely. This still does not mark tenant processing complete.
+
+The lookup adapter uses Stripe's standard
+[`GET /v1/subscriptions/{id}`](https://docs.stripe.com/api/subscriptions/retrieve)
+over an explicitly configured loopback gateway, checks the response ID/type,
+and rejects redirects and non-200 responses. The deployment must authenticate
+upstream TLS and supply Stripe credentials and the API version (the current
+Stripe example uses `2026-11-18.endive`). No live Stripe gateway or background
+checkout worker has been enabled by this change.
