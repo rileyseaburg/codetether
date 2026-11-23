@@ -9274,10 +9274,30 @@ fn exercise_cronjob_create<A: codetether_api::postgres::conversation_runtime::Au
     struct Identity(Object);
     impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{Ok(self.0.clone())}}
     let Value::Object(claims)=json::parse(r#"{"user_id":"test","roles":["admin"],"tenant_id":"t1","auth_source":"keycloak","scopes":[]}"#).unwrap()else{panic!()};
-    for driver in [Driver::Disabled,Driver::Knative] {
+    {
+        let driver = Driver::Disabled;
         assert_eq!(cronjob_create::handle(&request(body),&Identity(claims.clone()),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},driver,now).status,503);
     }
     assert_eq!(conn.query("SELECT count(*)::text FROM cronjobs WHERE name='Native scheduled job'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    let cluster_created=cronjob_create::handle(&request(body),&Identity(claims.clone()),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},Driver::Knative,now);
+    assert_eq!(cluster_created.status,201);
+    let Value::Object(cluster_row)=json::parse(std::str::from_utf8(&cluster_created.body).unwrap()).unwrap()else{panic!()};
+    assert_eq!(cluster_row["execution_backend"],Value::String("knative".into()));
+    assert_eq!(cluster_row["scheduler_last_synced_at"],Value::Null);
+    let Value::String(cluster_id)=&cluster_row["id"]else{panic!()};
+    conn.query("UPDATE cronjobs SET scheduler_namespace='default',scheduler_resource_name='ct-test',scheduler_last_synced_at=NOW() WHERE id=$1",&[Some(cluster_id)]).unwrap();
+    let cluster_edit=|method:&str,suffix:&str,body:&str|{
+        let mut r=request(body);r.method=method.into();r.target=format!("/v1/cronjobs/{cluster_id}{suffix}");
+        codetether_api::postgres::cronjob_mutation::handle(&r,&Identity(claims.clone()),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},Driver::Knative,now)
+    };
+    let edited=cluster_edit("PUT","",r#"{"name":"Cluster edited"}"#);assert_eq!(edited.status,200);
+    let Value::Object(edited)=json::parse(std::str::from_utf8(&edited.body).unwrap()).unwrap()else{panic!()};
+    assert_eq!(edited["scheduler_last_synced_at"],Value::Null);
+    assert_eq!(edited["scheduler_namespace"],Value::String("default".into()));
+    assert_eq!(cluster_edit("POST","/toggle","").status,200);
+    assert_eq!(cluster_edit("DELETE","","").status,503);
+    assert_eq!(cluster_edit("PUT","",r#"{"task_template":{"codebase_id":"w2"}}"#).status,403);
+    conn.query("DELETE FROM cronjobs WHERE id=$1",&[Some(cluster_id)]).unwrap();
     let mutate=|method:&str,path:&str,body:&str| {
         let mut r=request(body);r.method=method.into();r.target=path.into();runtime.handle(&r,now).unwrap()
     };

@@ -1596,3 +1596,14 @@ separate credentials; changing one does not rotate the other.
 
 The Python internal trigger handler and its cron dispatch helper are removed.
 Python cron API code now remains only for Knative CRUD reconciliation paths.
+
+Native cronjob creation, edits, and toggles now accept the Knative backend.
+Successful responses confirm database persistence of the desired configuration;
+the tenant's configured reconciliation worker applies it to Kubernetes
+asynchronously. Edits clear `scheduler_last_synced_at` while retaining the
+resource identity, so an old successful sync does not imply the new settings
+are applied. A configured, authorized reconciler is required for cluster changes.
+Native Knative deletion remains unavailable pending durable cluster cleanup.
+
+Python cronjob creation, update, toggle, and their request/response models are
+removed. The remaining Python cron API contains only deletion.

@@ -1,4 +1,4 @@
-//! Locked app-backend cronjob edits. No cluster operations are implied.
+//! Locked desired-state cronjob edits. Knative reconciliation is asynchronous.
 use super::{
     Transaction, cronjob_create,
     execution_claim::{Error, command, one},
@@ -50,7 +50,7 @@ pub fn handle(
     }) {
         return failure(405, "method_not_allowed");
     }
-    if driver != Driver::App {
+    if driver == Driver::Disabled || (delete && driver == Driver::Knative) {
         return failure(
             503,
             if driver == Driver::Disabled {

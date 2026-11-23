@@ -1,4 +1,4 @@
-//! Durable creation for the in-process cron backend. Cluster reconciliation is separate.
+//! Durable desired-state creation. Knative reconciliation runs asynchronously.
 use super::{
     Transaction,
     execution_claim::{Error, command, one},
@@ -25,15 +25,8 @@ pub fn handle(
         Ok(scope) => scope,
         Err(r) => return r,
     };
-    if driver != Driver::App {
-        return failure(
-            503,
-            if driver == Driver::Disabled {
-                "cron_scheduler_disabled"
-            } else {
-                "cron_cluster_reconciliation_unavailable"
-            },
-        );
+    if driver == Driver::Disabled {
+        return failure(503, "cron_scheduler_disabled");
     }
     let Some(mut body) = parse(request, now) else {
         return failure(422, "invalid_cronjob");
