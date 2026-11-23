@@ -2,7 +2,7 @@
 
 This is CodeTether's standard-library-only Rust control plane. It has no third-party crate dependencies. The separate `codetether-agent/` repository remains the worker runtime.
 
-**The application has not cut over.** The executable applies database migrations and serves diagnostic probes on loopback. The shared application runtime is integration-tested but is not connected to production credential verification or executable startup. Root `make dev` still starts the Python API and web UI.
+**The application has not cut over.** Normal executable startup applies migrations and serves the implemented APIs on loopback using issuer-bound Keycloak verification. Workload authentication and background-service startup remain incomplete. Root `make dev` still starts the Python API and web UI.
 
 ## Checks
 
@@ -37,9 +37,23 @@ curl http://127.0.0.1:8003/health/live
 curl -i http://127.0.0.1:8003/health/ready
 ```
 
-Liveness returns 200. Readiness, `/health`, and the A2A entry points return 503 because application services are not wired into this executable. Non-loopback listeners are rejected.
+Liveness returns 200. Readiness and `/health` remain 503 while application cutover is incomplete. The A2A entry points are also still unconnected. Non-loopback listeners are rejected.
 
-To migrate a development PostgreSQL database configured for local peer/trust authentication and then start the same probe listener:
+Normal startup requires these exported settings before it applies migrations:
+
+| Setting | Value |
+| --- | --- |
+| `KEYCLOAK_ISSUER` | Exact trusted issuer URL, including its realm path |
+| `KEYCLOAK_REALM` | Realm name |
+| `KEYCLOAK_AUDIENCE` | Comma-separated accepted audience/client IDs |
+| `CODETETHER_JWKS_FILE` | Absolute path to the trusted issuer’s public JWKS snapshot |
+| `CODETETHER_JWKS_VALID_UNTIL` | Snapshot validity deadline in UTC epoch seconds |
+| `CODETETHER_POLICY_DATA_FILE` | Policy role data, normally `policies/data.json` |
+| `OPA_ADDR` | Local OPA address; defaults to `127.0.0.1:8181` |
+
+Provision the key snapshot through a trusted channel. Expired snapshots fail closed; automatic key refresh is not implemented. OPA must be available for policy-protected operations. No worker authentication provider, automatic background-service startup, or extra execution lifecycle callbacks are configured yet. Owned handlers retain their scoped worker notifications.
+
+With these settings exported, migrate the development database and start the API:
 
 ```sh
 cargo run --manifest-path rust-api/Cargo.toml --locked --offline -- \
@@ -48,7 +62,7 @@ cargo run --manifest-path rust-api/Cargo.toml --locked --offline -- \
   --postgres-user codetether --postgres-database codetether
 ```
 
-Replace the socket, role, and database with the development instance's values. Add `--migrate-only` to exit after migration. Startup applies missing migrations under an advisory lock before opening the listener; failure exits with a nonzero status. Schema and migrations are bundled at build time, so a copied binary needs no Python source tree or external SQL files. Builds currently read numbered SQL from `a2a_server/migrations`. `--migrations DIR` selects an explicit replacement plan.
+Replace the socket, role, and database with the development instance's values. Add `--migrate-only` to exit after migration without requiring the API settings above. Startup applies missing migrations under an advisory lock before opening the listener; failure exits with a nonzero status. Schema and migrations are bundled at build time, so a copied binary needs no Python source tree or external SQL files. Builds currently read numbered SQL from `a2a_server/migrations`. `--migrations DIR` selects an explicit replacement plan.
 
 For a local PostgreSQL instance explicitly configured to trust its development
 connection, replace the socket option with --postgres-address 127.0.0.1:5432.
@@ -127,8 +141,8 @@ shared HTTP runtime. It resolves the tenant from the verified realm in
 PostgreSQL on every request and validates role/scope fields. Caller-provided
 tenant and worker claims cannot supply that identity. User tokens are denied
 worker-only operations. Automatic trusted-key refresh and workload identity
-mapping remain unfinished; the default executable still runs only probes.
+mapping remain unfinished. The normal executable now uses this user authenticator.
 
-The executable must construct the application runtime, route HTTP/SSE traffic, own background services, and expose dependency-based readiness. Remaining Python endpoints, integrations, and services still need implementation and wiring; HTTP/database health probes are among those gaps. Development commands and UI/worker callers need end-to-end verification against the Rust executable before their Python paths are removed.
+The executable must still start and own background services, add workload authentication, and expose dependency-based readiness. Remaining Python endpoints, integrations, and services still need implementation and wiring; HTTP/database health probes are among those gaps. Development commands and UI/worker callers need end-to-end verification against the Rust executable before their Python paths are removed.
 
 See the [consolidation record](../docs/rust-api-consolidation.md), [worker execution contract](../docs/rust-worker-execution.md), and [agent/server protocol boundary](../docs/rust-agent-protocol-boundary.md) for detailed status and remaining integration work.

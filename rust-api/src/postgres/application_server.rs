@@ -16,8 +16,26 @@ impl<A: Authenticate> Runtime<A> {
     /// not-found responses as the executable. The timestamp must come from a
     /// trusted server clock; it must not come from a request field.
     pub fn respond(&self, request: Request, now: &Timestamp) -> Outgoing {
-        self.handle_outgoing(&request, now)
-            .unwrap_or_else(|| crate::app::handle(request).into())
+        self.handle_outgoing(&request, now).unwrap_or_else(|| {
+            let readiness = matches!(request.path(), "/health" | "/health/ready");
+            let response = crate::app::handle(request);
+            if readiness && response.status == 503 {
+                use crate::json::{Object, Value};
+                Response::json(
+                    503,
+                    &Value::Object(Object::from([
+                        ("status".into(), Value::String("not_ready".into())),
+                        (
+                            "reason".into(),
+                            Value::String("application_cutover_incomplete".into()),
+                        ),
+                    ])),
+                )
+                .into()
+            } else {
+                response.into()
+            }
+        })
     }
 }
 

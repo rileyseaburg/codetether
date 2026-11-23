@@ -1,4 +1,6 @@
 //! Native control-plane entry point. Loopback only until deployment security is wired.
+#[cfg(unix)]
+mod startup;
 use codetether_api::{
     app,
     http::{self, ServerConfig},
@@ -31,6 +33,7 @@ fn run() -> Result<(), String> {
                 println!(
                     "Usage: codetether-api [--listen IP:PORT] [--postgres-socket PATH | --postgres-address IP:PORT] [--postgres-user USER --postgres-database DB] [--postgres-password-env NAME] [--migrations DIR] [--migrate-only]\n       codetether-api --probe-only [--listen IP:PORT]\n\nApplies bundled migrations (or --migrations DIR) before opening the loopback listener. With no --postgres-* options, reads DATABASE_URL then A2A_DATABASE_URL. Explicit database options must be complete and override environment URLs. PostgreSQL uses local peer/trust authentication unless --postgres-password-env NAME explicitly requires SCRAM-SHA-256 with the password from that environment variable (printable ASCII only). TCP addresses must be loopback; no TLS. --migrate-only exits after migrations. --probe-only skips database setup for transport diagnostics.\n/health/live is liveness; /health and /health/ready remain 503 until services are wired."
                 );
+                println!("\nAPI startup requires KEYCLOAK_ISSUER, KEYCLOAK_REALM, KEYCLOAK_AUDIENCE, CODETETHER_JWKS_FILE, CODETETHER_JWKS_VALID_UNTIL (UTC epoch seconds), and CODETETHER_POLICY_DATA_FILE. OPA_ADDR defaults to 127.0.0.1:8181. --migrate-only and --probe-only do not require API authentication configuration.");
                 return Ok(());
             }
             "--listen" => {
@@ -72,10 +75,11 @@ fn run() -> Result<(), String> {
             );
         }
     } else {
-        migrate(&settings)?;
         if migrate_only {
+            migrate(&settings)?;
             return Ok(());
         }
+        return serve_application(&settings, address);
     }
     let listener = TcpListener::bind(address).map_err(|e| format!("bind failed: {e}"))?;
     let bound = listener
@@ -144,9 +148,13 @@ fn database_config(settings: &BTreeMap<String, String>) -> Result<codetether_api
 
 #[cfg(unix)]
 fn migrate(settings: &BTreeMap<String, String>) -> Result<(), String> {
+    migrate_database(settings, &database_config(settings)?)
+}
+
+#[cfg(unix)]
+fn migrate_database(settings: &BTreeMap<String, String>, config: &codetether_api::postgres::usage::Config) -> Result<(), String> {
     use codetether_api::{migrations, postgres};
     use std::path::Path;
-    let config = database_config(settings)?;
     // Validate and load the entire plan before connecting or mutating the database.
     let plan = match settings.get("--migrations") {
         Some(directory) => migrations::discover(Path::new(directory))
@@ -154,7 +162,7 @@ fn migrate(settings: &BTreeMap<String, String>) -> Result<(), String> {
         None => migrations::bundled(),
     };
 
-    let connection = postgres::migrations::Database::from_config(&config)
+    let connection = postgres::migrations::Database::from_config(config)
         .map_err(|error| format!("migration connection failed: {error:?}"))?;
     let report = migrations::run(connection, &plan)
         .map_err(|error| format!("database migration failed: {error:?}"))?;
@@ -164,6 +172,23 @@ fn migrate(settings: &BTreeMap<String, String>) -> Result<(), String> {
         report.skipped.len()
     );
     Ok(())
+}
+
+#[cfg(unix)]
+fn serve_application(settings: &BTreeMap<String, String>, address: SocketAddr) -> Result<(), String> {
+    let database = database_config(settings)?;
+    let application = startup::Application::load()?;
+    migrate_database(settings, &database)?;
+    let listener = TcpListener::bind(address).map_err(|e| format!("bind failed: {e}"))?;
+    let bound = listener.local_addr().map_err(|e| format!("listener address: {e}"))?;
+    eprintln!("Rust API listening on http://{bound}; full-system readiness remains unavailable");
+    application.runtime(database).serve(listener, ServerConfig::default(), Arc::new(AtomicBool::new(false)))
+        .map_err(|e| format!("server stopped: {e}"))
+}
+
+#[cfg(not(unix))]
+fn serve_application(_: &BTreeMap<String, String>, _: SocketAddr) -> Result<(), String> {
+    Err("application startup currently requires Unix".into())
 }
 
 #[cfg(not(unix))]

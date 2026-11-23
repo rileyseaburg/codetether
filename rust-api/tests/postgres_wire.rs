@@ -500,6 +500,7 @@ fn executable_migrates_before_listening_and_aborts_on_migration_failure() {
     .unwrap();
     let command = || {
         let mut command = Command::new(env!("CARGO_BIN_EXE_codetether-api"));
+        configure_application(&mut command, &db.dir);
         command
             .arg("--postgres-socket")
             .arg(db.dir.join(".s.PGSQL.5432"))
@@ -6249,10 +6250,47 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
     assert_eq!(tenant["id"],Value::String("verified-tenant".into()));
     assert_eq!(client.post_json("/v1/worker/tasks/claim",br#"{"task_id":"forged"}"#).unwrap().status,403);
     assert_eq!(client.get_json("/v1/worker/tasks/stream").unwrap().status,403);
+    // The executable must construct this same authenticated runtime, rather
+    // than continuing to serve only the probe handler.
+    {
+        use std::io::BufRead;
+        let mut command=Command::new(env!("CARGO_BIN_EXE_codetether-api"));
+        configure_application(&mut command,&db.dir);
+        command.args(["--listen","127.0.0.1:0"])
+            .env("DATABASE_URL",format!("postgresql://postgres@{}/postgres",db.tcp.unwrap()))
+            .stderr(Stdio::piped());
+        struct Child(std::process::Child);
+        impl Drop for Child {fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}}
+        let mut child=Child(command.spawn().unwrap());
+        let mut logs=std::io::BufReader::new(child.0.stderr.take().unwrap());
+        let mut line=String::new();
+        logs.read_line(&mut line).unwrap();
+        assert!(line.starts_with("Database migrations complete:"),"{line}");
+        line.clear();logs.read_line(&mut line).unwrap();
+        let binary_address=line.strip_prefix("Rust API listening on http://").unwrap().split(';').next().unwrap().parse().unwrap();
+        let binary_client=LocalClient::new(binary_address,Duration::from_secs(5)).unwrap();
+        assert_eq!(binary_client.get_json("/v1/tenants/me").unwrap().status,401);
+        let binary_client=binary_client.with_bearer(token("valid")).unwrap();
+        assert_eq!(binary_client.get_json("/v1/tenants/me").unwrap().status,200);
+        assert_eq!(binary_client.get_json("/v1/worker/tasks/stream").unwrap().status,403);
+        assert_eq!(binary_client.get_json("/health/ready").unwrap().status,503);
+    }
     setup.query("UPDATE tenants SET realm_name='detached' WHERE id='verified-tenant'",&[]).unwrap();
     assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,404);
     setup.query("UPDATE tenants SET realm_name='test' WHERE id='verified-tenant'",&[]).unwrap();
     assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,200);
     setup.query("ALTER TABLE tenants RENAME TO unavailable_tenants",&[]).unwrap();
     assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,503);
+}
+
+fn configure_application(command: &mut Command, directory: &std::path::Path) {
+    use codetether_api::json::{self,Value};
+    let Value::Object(fixture)=json::parse(include_str!("fixtures/keycloak-http.json")).unwrap() else {panic!();};
+    let keys=directory.join("application-jwks.json");
+    fs::write(&keys,json::encode(&fixture["jwks"])).unwrap();
+    command.env("KEYCLOAK_ISSUER","https://keycloak.example/realms/test")
+        .env("KEYCLOAK_REALM","test").env("KEYCLOAK_AUDIENCE","test-api")
+        .env("CODETETHER_JWKS_FILE",keys).env("CODETETHER_JWKS_VALID_UNTIL","4102444800")
+        .env("CODETETHER_POLICY_DATA_FILE",PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../policies/data.json"))
+        .env("OPA_ADDR","127.0.0.1:1");
 }

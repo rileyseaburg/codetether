@@ -56,3 +56,23 @@ fn missing_environment_and_probe_database_conflicts_fail() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("--probe-only cannot be combined"));
 }
+
+#[test]
+fn application_configuration_is_required_before_database_mutation() {
+    let output = Command::new(env!("CARGO_BIN_EXE_codetether-api"))
+        .args([
+            "--postgres-address",
+            "127.0.0.1:1",
+            "--postgres-user",
+            "u",
+            "--postgres-database",
+            "d",
+        ])
+        .env_remove("KEYCLOAK_ISSUER")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("KEYCLOAK_ISSUER is required"));
+    assert!(!error.contains("migration connection failed"));
+}

@@ -2195,3 +2195,38 @@ Validation: the real signed-token HTTP/PostgreSQL integration passed in 4.06
 seconds, including worker-stream denial. The bearer-header ambiguity unit test,
 strict all-target Clippy, and scoped whitespace checks passed. These tests use
 synthetic issuer keys; no live Keycloak login is claimed.
+
+## Executable application startup (2026-11-23)
+
+Normal startup now constructs and hosts the shared application runtime after
+validating Keycloak/policy configuration and applying database migrations.
+It uses the real Keycloak authenticator, the shared database configuration,
+OPA client and loaded role definitions, MCP discovery, and bounded worker
+registry. `--probe-only` remains the explicit database-free diagnostic mode;
+`--migrate-only` remains independent of API authentication configuration.
+
+Required API configuration is `KEYCLOAK_ISSUER`, `KEYCLOAK_REALM`,
+`KEYCLOAK_AUDIENCE`, `CODETETHER_JWKS_FILE`, `CODETETHER_JWKS_VALID_UNTIL`, and
+`CODETETHER_POLICY_DATA_FILE`. `OPA_ADDR` defaults to loopback port 8181.
+Missing configuration or expired key snapshots fail before schema mutation.
+OPA decisions are requested by protected handlers and fail closed if unavailable.
+
+This is not the full application cutover. Workload identity and automatic
+background-service startup are still missing. No extra lifecycle callbacks are
+registered; committed-task worker notifications remain in the owned handlers.
+The application readiness response stays 503 with
+`application_cutover_incomplete`, instead of incorrectly reporting that its
+now-connected identity and persistence implementations are absent. Root
+`make dev` and deployment packaging still require migration and verification.
+
+The signed-token integration now launches the actual executable as well as
+the shared host, checks authenticated/anonymous tenant access and worker-stream
+denial, and retains database error and tenant reassignment checks. The separate
+startup regression still verifies migration-before-listener ordering and failure
+before listening.
+
+Validation: both isolated PostgreSQL integration tests passed (signed-token
+application startup and migration ordering/failure), along with two application
+host tests, four startup configuration tests, strict all-target Clippy, and scoped
+whitespace checks. Identity tests use synthetic signed tokens; live Keycloak
+browser login and the full application cutover remain unverified.
