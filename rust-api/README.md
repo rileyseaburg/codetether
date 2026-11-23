@@ -2775,3 +2775,29 @@ This module performs no network or database operations. The workload-identity
 HTTP route and its Kubernetes, Keycloak, PostgreSQL, and Forgejo orchestration
 still run in Python until the native service integrations are implemented and
 verified. No Python provisioning modules have been removed for this slice.
+
+### Native Kubernetes identity provisioning
+
+`agent_identity::kubernetes::ensure` creates or converges the deterministic
+service account through the authenticated local Kubernetes gateway. It uses
+[the core/v1 ServiceAccount API](https://kubernetes.io/docs/reference/kubernetes-api/core/service-account-v1/).
+Existing accounts must carry the exact persona and provisioning annotations;
+unmarked accounts, ownership mismatches, and terminating accounts are rejected.
+An account already carrying the expected management label requires no write.
+
+A metadata-only merge patch includes the observed UID and resource version,
+following Kubernetes' [conditional update guidance](https://kubernetes.io/docs/reference/using-api/api-concepts/).
+Only a structured ServiceAccount NotFound response permits creation; a proxy
+404 does not. Every attempted write is followed by an independent GET that
+checks ownership, management label, and—when updating—unchanged UID. An uncertain
+write response can succeed only when that read confirms the desired state.
+The routine issues at most three requests, rechecks authorization before each,
+and never retries a write blindly. It returns the verified UID for persistence
+by the upcoming provisioning orchestrator.
+
+This step changes identity metadata only; it does not create token secrets or
+alter token automounting, image pull secrets, or Kubernetes RBAC assignments.
+Native tests cover creation, conditional patching, no-op replay, ownership
+conflict, replacement UID, incomplete writes, proxy errors, and revoked access.
+The Python provisioning path remains until the complete native orchestrator is
+wired and verified.

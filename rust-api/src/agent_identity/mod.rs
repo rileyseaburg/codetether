@@ -367,3 +367,5 @@ mod tests {
         assert_ne!(w, request.workload("a2a-server", "codetether.run").unwrap());
     }
 }
+
+pub mod kubernetes;
