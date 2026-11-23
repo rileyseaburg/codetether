@@ -51,7 +51,26 @@ Normal startup requires these exported settings before it applies migrations:
 | `CODETETHER_POLICY_DATA_FILE` | Policy role data, normally `policies/data.json` |
 | `OPA_ADDR` | Local OPA address; defaults to `127.0.0.1:8181` |
 
-Provision the key snapshot through a trusted channel. Expired snapshots fail closed; automatic key refresh is not implemented. OPA must be available for policy-protected operations. No worker authentication provider, automatic background-service startup, or extra execution lifecycle callbacks are configured yet. Owned handlers retain their scoped worker notifications.
+Provision the key snapshot through a trusted channel. Expired snapshots fail closed; automatic key refresh is not implemented. OPA must be available for policy-protected operations. No worker authentication provider or extra execution lifecycle callbacks are configured yet. Cron startup is available with the explicit service configuration below; other background services are not automatically started. Owned handlers retain their scoped worker notifications.
+
+To start cron scheduling with the API, set both `CODETETHER_CRON_WORKSPACES`
+(comma-separated workspace IDs, at most 64 unique entries) and
+`CODETETHER_SERVICE_TOKEN_FILE` (an absolute path to a trusted regular file
+containing a Keycloak bearer access token, optionally followed by one newline).
+The token must have the required OPA automation, task, and workspace permissions.
+Startup verifies the token and workspace access, then owns one poller per
+workspace with a 30-second interval and 100-rule page limit. Invalid service
+credentials or denied workspace access fail startup before the HTTP listener opens.
+
+Every rule page rereads the credential and verifies its signature, expiry,
+audience, database tenant mapping, and OPA permissions. Atomically replace the
+file to rotate tokens for the same subject, realm, and tenant; changing that
+identity is rejected. Missing or expired credentials, changed tenant scope,
+policy denial, or unavailable dependencies halt the affected poller and emit a
+halt message. After a halt, correct the cause and restart the API. Keycloak token
+acquisition/refresh is not automatic. Treat the token file as a secret; it is
+never included in startup errors. Omitting both settings leaves cron disabled.
+
 
 With these settings exported, migrate the development database and start the API:
 
@@ -143,6 +162,6 @@ tenant and worker claims cannot supply that identity. User tokens are denied
 worker-only operations. Automatic trusted-key refresh and workload identity
 mapping remain unfinished. The normal executable now uses this user authenticator.
 
-The executable must still start and own background services, add workload authentication, and expose dependency-based readiness. Remaining Python endpoints, integrations, and services still need implementation and wiring; HTTP/database health probes are among those gaps. Development commands and UI/worker callers need end-to-end verification against the Rust executable before their Python paths are removed.
+The executable must still start its remaining background services, add workload authentication, and expose dependency-based readiness. Remaining Python endpoints, integrations, and services still need implementation and wiring; HTTP/database health probes are among those gaps. Development commands and UI/worker callers need end-to-end verification against the Rust executable before their Python paths are removed.
 
 See the [consolidation record](../docs/rust-api-consolidation.md), [worker execution contract](../docs/rust-worker-execution.md), and [agent/server protocol boundary](../docs/rust-agent-protocol-boundary.md) for detailed status and remaining integration work.

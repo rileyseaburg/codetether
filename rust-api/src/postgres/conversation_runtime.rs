@@ -21,6 +21,13 @@ pub trait Authenticate {
     fn authenticate(&self, request: &Request) -> Result<Self::Identity, AccessError>;
 }
 
+impl<A: Authenticate> Authenticate for std::sync::Arc<A> {
+    type Identity = A::Identity;
+    fn authenticate(&self, request: &Request) -> Result<Self::Identity, AccessError> {
+        self.as_ref().authenticate(request)
+    }
+}
+
 /// MCP discovery and cancellation delivery share the runtime's identity, OPA
 /// policy and database. Cancellation uses the shared execution publisher.
 pub struct McpConfig {

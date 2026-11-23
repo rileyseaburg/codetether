@@ -6284,6 +6284,7 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
 }
 
 fn configure_application(command: &mut Command, directory: &std::path::Path) {
+    command.env_remove("CODETETHER_CRON_WORKSPACES").env_remove("CODETETHER_SERVICE_TOKEN_FILE");
     use codetether_api::json::{self,Value};
     let Value::Object(fixture)=json::parse(include_str!("fixtures/keycloak-http.json")).unwrap() else {panic!();};
     let keys=directory.join("application-jwks.json");
@@ -6293,4 +6294,105 @@ fn configure_application(command: &mut Command, directory: &std::path::Path) {
         .env("CODETETHER_JWKS_FILE",keys).env("CODETETHER_JWKS_VALID_UNTIL","4102444800")
         .env("CODETETHER_POLICY_DATA_FILE",PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../policies/data.json"))
         .env("OPA_ADDR","127.0.0.1:1");
+}
+
+#[test]
+#[ignore = "requires Docker, local postgres:16-alpine image and OPA; executable cron startup"]
+fn executable_cron_uses_live_signed_service_identity() {
+    use codetether_api::{
+        identity::keycloak_verify::TrustedIssuer,
+        json::{self, Object, Value},
+        policy::{Opa, Rule, access::IdentityVerifier},
+        postgres::{keycloak_auth::KeycloakAuthentication, keycloak_service::ServiceIdentity, usage},
+    };
+    use std::{io::BufRead, net::TcpListener, sync::{Arc, mpsc}};
+    struct Process(std::process::Child);
+    impl Drop for Process { fn drop(&mut self) { let _=self.0.kill(); let _=self.0.wait(); } }
+    let db=Database::start_transport(true);
+    let config=usage::Config { endpoint:db.endpoint(), password:None, user:"postgres".into(), database:"postgres".into(), timeout:Duration::from_secs(5) };
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(), &codetether_api::migrations::bundled()).unwrap();
+    let mut setup=db.connect();
+    setup.batch(r#"INSERT INTO tenants(id,realm_name) VALUES ('cron-tenant','test');
+        INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('cron-space','Cron','/cron','cron-tenant');
+        INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action,cooldown_seconds)
+        VALUES ('cron-startup','cron-tenant','Startup','cron','{"cron_expression":"0 0 1 1 *"}','{"codebase_id":"cron-space","prompt":"Execute scheduled work"}',0);"#).unwrap();
+    let Value::Object(fixture)=json::parse(include_str!("fixtures/keycloak-cron.json")).unwrap() else {panic!()};
+    let Value::Object(tokens)=&fixture["tokens"] else {panic!()};
+    let token=|name:&str| { let Value::String(token)=&tokens[name] else {panic!()}; token.as_str() };
+    let token_path=db.dir.join("service-token");
+    let rotate=|name:&str| {
+        let replacement=db.dir.join("service-token-new");
+        fs::write(&replacement,format!("{}\n",token(name))).unwrap();
+        fs::rename(replacement,&token_path).unwrap();
+    };
+    rotate("valid");
+    let auth=Arc::new(KeycloakAuthentication::new(TrustedIssuer::new(
+        "https://keycloak.example/realms/test".into(),"test".into(),["test-api".into()].into(),json::encode(&fixture["jwks"]),4102444800,
+    ).unwrap(),config));
+    let identity=ServiceIdentity::new(auth.clone(),token_path.clone()).unwrap();
+    assert_eq!(identity.verify().unwrap()["tenant_id"],Value::String("cron-tenant".into()));
+    rotate("viewer");
+    assert_eq!(identity.verify().unwrap()["roles"],Value::Array(vec![Value::String("viewer".into())]));
+    for name in ["foreign","expired"] { rotate(name); assert!(identity.verify().is_err()); }
+    fs::write(&token_path,"x".repeat(65538)).unwrap();
+    assert!(identity.verify().is_err());
+    fs::remove_file(&token_path).unwrap();
+    assert!(identity.verify().is_err());
+    assert!(ServiceIdentity::new(auth,"relative-token".into()).is_err());
+    rotate("valid");
+    setup.query("UPDATE tenants SET realm_name='detached' WHERE id='cron-tenant'",&[]).unwrap();
+    assert!(identity.verify().is_err());
+    setup.query("UPDATE tenants SET realm_name='test' WHERE id='cron-tenant'",&[]).unwrap();
+    assert!(identity.verify().is_ok());
+
+    let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+    let address=listener.local_addr().unwrap(); drop(listener);
+    let mut policy=Process(Command::new("opa").args(["run","--server","--addr",&address.to_string(),"--log-level","error"])
+        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../policies"))
+        .stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    let opa=Opa::new(address).unwrap();
+    let deadline=Instant::now()+Duration::from_secs(5);
+    while opa.evaluate(Rule::Access,&Object::new()).is_err() {
+        assert!(policy.0.try_wait().unwrap().is_none()); assert!(Instant::now()<deadline);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let mut command=Command::new(env!("CARGO_BIN_EXE_codetether-api"));
+    configure_application(&mut command,&db.dir);
+    fs::write(db.dir.join("application-jwks.json"),json::encode(&fixture["jwks"])).unwrap();
+    command.args(["--listen","127.0.0.1:0"])
+        .env("DATABASE_URL",format!("postgresql://postgres@{}/postgres",db.tcp.unwrap()))
+        .env("OPA_ADDR",address.to_string()).env("CODETETHER_CRON_WORKSPACES","cron-space")
+        .env("CODETETHER_SERVICE_TOKEN_FILE",&token_path).stderr(Stdio::piped());
+    let mut server=Process(command.spawn().unwrap());
+    let logs=server.0.stderr.take().unwrap();
+    let (send,receive)=mpsc::channel();
+    let reader=std::thread::spawn(move || {for line in std::io::BufReader::new(logs).lines() {if send.send(line.unwrap()).is_err(){break;}}});
+    assert!(receive.recv_timeout(Duration::from_secs(10)).unwrap().starts_with("Database migrations complete:"));
+    assert!(receive.recv_timeout(Duration::from_secs(10)).unwrap().starts_with("Started 1 authorized cron"));
+    assert!(receive.recv_timeout(Duration::from_secs(10)).unwrap().starts_with("Rust API listening"));
+    let deadline=Instant::now()+Duration::from_secs(10);
+    loop {
+        let rows=setup.query("SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'",&[]).unwrap().rows;
+        if rows[0][0].as_deref()==Some("1") {break;}
+        assert!(Instant::now()<deadline,"{rows:?}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    rotate("expired");
+    assert_eq!(receive.recv_timeout(Duration::from_secs(40)).unwrap(),"Cron background worker halted: Forbidden");
+    assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+    drop(server); reader.join().unwrap();
+    // Invalid credentials fail startup rather than opening a listener.
+    let output=command.output().unwrap();
+    assert!(!output.status.success());
+    let error=String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("background service credential verification failed"));
+    assert!(!error.contains("Rust API listening"));
+    assert!(!error.contains(token("expired")));
+    rotate("viewer");
+    let output=command.output().unwrap();
+    assert!(!output.status.success());
+    let error=String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("background cron startup failed"));
+    assert!(!error.contains("Rust API listening"));
+    assert!(!error.contains(token("viewer")));
 }

@@ -71,6 +71,13 @@ impl Authenticate for KeycloakAuthentication {
     type Identity = AuthenticatedUser;
     fn authenticate(&self, request: &Request) -> Result<Self::Identity, AccessError> {
         let compact = bearer(request)?;
+        self.authenticate_token(compact)
+    }
+}
+impl KeycloakAuthentication {
+    /// Verify a compact credential with the current clock and tenant mapping.
+    /// Background callers must call again for every authorization check.
+    pub fn authenticate_token(&self, compact: &str) -> Result<AuthenticatedUser, AccessError> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| AccessError::Unavailable)?

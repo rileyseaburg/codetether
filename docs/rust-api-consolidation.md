@@ -2230,3 +2230,33 @@ application startup and migration ordering/failure), along with two application
 host tests, four startup configuration tests, strict all-target Clippy, and scoped
 whitespace checks. Identity tests use synthetic signed tokens; live Keycloak
 browser login and the full application cutover remain unverified.
+
+## Executable cron startup and live service credentials (2026-11-23)
+
+The Rust executable can now own cron pollers for explicitly configured workspaces
+using `CODETETHER_CRON_WORKSPACES` and `CODETETHER_SERVICE_TOKEN_FILE`. The file
+contains a signed Keycloak access token, not an unsigned service identity.
+The shared Keycloak verifier handles both API requests and background credentials.
+Each background authorization rereads the bounded regular file, verifies the
+signature and current expiry, and fetches the current database tenant mapping.
+Subject, realm, and tenant are pinned to the initial verified identity, while
+roles and scopes are refreshed. Atomic token rotation for that same identity is
+supported. There is no cached permanent admin grant.
+
+Startup fails before opening the listener if configured credentials or workspace
+authorization fail. Earlier pollers are dropped/joined if a later workspace fails
+startup; previously committed work is not rolled back. Each started poller runs
+one page of at most 100 rules every 30 seconds and independently rechecks OPA and
+workspace ownership. Authorization/dependency failures halt the poller and emit
+a diagnostic without credential data. Restoring a credential after a halt
+requires restarting the API. Automatic token acquisition, other background
+service startup, SPIFFE/SPIRE, and full application cutover remain unfinished.
+
+Validation: the isolated PostgreSQL/OPA executable integration verifies real
+signed service-token startup, committed scheduled work, token rotation, role
+refresh, rejected principal/tenant changes, missing/oversized token files, expiry
+halting, and denied-permission startup. It passed alongside the existing signed
+HTTP authentication and migration-ordering regressions, seven startup/host unit
+and integration tests, strict all-target Clippy, and scoped whitespace checks.
+Tokens and issuer keys in these tests are synthetic; no live Keycloak browser
+login or production scheduler deployment is claimed.

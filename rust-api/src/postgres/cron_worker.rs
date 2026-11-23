@@ -101,6 +101,7 @@ impl Worker {
                     status.ticks = status.ticks.saturating_add(1);
                     match result {
                         Err(error) => {
+                            eprintln!("Cron background worker halted: {error:?}");
                             status.halted = Some(error);
                             return;
                         }

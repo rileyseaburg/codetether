@@ -179,10 +179,11 @@ fn serve_application(settings: &BTreeMap<String, String>, address: SocketAddr) -
     let database = database_config(settings)?;
     let application = startup::Application::load()?;
     migrate_database(settings, &database)?;
+    let runtime = application.runtime(database)?;
     let listener = TcpListener::bind(address).map_err(|e| format!("bind failed: {e}"))?;
     let bound = listener.local_addr().map_err(|e| format!("listener address: {e}"))?;
     eprintln!("Rust API listening on http://{bound}; full-system readiness remains unavailable");
-    application.runtime(database).serve(listener, ServerConfig::default(), Arc::new(AtomicBool::new(false)))
+    runtime.serve(listener, ServerConfig::default(), Arc::new(AtomicBool::new(false)))
         .map_err(|e| format!("server stopped: {e}"))
 }
 

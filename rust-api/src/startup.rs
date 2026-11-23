@@ -15,12 +15,20 @@ pub struct Application {
     issuer: TrustedIssuer,
     roles: RoleConfig,
     opa: Opa,
+    cron: Option<(std::path::PathBuf, Vec<String>)>,
 }
 fn required(name: &str) -> Result<String, String> {
     std::env::var(name)
         .ok()
         .filter(|s| !s.is_empty())
         .ok_or_else(|| format!("{name} is required for API startup"))
+}
+fn optional(name: &str) -> Result<Option<String>, String> {
+    match std::env::var(name) {
+        Ok(value) => Ok(Some(value)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(_) => Err(format!("invalid {name}")),
+    }
 }
 impl Application {
     pub fn load() -> Result<Self, String> {
@@ -57,11 +65,20 @@ impl Application {
             .parse()
             .map_err(|_| "invalid OPA_ADDR")?;
         let opa = Opa::new(address).map_err(|_| "OPA_ADDR must be a local address")?;
-        Ok(Self { issuer, roles, opa })
+        let cron = cron_configuration(
+            optional("CODETETHER_CRON_WORKSPACES")?,
+            optional("CODETETHER_SERVICE_TOKEN_FILE")?,
+        )?;
+        Ok(Self {
+            issuer,
+            roles,
+            opa,
+            cron,
+        })
     }
-    pub fn runtime(self, database: Config) -> Runtime<KeycloakAuthentication> {
-        Runtime {
-            authentication: KeycloakAuthentication::new(self.issuer, database.clone()),
+    pub fn runtime(self, database: Config) -> Result<Runtime<Arc<KeycloakAuthentication>>, String> {
+        let mut runtime = Runtime {
+            authentication: Arc::new(KeycloakAuthentication::new(self.issuer, database.clone())),
             database,
             opa: self.opa,
             roles: self.roles,
@@ -83,6 +100,85 @@ impl Application {
             routing: Default::default(),
             local_bearer: None,
             local_runtime: None,
+        };
+        if let Some((path, workspaces)) = self.cron {
+            let identity = Arc::new(
+                codetether_api::postgres::keycloak_service::ServiceIdentity::new(
+                    runtime.authentication.clone(),
+                    path,
+                )
+                .map_err(|_| "background service credential verification failed")?,
+            );
+            for workspace in &workspaces {
+                runtime
+                    .start_cron_worker(
+                        identity.clone(),
+                        workspace,
+                        codetether_api::postgres::cron_worker::Options {
+                            interval: std::time::Duration::from_secs(30),
+                            page_size: 100,
+                        },
+                    )
+                    .map_err(|_| "background cron startup failed")?;
+            }
+            eprintln!(
+                "Started {} authorized cron workspace pollers",
+                workspaces.len()
+            );
         }
+        Ok(runtime)
+    }
+}
+
+fn cron_configuration(
+    workspaces: Option<String>,
+    token: Option<String>,
+) -> Result<Option<(std::path::PathBuf, Vec<String>)>, String> {
+    let invalid = || {
+        "set CODETETHER_CRON_WORKSPACES and an absolute CODETETHER_SERVICE_TOKEN_FILE together"
+            .to_owned()
+    };
+    match (workspaces, token) {
+        (None, None) => Ok(None),
+        (Some(workspaces), Some(token)) => {
+            let path = std::path::PathBuf::from(token);
+            let workspaces: Vec<String> =
+                workspaces.split(',').map(|s| s.trim().to_owned()).collect();
+            let unique: std::collections::BTreeSet<_> = workspaces.iter().collect();
+            if !path.is_absolute()
+                || workspaces.len() > 64
+                || unique.len() != workspaces.len()
+                || workspaces
+                    .iter()
+                    .any(|s| s.is_empty() || s.len() > 512 || s.chars().any(char::is_control))
+            {
+                return Err(invalid());
+            }
+            Ok(Some((path, workspaces)))
+        }
+        _ => Err(invalid()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cron_configuration;
+    #[test]
+    fn background_configuration_requires_bounded_unique_scope_and_credential() {
+        assert!(cron_configuration(None, None).unwrap().is_none());
+        for (scope, path) in [
+            (None, Some("/token")),
+            (Some("a"), None),
+            (Some("a"), Some("relative")),
+            (Some(""), Some("/token")),
+            (Some("a,a"), Some("/token")),
+            (Some("a,"), Some("/token")),
+        ] {
+            assert!(cron_configuration(scope.map(str::to_owned), path.map(str::to_owned)).is_err());
+        }
+        let (_, scopes) = cron_configuration(Some(" a, b ".into()), Some("/token".into()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(scopes, ["a", "b"]);
     }
 }
