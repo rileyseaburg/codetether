@@ -336,25 +336,3 @@ async def test_global_clone_task_endpoint_dispatches_persistent_clone(
     )
     assert dispatch['metadata']['workspace_id'] == 'ws_global'
     assert dispatch['metadata']['routing']['policy'] == 'a2a.task_orchestration.v1'
-
-
-def test_harvester_worker_registration_gets_persistent_workspace_capability():
-    capabilities = monitor_api._normalized_worker_capabilities(
-        'harvester-a2a-server-harvester-0',
-        ['ralph', 'a2a', 'ralph'],
-    )
-
-    assert capabilities[:2] == ['ralph', 'a2a']
-    assert 'harvester' in capabilities
-    assert 'persistent-workspace' in capabilities
-    assert 'git-clone' in capabilities
-    assert capabilities.count('ralph') == 1
-
-
-def test_non_harvester_worker_capabilities_are_not_reclassified():
-    capabilities = monitor_api._normalized_worker_capabilities(
-        'knative-worker',
-        ['ralph', 'knative'],
-    )
-
-    assert capabilities == ['ralph', 'knative']

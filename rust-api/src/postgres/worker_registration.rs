@@ -155,8 +155,7 @@ pub fn register(
         return Err(Error::Forbidden);
     }
     let (worker, agents) = registration.prepare()?;
-    let mut connection = config.connect()
-    .map_err(|_| Error::Unavailable)?;
+    let mut connection = config.connect().map_err(|_| Error::Unavailable)?;
     let begun = connection
         .query("BEGIN", &[])
         .map_err(|_| Error::Unavailable)?;
@@ -223,4 +222,55 @@ pub fn register(
         return Err(Error::OutcomeUnknown);
     }
     Ok(record)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn capability_normalization_preserves_worker_roles() {
+        let capabilities = |name: &str, caps: &[&str]| {
+            let r = Registration {
+                name: name.into(),
+                capabilities: caps.iter().map(|c| (*c).into()).collect(),
+                hostname: None,
+                models: vec![],
+                global_workspace_id: None,
+                workspaces: vec![],
+                agents: vec![],
+            };
+            let (worker, _) = r.prepare().unwrap();
+            let Value::Object(mut worker) = json::parse(&worker).unwrap() else {
+                panic!()
+            };
+            worker.remove("capabilities").unwrap()
+        };
+        assert_eq!(
+            capabilities(
+                "harvester-a2a-server-harvester-0",
+                &["ralph", "a2a", "ralph"]
+            ),
+            Value::Array(
+                [
+                    "ralph",
+                    "a2a",
+                    "harvester",
+                    "persistent-workspace",
+                    "persistent_workspace",
+                    "git-clone",
+                    "repo-cache"
+                ]
+                .into_iter()
+                .map(|s| Value::String(s.into()))
+                .collect()
+            )
+        );
+        assert_eq!(
+            capabilities("knative-worker", &["ralph", "knative"]),
+            Value::Array(vec![
+                Value::String("ralph".into()),
+                Value::String("knative".into())
+            ])
+        );
+    }
 }

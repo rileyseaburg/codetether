@@ -22,7 +22,7 @@ pub struct Services<'a> {
 }
 /// None means unrelated or malformed; Some(None) is the collection route.
 pub fn route(path: &str) -> Option<Option<String>> {
-    if path == "/v1/agent/workers" {
+    if matches!(path, "/v1/agent/workers" | "/v1/monitor/workers") {
         return Some(None);
     }
     let raw = path.strip_prefix("/v1/agent/workers/")?;
@@ -267,4 +267,19 @@ fn no_store(mut response: Response) -> Response {
         .headers
         .push(("Cache-Control".into(), "no-store".into()));
     response
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn monitor_alias_uses_the_same_collection_route() {
+        assert_eq!(route("/v1/monitor/workers"), route("/v1/agent/workers"));
+        assert_eq!(route("/v1/monitor/workers"), Some(None));
+        assert_eq!(route("/v1/monitor/workers/other"), None);
+        assert_eq!(
+            route("/v1/agent/workers/worker-one"),
+            Some(Some("worker-one".into()))
+        );
+    }
 }

@@ -8655,3 +8655,21 @@ The `native_conversation_reads_and_writes_recheck_tenant_ownership` integration
 test exercises these HTTP routes against PostgreSQL, including tenant isolation,
 CRUD, profile assignment, protected builtins, invalid fields, response limits,
 and rollback when database commits fail.
+
+### Retired Python worker lifecycle routes
+
+Worker registration, unregistration, listing, detail, and heartbeat now use the
+native Rust handlers. `/v1/monitor/workers` is an alias of the same authenticated,
+tenant-scoped listing as `/v1/agent/workers`. It preserves listing filters and
+cannot expose the former Python in-memory/Redis fallback catalog.
+
+The duplicate Python routes, registration model, worker capability helper, and
+unused agent-definition persistence helpers have been deleted. Capability tests
+now exercise Rust registration, including harvester workspace roles and unchanged
+capabilities for ordinary workers. Python registry helpers still referenced by
+remaining task and workspace code will be removed with those callers.
+
+The native conversation integration suite covers registration identity mismatch,
+anonymous access, agent-definition tenant ownership, worker listing isolation,
+heartbeat transaction failures, and unregistration. It also compares both listing
+URLs and requires authentication for the monitoring alias.

@@ -3268,6 +3268,10 @@ fn exercise_conversation_runtime(
     db.connect().batch("UPDATE workers SET models=jsonb_build_array(repeat('x',9*1024*1024)) WHERE worker_id='listing-stale';").unwrap();
     let workers = client.get_json("/v1/agent/workers").unwrap();
     assert_eq!(workers.status, 200);
+    let alias = client.get_json("/v1/monitor/workers").unwrap();
+    assert_eq!(alias.status, 200);
+    assert_eq!(alias.body, workers.body);
+    assert_eq!(anonymous.get_json("/v1/monitor/workers").unwrap().status, 401);
     let workers = String::from_utf8(workers.body).unwrap();
     assert!(workers.contains("listing-fresh"));
     assert!(!workers.contains("listing-stale"));
