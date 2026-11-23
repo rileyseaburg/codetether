@@ -3099,42 +3099,6 @@ def transform_agent_event(
     }
 
 
-@agent_router_alias.get('/workspaces/{workspace_id}/messages')
-async def get_session_messages(workspace_id: str, limit: int = 50):
-    """Get recent messages from an agent session."""
-    import aiohttp
-
-    bridge = get_agent_bridge()
-    if bridge is None:
-        raise HTTPException(
-            status_code=503, detail='Agent bridge not available'
-        )
-
-    workspace = bridge._workspaces.get(workspace_id)
-    if not workspace:
-        raise HTTPException(status_code=404, detail='Workspace not found')
-
-    if not workspace.agent_port or not workspace.session_id:
-        return {'messages': [], 'session_id': None}
-
-    try:
-        base_url = bridge._get_agent_base_url(workspace.agent_port)
-        async with aiohttp.ClientSession() as session:
-            async with session.get(
-                f'{base_url}/session/{workspace.session_id}/message',
-                params={'limit': limit, 'directory': workspace.path},
-            ) as resp:
-                if resp.status == 200:
-                    messages = await resp.json()
-                    return {
-                        'messages': messages,
-                        'session_id': workspace.session_id,
-                    }
-                return {'messages': [], 'error': f'Status {resp.status}'}
-    except Exception as e:
-        return {'messages': [], 'error': str(e)}
-
-
 # ========================================
 # Agent Task Management Endpoints
 # ========================================
@@ -3181,39 +3145,6 @@ async def create_forgejo_review_remediation(
 # ========================================
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-def _normalize_model_value(model: Any) -> Optional[str]:
-    """Normalize model values to string format.
-
-    Agent stores models as objects like {providerID: 'anthropic', modelID: 'claude-...'}.
-    We normalize to the standard 'provider/model' string format for the UI.
-    """
-    if model is None:
-        return None
-
-    if isinstance(model, str):
-        return model if model.strip() else None
-
-    if isinstance(model, dict):
-        provider_id = model.get('providerID')
-        model_id = model.get('modelID')
-        if provider_id and model_id:
-            return f'{provider_id}/{model_id}'
-
-    return None
 
 
 

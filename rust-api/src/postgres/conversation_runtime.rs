@@ -286,7 +286,8 @@ impl<A: Authenticate> Runtime<A> {
         let sync =
             worker_sync_http::route(path).is_some() || session_sync_http::route(path).is_some();
         let resume = resume_request::route(path).is_some();
-        let read = history_http::route(path).is_some()
+        let read = conversation_http::active_messages_route(path).is_some()
+            || history_http::route(path).is_some()
             || session_details_http::route(path).is_some()
             || session_listing_http::route(path).is_some();
         let workspace_registration = path == super::workspace_registration::PATH;

@@ -23,10 +23,13 @@ pub fn read(
 ) -> Option<Response> {
     enum Route {
         List(String),
+        Active(String),
         History(history_http::Route),
         Details(session_details_http::Route),
     }
-    let route = if let Some(route) = history_http::route(request.path()) {
+    let route = if let Some(id) = active_messages_route(request.path()) {
+        Route::Active(id)
+    } else if let Some(route) = history_http::route(request.path()) {
         Route::History(route)
     } else if let Some(route) = session_details_http::route(request.path()) {
         Route::Details(route)
@@ -34,7 +37,7 @@ pub fn read(
         Route::List(session_listing_http::route(request.path())?)
     };
     let workspace_id = match &route {
-        Route::List(id) => id,
+        Route::List(id) | Route::Active(id) => id,
         Route::History(route) => &route.workspace,
         Route::Details(route) => &route.workspace,
     };
@@ -44,6 +47,7 @@ pub fn read(
             Err(error) => return Some(failure(error)),
         };
     let response = match route {
+        Route::Active(_) => active_messages(request, &workspace, database),
         Route::List(_) => session_listing_http::handle(
             request,
             &workspace,
@@ -426,4 +430,56 @@ fn sync_failure(error: crate::conversations::worker_sync::Error) -> Response {
         Error::Forbidden => access::Error::Forbidden,
         _ => access::Error::Unavailable,
     })
+}
+
+/// The workspace alias reads the durable active session, never a host-local agent.
+pub fn active_messages_route(path: &str) -> Option<String> {
+    let parts: Vec<_> = path.split('/').collect();
+    if parts.len() != 6 || parts[..3] != ["", "v1", "agent"]
+        || parts[3] != "workspaces" || parts[5] != "messages" { return None; }
+    crate::conversations::worker_sync_http::segment(parts[4])
+}
+fn active_messages(request: &Request, workspace: &access::WorkspaceBinding, database: &Database) -> Response {
+    if request.method != "GET" {
+        let mut response = detail(405, "method_not_allowed");
+        response.headers.push(("Allow".into(), "GET".into()));
+        return response;
+    }
+    if !request.body.is_empty() { return detail(422, "unexpected_body"); }
+    let mut limit = None;
+    if let Some((_, query)) = request.target.split_once('?') {
+        for pair in query.split('&').filter(|p| !p.is_empty()) {
+            let Some((key, value)) = pair.split_once('=') else { return detail(422, "invalid_query"); };
+            if session_listing_http::decode(key).as_deref() != Some("limit") || limit.is_some() {
+                return detail(422, "invalid_query");
+            }
+            limit = session_listing_http::decode(value).and_then(|v| v.parse::<usize>().ok());
+            if !matches!(limit, Some(1..=4096)) { return detail(422, "invalid_limit"); }
+        }
+    }
+    let id = match database.active_session(workspace) {
+        Ok(id) => id,
+        Err(error) => return failure(error),
+    };
+    let Some(id) = id else {
+        return Response::json(200, &Value::Object(Object::from([
+            ("messages".into(), Value::Array(vec![])), ("session_id".into(), Value::Null),
+        ])));
+    };
+    let session = match workspace.bind_session(&id, database) {
+        Ok(session) => session,
+        Err(error) => return failure(error),
+    };
+    match database.history(&session, limit.unwrap_or(50)) {
+        Ok(messages) => match crate::conversations::history::database(&session, &messages) {
+            Ok(Some(response)) => Response::json(200, &response),
+            Ok(None) => Response::json(200, &Value::Object(Object::from([
+                ("messages".into(), Value::Array(vec![])),
+                ("session_id".into(), Value::String(id.clone())),
+                ("source".into(), Value::String("database".into())),
+            ]))),
+            Err(_) => detail(503, "history_unavailable"),
+        },
+        Err(error) => failure(error),
+    }
 }

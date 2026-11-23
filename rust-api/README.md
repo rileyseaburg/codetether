@@ -8791,3 +8791,17 @@ The Python status route and its unused Redis worker-mirror writer are removed.
 Native completion owns post-clone admission, PRD completion, durable notification
 records, and loop feedback. Python bridge updates used by remaining internal
 producers are still present until those producers finish migrating.
+
+### Active workspace message history
+
+`GET /v1/agent/workspaces/{id}/messages` resolves the workspace's active session
+from PostgreSQL and returns the same normalized message shape as explicit session
+history. User authentication, history permission, workspace ownership, and session
+ownership are required. No active session returns `{messages:[],session_id:null}`;
+an invalid or foreign session binding fails instead of returning another
+workspace's messages. Storage failures are errors, not empty successful results.
+
+The optional `limit` defaults to 50 and accepts integers 1–4096. Unknown or duplicate
+query parameters and request bodies are rejected. The Python agent-process proxy
+is removed. Workers must persist/sync messages for them to appear in this history;
+the remaining legacy workspace event stream is a separate migration.

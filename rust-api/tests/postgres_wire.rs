@@ -2988,6 +2988,29 @@ fn exercise_conversation_runtime(
 
     {
         use codetether_api::json::{self, Value};
+        let mut active_db = db.connect();
+        let previous = active_db.query("SELECT session_id FROM workspaces WHERE id='w1'", &[]).unwrap().rows[0][0].clone();
+        active_db.batch("UPDATE workspaces SET session_id='runtime-session' WHERE id='w1'").unwrap();
+        let active_path = "/v1/agent/workspaces/w1/messages";
+        let active = client.get_json(active_path).unwrap();
+        assert_eq!(active.status, 200);
+        let active_body = String::from_utf8(active.body).unwrap();
+        assert!(active_body.contains("Runtime persisted message"));
+        assert!(active_body.contains("runtime-session"));
+        assert!(active_body.contains("\"sessionID\":\"runtime-session\""));
+        assert!(active_body.contains("\"info\":"));
+        assert_eq!(anonymous.get_json(active_path).unwrap().status, 401);
+        assert_eq!(client.get_json("/v1/agent/workspaces/w2/messages").unwrap().status, 403);
+        assert_eq!(client.get_json("/v1/agent/workspaces/w1/messages?limit=0").unwrap().status, 422);
+        assert_eq!(client.get_json("/v1/agent/workspaces/w1/messages?session_id=foreign").unwrap().status, 422);
+        assert_eq!(client.post_json(active_path,b"{}").unwrap().status,405);
+        active_db.batch("UPDATE workspaces SET session_id=NULL WHERE id='w1'").unwrap();
+        let empty=client.get_json(active_path).unwrap();
+        assert_eq!(empty.status,200);
+        assert!(String::from_utf8(empty.body).unwrap().contains("\"session_id\":null"));
+        active_db.batch("UPDATE workspaces SET session_id='foreign' WHERE id='w1'").unwrap();
+        assert_ne!(client.get_json(active_path).unwrap().status,200);
+        active_db.query("UPDATE workspaces SET session_id=$1 WHERE id='w1'", &[previous.as_deref()]).unwrap();
         let detail = client.get_json("/mcp/v1/tasks/runtime-mcp-task").unwrap();
         assert_eq!(detail.status, 200);
         let Value::Object(detail) = json::parse(std::str::from_utf8(&detail.body).unwrap()).unwrap() else { panic!() };

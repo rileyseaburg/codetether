@@ -70,6 +70,23 @@ impl Database {
         };
         json::parse(value).map_err(|_| access::Error::Unavailable)
     }
+    /// Resolve the current session only while the workspace still belongs to
+    /// the authorized tenant. A missing workspace is not an empty history.
+    pub fn active_session(&self, workspace: &WorkspaceBinding) -> Result<Option<String>, access::Error> {
+        if !workspace.may_read() { return Err(access::Error::Forbidden); }
+        let rows = self.rows(
+            "SELECT session_id FROM workspaces WHERE id=$1 AND tenant_id=$2 AND status IS DISTINCT FROM 'pending_registration'",
+            &[Some(workspace.id()), Some(workspace.tenant_id())],
+        )?;
+        match rows.as_slice() {
+            [row] => match row.as_slice() {
+                [id] => Ok(id.clone().filter(|id| !id.is_empty())),
+                _ => Err(access::Error::Unavailable),
+            },
+            [] => Err(access::Error::NotFound),
+            _ => Err(access::Error::Unavailable),
+        }
+    }
     pub fn history(
         &self,
         session: &SessionBinding<'_>,
