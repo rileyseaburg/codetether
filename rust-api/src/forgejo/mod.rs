@@ -4,3 +4,5 @@ pub mod publisher;
 pub mod client;
 pub mod lifecycle;
 pub mod config;
+
+pub mod comments;

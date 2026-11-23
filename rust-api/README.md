@@ -3556,3 +3556,19 @@ status even when this option is enabled. Only an absent or boolean false marker
 permits standalone lifecycle publication; malformed markers fail closed.
 This implements lifecycle projection, not the remaining review/fix handoffs,
 Temporal terminal signals, or issue comments.
+
+The Rust Forgejo comment transport (`forgejo::comments`) preserves the existing
+`codetether-forgejo-terminal:<task-id>` marker. It scans numbered pages through
+an empty page rather than treating a short page as complete; Forgejo can cap the
+requested page size. Scans are bounded to 100 pages and reject repeated IDs,
+multiple matching markers, malformed responses, and failed requests. Each
+request invokes the caller's authorization check. POST requires a 201 response
+with a positive comment ID and the exact submitted body; ambiguous results are
+reported as `OutcomeUnknown` without an automatic retry.
+
+This follows [Forgejo's pagination contract](https://forgejo.org/docs/latest/user/api/usage/).
+The transport is not yet enabled in the publication worker. Its caller must
+persist delivery intent and serialize attempts before posting: scanning alone
+cannot guarantee duplicate-free delivery across concurrent writers or an
+uncertain prior POST. Review/fix handoffs and terminal-comment runtime wiring
+remain migration work.
