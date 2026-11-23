@@ -8580,4 +8580,46 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
         .unwrap();
     assert_eq!(check()["allowed"], Value::Bool(false));
     connection.batch("DELETE FROM budget_policies WHERE name='guard-policy'; DELETE FROM token_usage WHERE provider='guard-test'; DELETE FROM cost_alerts WHERE tenant_id='t1' AND title='Spending alert threshold reached'; UPDATE tenants SET monthly_spend_limit_cents=NULL,monthly_spend_alert_cents=NULL,token_balance_micro_cents=0,billing_model='subscription' WHERE id='t1'").unwrap();
+    connection.query("INSERT INTO daily_cost_snapshots(tenant_id,snapshot_date,provider,model,total_cost_micro_cents,request_count) SELECT 't1',($1::timestamptz AT TIME ZONE 'UTC')::date-n,'anomaly-test','model',n*1000000,n FROM generate_series(1,3) n",&[Some(&now.isoformat())]).unwrap();
+    connection.query("INSERT INTO token_usage(tenant_id,provider,model,cost_micro_cents,created_at) SELECT 't1','anomaly-test','model',1000000,$1::timestamptz FROM generate_series(1,10)",&[Some(&now.isoformat())]).unwrap();
+    let findings = read("/v1/finops/anomalies");
+    assert_eq!(findings.len(), 3);
+    let Value::Object(cost) = &findings[0] else {
+        panic!()
+    };
+    let Value::Object(volume) = &findings[1] else {
+        panic!()
+    };
+    let Value::Object(rate) = &findings[2] else {
+        panic!()
+    };
+    assert_eq!(cost["anomaly_type"], Value::String("cost_jump".into()));
+    assert_eq!(cost["severity"], Value::String("critical".into()));
+    assert_eq!(volume["anomaly_type"], Value::String("volume_spike".into()));
+    assert_eq!(rate["anomaly_type"], Value::String("rate_spike".into()));
+    assert_eq!(
+        json::encode(&rate["deviation_factor"])
+            .parse::<f64>()
+            .unwrap(),
+        5.0
+    );
+    assert_eq!(read("/v1/finops/anomalies").len(), 3);
+    let alert_count=connection.query("SELECT COUNT(*)::text FROM cost_alerts WHERE tenant_id='t1' AND title='Cost anomaly: cost_jump'",&[]).unwrap();
+    assert_eq!(alert_count.rows[0][0].as_deref(), Some("1"));
+    connection
+        .batch("UPDATE tenants SET anomaly_sensitivity=20 WHERE id='t1'")
+        .unwrap();
+    assert!(read("/v1/finops/anomalies").is_empty());
+    connection.batch("UPDATE tenants SET anomaly_sensitivity=2 WHERE id='t1'; UPDATE daily_cost_snapshots SET total_cost_micro_cents=2000000,request_count=2 WHERE provider='anomaly-test'").unwrap();
+    assert_eq!(read("/v1/finops/anomalies").len(), 1);
+    connection.query("DELETE FROM daily_cost_snapshots WHERE provider='anomaly-test' AND snapshot_date=($1::timestamptz AT TIME ZONE 'UTC')::date-3",&[Some(&now.isoformat())]).unwrap();
+    assert!(read("/v1/finops/anomalies").is_empty());
+    assert_eq!(
+        runtime
+            .handle(&request("/v1/finops/anomalies?lookback_days=2"), now)
+            .unwrap()
+            .status,
+        422
+    );
+    connection.batch("DELETE FROM token_usage WHERE provider='anomaly-test'; DELETE FROM daily_cost_snapshots WHERE provider='anomaly-test'; DELETE FROM cost_alerts WHERE tenant_id='t1' AND title='Cost anomaly: cost_jump'").unwrap();
 }

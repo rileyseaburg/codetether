@@ -1133,3 +1133,13 @@ exposes only read/cancel tools, so discovery, inspection, and cancellation stay
 available when a balance is exhausted. These checks do not reserve funds for
 future usage or initiate automatic top-ups. The Python budget middleware and
 FinOps enforcement method have been removed.
+
+FinOps anomaly detection is native at `GET /v1/finops/anomalies`, requiring
+`billing:read`. `lookback_days` defaults to 14 and accepts 3–90. The existing
+population-standard-deviation tests for daily cost and request count, per-model
+cost ratio checks, tenant sensitivity, and three-recorded-day minimum are
+preserved. Baselines and current usage are tenant-scoped with UTC boundaries;
+future usage is excluded. Critical findings create hourly-deduplicated alerts
+under a per-tenant lock in the same transaction. Dependency failures return 503.
+The Python FinOps service, API module, and their superseded tests are removed;
+the native PostgreSQL/OPA tests cover the migrated FinOps routes and behavior.

@@ -67,7 +67,6 @@ from .billing_api import router as billing_router
 from .billing_webhooks import billing_webhook_router
 from .user_auth import router as user_auth_router
 from .token_billing_api import router as token_billing_router
-from .finops_api import router as finops_router
 from .ralph_api import ralph_router
 from .okr_api import okr_router
 
@@ -680,10 +679,6 @@ class A2AServer:
         # Include token billing API routes for per-token usage tracking
         self.app.include_router(token_billing_router)
         logger.info('Token billing API router mounted at /v1/token-billing')
-
-        # Include FinOps API routes for cost analytics, anomalies, and optimization
-        self.app.include_router(finops_router)
-        logger.info('FinOps API router mounted at /v1/finops')
 
         # Include user authentication and billing routes (mid-market individual users)
         self.app.include_router(user_auth_router)
