@@ -16368,6 +16368,7 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
     let lost_message=Message{operation:"lost:fixture",..message};
     assert!(matches!(runtime.publish_github_comment(&binding,&gateway,&lost_message,&credential),Err(Error::OutcomeUnknown)));
     assert_eq!(runtime.publish_github_comment(&binding,&gateway,&lost_message,&credential).unwrap(),Publication::Existing("unknown".into()));
+    exercise_github_comment_reconcile(db,runtime,&binding,&token,&lost_message,&credential);
     assert_eq!(runtime.process_github_task(&binding,address,&token,&credential).unwrap(),codetether_api::postgres::github_process::Outcome::Idle);
 
     assert!(runtime.pending_github_tasks(&binding,&credential,10).unwrap().is_empty());
@@ -16419,6 +16420,9 @@ fn github_comment_publications_are_durable_and_single_attempt() {
         }
     }
     assert_eq!(sends,1);
+    let Admission::Send(duplicate)=reserve(&config,&binding,"duplicate-proof",42,"result",|_|Ok(())).unwrap() else {panic!("new")};
+    assert!(matches!(finish(&config,&duplicate,Outcome::Sent(17)),Err(Error::Unavailable)));
+    assert_eq!(c.query("SELECT state FROM github_comment_publications WHERE operation='duplicate-proof'",&[]).unwrap().rows,vec![vec![Some("reserved".into())]]);
     assert!(matches!(reserve(&config,&binding,"final:task-1",42,"result",|_|Ok(())).unwrap(),Admission::Existing(s) if s=="sent"));
     assert!(matches!(reserve(&config,&binding,"final:task-1",42,"changed",|_|Ok(())),Err(Error::Conflict)));
     assert!(matches!(reserve(&config,&binding,"final:task-1",43,"result",|_|Ok(())),Err(Error::Conflict)));
@@ -16457,7 +16461,7 @@ fn exercise_github_notices<A:codetether_api::postgres::conversation_runtime::Aut
         ("GET /repos/owner/repo/git/ref/heads/main",r#"{"ref":"refs/heads/main","object":{"type":"commit","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#.into(),200,None),
         ("GET /repos/owner/repo/issues/42",r#"{"number":42,"title":"Fix parser","state":"open"}"#.into(),200,None),
         ("GET /repos/owner/repo/pulls?head=owner%3Acodetether%2Fissue-42&state=open&per_page=1",r#"[{"number":55,"state":"open","head":{"ref":"codetether/issue-42","repo":{"full_name":"owner/repo"}}}]"#.into(),200,None),
-        ("POST /repos/owner/repo/issues/42/comments",receipt(existing),201,Some(existing)),
+        ("POST /repos/owner/repo/issues/42/comments",receipt(existing).replace("19", "20"),201,Some(existing)),
     ];
     let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
     let server=std::thread::spawn(move|| {
@@ -16485,4 +16489,40 @@ fn exercise_github_notices<A:codetether_api::postgres::conversation_runtime::Aut
     server.join().unwrap();
     assert_eq!(runtime.process_github_task(binding,address,token,credential).unwrap(),Outcome::Idle);
     assert_eq!(c.query("SELECT count(*)::text FROM tasks",&[]).unwrap().rows,original_tasks);
+}
+
+fn exercise_github_comment_reconcile<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,
+    binding:&codetether_api::postgres::github_inbox::Binding<'_>,token:&codetether_api::github::installation_token::Token,
+    message:&codetether_api::postgres::github_publish::Message<'_>,credential:&codetether_api::http::Request,
+) {
+    use codetether_api::{json::{self,Value},postgres::{github_publish::Gateway,github_reconcile::Target,execution_claim::Error}};
+    use std::io::BufRead;
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    let body=message.body.to_owned();
+    let server=std::thread::spawn(move|| {
+        for login in ["somebody[bot]","codetether[bot]","codetether[bot]"] {
+            let response=json::encode(&Value::Object([
+                ("id".into(),Value::from(23u64)),("body".into(),Value::String(body.clone())),
+                ("issue_url".into(),Value::String("https://api.github.com/repos/owner/repo/issues/42".into())),
+                ("html_url".into(),Value::String("https://github.com/owner/repo/issues/42#issuecomment-23".into())),
+                ("user".into(),Value::Object([("login".into(),Value::String(login.into())),("type".into(),Value::String("Bot".into()))].into())),
+            ].into()));
+            let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();
+            assert_eq!(line,"GET /repos/owner/repo/issues/comments/23 HTTP/1.1\r\n");
+            loop {line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}}
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",response.len()).unwrap();
+        }
+    });
+    let gateway=Gateway{address,token};let target=Target{comment_id:23,app_slug:"codetether"};
+    let mut c=db.connect();
+    let wrong=codetether_api::postgres::github_publish::Message{body:"different",..*message};
+    assert!(matches!(runtime.reconcile_github_comment(binding,&gateway,&wrong,&target,credential),Err(Error::Conflict)));
+    assert!(matches!(runtime.reconcile_github_comment(binding,&gateway,message,&target,credential),Err(Error::Conflict)));
+    assert_eq!(c.query("SELECT state FROM github_comment_publications WHERE operation=$1",&[Some(message.operation)]).unwrap().rows,vec![vec![Some("unknown".into())]]);
+    assert_eq!(runtime.reconcile_github_comment(binding,&gateway,message,&target,credential).unwrap().id,23);
+    assert_eq!(runtime.reconcile_github_comment(binding,&gateway,message,&target,credential).unwrap().id,23);
+    server.join().unwrap();
+    assert_eq!(c.query("SELECT state,comment_id::text FROM github_comment_publications WHERE operation=$1",&[Some(message.operation)]).unwrap().rows,vec![vec![Some("sent".into()),Some("23".into())]]);
 }

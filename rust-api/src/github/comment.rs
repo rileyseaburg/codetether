@@ -15,7 +15,80 @@ pub struct Receipt {
     pub id: u64,
     pub url: String,
 }
+#[derive(Debug, PartialEq, Eq)]
+pub enum VerificationError {
+    Invalid,
+    Forbidden,
+    Unavailable,
+    Mismatch,
+}
+pub struct ExistingComment<'a> {
+    pub number: u64,
+    pub id: u64,
+    pub body: &'a str,
+    pub app_slug: &'a str,
+}
 impl Client {
+    /// Verify a known comment without writing or following redirects. The
+    /// expected body must come from the durable publication record.
+    pub fn verify_issue_comment(
+        &self,
+        expected: &ExistingComment<'_>,
+        mut authorize: impl FnMut() -> Result<(), VerificationError>,
+    ) -> Result<Receipt, VerificationError> {
+        if expected.number == 0
+            || expected.number > i64::MAX as u64
+            || expected.id == 0
+            || expected.id > i64::MAX as u64
+            || expected.body.is_empty()
+            || expected.body.len() > 60_000
+            || expected.app_slug.is_empty()
+            || expected.app_slug.len() > 100
+            || !expected
+                .app_slug
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            return Err(VerificationError::Invalid);
+        }
+        authorize()?;
+        let response = self
+            .http
+            .get_github_json(&format!("{}/issues/comments/{}", self.path, expected.id))
+            .map_err(|_| VerificationError::Unavailable)?;
+        if response.status != 200 {
+            return Err(VerificationError::Unavailable);
+        }
+        let confirmed = receipt(
+            &response.body,
+            &self.repository,
+            expected.number,
+            expected.body,
+        )
+        .map_err(|_| VerificationError::Mismatch)?;
+        let Value::Object(row) = json::parse(
+            std::str::from_utf8(&response.body).map_err(|_| VerificationError::Mismatch)?,
+        )
+        .map_err(|_| VerificationError::Mismatch)?
+        else {
+            return Err(VerificationError::Mismatch);
+        };
+        let Some(Value::Object(user)) = row.get("user") else {
+            return Err(VerificationError::Mismatch);
+        };
+        let Some(Value::String(login)) = user.get("login") else {
+            return Err(VerificationError::Mismatch);
+        };
+        if confirmed.id != expected.id
+            || user.get("type") != Some(&Value::String("Bot".into()))
+            || !login.eq_ignore_ascii_case(&format!("{}[bot]", expected.app_slug))
+        {
+            return Err(VerificationError::Mismatch);
+        }
+        authorize()?;
+        Ok(confirmed)
+    }
+
     /// The caller's gate must check current authorization and token expiry.
     /// It runs immediately before sending. A confirmed write is not hidden by
     /// a later authorization change. There are no automatic retries.

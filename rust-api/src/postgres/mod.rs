@@ -842,3 +842,5 @@ pub mod github_comments;
 pub mod github_publish;
 
 mod github_notice;
+
+pub mod github_reconcile;

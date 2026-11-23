@@ -41,8 +41,8 @@ comment ID, rejection, or unknown delivery outcome before returning. Existing
 reservations never cause another POST, and failed result recording returns an
 unknown outcome instead of claiming success.
 
-Completion message generation, remote reconciliation, and startup wiring remain
-before final-comment handlers can be removed.
+Completion message generation and startup wiring remain before final-comment
+handlers can be removed.
 
 `process_github_task` now publishes guidance for non-actionable mentions and an
 existing-PR notice when the issue branch already has an open pull request. Both
@@ -52,6 +52,17 @@ fails after sending, the next pass finishes it from the stored receipt without
 another POST or a new PR-state lookup. Pending or uncertain publications prevent
 the event from being turned into duplicate task work. These notices create no
 clone/build task; actionable events without an existing PR still use admission.
+
+`Runtime::reconcile_github_comment` can resolve an uncertain publication using a
+known comment ID supplied during operator investigation. It requires an existing
+reservation with the same body, issue, workspace, worker, and model. It fetches
+only that comment, checks the configured App's bot identity and exact body and
+issue URL, and rechecks authorization before recording the result. It never
+posts a comment. Missing, edited, foreign-author, or mismatched comments leave the
+reservation unresolved. Confirmed results can be rechecked idempotently;
+rejected publications cannot be reclassified this way. Migration 108 prevents
+one remote comment from confirming multiple operations. Automated discovery of
+unknown comment IDs is not yet implemented.
 
 ## Worker release contract
 
