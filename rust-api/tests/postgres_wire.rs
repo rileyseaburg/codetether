@@ -7355,11 +7355,31 @@ fn exercise_executable_service(mode: &str) {
         assert_eq!(client.post_json("/v1/ralph/runs",payload).unwrap().status,401);
         let viewer=client.clone().with_bearer(token("viewer")).unwrap();
         assert_eq!(viewer.post_json("/v1/ralph/runs",payload).unwrap().status,403);
+        assert_eq!(client.post_json("/v1/ralph/recover",b"").unwrap().status,401);
+        assert_eq!(viewer.post_json("/v1/ralph/recover",b"").unwrap().status,403);
         let client=client.with_bearer(token("valid")).unwrap();
         assert_eq!(client.post_json("/v1/ralph/runs",b"{}").unwrap().status,422);
+        assert_eq!(client.post_json("/v1/ralph/recover",b"{}").unwrap().status,422);
+        assert_eq!(client.post_json("/v1/ralph/recover?extra=1",b"").unwrap().status,422);
+        assert_eq!(client.get_json("/v1/ralph/recover").unwrap().status,405);
+        for _ in 0..2 { assert_eq!(client.post_json("/v1/ralph/recover",b"").unwrap().status,200); }
         setup.batch("INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('ralph-disabled','Disabled','/disabled','cron-tenant')").unwrap();
         let disabled=String::from_utf8(payload.to_vec()).unwrap().replace("cron-space","ralph-disabled");
         assert_eq!(client.post_json("/v1/ralph/runs",disabled.as_bytes()).unwrap().status,503);
+        setup.batch("INSERT INTO ralph_runs(id,tenant_id,workspace_id,prd) VALUES ('ralph-disabled-recovery','cron-tenant','ralph-disabled','{}')").unwrap();
+        assert_eq!(client.post_json("/v1/ralph/recover",b"").unwrap().status,503);
+        assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE workspace_id='ralph-disabled'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+        setup.batch("DELETE FROM ralph_runs WHERE id='ralph-disabled-recovery'").unwrap();
+        setup.batch("INSERT INTO tenants(id,realm_name) VALUES ('ralph-recovery-foreign','ralph-recovery-foreign'); INSERT INTO ralph_runs(id,tenant_id,workspace_id,prd) VALUES ('ralph-foreign-recovery','ralph-recovery-foreign','ralph-disabled','{}')").unwrap();
+        assert_eq!(client.post_json("/v1/ralph/recover",b"").unwrap().status,200);
+        setup.batch(r#"INSERT INTO ralph_runs(id,tenant_id,workspace_id,prd) VALUES ('ralph-invalid-recovery','cron-tenant','cron-space','{"userStories":[{"id":"duplicate"},{"id":"duplicate"}]}')"#).unwrap();
+        let incomplete=client.post_json("/v1/ralph/recover",b"").unwrap();
+        assert_eq!(incomplete.status,503);
+        assert!(String::from_utf8_lossy(&incomplete.body).contains("recovery_incomplete"));
+        assert_eq!(setup.query("SELECT status FROM ralph_runs WHERE id='ralph-foreign-recovery'",&[]).unwrap().rows[0][0].as_deref(),Some("pending"));
+        setup.batch("DELETE FROM ralph_runs WHERE id IN ('ralph-invalid-recovery','ralph-foreign-recovery'); DELETE FROM tenants WHERE id='ralph-recovery-foreign'").unwrap();
+
+
         setup.batch("CREATE FUNCTION fail_ralph_admit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER fail_ralph_admit AFTER INSERT ON ralph_runs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_ralph_admit()").unwrap();
         let failed=client.post_json("/v1/ralph/runs",payload).unwrap();
         assert_eq!(failed.status,503);

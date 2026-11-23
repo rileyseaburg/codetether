@@ -5399,9 +5399,9 @@ work and before commit. Only confirmed commits publish worker notifications.
 Concurrent ticks and restart reconciliation reuse recorded tasks; a missing or
 unbound active attempt fails closed rather than dispatching a duplicate.
 
-Native manual recovery still needs wiring before the remaining
-Python execution loop can be removed. Startup can now run the managed worker
-for explicitly configured workspaces, as described below.
+The Python execution loop and its manual recovery handler are removed. Startup
+runs the native managed worker for explicitly configured workspaces, as described
+below. PRD chat and chat-session endpoints remain to be migrated.
 
 The runtime can now own a Ralph poller through `start_ralph_worker(identity,
 workspace, options)`. There is one poller per workspace in a runtime; duplicate
@@ -5489,3 +5489,15 @@ and their execution leases revoked atomically with removal of the run. Completed
 child tasks and their history are retained. Repeated deletion returns 404; an
 uncertain commit returns 503 and publishes no cancellation events. The Python
 deletion endpoint is removed.
+
+`POST /v1/ralph/recover` now reconciles through the same native transactions as
+the managed worker. It requires `ralph:write`, authorizes each affected workspace,
+and requires its poller to be active before starting recovery. The request has
+no body or query parameters. Only the caller’s tenant is inspected. A sweep
+processes up to 100 active runs in each of at most 100 workspaces; larger
+workspace scopes return 413 before mutation. Additional pages remain with the
+managed pollers and return 202 (`recovery_scheduled`). A fully inspected sweep
+returns 200 (`recovery_complete`); this means reconciliation completed, not that
+the underlying development tasks have finished. Invalid run records report 503
+(`recovery_incomplete`) with a failure count. Inactive workers and dependency
+failures also return 503. Repeating recovery reuses recorded child tasks.
