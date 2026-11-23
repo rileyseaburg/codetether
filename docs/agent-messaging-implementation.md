@@ -24,7 +24,7 @@ This document summarizes the implementation of agent-to-agent messaging capabili
 - `CalculatorAgent` - Now supports messaging
 - `AnalysisAgent` - Now supports messaging
 - `MemoryAgent` - Now supports messaging
-- `MediaAgent` - Now supports messaging
+- Media commands now use the authenticated Rust `media_session` MCP tool; the legacy `MediaAgent` broker callback is retired.
 
 **Updated Functions:**
 - `initialize_agent_registry(message_broker=None)` - Initialize agents with message broker

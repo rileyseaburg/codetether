@@ -9607,7 +9607,7 @@ foreign targets return 404 before contacting LiveKit. Reconnect requests ignore
 the supplied participant identity and mint a token only for the verified owner.
 Room lookup, state, and deletion require matching ownership metadata. The voice
 catalog remains public. The Python voice HTTP handlers and ownership helper are
-retired; other legacy Python LiveKit agent integrations remain to be migrated.
+retired; the separate voice-worker and remote-employee Python applications remain to be migrated.
 
 Set `CODETETHER_LIVEKIT_ADDR` to the loopback control endpoint (for example
 `127.0.0.1:7880` for local LiveKit), `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET`.
@@ -9657,7 +9657,35 @@ identities and roles without checking the target room. Use the native voice
 creation endpoint to establish an owned room first.
 
 The old Python token route, request/response models, and server-owned LiveKit
-bridge initialization are removed. `enhanced_agents.MediaAgent` still uses its
-own legacy bridge and is a remaining migration target. Token role tests and the
+bridge initialization are removed. The legacy `enhanced_agents.MediaAgent` and its Python LiveKit bridge are
+retired; media commands use the native MCP tool described below. Token role tests and the
 PostgreSQL/OPA voice integration test cover the replacement; a deployed media
 session remains outside those protocol tests.
+
+
+### Media agent commands over MCP
+
+The native `media_session` tool accepts a `command` string, for example
+`{"name":"media_session","arguments":{"command":"create room TeamCall"}}`
+in an ordinary MCP `tools/call`. It is included in tool discovery and uses the
+existing MCP authentication and policy context. Supported commands create a
+room, join an owned room, inspect its participants, or return help. Room listing
+remains unsupported, as in the old agent. `room info TeamCall` now parses the
+actual room name instead of the word `info`.
+
+Results contain an agent message with text and data parts. Create/join data
+includes the room name, verified participant identity, role, one-hour expiry,
+public join origin, and a separate access token. Credentials are not placed in
+URLs. Text such as `as another-user` never changes authenticated identity. Room
+creation stamps user/tenant ownership; existing rooms and CreateRoom responses
+must have matching ownership before any participant token is minted. Admin
+roles require `voice:delete` in addition to `voice:write`. Room inspection requires
+`voice:read`. Generic media room creation does not dispatch a voice worker.
+
+The Python `MediaAgent`, bridge module, and their superseded tests are removed.
+The unrelated calculator, analysis, and memory agents remain until their own
+migration. Python LiveKit package dependencies remain because `apps/voice-agent`
+and `apps/remote_employee` still use them. Native LiveKit unit tests and the
+PostgreSQL/OPA integration test cover command parsing, generic room creation,
+join/inspection, spoofed identities, foreign rooms, and restricted API keys;
+they do not establish deployed audio/video connectivity.

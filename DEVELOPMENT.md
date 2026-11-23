@@ -1232,7 +1232,6 @@ a2a_server/
 ├── enhanced_agents.py       # Enhanced agent implementations
 ├── enhanced_server.py       # Main A2A server with MCP
 ├── keycloak_auth.py         # Keycloak authentication service
-├── livekit_bridge.py        # Real-time communication
 ├── message_broker.py        # Redis pub/sub broker
 ├── enhanced_agents.py        # A2A coordination agents
 ├── models.py                # Pydantic data models

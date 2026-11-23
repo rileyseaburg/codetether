@@ -206,3 +206,5 @@ fn meta(value: &str) -> Result<(), Error> {
 
 #[cfg(test)]
 mod tests;
+
+pub mod media;

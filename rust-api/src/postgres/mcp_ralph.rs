@@ -56,6 +56,7 @@ pub fn invoke<A>(
             | "send_message"
             | "send_message_async"
             | "send_to_agent"
+            | "media_session"
     ) {
         return None;
     }
@@ -73,6 +74,10 @@ pub fn invoke<A>(
             None => &empty,
             _ => return Err(HandlerError::InvalidParams),
         };
+        if name == "media_session" {
+            let config=super::voice_http::Config::from_env().ok();
+            return super::mcp_media::invoke(args,&Verified(user),Services {database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},config.as_ref());
+        }
         if crate::marketing::spotless::access::permission(name).is_ok() {
             return super::mcp_spotless::invoke(name,args,runtime,&Verified(user));
         }
@@ -404,6 +409,7 @@ fn definitions() -> Value {
  {"name":"ralph_list_runs","description":"List Ralph runs in your tenant, newest first.","inputSchema":{"type":"object","properties":{"status":{"type":"string","enum":["pending","running","completed","failed","cancelled"]},"limit":{"type":"integer","minimum":1,"maximum":200,"default":20}},"additionalProperties":false}}
 ]"#).expect("static tool schemas");
     if let Value::Array(entries) = &mut tools {
+        entries.push(super::mcp_media::definition());
         entries.push(super::mcp_models::definition());
         entries.push(super::mcp_task_create::definition());
         entries.push(super::mcp_messages::definition());

@@ -362,4 +362,75 @@ pub fn run() {
     let requests = fixture.requests.lock().unwrap();
     assert_eq!(requests.len(), before + 1);
     assert!(requests.last().unwrap().0.ends_with("CreateRoom"));
+    drop(requests);
+    *fixture.room.lock().unwrap() = None;
+    let media = |command: &str, who: &Identity| {
+        codetether_api::postgres::mcp_media::invoke(
+            &Object::from([("command".into(), Value::String(command.into()))]),
+            who,
+            Services {
+                database: &database,
+                opa: &opa,
+                roles: &roles,
+            },
+            Some(&config),
+        )
+    };
+    let before = fixture.requests.lock().unwrap().len();
+    let created = media("create room TeamCall as spoofed", &owner).unwrap();
+    assert_eq!(created["isError"], Value::Bool(false));
+    let Value::Object(content) = &created["structuredContent"] else {
+        panic!()
+    };
+    let Value::Object(message) = &content["message"] else {
+        panic!()
+    };
+    let Value::Array(parts) = &message["parts"] else {
+        panic!()
+    };
+    let Value::Object(part) = &parts[1] else {
+        panic!()
+    };
+    let Value::Object(data) = &part["data"] else {
+        panic!()
+    };
+    assert_eq!(
+        data["participant_identity"],
+        Value::String("voice-user".into())
+    );
+    assert_eq!(data["room_name"], Value::String("TeamCall".into()));
+    assert!(data.contains_key("access_token"));
+    let requests = fixture.requests.lock().unwrap();
+    assert_eq!(requests.len(), before + 2);
+    assert!(requests.last().unwrap().0.ends_with("CreateRoom"));
+    drop(requests);
+    let before = fixture.requests.lock().unwrap().len();
+    assert_eq!(
+        media("join room TeamCall as viewer", &owner).unwrap()["isError"],
+        Value::Bool(false)
+    );
+    assert_eq!(fixture.requests.lock().unwrap().len(), before + 1);
+    assert_eq!(
+        media("room info TeamCall", &owner).unwrap()["isError"],
+        Value::Bool(false)
+    );
+    assert_eq!(
+        media("join room TeamCall", &identity("voice-b")).unwrap()["isError"],
+        Value::Bool(true)
+    );
+    let before = fixture.requests.lock().unwrap().len();
+    assert_eq!(
+        media("join room TeamCall as admin", &editor),
+        Err(codetether_api::mcp::dispatch::HandlerError::Forbidden)
+    );
+    assert_eq!(fixture.requests.lock().unwrap().len(), before);
+    assert_eq!(
+        media("list rooms", &owner).unwrap()["isError"],
+        Value::Bool(false)
+    );
+    assert_eq!(
+        media("help", &owner).unwrap()["isError"],
+        Value::Bool(false)
+    );
+    assert_eq!(fixture.requests.lock().unwrap().len(), before);
 }
