@@ -2512,6 +2512,7 @@ fn exercise_conversation_runtime(
     }
     let worker_connections = runtime.workers.clone();
     let runtime = Arc::new(runtime);
+    exercise_ralph_stream(db,&runtime,now);
     {
         let mut database=db.connect();
         database.batch("INSERT INTO workers(worker_id,name,tenant_id,status) VALUES ('a2a-stream-worker','A2A','t1','active'); INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('a2a-stream-workspace','A2A','/a2a','t1','a2a-stream-worker');").unwrap();
@@ -18367,4 +18368,35 @@ fn exercise_ralph_runs<A:codetether_api::postgres::conversation_runtime::Authent
  assert_eq!(call("",true).status,413);
  assert_eq!(call("/native-run-a",true).status,200);
  c.batch("DELETE FROM ralph_runs WHERE id IN ('native-run-a','native-run-b','native-run-foreign','native-run-unowned')").unwrap();
+}
+
+fn exercise_ralph_stream<A:codetether_api::postgres::conversation_runtime::Authenticate+Send+Sync+'static>(db:&Database,runtime:&std::sync::Arc<codetether_api::postgres::conversation_runtime::Runtime<A>>,now:&codetether_api::timestamp::Timestamp){
+ use codetether_api::http::{Request,Header,Outgoing};
+ let mut c=db.connect();
+ c.batch(r#"INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES('ralph-stream-task','t1','Stream','Prompt','completed'),('ralph-stream-foreign-task','t2','Secret','Prompt','completed');
+ INSERT INTO task_output_chunks(task_id,cursor,worker_id,output,timestamp) VALUES('ralph-stream-task',1,'worker','first-durable-output','2026-01-01'),('ralph-stream-task',2,'worker','second-durable-output','2026-01-02'),('ralph-stream-foreign-task',1,'worker','FOREIGN SECRET','2026-01-02');
+ INSERT INTO ralph_runs(id,tenant_id,prd,status,logs,story_results) VALUES
+ ('ralph-stream','t1','{}','completed','[{"message":"persisted-log"}]','[{"story_id":"s","task_id":"ralph-stream-task","status":"passed"}]'),
+ ('ralph-stream-foreign','t2','{}','completed','[]','[]'),
+ ('ralph-stream-revoke','t1','{}','completed','[]','[]'),
+ ('ralph-stream-cross-task','t1','{}','completed','[]','[{"story_id":"s","task_id":"ralph-stream-foreign-task","status":"passed"}]'),
+ ('ralph%25id','t1','{}','completed','[]','[]');"#).unwrap();
+ let request=|id:&str|Request{method:"GET".into(),target:format!("/v1/ralph/runs/{id}/stream"),headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}],body:vec![],trailers:vec![]};
+ let Outgoing::Buffered(r)=runtime.respond_shared(request("ralph-stream-foreign"),now)else{panic!()};assert_eq!(r.status,404);
+ let mut bad=request("ralph-stream");bad.headers.clear();let Outgoing::Buffered(r)=runtime.respond_shared(bad,now)else{panic!()};assert_eq!(r.status,401);
+ for suffix in ["?token=secret","?since=1"]{let mut bad=request("ralph-stream");bad.target.push_str(suffix);let Outgoing::Buffered(r)=runtime.respond_shared(bad,now)else{panic!()};assert_eq!(r.status,422);}
+ for _ in 0..2{
+  let Outgoing::Events(s)=runtime.respond_shared(request("ralph-stream"),now)else{panic!()};
+  let body=receive_native_resume_stream(s);
+  for needle in ["event: status","persisted-log","event: story","first-durable-output","second-durable-output","event: done"]{assert!(body.contains(needle),"{body}");}
+  assert!(body.find("second-durable-output").unwrap()<body.find("event: done").unwrap());
+ }
+ let Outgoing::Events(s)=runtime.respond_shared(request("ralph%2525id"),now)else{panic!("encoded ID not preserved")};
+ assert!(receive_native_resume_stream(s).contains("event: done"));
+ let Outgoing::Events(s)=runtime.respond_shared(request("ralph-stream-revoke"),now)else{panic!()};
+ c.batch("UPDATE ralph_runs SET tenant_id='t2' WHERE id='ralph-stream-revoke'").unwrap();
+ let body=receive_native_resume_stream(s);assert!(!body.contains("event: status"));assert!(!body.contains("event: done"));
+ let Outgoing::Events(s)=runtime.respond_shared(request("ralph-stream-cross-task"),now)else{panic!()};
+ let body=receive_native_resume_stream(s);assert!(!body.contains("FOREIGN SECRET"));assert!(!body.contains("event: done"));
+ c.batch("DELETE FROM ralph_runs WHERE id IN ('ralph-stream','ralph-stream-foreign','ralph-stream-revoke','ralph-stream-cross-task','ralph%25id'); DELETE FROM tasks WHERE id IN ('ralph-stream-task','ralph-stream-foreign-task')").unwrap();
 }

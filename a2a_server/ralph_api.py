@@ -16,7 +16,6 @@ from datetime import datetime, timezone
 from dataclasses import dataclass, asdict, field
 from enum import Enum
 from fastapi import APIRouter, HTTPException, BackgroundTasks
-from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from . import database as db
@@ -1002,118 +1001,6 @@ async def delete_ralph_run(run_id: str):
     _ralph_tasks.pop(run_id, None)
 
     return {'status': 'deleted', 'run_id': run_id}
-
-
-@ralph_router.get('/runs/{run_id}/stream')
-async def stream_ralph_run(run_id: str):
-    """Stream real-time updates for a Ralph run via Server-Sent Events.
-
-    Events:
-    - log: New log entry added
-    - status: Run status changed
-    - story: Story status updated
-    - output: Real-time agent output from running task
-    - done: Run completed/failed/cancelled
-    """
-    # Import task output streams from monitor_api
-    from .monitor_api import _task_output_streams
-
-    # Verify run exists
-    db_run = await db.db_get_ralph_run(run_id)
-    if not db_run:
-        raise HTTPException(status_code=404, detail='Ralph run not found')
-
-    async def event_generator():
-        last_log_count = 0
-        last_status = db_run.get('status')
-        last_story_results = json.dumps(db_run.get('story_results') or [])
-
-        # Track output streams for running tasks
-        task_output_indices: dict = {}  # {task_id: last_output_index}
-
-        # Send initial state
-        yield f'event: status\ndata: {json.dumps({"status": last_status, "run_id": run_id})}\n\n'
-
-        # Send existing logs
-        for log in db_run.get('logs') or []:
-            yield f'event: log\ndata: {json.dumps(log)}\n\n'
-            last_log_count += 1
-
-        # Poll for updates until run completes
-        while True:
-            await asyncio.sleep(0.5)  # Faster polling for real-time output
-
-            try:
-                current_run = await db.db_get_ralph_run(run_id)
-                if not current_run:
-                    yield f'event: error\ndata: {json.dumps({"error": "Run not found"})}\n\n'
-                    break
-
-                current_status = current_run.get('status')
-                current_logs = current_run.get('logs') or []
-                current_story_results = current_run.get('story_results') or []
-                current_story_results_json = json.dumps(current_story_results)
-
-                # Send new logs
-                if len(current_logs) > last_log_count:
-                    for log in current_logs[last_log_count:]:
-                        yield f'event: log\ndata: {json.dumps(log)}\n\n'
-                    last_log_count = len(current_logs)
-
-                # Send status change
-                if current_status != last_status:
-                    yield f'event: status\ndata: {json.dumps({"status": current_status, "run_id": run_id})}\n\n'
-                    last_status = current_status
-
-                # Send story updates
-                if current_story_results_json != last_story_results:
-                    yield f'event: story\ndata: {current_story_results_json}\n\n'
-                    last_story_results = current_story_results_json
-
-                # Stream real-time output from running tasks
-                for story_result in current_story_results:
-                    task_id = story_result.get('task_id')
-                    if not task_id:
-                        continue
-
-                    # Only stream for running tasks
-                    if story_result.get('status') != 'running':
-                        # Clean up index when task completes
-                        task_output_indices.pop(task_id, None)
-                        continue
-
-                    # Initialize index for new tasks
-                    if task_id not in task_output_indices:
-                        task_output_indices[task_id] = 0
-
-                    # Get new output chunks
-                    outputs = _task_output_streams.get(task_id, [])
-                    last_idx = task_output_indices[task_id]
-
-                    if len(outputs) > last_idx:
-                        for output in outputs[last_idx:]:
-                            yield f'event: output\ndata: {json.dumps({"task_id": task_id, "story_id": story_result.get("story_id"), "output": output.get("output", ""), "timestamp": output.get("timestamp", "")})}\n\n'
-                        task_output_indices[task_id] = len(outputs)
-
-                # Check if done
-                if current_status in ['completed', 'failed', 'cancelled']:
-                    yield f'event: done\ndata: {json.dumps({"status": current_status, "run_id": run_id})}\n\n'
-                    break
-
-            except Exception as e:
-                logger.error(f'Error streaming Ralph run {run_id}: {e}')
-                yield f'event: error\ndata: {json.dumps({"error": str(e)})}\n\n'
-                break
-
-    return StreamingResponse(
-        event_generator(),
-        media_type='text/event-stream',
-        headers={
-            'Cache-Control': 'no-cache',
-            'Connection': 'keep-alive',
-            'X-Accel-Buffering': 'no',
-        },
-    )
 
 
 # ============================================================================

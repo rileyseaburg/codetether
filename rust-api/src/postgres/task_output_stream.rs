@@ -29,6 +29,7 @@ pub fn route(path: &str) -> Option<String> {
 impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
     /// Owned runtime dispatch lets a stream reverify credentials and authority.
     pub fn respond_shared(self: &Arc<Self>, request: Request, now: &Timestamp) -> Outgoing {
+        if super::ralph_stream::route(request.path()).is_some() { return super::ralph_stream::handle(self,request); }
         if matches!(request.path(), "/v1/a2a" | "/a2a/jsonrpc") {
             return super::a2a_stream::handle(self, request, now);
         }
@@ -109,7 +110,7 @@ impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
         }
     }
 }
-fn binding(user: &Object) -> Option<(String, String)> {
+pub(super) fn binding(user: &Object) -> Option<(String, String)> {
     match (user.get("user_id"), user.get("tenant_id")) {
         (Some(Value::String(id)), Some(Value::String(tenant)))
             if !id.is_empty() && !tenant.is_empty() =>
@@ -119,7 +120,7 @@ fn binding(user: &Object) -> Option<(String, String)> {
         _ => None,
     }
 }
-fn page<A: Authenticate>(
+pub(super) fn page<A: Authenticate>(
     runtime: &Runtime<A>,
     user: &Object,
     task: &str,

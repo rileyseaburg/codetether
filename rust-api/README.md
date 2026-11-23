@@ -5360,3 +5360,23 @@ PRD/story fields are excluded. Malformed stored values fail closed with 503;
 SQL bounds the combined encoded page at 900,000 bytes before transport, and the
 public projection is checked again before sending. Oversized pages return 413;
 callers can lower the list limit. These routes do not mutate run state.
+
+`GET /v1/ralph/runs/{run_id}/stream` now uses durable PostgreSQL data. It
+emits `status`, `log`, `story`, `output`, and terminal `done` events. Output
+includes the task's durable `cursor`, `task_id`, `story_id`, text, timestamp,
+and optional structured event. Completed child-task output is drained too;
+`done` waits for the run and its referenced tasks to be terminal. Task output
+requires its own tenant ownership and `tasks:read` permission in addition to
+`ralph:read`. Credentials, run ownership and output authorization are rechecked
+before delivery. Revocation, deleted data, storage errors or rewritten log
+history close the connection without a false `done` event.
+
+This aggregate stream replays history from the beginning on reconnect, as the
+legacy stream did. It does not advertise SSE event IDs or a composite resume
+cursor; `Last-Event-ID` and query parameters are rejected. Use the individual
+task-output stream for cursor-based resumption. Connections last at most 15
+minutes, poll idle runs once per second, and rotate between tasks with pending
+output. Run snapshots use the existing 900,000-byte bound, frames are bounded
+at 2 MiB, and streams accept at most 1,000 referenced stories and 4,096 distinct
+task cursors over their lifetime. A changed terminal snapshot closes rather
+than acknowledging stale completion. The Python cache is not read or written.
