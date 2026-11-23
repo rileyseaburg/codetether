@@ -4211,3 +4211,17 @@ reuses that admission. A cancelled native request prevents further dispatch.
 This entry point is not yet called by the recovery scheduler, and the watcher
 that cancels already-admitted work and verifies repair outcomes remains to be
 migrated.
+
+Native recovery progress observation now checks Forgejo evidence independently
+of the coding task's result. For a changed head, it uses the current
+[Forgejo comparison API](https://codeberg.org/forgejo/forgejo/src/branch/forgejo/routers/api/v1/repo/compare.go)
+with file information enabled. It requires a bounded, count-consistent commit
+set, affected files, and a parent chain from the proposed head back to the
+reviewed head. Duplicate commits, cycles, and disconnected mentions of the old
+head do not establish progress.
+
+For an unchanged head, all configured required checks must now succeed and the
+review's previous CI evidence must differ. CodeTether's own review check is
+excluded. Both paths re-read the same-repository PR and reject a changed branch,
+head, or base during observation. This verifier still needs to be connected to
+durable recovery outcome records and the next-review transition.
