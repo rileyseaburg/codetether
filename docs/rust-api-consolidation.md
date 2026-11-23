@@ -3009,3 +3009,18 @@ continue to validate ownership independently on every request.
 
 Integration coverage checks owned, foreign, missing and unusable-path
 workspaces, absent credentials, HTTP method restrictions and no-store headers.
+
+## Retire the unused Python decision-audit helper
+
+Removed the unreferenced Python `log_decision`/`update_decision_outcome` helper
+and its mock-only tests. Native loop and rule dispatch already write audit
+records inside their state-changing transactions. Native task completion
+settles pending decisions using tenant-matched terminal task rows, preserving
+costs and previously settled outcomes. Existing audit data is unchanged.
+
+The real PostgreSQL suite covers rollback when audit insertion or settlement
+fails, tenant separation, retained costs, completion, cancellation, retry and
+timeout outcomes. Its successful run at the session-access migration remains
+applicable: no Rust implementation has changed since that run. This removal
+does not assert that every remaining Python integration is migrated or that
+all autonomous actions are now universally audited.
