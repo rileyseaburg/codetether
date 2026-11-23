@@ -225,3 +225,32 @@ fn new_tasks_cannot_inherit_caller_supplied_execution_state() {
         Value::String("p:model".into())
     );
 }
+
+#[test]
+fn durable_update_time_survives_hydration_and_local_transitions() {
+    let created = "2026-11-20T12:00:00Z";
+    let updated = "2026-11-21T12:00:00Z";
+    let mut row = Object::from([
+        ("id".into(), Value::String("time-test".into())),
+        ("status".into(), Value::String("assigned".into())),
+        ("created_at".into(), Value::String(created.into())),
+        ("updated_at".into(), Value::String(updated.into())),
+    ]);
+    let mut task = AgentTask::from_row(&row, &now()).unwrap();
+    assert_eq!(
+        task.updated_at(),
+        &Timestamp::from_value(&Value::String(updated.into())).unwrap()
+    );
+    assert!(!obj(&task.to_value()).contains_key("updated_at"));
+    assert!(task.cancel_pending(&now()));
+    assert_eq!(task.updated_at(), &now());
+    task.update(Status::Running, &now(), None, None, None, None);
+    assert_eq!(task.updated_at(), &now());
+    row.remove("updated_at");
+    assert_eq!(
+        AgentTask::from_row(&row, &now()).unwrap().updated_at(),
+        &Timestamp::from_value(&Value::String(created.into())).unwrap()
+    );
+    row.insert("updated_at".into(), Value::Bool(true));
+    assert!(AgentTask::from_row(&row, &now()).is_err());
+}

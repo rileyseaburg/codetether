@@ -1,7 +1,7 @@
 //! Agent-bridge execution records, distinct from A2A protocol Task objects.
-pub mod repository;
 pub mod cancel;
 pub mod read;
+pub mod repository;
 pub mod store;
 use crate::{
     json::{Object, Value},
@@ -53,6 +53,7 @@ pub enum Error {
 #[derive(Clone)]
 pub struct AgentTask {
     fields: Object,
+    updated_at: Timestamp,
 }
 impl AgentTask {
     /// Build a new execution record after routing, without committing it.
@@ -215,10 +216,23 @@ impl AgentTask {
             );
         }
         fields.insert("metadata".into(), Value::Object(metadata));
-        Ok(Self { fields })
+        let updated_at = match row.get("updated_at") {
+            None | Some(Value::Null) => {
+                parse_time(fields.get("created_at"))?.ok_or(Error::InvalidTimestamp)?
+            }
+            Some(value @ Value::String(_)) => {
+                parse_time(Some(value))?.ok_or(Error::InvalidTimestamp)?
+            }
+            Some(_) => return Err(Error::InvalidTimestamp),
+        };
+        Ok(Self { fields, updated_at })
     }
     pub fn to_value(&self) -> Value {
         Value::Object(self.fields.clone())
+    }
+    /// Durable update time, kept separate from the legacy REST record shape.
+    pub fn updated_at(&self) -> &Timestamp {
+        &self.updated_at
     }
     pub fn id(&self) -> &str {
         let Value::String(id) = &self.fields["id"] else {
@@ -279,6 +293,7 @@ impl AgentTask {
         session: Option<&str>,
         worker: Option<&str>,
     ) {
+        self.updated_at = now.clone();
         self.fields
             .insert("status".into(), Value::String(status.as_str().into()));
         let time_key = match status {
@@ -307,6 +322,7 @@ impl AgentTask {
         if !matches!(self.status(), Status::Pending | Status::Assigned) {
             return false;
         }
+        self.updated_at = now.clone();
         self.fields
             .insert("status".into(), Value::String("cancelled".into()));
         self.fields

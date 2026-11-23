@@ -731,3 +731,7 @@ Existing execution IDs have stable task-scoped context IDs, independent of
 worker session changes. Results appear as artifacts; internal routing metadata
 and prompts are not exported. `SendMessage` reports unsupported operation;
 message submission, conversation history, and A2A streaming remain to be wired.
+A2A status timestamps and list filtering use the execution row's persisted
+`updated_at`, rather than its start or completion time. Legacy records without
+an update timestamp fall back to their creation time. The timestamp remains
+internal to the execution model, preserving the existing REST response shape.

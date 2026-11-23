@@ -97,18 +97,8 @@ fn project(record: &AgentTask) -> Result<Task, Error> {
         Status::Failed => TaskState::Failed,
         Status::Cancelled => TaskState::Canceled,
     };
-    let timestamp = ["completed_at", "started_at", "created_at"]
-        .into_iter()
-        .find_map(|key| match row.get(key) {
-            Some(Value::String(value)) => Some(value),
-            _ => None,
-        })
-        .ok_or(Error::InvalidResponse)?;
-    let timestamp = ProtoTimestamp::from_stored(
-        &Timestamp::from_value(&Value::String(timestamp.clone()))
-            .map_err(|_| Error::InvalidResponse)?,
-    )
-    .map_err(|_| Error::InvalidResponse)?;
+    let timestamp =
+        ProtoTimestamp::from_stored(record.updated_at()).map_err(|_| Error::InvalidResponse)?;
     // A worker may attach/change its session after creation. That must not
     // change an A2A context already returned to a caller.
     let context_id = record.id().to_owned();
@@ -191,5 +181,56 @@ mod tests {
             assert!(!encoded.contains("mutable-worker-session"));
             assert_eq!(Task::from_value(&task.to_value()).unwrap(), task);
         }
+    }
+}
+
+#[cfg(test)]
+mod update_time_tests {
+    use super::*;
+    use crate::{
+        json::Object,
+        protocol::v1::{ListTasksRequest, WireModel},
+    };
+
+    #[test]
+    fn listing_uses_committed_update_time_for_order_and_timestamp_filter() {
+        let now = Timestamp::from_value(&Value::String("2026-11-23T00:00:00Z".into())).unwrap();
+        let make = |id: &str, updated: &str| {
+            project(
+                &AgentTask::from_row(
+                    &Object::from([
+                        ("id".into(), Value::String(id.into())),
+                        ("status".into(), Value::String("completed".into())),
+                        (
+                            "created_at".into(),
+                            Value::String("2026-11-20T00:00:00Z".into()),
+                        ),
+                        (
+                            "completed_at".into(),
+                            Value::String("2026-11-21T00:00:00Z".into()),
+                        ),
+                        ("updated_at".into(), Value::String(updated.into())),
+                    ]),
+                    &now,
+                )
+                .unwrap(),
+            )
+            .unwrap()
+        };
+        let rows = vec![
+            make("older", "2026-11-21T01:00:00Z"),
+            make("newer", "2026-11-22T02:00:00Z"),
+        ];
+        let request = ListTasksRequest::from_value(&Value::Object(Object::new())).unwrap();
+        let page = super::super::list_page::page(rows.clone(), &request).unwrap();
+        assert_eq!(page.tasks[0].id, "newer");
+        let request = ListTasksRequest::from_value(&Value::Object(Object::from([(
+            "statusTimestampAfter".into(),
+            Value::String("2026-11-22T00:00:00Z".into()),
+        )])))
+        .unwrap();
+        let page = super::super::list_page::page(rows, &request).unwrap();
+        assert_eq!(page.tasks.len(), 1);
+        assert_eq!(page.tasks[0].id, "newer");
     }
 }
