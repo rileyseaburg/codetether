@@ -134,7 +134,8 @@ where
                 let _ = reader.get_mut().write_all(EVENT_HEADERS);
                 return;
             }
-            if let Err((mut writer, _events)) = streams.submit(reader.into_inner(), events) {
+            if let Err(job) = streams.submit(reader.into_inner(), events) {
+                let (mut writer, _events) = *job;
                 let _ = write_response(&mut writer, &Response::failure(503), false);
             }
         }
@@ -203,7 +204,11 @@ impl StreamDispatch {
             workers,
         )
     }
-    fn submit(&self, writer: Deadline, events: EventStream) -> Result<(), (Deadline, EventStream)> {
+    fn submit(
+        &self,
+        writer: Deadline,
+        events: EventStream,
+    ) -> Result<(), Box<(Deadline, EventStream)>> {
         if self
             .active
             .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
@@ -211,7 +216,7 @@ impl StreamDispatch {
             })
             .is_err()
         {
-            return Err((writer, events));
+            return Err(Box::new((writer, events)));
         }
         let job = StreamJob {
             writer,
@@ -227,7 +232,7 @@ impl StreamDispatch {
                 events,
                 _permit,
             } = job;
-            return Err((writer, events));
+            return Err(Box::new((writer, events)));
         }
         Ok(())
     }

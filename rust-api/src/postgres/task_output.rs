@@ -80,6 +80,26 @@ pub fn read(
     since: i64,
     authorize: impl FnOnce(&Object) -> Result<(), Error>,
 ) -> Result<Option<Object>, Error> {
+    read_limit(config, tenant, task, since, 100, authorize)
+}
+/// Read a single durable frame for demand-driven SSE delivery.
+pub fn read_one(
+    config: &Config,
+    tenant: &str,
+    task: &str,
+    since: i64,
+    authorize: impl FnOnce(&Object) -> Result<(), Error>,
+) -> Result<Option<Object>, Error> {
+    read_limit(config, tenant, task, since, 1, authorize)
+}
+fn read_limit(
+    config: &Config,
+    tenant: &str,
+    task: &str,
+    since: i64,
+    limit: usize,
+    authorize: impl FnOnce(&Object) -> Result<(), Error>,
+) -> Result<Option<Object>, Error> {
     if tenant.is_empty() || task.is_empty() || task.len() > 1024 || since < 0 {
         return Err(Error::Invalid);
     }
@@ -98,13 +118,17 @@ pub fn read(
     let found = rows(
         &mut conn,
         include_str!("../../sql/read_task_output.sql"),
-        &[Some(task), Some(&since.to_string())],
+        &[
+            Some(task),
+            Some(&since.to_string()),
+            Some(&(limit + 1).to_string()),
+        ],
     )?;
-    let mut more = found.len() > 100;
+    let mut more = found.len() > limit;
     let mut output = Vec::new();
     let mut cursor = since;
     let mut bytes = 0;
-    for row in found.into_iter().take(100) {
+    for row in found.into_iter().take(limit) {
         if row.get("_over_limit") == Some(&Value::Bool(true)) {
             if output.is_empty() {
                 return Err(Error::Unavailable);

@@ -39,6 +39,17 @@ exclusive cursor, with `outputs`, `next_cursor`, `total`, `has_more`, and task
 Pages contain at most 100 chunks and 2 MiB of encoded chunk data. An oversized
 legacy chunk fails without skipping it. Completed tasks remain readable.
 
+`GET /v1/agent/tasks/{id}/output/stream?since=0` streams durable chunks as
+`output` events with cursor IDs. On reconnect, `Last-Event-ID` takes precedence
+over `since`. Credentials, tenant ownership, and OPA permission are rechecked
+before every frame and keep-alive. Access loss closes the connection without a
+`done` event. Terminal tasks emit `done` only after replaying remaining output.
+Streams poll idle tasks once per second and close after 15 minutes; reconnect
+with the last cursor. Each frame is limited to 2 MiB. Authentication uses request
+headers; URL tokens are not accepted. The workers dashboard still uses a URL
+token and must switch to the existing authenticated fetch-stream helper before
+application cutover.
+
 The agent captures the claim's run ID when it creates text and structured-event
 callbacks. Its sender includes that ID, requires a successful durable cursor
 receipt, and reports delivery failures without automatic retries. Text and
@@ -49,8 +60,8 @@ completion request; reconcile durable output and run state before retrying.
 Each output request has a 25-second timeout. There may be at most 64 pending
 output requests per run. Late callbacks are rejected after admission closes. The barrier remains on the task timeline even
 when execution times out.
-Output SSE and Forgejo transcript publication are not connected yet, so the
-Python output implementation remains until those replacements are verified.
+Forgejo transcript publication is not connected yet, so the Python output
+implementation remains until that replacement is verified.
 
 ## Checks
 

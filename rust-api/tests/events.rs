@@ -227,14 +227,63 @@ fn saturated_stream_pool_keeps_normal_requests_available() {
 fn idle_credential_expiry_closes_socket_and_drops_subscription() {
     let (_sender, stream) = EventStream::channel(1).unwrap();
     let dropped = Arc::new(AtomicBool::new(false));
-    let stream = stream.with_guard(Guard(dropped.clone()))
-        .with_deadline(std::time::SystemTime::now() + Duration::from_millis(100)).unwrap();
+    let stream = stream
+        .with_guard(Guard(dropped.clone()))
+        .with_deadline(std::time::SystemTime::now() + Duration::from_millis(100))
+        .unwrap();
     let (address, stop, thread) = server(stream);
     let mut reader = connect(address, "GET");
     let mut body = String::new();
     reader.read_to_string(&mut body).unwrap();
     assert!(body.is_empty());
     assert!(dropped.load(Ordering::Acquire));
+    stop.store(true, Ordering::Release);
+    thread.join().unwrap();
+}
+
+#[test]
+fn pull_source_delivers_large_frames_and_stops_at_terminal_event() {
+    let (sender, stream) = EventStream::channel(1).unwrap();
+    let next = Mutex::new(0);
+    let value = Value::String("x".repeat(70000));
+    assert!(Event::json(Some("output"), Some("1"), &value).is_err());
+    assert!(Event::json_with_limit(None, None, &value, 3 * 1024 * 1024).is_err());
+    let stream = stream.with_guard(sender).with_source(move || {
+        let mut n = next.lock().unwrap();
+        *n += 1;
+        match *n {
+            1 => Ok(Some(
+                Event::json_with_limit(Some("output"), Some("1"), &value, 2 * 1024 * 1024).unwrap(),
+            )),
+            2 => Ok(Some(
+                Event::json(Some("done"), None, &Value::Null)
+                    .unwrap()
+                    .close_stream(),
+            )),
+            _ => panic!("source polled after terminal frame"),
+        }
+    });
+    let (address, stop, thread) = server(stream);
+    let mut reader = connect(address, "GET");
+    let mut body = String::new();
+    reader.read_to_string(&mut body).unwrap();
+    assert!(body.contains("id: 1\n"));
+    assert!(body.contains(&"x".repeat(70000)));
+    assert!(body.ends_with("data: null\n\n"));
+    stop.store(true, Ordering::Release);
+    thread.join().unwrap();
+}
+#[test]
+fn pull_source_error_closes_without_a_done_event() {
+    let (sender, stream) = EventStream::channel(1).unwrap();
+    let stream = stream
+        .with_guard(sender)
+        .with_source(|| Err(std::io::ErrorKind::PermissionDenied.into()));
+    let (address, stop, thread) = server(stream);
+    let mut reader = connect(address, "GET");
+    let mut body = String::new();
+    reader.read_to_string(&mut body).unwrap();
+    assert!(body.is_empty());
     stop.store(true, Ordering::Release);
     thread.join().unwrap();
 }

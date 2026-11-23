@@ -478,3 +478,5 @@ mod workspace_request;
 
 pub mod task_output;
 pub mod task_output_http;
+
+pub mod task_output_stream;

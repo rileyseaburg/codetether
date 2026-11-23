@@ -56,12 +56,13 @@ impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
                 "application listener requires a loopback address",
             ));
         }
+        let runtime = Arc::new(self);
         http::serve(
             listener,
             config,
             shutdown,
             move |request| match Timestamp::now_naive_utc() {
-                Ok(now) => self.respond(request, &now),
+                Ok(now) => runtime.respond_shared(request, &now),
                 Err(_) => {
                     let mut response = Response::json(
                         503,

@@ -20,6 +20,18 @@ pub enum EventError {
 pub struct Event(Vec<u8>, bool);
 impl Event {
     pub fn json(name: Option<&str>, id: Option<&str>, value: &Value) -> Result<Self, EventError> {
+        Self::json_with_limit(name, id, value, 65536)
+    }
+    /// Encode a frame with an explicit bounded data budget.
+    pub fn json_with_limit(
+        name: Option<&str>,
+        id: Option<&str>,
+        value: &Value,
+        limit: usize,
+    ) -> Result<Self, EventError> {
+        if limit == 0 || limit > 2 * 1024 * 1024 {
+            return Err(EventError::TooLarge);
+        }
         let mut frame = String::new();
         for (field, value, limit) in [("event", name, 128), ("id", id, 512)] {
             if let Some(value) = value {
@@ -30,7 +42,7 @@ impl Event {
             }
         }
         let data = json::encode(value);
-        if data.len() > 65536 {
+        if data.len() > limit {
             return Err(EventError::TooLarge);
         }
         frame.push_str("data: ");
@@ -69,6 +81,7 @@ impl EventSender {
     }
 }
 pub struct EventStream {
+    source: Option<Box<dyn Fn() -> io::Result<Option<Event>> + Send>>,
     prefix: Vec<Event>,
     receiver: Receiver<Event>,
     overflow: Arc<AtomicBool>,
@@ -90,6 +103,7 @@ impl EventStream {
                 overflow: overflow.clone(),
             },
             Self {
+                source: None,
                 prefix: Vec::new(),
                 receiver,
                 overflow,
@@ -98,6 +112,15 @@ impl EventStream {
                 deadline: None,
             },
         ))
+    }
+    /// Pull durable events only as the transport can write them. None waits
+    /// for the next poll; an error closes the stream without a terminal event.
+    pub fn with_source(
+        mut self,
+        source: impl Fn() -> io::Result<Option<Event>> + Send + 'static,
+    ) -> Self {
+        self.source = Some(Box::new(source));
+        self
     }
     /// Bound a connection by both wall and monotonic time. Adding a later
     /// deadline cannot extend an existing one; clock rollback cannot extend it.
@@ -188,6 +211,17 @@ impl EventStream {
             }
             if self.overflow.load(Ordering::Acquire) {
                 return Err(io::ErrorKind::ConnectionAborted.into());
+            }
+            if let Some(source) = &self.source
+                && let Some(event) = source()?
+            {
+                self.check_delivery()?;
+                write(event.as_bytes())?;
+                if event.1 {
+                    return Ok(());
+                }
+                last_write = Instant::now();
+                continue;
             }
             match self.receiver.recv_timeout(Duration::from_millis(100)) {
                 Ok(event) => {

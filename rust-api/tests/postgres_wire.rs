@@ -2230,6 +2230,7 @@ fn exercise_conversation_runtime(
     exercise_cron_worker(db,&mut runtime,&loop_identity);
     published.lock().unwrap().clear();
     let worker_connections = runtime.workers.clone();
+    let runtime = Arc::new(runtime);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let stop = Arc::new(AtomicBool::new(false));
@@ -2242,7 +2243,7 @@ fn exercise_conversation_runtime(
             stopped,
             move |request| {
                 let path = request.path().to_owned();
-                let outgoing = runtime.respond(request, &now);
+                let outgoing = runtime.respond_shared(request, &now);
                 let codetether_api::http::Outgoing::Buffered(response) = outgoing else {
                     return outgoing;
                 };
@@ -2910,6 +2911,17 @@ fn exercise_conversation_runtime(
     assert!(String::from_utf8(replay.body).unwrap().contains("live progress"));
     let replay=client.get_json(&format!("{output_path}?since=1")).unwrap();
     assert_eq!(replay.status,200);assert!(String::from_utf8(replay.body).unwrap().contains("\"outputs\":[]"));
+    let stream_path = "/v1/agent/tasks/http-claim/output/stream";
+    assert_eq!(anonymous.get_json(stream_path).unwrap().status,401);
+    assert_eq!(client.get_json(&format!("{stream_path}?since=-1")).unwrap().status,422);
+    assert_eq!(client.get_json("/v1/agent/tasks/http-claim-foreign/output/stream").unwrap().status,404);
+    let mut live = open_output_stream(address,stream_path,None);
+    assert!(read_output_frame(&mut live).contains("id: 1"));
+    assert_eq!(client.post_json(output_path,output.replace("live progress","second output").as_bytes()).unwrap().status,200);
+    assert!(read_output_frame(&mut live).contains("id: 2"));
+    heartbeat_probe.batch("UPDATE tasks SET tenant_id='t2' WHERE id='http-claim'").unwrap();
+    let mut revoked=String::new();live.read_to_string(&mut revoked).unwrap();assert!(!revoked.contains("event: done"));
+    heartbeat_probe.batch("UPDATE tasks SET tenant_id='t1' WHERE id='http-claim'").unwrap();
     let renew_path = "/v1/agent/tasks/http-claim/renew";
     let renewal = format!(r#"{{"run_id":"{run_id}","lease_seconds":3600,"checkpoint_seq":1,"checkpoint":{{"cursor":7}}}}"#);
     assert_eq!(anonymous.post_json(renew_path, renewal.as_bytes()).unwrap().status, 401);
@@ -2974,6 +2986,11 @@ fn exercise_conversation_runtime(
     let finished = client.post_json(finish_path, completion.as_bytes()).unwrap();
     assert_eq!(finished.status, 200, "{}", String::from_utf8_lossy(&finished.body));
     assert!(String::from_utf8(finished.body).unwrap().contains("completed"));
+    let mut replay=open_output_stream(address,stream_path,None);let mut replayed=String::new();replay.read_to_string(&mut replayed).unwrap();
+    assert!(replayed.contains("id: 1\n"));assert!(replayed.contains("id: 2\n"));assert!(replayed.contains("event: done"));
+    let mut resumed=open_output_stream(address,&format!("{stream_path}?since=0"),Some("1"));let mut body=String::new();resumed.read_to_string(&mut body).unwrap();
+    assert!(!body.contains("id: 1\n"));assert!(body.contains("id: 2\n"));assert!(body.contains("\"next_cursor\":2"));
+
     assert_eq!(heartbeat_probe.query("SELECT t.status,t.result,r.status,r.result_summary FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='http-claim'", &[]).unwrap().rows, vec![vec![Some("completed".into()),Some("finished over HTTP".into()),Some("completed".into()),Some("finished over HTTP".into())]]);
     assert_eq!(client.get_json(&input_path).unwrap().status, 404);
     heartbeat_probe.batch("INSERT INTO tasks(id,title,prompt,status,tenant_id,workspace_id,metadata) VALUES ('http-release','Release','Prompt','pending','t1','w1','{}');").unwrap();
@@ -6748,4 +6765,17 @@ fn task_output_is_durable_serialized_and_run_fenced() {
     setup.batch("INSERT INTO task_output_chunks(task_id,cursor,worker_id,output,timestamp) VALUES ('output-task',146,'output-worker',repeat('x',3000000),'timestamp');").unwrap();
     assert_eq!(task_output::read(&config,&worker.tenant,"output-task",145,|_|Ok(())),Err(execution_claim::Error::Unavailable));
 
+}
+
+fn open_output_stream(address: std::net::SocketAddr,path:&str,last:Option<&str>)->std::io::BufReader<std::net::TcpStream> {
+    use std::io::BufRead;
+    let mut socket=std::net::TcpStream::connect(address).unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let last=last.map(|v|format!("Last-Event-ID: {v}\r\n")).unwrap_or_default();
+    write!(socket,"GET {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer synthetic-test-credential\r\n{last}\r\n").unwrap();
+    let mut reader=std::io::BufReader::new(socket);let mut headers=String::new();
+    loop {let mut line=String::new();assert!(reader.read_line(&mut line).unwrap()>0);if line=="\r\n"{break;}headers.push_str(&line);}
+    assert!(headers.starts_with("HTTP/1.1 200"),"{headers}");reader
+}
+fn read_output_frame(reader:&mut impl std::io::BufRead)->String {
+    let mut frame=String::new();loop{let mut line=String::new();assert!(reader.read_line(&mut line).unwrap()>0);if line=="\n"{return frame;}frame.push_str(&line);}
 }
