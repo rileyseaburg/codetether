@@ -369,3 +369,5 @@ mod tests {
 }
 
 pub mod kubernetes;
+
+pub mod keycloak_client;

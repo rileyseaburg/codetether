@@ -2801,3 +2801,26 @@ Native tests cover creation, conditional patching, no-op replay, ownership
 conflict, replacement UID, incomplete writes, proxy errors, and revoked access.
 The Python provisioning path remains until the complete native orchestrator is
 wired and verified.
+
+### Native Keycloak workload client creation
+
+`agent_identity::keycloak_client::ensure` uses the standard
+[Keycloak Admin REST client endpoints](https://www.keycloak.org/docs-api/latest/rest-api/)
+to find or create the workload's confidential OIDC client. The caller supplies
+an explicit managed realm and a dedicated authenticated provisioner gateway;
+a different requested realm is rejected before network access.
+
+Client lookup uses the exact client ID and requests up to two results to detect
+ambiguity. The client must be enabled, confidential, service-account-enabled,
+and marked with the workload's exact `codetether.spiffe_id`. Standard, implicit,
+and direct-access-grant flows must be disabled. Existing incompatible clients
+are rejected rather than modified or adopted. New clients are created with
+those settings; the routine neither fetches nor returns client secrets.
+
+Every creation attempt is followed by another exact lookup and verification,
+including after conflicts or uncertain upstream responses. No blind write retry
+occurs. The function makes at most three requests and checks authorization before
+each one. Tests cover successful creation, replay, conflict reconciliation,
+uncertain responses, ambiguous results, missing clients, ownership/settings
+mismatches, and revoked authorization. Service-account profile updates, group
+convergence, and the complete provisioning endpoint still await native wiring.
