@@ -261,45 +261,33 @@ impl<A> Runtime<A> {
         Ok(())
     }
 
-    /// Start tenant-wide recovery under an explicit persistent automation grant.
-    /// There is no caller-selected tenant override. Stop the service on revocation.
-    pub fn start_tenant_maintenance(
+    /// Start tenant-wide recovery, rechecking identity, tenant and OPA on every sweep.
+    pub fn start_tenant_maintenance<I: IdentityVerifier + Send + Sync + 'static>(
         &mut self,
-        identity: &impl IdentityVerifier,
+        identity: Arc<I>,
         interval: std::time::Duration,
         limit: u32,
     ) -> Result<(), Error> {
-        let user = identity.verify().map_err(|_| Error::Forbidden)?;
-        let tenant = match user.get("tenant_id") {
-            Some(Value::String(tenant)) if !tenant.is_empty() => tenant,
-            _ => return Err(Error::Forbidden),
-        };
-        let resource = Object::from([("tenant_id".into(), Value::String(tenant.clone()))]);
-        for permission in ["automation:write", "tasks:write"] {
-            let input = build_input(&user, permission, &resource, &self.roles)
-                .map_err(|_| Error::Forbidden)?;
-            match self.opa.evaluate(Rule::Access, &input) {
-                Ok(true) => (),
-                Ok(false) => return Err(Error::Forbidden),
-                Err(_) => return Err(Error::Unavailable),
-            }
-        }
-        if self.loops.maintenance.contains_key(tenant) {
+        let tenant = maintenance_tenant(identity.as_ref(), &self.opa, &self.roles)?;
+        if self.loops.maintenance.contains_key(&tenant) {
             return Err(Error::Conflict);
         }
         let publisher = self.execution_publisher.clone();
-        let worker = super::timeout_worker::Worker::start(
-            self.database.clone(),
-            tenant.clone(),
-            interval,
-            limit,
+        let opa = self.opa.clone();
+        let roles = self.roles.clone();
+        let pinned = tenant.clone();
+        let worker = super::timeout_worker::Worker::start_authorized(
+            self.database.clone(), tenant.clone(), interval, limit,
             move |task: &crate::execution::AgentTask| publisher.publish(task),
-        )
-        .map_err(|error| match error {
+            move || {
+                let current = maintenance_tenant(identity.as_ref(), &opa, &roles).map_err(|_| ())?;
+                if current == pinned { Ok(()) } else { Err(()) }
+            },
+        ).map_err(|error| match error {
             super::timeout_worker::Error::InvalidConfig => Error::Invalid,
             _ => Error::Unavailable,
         })?;
-        self.loops.maintenance.insert(tenant.clone(), worker);
+        self.loops.maintenance.insert(tenant, worker);
         Ok(())
     }
 
@@ -399,4 +387,26 @@ impl<A> Runtime<A> {
             .insert(workspace.into(), Service { worker, delivery });
         Ok(())
     }
+}
+
+fn maintenance_tenant(
+    identity: &impl IdentityVerifier,
+    opa: &crate::policy::Opa,
+    roles: &crate::policy::input::RoleConfig,
+) -> Result<String, Error> {
+    let user = identity.verify().map_err(|_| Error::Forbidden)?;
+    let tenant = match user.get("tenant_id") {
+        Some(Value::String(tenant)) if !tenant.is_empty() => tenant,
+        _ => return Err(Error::Forbidden),
+    };
+    let resource = Object::from([("tenant_id".into(), Value::String(tenant.clone()))]);
+    for permission in ["automation:write", "tasks:write"] {
+        let input = build_input(&user, permission, &resource, roles).map_err(|_| Error::Forbidden)?;
+        match opa.evaluate(Rule::Access, &input) {
+            Ok(true) => (),
+            Ok(false) => return Err(Error::Forbidden),
+            Err(_) => return Err(Error::Unavailable),
+        }
+    }
+    Ok(tenant.clone())
 }

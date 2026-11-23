@@ -51,7 +51,7 @@ Normal startup requires these exported settings before it applies migrations:
 | `CODETETHER_POLICY_DATA_FILE` | Policy role data, normally `policies/data.json` |
 | `OPA_ADDR` | Local OPA address; defaults to `127.0.0.1:8181` |
 
-Provision the key snapshot through a trusted channel. Expired snapshots fail closed; automatic key refresh is not implemented. OPA must be available for policy-protected operations. No worker authentication provider or extra execution lifecycle callbacks are configured yet. Cron and task-health scheduling are available with the explicit service configuration below; other background services are not automatically started. Owned handlers retain their scoped worker notifications.
+Provision the key snapshot through a trusted channel. Expired snapshots fail closed; automatic key refresh is not implemented. OPA must be available for policy-protected operations. No worker authentication provider or extra execution lifecycle callbacks are configured yet. Cron, task-health scheduling, and tenant recovery are available with the explicit service configuration below; other background services are not automatically started. Owned handlers retain their scoped worker notifications.
 
 To start cron scheduling with the API, set both `CODETETHER_CRON_WORKSPACES`
 (comma-separated workspace IDs, at most 64 unique entries) and
@@ -89,6 +89,19 @@ A later publication failure is logged, but cannot undo an already committed
 health result; Redis pub/sub is not durable delivery. HTTP and database probe
 execution, general event ingestion, and the remaining background services are
 still outside this startup path.
+
+Set `CODETETHER_RECOVERY_ENABLED=true` with
+`CODETETHER_SERVICE_TOKEN_FILE` to run tenant recovery every 30 seconds. The
+tenant comes from the verified credential and database mapping. Each bounded
+sweep rechecks identity and OPA automation/task permissions before resetting
+daily loop counters, recovering orphan iterations, reconciling completed loop
+tasks, and expiring overdue task runs (at most 100 rows per operation). An
+authorization or identity-verification failure halts the poller before that
+sweep mutates the database. Correct the cause and restart the API to resume.
+The setting accepts only `true` or `false`; recovery is disabled by default and
+can be enabled independently of cron and health monitoring. Extra execution
+lifecycle callbacks remain unconfigured.
+
 
 
 

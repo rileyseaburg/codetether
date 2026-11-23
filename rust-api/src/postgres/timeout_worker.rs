@@ -21,6 +21,7 @@ pub struct Status {
     pub loop_maintenance_failed: u64,
     pub loop_recovery_failed: u64,
     pub halted_unknown_commit: bool,
+    pub halted_authorization: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -43,6 +44,22 @@ impl Worker {
         limit: u32,
         publisher: P,
     ) -> Result<Self, Error> {
+        Self::start_authorized(config, tenant, interval, limit, publisher, || Ok(()))
+    }
+    /// Recheck the live grant before each bounded recovery sweep. Failure halts
+    /// the worker before database mutation; recovery requires explicit restart.
+    pub fn start_authorized<P, F>(
+        config: Config,
+        tenant: String,
+        interval: Duration,
+        limit: u32,
+        publisher: P,
+        authorize: F,
+    ) -> Result<Self, Error>
+    where
+        P: Publisher + Send + 'static,
+        F: Fn() -> Result<(), ()> + Send + 'static,
+    {
         if tenant.is_empty()
             || tenant.len() > 1024
             || tenant.contains('\0')
@@ -67,6 +84,13 @@ impl Worker {
                     match receiver.try_recv() {
                         Ok(()) | Err(mpsc::TryRecvError::Disconnected) => return,
                         Err(mpsc::TryRecvError::Empty) => (),
+                    }
+                    if authorize().is_err() {
+                        if let Ok(mut status) = shared.lock() {
+                            status.halted_authorization = true;
+                        }
+                        eprintln!("Recovery background worker halted: authorization unavailable or denied");
+                        return;
                     }
                     let mut recovery = None;
                     let mut orphans = None;

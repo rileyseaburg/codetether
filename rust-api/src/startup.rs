@@ -16,6 +16,7 @@ pub struct Application {
     roles: RoleConfig,
     opa: Opa,
     cron: Option<(std::path::PathBuf, Vec<String>)>,
+    recovery: Option<std::path::PathBuf>,
     health: Option<(
         std::path::PathBuf,
         Vec<String>,
@@ -73,7 +74,22 @@ impl Application {
         let cron_scope = optional("CODETETHER_CRON_WORKSPACES")?;
         let health_scope = optional("CODETETHER_HEALTH_WORKSPACES")?;
         let token = optional("CODETETHER_SERVICE_TOKEN_FILE")?;
-        let cron = if cron_scope.is_some() || health_scope.is_none() {
+        let recovery = match optional("CODETETHER_RECOVERY_ENABLED")?.as_deref() {
+            None | Some("false") => None,
+            Some("true") => {
+                let path = std::path::PathBuf::from(
+                    token
+                        .as_ref()
+                        .ok_or("recovery requires CODETETHER_SERVICE_TOKEN_FILE")?,
+                );
+                if !path.is_absolute() {
+                    return Err("recovery requires an absolute service token path".into());
+                }
+                Some(path)
+            }
+            _ => return Err("CODETETHER_RECOVERY_ENABLED must be true or false".into()),
+        };
+        let cron = if cron_scope.is_some() || (health_scope.is_none() && recovery.is_none()) {
             workspace_configuration(cron_scope, token.clone())?
         } else {
             None
@@ -109,6 +125,7 @@ impl Application {
             roles,
             opa,
             cron,
+            recovery,
             health,
         })
     }
@@ -142,6 +159,19 @@ impl Application {
             client
                 .ping()
                 .map_err(|_| "health event Redis connection failed")?;
+        }
+        if let Some(path) = self.recovery {
+            let identity = Arc::new(
+                codetether_api::postgres::keycloak_service::ServiceIdentity::new(
+                    runtime.authentication.clone(),
+                    path,
+                )
+                .map_err(|_| "background service credential verification failed")?,
+            );
+            runtime
+                .start_tenant_maintenance(identity, std::time::Duration::from_secs(30), 100)
+                .map_err(|_| "background recovery startup failed")?;
+            eprintln!("Started authorized tenant recovery poller");
         }
         if let Some((path, workspaces, client)) = self.health {
             let identity = Arc::new(
@@ -240,7 +270,9 @@ mod tests {
             (Some("a,a"), Some("/token")),
             (Some("a,"), Some("/token")),
         ] {
-            assert!(workspace_configuration(scope.map(str::to_owned), path.map(str::to_owned)).is_err());
+            assert!(
+                workspace_configuration(scope.map(str::to_owned), path.map(str::to_owned)).is_err()
+            );
         }
         let (_, scopes) = workspace_configuration(Some(" a, b ".into()), Some("/token".into()))
             .unwrap()

@@ -4478,17 +4478,17 @@ fn exercise_runtime_maintenance<A>(db: &Database, runtime: &mut codetether_api::
     }
     let mut claims=identity.verify().unwrap();
     claims.insert("tenant_id".into(),Value::String("runtime-maint".into()));
-    let verified=Verified(claims.clone());
+    let verified=std::sync::Arc::new(Verified(claims.clone()));
     claims.insert("roles".into(),Value::Array(vec![Value::String("viewer".into())]));
-    let denied=Verified(claims);
+    let denied=std::sync::Arc::new(Verified(claims));
     let interval=Duration::from_millis(20);
-    assert!(matches!(runtime.start_tenant_maintenance(&denied,interval,10),Err(Error::Forbidden)));
+    assert!(matches!(runtime.start_tenant_maintenance(denied.clone(),interval,10),Err(Error::Forbidden)));
     assert!(runtime.loops.maintenance_status("runtime-maint").unwrap().is_none());
-    assert!(matches!(runtime.start_tenant_maintenance(&verified,Duration::ZERO,10),Err(Error::Invalid)));
+    assert!(matches!(runtime.start_tenant_maintenance(verified.clone(),Duration::ZERO,10),Err(Error::Invalid)));
     let mut probe=db.connect();
     probe.batch("INSERT INTO tenants(id,realm_name) VALUES ('runtime-maint','runtime-maint'); INSERT INTO perpetual_loops(id,tenant_id,persona_slug,status,iterations_today_reset_at,cost_today_reset_at) VALUES ('runtime-maint-loop','runtime-maint','test','budget_exhausted','2000-01-01','2000-01-01'); INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,started_at) VALUES ('runtime-maint-orphan','runtime-maint-loop',1,'2000-01-01'); INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('runtime-maint-task','runtime-maint','Task','Prompt','running'),('runtime-maint-foreign','t1','Task','Prompt','running'); INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('runtime-maint-run','runtime-maint-task','runtime-maint','running','2000-01-01',60),('runtime-maint-other-run','runtime-maint-foreign','t1','running','2000-01-01',60);").unwrap();
-    runtime.start_tenant_maintenance(&verified,interval,10).unwrap();
-    assert!(matches!(runtime.start_tenant_maintenance(&verified,interval,10),Err(Error::Conflict)));
+    runtime.start_tenant_maintenance(verified.clone(),interval,10).unwrap();
+    assert!(matches!(runtime.start_tenant_maintenance(verified.clone(),interval,10),Err(Error::Conflict)));
     let deadline=std::time::Instant::now()+Duration::from_secs(10);
     loop {
         if runtime.loops.maintenance_status("runtime-maint").unwrap().unwrap().expired==1 { break; }
@@ -4503,7 +4503,7 @@ fn exercise_runtime_maintenance<A>(db: &Database, runtime: &mut codetether_api::
     assert_eq!(status.failures,0);
     assert_eq!(probe.query("SELECT status FROM tasks WHERE id='runtime-maint-foreign'",&[]).unwrap().rows,vec![vec![Some("running".into())]]);
     assert!(runtime.loops.stop_maintenance("runtime-maint").unwrap().is_none());
-    runtime.start_tenant_maintenance(&verified,Duration::from_secs(3600),10).unwrap();
+    runtime.start_tenant_maintenance(verified.clone(),Duration::from_secs(3600),10).unwrap();
     let deadline=std::time::Instant::now()+Duration::from_secs(10);
     while runtime.loops.maintenance_status("runtime-maint").unwrap().unwrap().sweeps==0 {
         assert!(std::time::Instant::now()<deadline);
@@ -6286,6 +6286,7 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
 fn configure_application(command: &mut Command, directory: &std::path::Path) {
     command.env_remove("CODETETHER_CRON_WORKSPACES").env_remove("CODETETHER_SERVICE_TOKEN_FILE");
     command.env_remove("CODETETHER_HEALTH_WORKSPACES");
+    command.env_remove("CODETETHER_RECOVERY_ENABLED");
     use codetether_api::json::{self,Value};
     let Value::Object(fixture)=json::parse(include_str!("fixtures/keycloak-http.json")).unwrap() else {panic!();};
     let keys=directory.join("application-jwks.json");
@@ -6300,16 +6301,22 @@ fn configure_application(command: &mut Command, directory: &std::path::Path) {
 #[test]
 #[ignore = "requires Docker, local postgres:16-alpine image and OPA; executable cron startup"]
 fn executable_cron_uses_live_signed_service_identity() {
-    exercise_executable_service(false);
+    exercise_executable_service(false, false);
 }
 
 #[test]
 #[ignore = "requires Docker, local postgres:16-alpine image, Redis and OPA; executable health startup"]
 fn executable_health_publishes_and_dispatches_under_live_identity() {
-    exercise_executable_service(true);
+    exercise_executable_service(true, false);
 }
 
-fn exercise_executable_service(health: bool) {
+#[test]
+#[ignore = "requires Docker, local postgres:16-alpine image and OPA; executable recovery startup"]
+fn executable_recovery_rechecks_live_identity_before_mutation() {
+    exercise_executable_service(false, true);
+}
+
+fn exercise_executable_service(health: bool, recovery: bool) {
     use codetether_api::{
         identity::keycloak_verify::TrustedIssuer,
         json::{self, Object, Value},
@@ -6333,6 +6340,9 @@ fn exercise_executable_service(health: bool) {
             INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('seed','cron-tenant','Pending','Pending','pending');
             INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action)
             VALUES ('health-startup','cron-tenant','Health startup','threshold','{"health_check_id":"startup-check","condition":"status == ''degraded''"}','{"codebase_id":"cron-space","prompt":"Investigate queue health"}');"#).unwrap();
+    }
+    if recovery {
+        setup.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('expired-startup','cron-tenant','Expired','Expired','running'); INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('expired-startup-run','expired-startup','cron-tenant','running','2000-01-01',60); INSERT INTO perpetual_loops(id,tenant_id,persona_slug,status,iterations_today_reset_at,cost_today_reset_at) VALUES ('recovery-loop','cron-tenant','test','budget_exhausted','2000-01-01','2000-01-01'); INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,started_at) VALUES ('recovery-orphan','recovery-loop',1,'2000-01-01');").unwrap();
     }
     let Value::Object(fixture)=json::parse(include_str!("fixtures/keycloak-cron.json")).unwrap() else {panic!()};
     let Value::Object(tokens)=&fixture["tokens"] else {panic!()};
@@ -6383,6 +6393,9 @@ fn exercise_executable_service(health: bool) {
         .env("CODETETHER_SERVICE_TOKEN_FILE",&token_path).stderr(Stdio::piped());
     let mut redis_process=None;
     let mut subscription=None;
+    if recovery {
+        command.env_remove("CODETETHER_CRON_WORKSPACES").env("CODETETHER_RECOVERY_ENABLED","true");
+    }
     if health {
         let listener=TcpListener::bind("127.0.0.1:0").unwrap();
         let address=listener.local_addr().unwrap(); drop(listener);
@@ -6409,14 +6422,18 @@ fn exercise_executable_service(health: bool) {
     let reader=std::thread::spawn(move || {for line in std::io::BufReader::new(logs).lines() {if send.send(line.unwrap()).is_err(){break;}}});
     assert!(receive.recv_timeout(Duration::from_secs(10)).unwrap().starts_with("Database migrations complete:"));
     let started=receive.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert!(started.starts_with(if health {"Started authorized health and rule poller"} else {"Started 1 authorized cron"}),"{started}");
+    assert!(started.starts_with(if health {"Started authorized health and rule poller"} else if recovery {"Started authorized tenant recovery poller"} else {"Started 1 authorized cron"}),"{started}");
     assert!(receive.recv_timeout(Duration::from_secs(10)).unwrap().starts_with("Rust API listening"));
     let deadline=Instant::now()+Duration::from_secs(10);
     loop {
-        let rows=setup.query("SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'",&[]).unwrap().rows;
+        let rows=setup.query(if recovery {"SELECT count(*)::text FROM tasks WHERE id='expired-startup' AND status='failed'"} else {"SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'"},&[]).unwrap().rows;
         if rows[0][0].as_deref()==Some(if health {"2"} else {"1"}) {break;}
         assert!(Instant::now()<deadline,"{rows:?}");
         std::thread::sleep(Duration::from_millis(20));
+    }
+    if recovery {
+        assert_eq!(setup.query("SELECT (completed_at IS NOT NULL)::text FROM perpetual_loop_iterations WHERE id='recovery-orphan'",&[]).unwrap().rows[0][0].as_deref(),Some("true"));
+        assert_eq!(setup.query("SELECT (iterations_today_reset_at > '2000-01-01')::text FROM perpetual_loops WHERE id='recovery-loop'",&[]).unwrap().rows[0][0].as_deref(),Some("true"));
     }
     if let Some(subscription)=&mut subscription {
         let event=subscription.receive(Duration::from_secs(5)).unwrap().unwrap();
@@ -6428,8 +6445,14 @@ fn exercise_executable_service(health: bool) {
         assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE metadata->>'rule_id'='health-startup'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
     }
     rotate("expired");
-    assert_eq!(receive.recv_timeout(Duration::from_secs(40)).unwrap(),if health {"Health background worker halted: Forbidden"} else {"Cron background worker halted: Forbidden"});
-    assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some(if health {"2"} else {"1"}));
+    if recovery {
+        setup.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('blocked-recovery','cron-tenant','Blocked','Blocked','running'); INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('blocked-recovery-run','blocked-recovery','cron-tenant','running','2000-01-01',60);").unwrap();
+    }
+    assert_eq!(receive.recv_timeout(Duration::from_secs(40)).unwrap(),if health {"Health background worker halted: Forbidden"} else if recovery {"Recovery background worker halted: authorization unavailable or denied"} else {"Cron background worker halted: Forbidden"});
+    assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some(if health || recovery {"2"} else {"1"}));
+    if recovery {
+        assert_eq!(setup.query("SELECT status FROM tasks WHERE id='blocked-recovery'",&[]).unwrap().rows[0][0].as_deref(),Some("running"));
+    }
     drop(server); reader.join().unwrap();
     // Invalid credentials fail startup rather than opening a listener.
     let output=command.output().unwrap();
@@ -6442,7 +6465,7 @@ fn exercise_executable_service(health: bool) {
     let output=command.output().unwrap();
     assert!(!output.status.success());
     let error=String::from_utf8_lossy(&output.stderr);
-    assert!(error.contains(if health {"background health startup failed"} else {"background cron startup failed"}));
+    assert!(error.contains(if health {"background health startup failed"} else if recovery {"background recovery startup failed"} else {"background cron startup failed"}));
     assert!(!error.contains("Rust API listening"));
     assert!(!error.contains(token("viewer")));
     drop(redis_process);

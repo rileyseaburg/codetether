@@ -2287,3 +2287,30 @@ startup test. The latter verifies persisted degraded health, a corresponding
 published Redis event, the resulting rule task, expiry halting, denied-permission
 startup, and failure before listening when Redis is unavailable. Seven scoped
 startup/host tests, strict all-target Clippy, and whitespace checks also passed.
+
+## Live-authorized tenant recovery at startup (2026-11-23)
+
+Normal Rust startup now accepts `CODETETHER_RECOVERY_ENABLED=true` alongside
+`CODETETHER_SERVICE_TOKEN_FILE`. It derives the tenant from verified identity and
+the database, then runs the existing recovery pipeline every 30 seconds with a
+100-row bound per operation: daily loop resets, orphan-iteration recovery,
+completion reconciliation, and overdue execution expiry. It can run independently
+of cron and health monitoring.
+
+`Runtime::start_tenant_maintenance` now owns an `Arc` to a live identity verifier
+instead of checking a borrowed identity only at startup. Before each bounded
+sweep it verifies identity and OPA automation/task permissions again and requires
+the same tenant. Failure sets `halted_authorization`, emits a redacted diagnostic,
+and stops before that sweep mutates data. The executable uses the rotatable
+Keycloak service identity; low-level `Worker::start` remains an explicitly trusted
+internal constructor, while `start_authorized` provides the guarded path.
+Restart is required after an authorization halt. This change does not implement
+remaining workload identity, loop dispatch startup, extra execution callbacks,
+HTTP/database health probes, or the final Python removal.
+
+Validation: five executable PostgreSQL integration tests passed. Recovery startup
+expired an overdue task, recovered an orphan iteration, and reset daily counters;
+after credential expiry it halted and left a newly overdue task untouched. The
+broader SCRAM-authenticated runtime regression also passed (89.88 seconds),
+including the updated maintenance API. Seven startup/host tests, strict all-target
+Clippy, and scoped whitespace checks passed.
