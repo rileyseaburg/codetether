@@ -100,16 +100,6 @@ except ImportError:
     opa_health = None
     require_permission = None
 
-# Import MCP router for unified MCP protocol support on same port
-try:
-    from .mcp_router import create_mcp_router, MCPToolHandler
-
-    MCP_ROUTER_AVAILABLE = True
-except ImportError:
-    MCP_ROUTER_AVAILABLE = False
-    create_mcp_router = None
-    MCPToolHandler = None
-
 # OAuth is handled by Keycloak - no custom OAuth server needed
 
 # Import A2A protocol router for standards-compliant agent communication
@@ -543,17 +533,6 @@ class A2AServer:
                 logger.info('A2A protocol router mounted at /a2a')
             except Exception as e:
                 logger.warning(f'Failed to mount A2A router: {e}')
-
-        # Include MCP protocol router for unified MCP support on same port
-        # This eliminates the need for a separate MCP server on port 9000
-        if MCP_ROUTER_AVAILABLE and create_mcp_router and MCPToolHandler:
-            try:
-                mcp_handler = MCPToolHandler(a2a_server=self)
-                mcp_router = create_mcp_router(mcp_handler)
-                self.app.include_router(mcp_router)
-                logger.info('MCP protocol router mounted at /mcp')
-            except Exception as e:
-                logger.warning(f'Failed to mount MCP router: {e}')
 
     async def _handle_jsonrpc_request(
         self,

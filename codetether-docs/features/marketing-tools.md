@@ -1,5 +1,9 @@
 # Marketing Tools
 
+> Historical Python integration guide. Marketing tools now run through the native
+> Rust `/mcp` endpoint. The legacy routes and configuration below are retired;
+> use the [native configuration and tool documentation](../../rust-api/README.md).
+
 CodeTether provides 27 MCP tools for marketing operations, enabling agents to manage campaigns, create content, build audiences, and analyze performance.
 
 ## Overview
@@ -343,28 +347,10 @@ curl -X POST http://localhost:8000/mcp/tools/call \
 
 ### From Agent Worker
 
-```python
-from a2a_server.mcp_http_server import call_mcp_tool
-
-# Generate creative
-result = await call_mcp_tool(
-    "generate_creative",
-    {
-        "concept": "Product launch",
-        "brand_guidelines": "Tech-focused, minimal"
-    }
-)
-
-# Create campaign
-campaign = await call_mcp_tool(
-    "create_campaign",
-    {
-        "name": "Q1 Promotion",
-        "budget": 5000,
-        "channels": ["facebook", "tiktok"]
-    }
-)
-```
+Use the native MCP `tools/list` and `tools/call` methods at `/mcp` with the
+`spotless_` tool names returned by the catalog. Mutating calls require a stable
+`operation_key`; reuse it when retrieving the result of an uncertain request.
+The Python `call_mcp_tool` integration is no longer available.
 
 ### From Marketing Coordinator
 

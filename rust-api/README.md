@@ -4,6 +4,13 @@ This is CodeTether's standard-library-only Rust control plane. It has no third-p
 
 **The application has not cut over.** Normal executable startup applies migrations and serves the implemented APIs on loopback using issuer-bound Keycloak verification. Workload authentication and background-service startup remain incomplete. Root `make dev` now starts the Rust API and web UI; missing APIs still return migration errors. `run-all` and `dev-with-worker` also launch the native API, but end-to-end worker authentication and execution still need verification.
 
+## MCP ownership
+
+The native Rust `/mcp` endpoint owns application tools. The obsolete Python
+MCP router and standalone HTTP server have been removed, including their
+legacy SSE and REST transport wrappers. Point MCP clients at the native API;
+running the remaining Python server does not expose an MCP endpoint.
+
 ## GitHub review transport
 
 `github::Client::post_review` submits a commit-bound PR review through the
