@@ -404,7 +404,14 @@ and after reservation, and a private attempt capability records confirmed,
 rejected, or unknown outcomes. Concurrent duplicate operations yield only one
 sending capability; changed payloads and conflicting receipts fail. Reserved
 and uncertain operations do not expire into automatic retries. The ledger is
-covered by a PostgreSQL integration test; wiring it to the runtime is pending.
+covered by a PostgreSQL integration test.
+`Runtime::publish_github_status_checked` connects this ledger and transport,
+pinning the tenant and subject, rechecking token validity and workspace policy,
+and requiring a workflow-state callback before reservation and immediately
+before sending. It records confirmed/rejected/unknown results using the private
+reservation capability. A failed result commit leaves an unresolved reservation,
+so a repeated call cannot issue another POST. The runtime integration test
+covers those paths; automatic task-lifecycle scheduling remains pending.
 
 ## Agent provenance verifier
 
