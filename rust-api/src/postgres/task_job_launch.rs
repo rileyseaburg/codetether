@@ -3,7 +3,7 @@
 //! Keep this handle alive through capacity observation, prepare and delivery.
 use super::{
     Session, Transaction,
-    execution_claim::{Error, command, one, text},
+    execution_claim::{Error, command, one, rows, text},
     usage::Config,
 };
 use crate::json::{self, Object, Value};
@@ -16,6 +16,19 @@ pub struct Scope<'a> {
     pub gateway: SocketAddr,
     pub namespace: &'a str,
     pub name: &'a str,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Capacity {
+    Ready,
+    Busy,
+    RetentionFull,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Admission {
+    New,
+    Existing,
+    Busy,
+    RetentionFull,
 }
 pub struct Journal {
     connection: Session,
@@ -202,12 +215,89 @@ impl Journal {
         }
         Ok(())
     }
-    /// True means a NEW committed intent. False never permits resubmission.
-    pub fn prepare(
+    // The global admission lock is held throughout this scan. Return only an
+    // aggregate decision; do not disclose other tenants' saved manifests.
+    fn capacity(
+        &mut self,
+        observed: &[Object],
+        limits: &crate::task_jobs::Limits,
+        task: &Object,
+    ) -> Result<Capacity, Error> {
+        let j = self;
+        let readonly = match object(task, "metadata")?.get("job_readonly") {
+            Some(Value::Bool(v)) => *v,
+            _ => return Err(Error::Invalid),
+        };
+        if observed.len() > 10000 {
+            return Err(Error::Unavailable);
+        }
+        let mut by_name = std::collections::BTreeMap::new();
+        for job in observed {
+            let metadata = object(job, "metadata")?;
+            let name = text(metadata, "name")?.ok_or(Error::Invalid)?;
+            if text(metadata, "namespace")? != Some(&j.namespace)
+                || by_name.insert(name, job).is_some()
+            {
+                return Err(Error::Conflict);
+            }
+        }
+        let pending = rows(
+            &mut j.connection,
+            "SELECT jsonb_build_object('name',job_name,'task',task_id,'workspace',workspace_id,'manifest',manifest) FROM task_job_launches WHERE gateway=$1 AND namespace=$2 AND state='posting' ORDER BY tenant_id,task_id LIMIT 10001",
+            &[Some(&j.gateway), Some(&j.namespace)],
+        )?;
+        if pending.len() > 10000 {
+            return Err(Error::Unavailable);
+        }
+        let mut jobs = observed.to_vec();
+        for reservation in pending {
+            let manifest = object(&reservation, "manifest")?;
+            let metadata = object(manifest, "metadata")?;
+            let annotations = object(metadata, "annotations")?;
+            let name = text(&reservation, "name")?.ok_or(Error::Invalid)?;
+            if text(metadata, "name")? != Some(name)
+                || text(annotations, "codetether.io/task-id")? != text(&reservation, "task")?
+                || text(annotations, "codetether.io/workspace-id")?
+                    != text(&reservation, "workspace")?
+            {
+                return Err(Error::Conflict);
+            }
+            if let Some(actual) = by_name.get(name) {
+                if !crate::task_jobs::kubernetes::includes(
+                    &Value::Object((*actual).clone()),
+                    &Value::Object(manifest.clone()),
+                ) {
+                    return Err(Error::Conflict);
+                }
+                continue;
+            }
+            // An absent uncertain launch is live for admission purposes,
+            // regardless of any status field in a saved template.
+            let mut reserved = manifest.clone();
+            reserved.remove("status");
+            jobs.push(reserved);
+            if jobs.len() > 10000 {
+                return Err(Error::Unavailable);
+            }
+        }
+        let capacity = match crate::task_jobs::admit(&jobs, readonly, &j.workspace, limits) {
+            Ok(crate::task_jobs::Admission::Ready) => Capacity::Ready,
+            Ok(crate::task_jobs::Admission::Wait) => Capacity::Busy,
+            Err(crate::task_jobs::Error::Capacity) => Capacity::RetentionFull,
+            Err(_) => return Err(Error::Conflict),
+        };
+        Ok(capacity)
+    }
+    /// Only New permits a POST, after its commit is confirmed. Existing
+    /// requires read-only reconciliation. Supply a complete, current list from
+    /// this gateway/namespace; keep the handle alive through submission.
+    pub fn admit(
         &mut self,
         manifest: &Object,
+        observed: &[Object],
+        limits: &crate::task_jobs::Limits,
         mut authorize: impl FnMut(&Object) -> Result<(), Error>,
-    ) -> Result<bool, Error> {
+    ) -> Result<Admission, Error> {
         let encoded = json::encode(&Value::Object(manifest.clone()));
         if encoded.len() > 1_000_000 {
             return Err(Error::Invalid);
@@ -216,12 +306,17 @@ impl Journal {
             let task=j.task()?;authorize(&task)?;j.manifest(manifest,&task)?;
             if let Some(row)=j.row()?{
                 if row.get("manifest")!=Some(&Value::Object(manifest.clone())){return Err(Error::Conflict);}
-                authorize(&task)?;return Ok(false);
+                authorize(&task)?;return Ok(Admission::Existing);
             }
             if !matches!(text(&task,"status")?,Some("pending"|"queued"|"assigned"|"running"|"working"|"in_progress")){return Err(Error::Conflict);}
+            match j.capacity(observed,limits,&task)? {
+                Capacity::Ready => (),
+                Capacity::Busy => { authorize(&task)?;return Ok(Admission::Busy); }
+                Capacity::RetentionFull => { authorize(&task)?;return Ok(Admission::RetentionFull); }
+            }
             j.connection.query("INSERT INTO task_job_launches(tenant_id,task_id,gateway,namespace,job_name,workspace_id,manifest,state) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,'posting')",
                 &[Some(&j.tenant),Some(&j.task),Some(&j.gateway),Some(&j.namespace),Some(&j.name),Some(&j.workspace),Some(&encoded)]).map_err(|_|Error::Unavailable)?;
-            authorize(&task)?;Ok(true)
+            authorize(&task)?;Ok(Admission::New)
         })
     }
     /// Store only an observed, matching Job. UID and source checkpoint commit

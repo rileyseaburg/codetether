@@ -15411,7 +15411,7 @@ fn exercise_forgejo_merge_runtime<A:codetether_api::postgres::conversation_runti
 #[test]
 #[ignore = "requires Docker and local postgres:16-alpine image; durable finite Job launch"]
 fn task_job_launch_intent_is_atomic_and_restart_safe() {
-    use codetether_api::{postgres::{task_job_launch::{Journal,Scope},usage,execution_claim::Error},json::{self,Value}};
+    use codetether_api::{postgres::{task_job_launch::{Journal,Scope,Admission},usage,execution_claim::Error},json::{self,Value}};
     let db=Database::start_transport(true);
     let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
     codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
@@ -15420,6 +15420,7 @@ fn task_job_launch_intent_is_atomic_and_restart_safe() {
         INSERT INTO workspaces(id,tenant_id,name,path) VALUES('job-workspace','job-tenant','W','/w'),('job-foreign-workspace','job-other','F','/f');
         INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES('job-task','job-tenant','job-workspace','Job','P','pending','{"job_execution":true,"job_name":"ct-task-test","target_agent_name":"ct-task-test","job_workspace_id":"job-workspace","job_readonly":false}');"#).unwrap();
     let scope=Scope{tenant:"job-tenant",task:"job-task",workspace:"job-workspace",gateway:"127.0.0.1:3000".parse().unwrap(),namespace:"jobs",name:"ct-task-test"};
+    let limits=codetether_api::task_jobs::Limits{coding:4,readonly:4,retained:16};
     let mut journal=Journal::open(&config,&scope,|_|Ok(())).unwrap();
     assert!(matches!(Journal::open(&config,&scope,|_|Ok(())),Err(Error::Conflict)));
     // The lock also coordinates the legacy Python admission controller.
@@ -15428,16 +15429,16 @@ fn task_job_launch_intent_is_atomic_and_restart_safe() {
     assert!(matches!(Journal::open(&config,&foreign,|_|Ok(())),Err(Error::Forbidden)));
     let Value::Object(manifest)=json::parse(r#"{"apiVersion":"batch/v1","kind":"Job","metadata":{"name":"ct-task-test","labels":{"codetether.io/task-job":"true","codetether.io/job-class":"coding"},"annotations":{"codetether.io/task-id":"job-task","codetether.io/workspace-id":"job-workspace"}},"spec":{"backoffLimit":0}}"#).unwrap() else {panic!()};
     let mut calls=0;
-    assert!(matches!(journal.prepare(&manifest,|_|{calls+=1;if calls==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert!(matches!(journal.admit(&manifest,&[],&limits,|_|{calls+=1;if calls==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
     assert!(journal.read(|_|Ok(())).unwrap().is_none());
-    assert!(journal.prepare(&manifest,|_|Ok(())).unwrap());
-    assert!(!journal.prepare(&manifest,|_|Ok(())).unwrap());
+    assert_eq!(journal.admit(&manifest,&[],&limits,|_|Ok(())).unwrap(),Admission::New);
+    assert_eq!(journal.admit(&manifest,&[],&limits,|_|Ok(())).unwrap(),Admission::Existing);
     drop(journal);
     let mut journal=Journal::open(&config,&scope,|_|Ok(())).unwrap();
     assert_eq!(journal.read(|_|Ok(())).unwrap().unwrap().get("state"),Some(&Value::String("posting".into())));
-    assert!(!journal.prepare(&manifest,|_|Ok(())).unwrap(),"a restart must not permit another POST");
+    assert_eq!(journal.admit(&manifest,&[],&limits,|_|Ok(())).unwrap(),Admission::Existing,"a restart must not permit another POST");
     let mut changed=manifest.clone();changed.insert("spec".into(),json::parse(r#"{"backoffLimit":2}"#).unwrap());
-    assert!(matches!(journal.prepare(&changed,|_|Ok(())),Err(Error::Conflict)));
+    assert!(matches!(journal.admit(&changed,&[],&limits,|_|Ok(())),Err(Error::Conflict)));
     let mut observed=manifest.clone();
     let Some(Value::Object(mut meta))=observed.remove("metadata") else{panic!()};
     meta.insert("namespace".into(),Value::String("jobs".into()));meta.insert("uid".into(),Value::String("uid-1".into()));meta.insert("resourceVersion".into(),Value::String("rv-1".into()));
@@ -15464,10 +15465,63 @@ fn task_job_launch_intent_is_atomic_and_restart_safe() {
     drop(journal);
     c.batch("DELETE FROM task_job_launches; UPDATE tasks SET status='cancelled' WHERE id='job-task'").unwrap();
     let mut journal=Journal::open(&config,&scope,|_|Ok(())).unwrap();
-    assert!(matches!(journal.prepare(&manifest,|_|Ok(())),Err(Error::Conflict)));
+    assert!(matches!(journal.admit(&manifest,&[],&limits,|_|Ok(())),Err(Error::Conflict)));
     assert!(journal.read(|_|Ok(())).unwrap().is_none());
     drop(journal);
     c.batch("UPDATE tasks SET workspace_id='job-foreign-workspace',metadata=jsonb_set(metadata,'{job_workspace_id}','\"job-foreign-workspace\"') WHERE id='job-task'").unwrap();
     let foreign_workspace=Scope{workspace:"job-foreign-workspace",..scope};
     assert!(matches!(Journal::open(&config,&foreign_workspace,|_|Ok(())),Err(Error::Forbidden)));
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; unresolved launch reservations"]
+fn task_job_admission_reserves_uncertain_work_without_double_counting() {
+    use codetether_api::{postgres::{task_job_launch::{Journal,Scope,Admission},usage,execution_claim::Error},task_jobs::Limits,json::{self,Object,Value}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('capacity-a','a'),('capacity-b','b');
+        INSERT INTO workspaces(id,tenant_id,name,path) VALUES('capacity-wa','capacity-a','A','/a'),('capacity-wb','capacity-b','B','/b');
+        INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES
+        ('capacity-foreign','capacity-b','capacity-wb','Foreign','P','pending','{"job_execution":true,"job_name":"ct-task-foreign","target_agent_name":"ct-task-foreign","job_workspace_id":"capacity-wb","job_readonly":false}'),
+        ('capacity-writer','capacity-a','capacity-wa','Writer','P','pending','{"job_execution":true,"job_name":"ct-task-writer","target_agent_name":"ct-task-writer","job_workspace_id":"capacity-wa","job_readonly":false}'),
+        ('capacity-reader','capacity-a','capacity-wa','Reader','P','pending','{"job_execution":true,"job_name":"ct-task-reader","target_agent_name":"ct-task-reader","job_workspace_id":"capacity-wa","job_readonly":true}'),
+        ('capacity-next','capacity-a','capacity-wa','Next','P','pending','{"job_execution":true,"job_name":"ct-task-next","target_agent_name":"ct-task-next","job_workspace_id":"capacity-wa","job_readonly":false}');"#).unwrap();
+    let manifest=|scope:&Scope<'_>,class:&str|->Object {
+        let Value::Object(o)=json::parse(&format!(r#"{{"apiVersion":"batch/v1","kind":"Job","metadata":{{"name":"{}","labels":{{"codetether.io/task-job":"true","codetether.io/job-class":"{class}"}},"annotations":{{"codetether.io/task-id":"{}","codetether.io/workspace-id":"{}"}}}},"spec":{{"backoffLimit":0}}}}"#,scope.name,scope.task,scope.workspace)).unwrap() else{panic!()};o
+    };
+    let foreign=Scope{tenant:"capacity-b",task:"capacity-foreign",workspace:"capacity-wb",gateway:"127.0.0.1:3000".parse().unwrap(),namespace:"jobs",name:"ct-task-foreign"};
+    let writer=Scope{tenant:"capacity-a",task:"capacity-writer",workspace:"capacity-wa",name:"ct-task-writer",..foreign};
+    let limits=Limits{coding:1,readonly:1,retained:10};
+    let foreign_manifest=manifest(&foreign,"coding");
+    let mut journal=Journal::open(&config,&foreign,|_|Ok(())).unwrap();
+    assert_eq!(journal.admit(&foreign_manifest,&[],&limits,|_|Ok(())).unwrap(),Admission::New);
+    drop(journal);
+    // No Kubernetes object is visible, but the other tenant's uncertain POST
+    // still consumes the shared coding slot.
+    let mut journal=Journal::open(&config,&writer,|_|Ok(())).unwrap();
+    let writer_manifest=manifest(&writer,"coding");
+    assert_eq!(journal.admit(&writer_manifest,&[],&limits,|_|Ok(())).unwrap(),Admission::Busy);
+    assert!(journal.read(|_|Ok(())).unwrap().is_none());
+    assert_eq!(journal.admit(&writer_manifest,&[],&Limits{retained:1,..limits},|_|Ok(())).unwrap(),Admission::RetentionFull);
+    let mut observed=foreign_manifest.clone();
+    let Some(Value::Object(mut meta))=observed.remove("metadata") else{panic!()};
+    meta.insert("namespace".into(),Value::String("jobs".into()));meta.insert("uid".into(),Value::String("uid-foreign".into()));meta.insert("resourceVersion".into(),Value::String("7".into()));
+    observed.insert("metadata".into(),Value::Object(meta));
+    let mut wrong=observed.clone();wrong.insert("spec".into(),json::parse(r#"{"backoffLimit":8}"#).unwrap());
+    let two=Limits{coding:2,readonly:1,retained:10};
+    assert!(matches!(journal.admit(&writer_manifest,&[wrong],&two,|_|Ok(())),Err(Error::Conflict)));
+    assert_eq!(journal.admit(&writer_manifest,&[observed],&two,|_|Ok(())).unwrap(),Admission::New,"visible matching work must not also count as an absent reservation");
+    drop(journal);
+    // Retained coding work cannot starve the independent review pool.
+    let reader=Scope{task:"capacity-reader",name:"ct-task-reader",..writer};
+    let mut journal=Journal::open(&config,&reader,|_|Ok(())).unwrap();
+    assert_eq!(journal.admit(&manifest(&reader,"readonly"),&[],&Limits{retained:1,..limits},|_|Ok(())).unwrap(),Admission::New);
+    drop(journal);
+    c.batch("DELETE FROM task_job_launches WHERE task_id='capacity-writer'").unwrap();
+    let next=Scope{task:"capacity-next",name:"ct-task-next",..writer};
+    let mut journal=Journal::open(&config,&next,|_|Ok(())).unwrap();
+    assert_eq!(journal.admit(&manifest(&next,"coding"),&[],&Limits{coding:10,readonly:10,retained:100},|_|Ok(())).unwrap(),Admission::Busy,"an uncertain review still occupies its writer workspace");
+    assert!(journal.read(|_|Ok(())).unwrap().is_none());
 }

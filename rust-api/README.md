@@ -4471,6 +4471,21 @@ task's `job_uid`/`job_created` checkpoint in one transaction. A failed checkpoin
 or authorization check rolls both back. Later versions of the same UID are
 idempotent; replacement UIDs are rejected. Uncertain transaction completion
 makes the handle unusable until a new connection reads durable state.
-This is the persistence component: capacity reservations, authenticated launch
-orchestration, terminal reconciliation and scheduler cutover remain unfinished.
+This is the persistence component: authenticated launch orchestration,
+terminal reconciliation and scheduler cutover remain unfinished.
 The Python finite-Job controller has not yet been removed.
+
+Finite-Job admission now counts unresolved launch intents as reserved capacity.
+`Journal::admit` checks a complete Kubernetes listing together with pending
+intents for the configured gateway/namespace, across tenants sharing those
+limits. A matching visible Job counts once; a conflicting object prevents
+admission. An absent uncertain launch remains active for capacity purposes and
+continues to reserve its writer workspace. Coding retention cannot consume the
+independent review pool.
+
+Capacity checks and new-intent insertion share one transaction while the
+global admission lock remains held. Only `Admission::New` permits submission;
+`Existing` requires read-only recovery, and `Busy`/`RetentionFull` create no
+intent. The old unchecked `prepare` method has been replaced by this admission
+entry point. Runtime launch orchestration and scheduler/cleanup integration
+remain outstanding.
