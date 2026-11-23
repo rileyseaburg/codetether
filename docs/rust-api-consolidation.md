@@ -1909,3 +1909,27 @@ Clippy, and the isolated PostgreSQL conversation/runtime integration test.
 The live SSE test now uses the agent's query/header shape, advertises foreign
 workspace paths, and still receives only authorized task delivery. Wrong
 worker/name assertions and duplicate parameters are rejected.
+
+### Named worker pending-task polling (2026-11-23)
+
+The current agent's codetether-a2a-http/src/worker/pending.rs requests
+/v1/agent/tasks?status=pending&agent_name=NAME. The shared runtime now directs
+that named request shape to the worker-scoped pending queue. It requires a
+verified worker credential and checks the asserted name against the active
+database registration under the same read transaction. The name does not
+select a different worker. Discovery keeps the canonical queue's tenant,
+workspace-owner, capability, target-worker, retry-time, and active-run filters.
+
+The response is the existing tasks/has_more envelope, which the inspected
+client accepts. Only status=pending and one nonempty agent_name are accepted
+on this path; additional scope or pagination selectors are rejected.
+User task-list requests without agent_name retain their existing behavior.
+The canonical worker queue remains /v1/worker/tasks/pending. An agent polling
+without its name is therefore not covered by this adapter, and full worker
+claim/completion interoperability remains unverified.
+
+Validation passed: strict all-target Clippy and the isolated PostgreSQL
+conversation/runtime integration test. The named agent poll and canonical
+worker queue return identical envelopes; anonymous requests, mismatched
+names, duplicate fields, wrong status, and caller-selected worker scope are
+rejected. Existing user-listing tests continue to pass.

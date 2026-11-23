@@ -16,23 +16,33 @@ use crate::{
 pub const PATH: &str = "/v1/worker/tasks/pending";
 
 pub fn read(config: &Config, worker: &WorkerIdentity, now: &Timestamp) -> Result<Value, Error> {
+    read_named(config, worker, now, None)
+}
+fn read_named(
+    config: &Config,
+    worker: &WorkerIdentity,
+    now: &Timestamp,
+    name: Option<&str>,
+) -> Result<Value, Error> {
     if worker.id.is_empty() || worker.tenant.is_empty() {
         return Err(Error::Invalid);
     }
-    let mut connection = config.connect()
-    .map_err(|_| Error::Unavailable)?;
+    let mut connection = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
-    if one(&mut connection, "SELECT jsonb_build_object('worker_id',worker_id) FROM workers WHERE worker_id=$1 AND tenant_id=$2 AND status='active' FOR SHARE", &[Some(&worker.id),Some(&worker.tenant)])?.is_none() {
+    if one(&mut connection, "SELECT jsonb_build_object('worker_id',worker_id) FROM workers WHERE worker_id=$1 AND tenant_id=$2 AND status='active' AND ($3::text IS NULL OR name=$3) FOR SHARE", &[Some(&worker.id),Some(&worker.tenant),name])?.is_none() {
         return Err(Error::Forbidden);
     }
     let candidates = rows(
         &mut connection,
         include_str!("../../sql/worker_pending_tasks.sql"),
-        &[Some(&worker.id), Some(&worker.tenant), Some(&now.isoformat())],
+        &[
+            Some(&worker.id),
+            Some(&worker.tenant),
+            Some(&now.isoformat()),
+        ],
     )?;
     let mut more = candidates.len() > 100;
-    let profiles = Database::from_config(config)
-    .map_err(|_| Error::Unavailable)?;
+    let profiles = Database::from_config(config).map_err(|_| Error::Unavailable)?;
     let mut tasks = Vec::new();
     let mut bytes = 0usize;
     for row in candidates.into_iter().take(100) {
@@ -60,6 +70,44 @@ pub fn read(config: &Config, worker: &WorkerIdentity, now: &Timestamp) -> Result
         ("has_more".into(), Value::Bool(more)),
     ])))
 }
+/// The current worker client names its polling agent on the shared task URL.
+pub fn is_agent_poll(request: &Request) -> bool {
+    request.path() == "/v1/agent/tasks"
+        && request.target.split_once('?').is_some_and(|(_, query)| {
+            query.split('&').any(|pair| {
+                crate::conversations::session_listing_http::decode(
+                    pair.split_once('=').map_or(pair, |(key, _)| key),
+                )
+                .as_deref()
+                    == Some("agent_name")
+            })
+        })
+}
+fn agent_poll_name(request: &Request) -> Result<String, ()> {
+    let mut status = None;
+    let mut name = None;
+    let query = request.target.split_once('?').ok_or(())?.1;
+    for pair in query.split('&') {
+        let (key, value) = pair.split_once('=').ok_or(())?;
+        let decode = crate::conversations::session_listing_http::decode;
+        let key = decode(key).ok_or(())?;
+        let value = decode(value).ok_or(())?;
+        match key.as_str() {
+            "status" if status.is_none() && value == "pending" => status = Some(value),
+            "agent_name"
+                if name.is_none()
+                    && !value.is_empty()
+                    && value.len() <= 512
+                    && !value.chars().any(char::is_control) =>
+            {
+                name = Some(value)
+            }
+            _ => return Err(()),
+        }
+    }
+    status.ok_or(())?;
+    name.ok_or(())
+}
 pub fn handle(
     request: &Request,
     identity: &impl IdentityVerifier,
@@ -77,10 +125,21 @@ pub fn handle(
         response.headers.push(("Allow".into(), "GET".into()));
         return response;
     }
-    if request.target.contains('?') || !request.body.is_empty() {
+    if !request.body.is_empty() {
         return failure(422, "unexpected_queue_parameters");
     }
-    match read(config, &worker, now) {
+    let name = if is_agent_poll(request) {
+        match agent_poll_name(request) {
+            Ok(name) => Some(name),
+            Err(()) => return failure(422, "invalid_agent_poll"),
+        }
+    } else {
+        if request.target.contains('?') {
+            return failure(422, "unexpected_queue_parameters");
+        }
+        None
+    };
+    match read_named(config, &worker, now, name.as_deref()) {
         Ok(value) => no_store(Response::json(200, &value)),
         Err(Error::Invalid) => failure(401, "invalid_worker_identity"),
         Err(Error::Forbidden) => failure(403, "worker_not_registered"),

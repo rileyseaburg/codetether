@@ -2687,6 +2687,16 @@ fn exercise_conversation_runtime(
     assert_eq!(client.get_json(&format!("{pending_path}?tenant_id=t2")).unwrap().status, 422);
     let pending = client.get_json(pending_path).unwrap();
     assert_eq!(pending.status, 200);
+    let poll_path=format!("/v1/agent/tasks?status=pending&agent_name={encoded_name}");
+    let named=client.get_json(&poll_path).unwrap();
+    assert_eq!(named.status,200);
+    assert_eq!(named.body,pending.body);
+    assert_eq!(anonymous.get_json(&poll_path).unwrap().status,401);
+    assert_eq!(client.post_json(&poll_path,b"{}").unwrap().status,405);
+    assert_eq!(client.get_json("/v1/agent/tasks?status=pending&agent_name=another-worker").unwrap().status,403);
+    for query in ["status=running&agent_name=x","status=pending&agent_name=x&worker_id=other","status=pending&agent_name=x&agent_name=x","agent_name=x","status=pending&agent_name=%00"] {
+        assert_eq!(client.get_json(&format!("/v1/agent/tasks?{query}")).unwrap().status,422);
+    }
     assert!(String::from_utf8(pending.body).unwrap().contains(created_id));
 
     assert!(!delivered.contains(uncertain_id));

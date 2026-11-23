@@ -204,7 +204,7 @@ impl<A: Authenticate> Runtime<A> {
         if runs {
             return Some(super::worker_runs::handle(request, &identity, &self.database));
         }
-        if pending {
+        if pending || super::worker_pending::is_agent_poll(request) {
             return Some(super::worker_pending::handle(request, &identity, &self.database, now));
         }
         if worker_input {
