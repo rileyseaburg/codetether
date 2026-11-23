@@ -568,3 +568,5 @@ pub mod session_view;
 pub mod stripe_meter;
 
 pub mod billing_usage;
+
+pub mod funnel_state;

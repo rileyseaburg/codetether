@@ -119,6 +119,7 @@ impl<A: Authenticate> Runtime<A> {
         let profiles = super::profile_http::route(path).is_some();
         let rules = super::rule_http::route(path).is_some();
         let health_config = super::health_http::route(path).is_some();
+        let funnel_state = path == super::funnel_state::PATH;
         let proactive_status = path == super::proactive_status::PATH;
         let decisions = path == super::decision_http::PATH || path == super::decision_http::MARKETING_PATH;
         let loop_control = super::loop_http::route(path).is_some();
@@ -172,6 +173,7 @@ impl<A: Authenticate> Runtime<A> {
             && !workspace_registration
             && !profile_assignment
             && !health_config
+            && !funnel_state
             && !proactive_status
             && !decisions
             && !loop_control
@@ -382,6 +384,11 @@ impl<A: Authenticate> Runtime<A> {
             return super::health_http::handle(request,&identity,super::loop_http::Services {
                 database:&self.database,opa:&self.opa,roles:&self.roles,
             },now);
+        }
+        if funnel_state {
+            return Some(super::funnel_state::handle(request,&identity,super::loop_http::Services {
+                database:&self.database,opa:&self.opa,roles:&self.roles,
+            }));
         }
         if proactive_status {
             return Some(super::proactive_status::handle(request,&identity,super::loop_http::Services {

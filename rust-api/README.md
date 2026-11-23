@@ -1381,3 +1381,13 @@ stable ordering. Migration 047 fixes the audit source constraint, which previous
 rejected those producer names. The duplicate Python route is removed. General
 proactive status still needs its live service-health fields migrated before its
 Python implementation can be retired.
+
+`GET /v1/proactive/conversions/funnel-state` now reads saved funnel/ad snapshots
+in Rust without requiring a running Python tracker. These snapshots are global
+marketing data with no tenant ownership column, so this route requires OPA
+`admin:access`; normal viewer/operator/editor roles cannot read them. It preserves
+the `snapshot` wrapper and empty-state message, orders equal timestamps by ID,
+and puts null timestamps last. Oversized state is rejected in SQL before loading
+the JSON (1,000,000 combined state bytes), with a 1 MiB response ceiling. Storage
+failure returns 503 rather than an empty snapshot. The Python restore method and
+route are removed; snapshot creation/forwarding remain to migrate.

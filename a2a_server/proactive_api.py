@@ -158,24 +158,6 @@ async def get_conversion_stats(
         return {'enabled': False, 'stats': {}}
 
 
-@router.get('/conversions/funnel-state')
-async def get_funnel_state():
-    """Get the latest FunnelBrain state snapshot."""
-    try:
-        from .conversion_tracker import get_conversion_tracker
-        tracker = get_conversion_tracker()
-        if not tracker:
-            raise HTTPException(503, 'Conversion tracker not running')
-        state = await tracker.restore_funnel_state()
-        if not state:
-            return {'snapshot': None, 'message': 'No snapshots available'}
-        return {'snapshot': state}
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(500, 'Failed to retrieve funnel state')
-
-
 @router.post('/conversions/retry')
 async def retry_failed_conversions():
     """Retry forwarding for conversion events that failed to reach marketing-site."""

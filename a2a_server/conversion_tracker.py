@@ -442,37 +442,6 @@ class ConversionTracker:
         except Exception as e:
             logger.warning('FunnelBrain snapshot fetch error: %s', e)
 
-    async def restore_funnel_state(self) -> Optional[Dict[str, Any]]:
-        """
-        Load the latest FunnelBrain state snapshot from DB.
-
-        Returns the snapshot data for the caller to push to the marketing-site.
-        """
-        try:
-            from . import database as db
-            pool = await db.get_pool()
-            if not pool:
-                return None
-
-            async with pool.acquire() as conn:
-                row = await conn.fetchrow("""
-                    SELECT funnel_brain_state, ad_brain_state, created_at
-                    FROM funnel_state_snapshots
-                    ORDER BY created_at DESC LIMIT 1
-                """)
-
-            if not row:
-                return None
-
-            return {
-                'funnelBrain': row['funnel_brain_state'],
-                'adBrain': row['ad_brain_state'],
-                'snapshotAt': row['created_at'].isoformat() if row['created_at'] else None,
-            }
-        except Exception as e:
-            logger.error('FunnelBrain state restore failed: %s', e)
-            return None
-
     # ------------------------------------------------------------------
     # Conversion analytics
     # ------------------------------------------------------------------

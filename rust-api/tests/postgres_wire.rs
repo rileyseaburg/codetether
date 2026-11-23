@@ -2301,6 +2301,7 @@ fn exercise_conversation_runtime(
     exercise_external_ingest(db, &runtime, now);
     exercise_stripe_meter(db, &runtime.database, now);
     exercise_billing_usage(db, &runtime, now);
+    exercise_funnel_state(db, &runtime, now);
     exercise_workflow_monitor(db, &runtime, now);
     exercise_analytics_reports(db, &runtime, now);
     exercise_crash_reports(db, &runtime, now);
@@ -9075,4 +9076,41 @@ fn exercise_billing_usage<A: codetether_api::postgres::conversation_runtime::Aut
     assert_eq!(runtime.handle(&post,now).unwrap().status,405);
     conn.batch("DELETE FROM tasks WHERE id='usage-foreign' OR id LIKE 'usage-count-%'; DELETE FROM workspaces WHERE id='usage-foreign'; DELETE FROM workers WHERE worker_id='usage-foreign';").unwrap();
     conn.query("UPDATE tenants SET plan=$1 WHERE id='t1'",&[old_plan.as_deref()]).unwrap();
+}
+
+fn exercise_funnel_state<A: codetether_api::postgres::conversation_runtime::Authenticate>(
+    db: &Database,
+    runtime: &codetether_api::postgres::conversation_runtime::Runtime<A>,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{http::{Request,Header},json::{self,Value,Object},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{funnel_state,loop_http::Services}};
+    let request=||Request{method:"GET".into(),target:funnel_state::PATH.into(),body:vec![],trailers:vec![],headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}]};
+    let read=|| {
+        let response=runtime.handle(&request(),now).unwrap();
+        assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+        json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    };
+    assert_eq!(read(),json::parse(r#"{"snapshot":null,"message":"No snapshots available"}"#).unwrap());
+    let mut conn=db.connect();
+    conn.batch(r#"INSERT INTO funnel_state_snapshots(id,funnel_brain_state,ad_brain_state,created_at) VALUES ('funnel-old','{}','{}','2024-01-01'),('funnel-a','{"variants":2}','{"roas":1}','2025-01-01'),('funnel-z','{"variants":18}','{"roas":2.5}','2025-01-01'),('funnel-null','{}','{}',NULL);"#).unwrap();
+    let Value::Object(row)=read()else{panic!()};
+    let Value::Object(snapshot)=&row["snapshot"]else{panic!()};
+    assert_eq!(snapshot["funnelBrain"],json::parse(r#"{"variants":18}"#).unwrap());
+    assert_eq!(snapshot["adBrain"],json::parse(r#"{"roas":2.5}"#).unwrap());
+    assert!(matches!(&snapshot["snapshotAt"],Value::String(v) if v.starts_with("2025-01-01T00:00:00")));
+    struct Identity(Object);
+    impl IdentityVerifier for Identity {fn verify(&self)->Result<Object,AccessError>{Ok(self.0.clone())}}
+    for role in ["viewer","operator","editor"] {
+        let Value::Object(claims)=json::parse(&format!(r#"{{"user_id":"reader","roles":["{role}"],"tenant_id":"t1","auth_source":"keycloak","scopes":[]}}"#)).unwrap()else{panic!()};
+        assert_eq!(funnel_state::handle(&request(),&Identity(claims),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles}).status,403);
+    }
+    let mut anonymous=request();anonymous.headers.clear();
+    assert_eq!(runtime.handle(&anonymous,now).unwrap().status,401);
+    let mut invalid=request();invalid.target.push_str("?tenant_id=t1");
+    assert_eq!(runtime.handle(&invalid,now).unwrap().status,422);
+    conn.batch("UPDATE funnel_state_snapshots SET funnel_brain_state=jsonb_build_object('oversized',repeat('x',1100000)) WHERE id='funnel-z';").unwrap();
+    assert_eq!(runtime.handle(&request(),now).unwrap().status,413);
+    conn.batch("ALTER TABLE funnel_state_snapshots RENAME TO hidden_funnel_state_snapshots;").unwrap();
+    assert_eq!(runtime.handle(&request(),now).unwrap().status,503);
+    conn.batch("ALTER TABLE hidden_funnel_state_snapshots RENAME TO funnel_state_snapshots; DELETE FROM funnel_state_snapshots WHERE id LIKE 'funnel-%';").unwrap();
 }

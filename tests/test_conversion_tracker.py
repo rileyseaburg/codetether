@@ -333,36 +333,6 @@ class TestFunnelStatePersistence:
         insert_call = mock_conn.execute.call_args_list[0]
         assert 'funnel_state_snapshots' in insert_call[0][0]
 
-    @pytest.mark.asyncio
-    async def test_restore_funnel_state(self):
-        tracker = ConversionTracker()
-
-        mock_pool, mock_conn = _make_mock_pool()
-        mock_conn.fetchrow.return_value = {
-            'funnel_brain_state': {'totalVariants': 18},
-            'ad_brain_state': {'overallRoas': 2.5},
-            'created_at': datetime.now(timezone.utc),
-        }
-
-        with patch('a2a_server.database.get_pool', new_callable=AsyncMock, return_value=mock_pool):
-            result = await tracker.restore_funnel_state()
-
-        assert result is not None
-        assert result['funnelBrain'] == {'totalVariants': 18}
-        assert result['adBrain'] == {'overallRoas': 2.5}
-
-    @pytest.mark.asyncio
-    async def test_restore_funnel_state_empty(self):
-        tracker = ConversionTracker()
-
-        mock_pool, mock_conn = _make_mock_pool()
-        mock_conn.fetchrow.return_value = None
-
-        with patch('a2a_server.database.get_pool', new_callable=AsyncMock, return_value=mock_pool):
-            result = await tracker.restore_funnel_state()
-
-        assert result is None
-
 
 class TestConversionStats:
     """Test conversion analytics."""
