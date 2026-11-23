@@ -16919,5 +16919,38 @@ fn exercise_github_fix_runtime<A:codetether_api::postgres::conversation_runtime:
     assert!(runtime.process_github_fixes(binding,&gateway,credential,32).unwrap().is_empty());
     let Outcome::Admitted(replay)=runtime.admit_github_fix(binding,&gateway,&completed.task,credential).unwrap() else {panic!("replayed")};assert!(!replay.created);assert_eq!(replay.task,admitted.task);assert_eq!(replay.run,admitted.run);
     server.join().unwrap();
+    exercise_github_fix_failure(runtime,binding,token,credential,&admitted);
     c.query("DELETE FROM task_runs WHERE id=$1",&[Some(&admitted.run)]).unwrap();c.query("DELETE FROM tasks WHERE id=$1",&[Some(&admitted.task)]).unwrap();c.batch("DELETE FROM github_fix_admissions").unwrap();
+}
+
+fn exercise_github_fix_failure<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,binding:&codetether_api::postgres::github_inbox::Binding<'_>,
+    token:&codetether_api::github::installation_token::Token,credential:&codetether_api::http::Request,
+    admitted:&codetether_api::postgres::github_admission::Admitted,
+) {
+    use codetether_api::{json::{self,Value},postgres::{github_publish::Gateway,github_failure::{self,Outcome}}};
+    use std::io::BufRead;
+    let body=format!("## CodeTether\n\nTask `{}` ended with status `failed`.\n\nRepair failed",admitted.task);
+    let response=json::encode(&Value::Object([
+        ("id".into(),Value::from(929u64)),("body".into(),Value::String(body.clone())),
+        ("issue_url".into(),Value::String("https://api.github.com/repos/owner/repo/issues/55".into())),
+        ("html_url".into(),Value::String("https://github.com/owner/repo/pull/55#issuecomment-929".into())),
+    ].into()));
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    let server=std::thread::spawn(move||{
+        let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();assert_eq!(line,"POST /repos/owner/repo/issues/55/comments HTTP/1.1\r\n");
+        let mut length=0;loop{line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}
+            if let Some(n)=line.strip_prefix("Content-Length: "){length=n.trim().parse::<usize>().unwrap();}}
+        let mut bytes=vec![0;length];reader.read_exact(&mut bytes).unwrap();assert_eq!(json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap(),Value::Object([("body".into(),Value::String(body))].into()));
+        write!(stream,"HTTP/1.1 201 Created\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",response.len()).unwrap();
+    });
+    let gateway=Gateway{address,token};let mut c=runtime.database.connect().unwrap();
+    c.query("UPDATE tasks SET status='failed',error='Repair failed',metadata='{\"repo\":\"attacker/other\",\"pr_number\":999}'::jsonb WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+    assert_eq!(runtime.report_github_failure(binding,&gateway,credential).unwrap(),Outcome::Idle);
+    c.query("UPDATE task_runs SET status='failed' WHERE id=$1",&[Some(&admitted.run)]).unwrap();
+    let found=github_failure::next(&runtime.database,binding,|_|Ok(())).unwrap().unwrap();assert_eq!(found.task,admitted.task);assert_eq!(found.number,55);
+    assert_eq!(runtime.report_github_failure(binding,&gateway,credential).unwrap(),Outcome::Reported(admitted.task.clone()));
+    server.join().unwrap();
+    assert_eq!(runtime.report_github_failure(binding,&gateway,credential).unwrap(),Outcome::Idle);
 }

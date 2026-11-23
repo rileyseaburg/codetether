@@ -1,4 +1,4 @@
-//! Report failures from authoritative native GitHub clone/build admissions.
+//! Report failures from authoritative native GitHub clone/build/fix admissions.
 use super::{
     Transaction,
     conversation_runtime::{Authenticate, Runtime},

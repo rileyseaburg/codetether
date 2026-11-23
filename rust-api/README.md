@@ -140,6 +140,13 @@ rejected publications cannot be reclassified this way. Migration 108 prevents
 one remote comment from confirming multiple operations. Automated discovery of
 unknown comment IDs is not yet implemented.
 
+Failure discovery also includes `github_fix_admissions`. The fix task and its
+recorded run must belong to the admitted tenant/workspace and have the same
+failed or cancelled status. The PR number and routing come from the immutable
+fix admission; worker-edited task metadata cannot redirect the report. Fix
+failures use the same durable terminal-comment publication path, so confirmed
+reports leave pending discovery.
+
 `Runtime::report_github_failure` reports one failed or cancelled native GitHub
 clone/build task per call. Eligibility comes from the intake and post-clone
 journals; the task and recorded run must agree on their terminal status and
