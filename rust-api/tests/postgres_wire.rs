@@ -4501,6 +4501,7 @@ fn exercise_loop_http(db: &Database, address: std::net::SocketAddr) {
     exercise_decision_history(db,address);
     exercise_proactive_status(db,address);
     exercise_health_crud(db,address);
+    exercise_rule_reads(db,address);
 
 }
 
@@ -5151,4 +5152,58 @@ fn exercise_health_scheduler<A>(db:&Database,runtime:&mut codetether_api::postgr
     assert!(start.elapsed()<Duration::from_secs(2));
     assert!(runtime.loops.health_rule_status("health-scheduler").unwrap().is_none());
     probe.batch("DELETE FROM autonomous_decisions WHERE tenant_id='health-scheduler'; DELETE FROM agent_rules WHERE tenant_id='health-scheduler'; DELETE FROM health_checks WHERE tenant_id='health-scheduler'; DELETE FROM tasks WHERE tenant_id='health-scheduler'; DELETE FROM workspaces WHERE tenant_id='health-scheduler'; DELETE FROM tenants WHERE id='health-scheduler';").unwrap();
+}
+
+fn exercise_rule_reads(db:&Database,address:std::net::SocketAddr){
+    use codetether_api::{http::client::LocalClient,json::{self,Value}};
+    let client=LocalClient::new(address,Duration::from_secs(5)).unwrap().with_bearer("synthetic-test-credential").unwrap();
+    let path="/v1/proactive/rules";
+    assert_eq!(LocalClient::new(address,Duration::from_secs(5)).unwrap().get_json(path).unwrap().status,401);
+    assert_eq!(client.post_json(path,b"{}").unwrap().status,405);
+    let mut probe=db.connect();
+    probe.batch(r#"INSERT INTO agent_rules(id,tenant_id,name,trigger_type,enabled,created_at) VALUES
+        ('read-a-foreign','t2','foreign','cron',false,'2099-01-01'),
+        ('read-b-own','t1','first','cron',false,'2099-01-01'),
+        ('read-c-own','t1','second','cron',false,'2099-01-01');
+        INSERT INTO agent_rule_runs(id,rule_id,tenant_id,status,started_at,trigger_payload) VALUES
+        ('read-a-mismatched','read-b-own','t2','task_created','2099-01-01','{"secret":true}'),
+        ('read-b-run','read-b-own','t1','task_created','2099-01-01','{"trigger":"cron"}'),
+        ('read-c-run','read-b-own','t1','task_created','2099-01-01','{"trigger":"cron"}'),
+        ('read-d-run','read-b-own','t1','failed','2099-01-01','{}'),
+        ('read-foreign-parent','read-a-foreign','t1','task_created','2099-01-01','{}');"#).unwrap();
+    let ids=|url:&str|{
+        let response=client.get_json(url).unwrap();
+        assert_eq!(response.status,200,"{url}");
+        let Value::Array(rows)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else{panic!("array");};
+        rows.into_iter().map(|row|{
+            let Value::Object(row)=row else{panic!("row");};
+            let Value::String(id)=&row["id"] else{panic!("id");};
+            id.clone()
+        }).collect::<Vec<_>>()
+    };
+    let filtered=format!("{path}?trigger_type=cron&enabled=false&limit=2");
+    assert_eq!(ids(&filtered),vec!["read-b-own","read-c-own"]);
+    assert_eq!(ids(&format!("{filtered}&offset=1")),vec!["read-c-own"]);
+    let response=client.get_json(&format!("{path}/read-b-own")).unwrap();
+    assert_eq!(response.status,200);
+    let Value::Object(rule)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else{panic!("rule");};
+    assert_eq!(rule["tenant_id"],Value::String("t1".into()));
+    assert_eq!(rule["enabled"],Value::Bool(false));
+    for suffix in ["/read-a-foreign","/read-a-foreign/runs","/missing","/missing/runs"]{
+        assert_eq!(client.get_json(&format!("{path}{suffix}")).unwrap().status,404);
+    }
+    let runs=format!("{path}/read-b-own/runs?status=task_created");
+    assert_eq!(ids(&runs),vec!["read-b-run","read-c-run"]);
+    assert_eq!(ids(&format!("{runs}&limit=1&offset=1")),vec!["read-c-run"]);
+    for query in ["limit=0","limit=201","offset=-1","enabled=yes","limit=1&limit=2","tenant_id=t2","trigger_type=%00","status=failed"]{
+        assert_eq!(client.get_json(&format!("{path}?{query}")).unwrap().status,422);
+    }
+    assert_eq!(client.get_json(&format!("{path}/read-b-own?limit=1")).unwrap().status,422);
+    assert_eq!(client.get_json(&format!("{runs}&enabled=false")).unwrap().status,422);
+    assert_eq!(client.get_json(&format!("{path}/read-b-own/runs?status=unknown")).unwrap().status,422);
+    probe.batch("UPDATE agent_rules SET action=jsonb_build_object('payload',repeat('x',600000)) WHERE id IN ('read-b-own','read-c-own'); UPDATE agent_rule_runs SET trigger_payload=jsonb_build_object('payload',repeat('x',600000)) WHERE id IN ('read-b-run','read-c-run');").unwrap();
+    assert_eq!(client.get_json(&filtered).unwrap().status,413);
+    assert_eq!(client.get_json(&format!("{path}?trigger_type=cron&enabled=false&limit=1")).unwrap().status,200);
+    assert_eq!(client.get_json(&runs).unwrap().status,413);
+    assert_eq!(client.get_json(&format!("{runs}&limit=1")).unwrap().status,200);
 }

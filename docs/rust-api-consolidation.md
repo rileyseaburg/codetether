@@ -15,6 +15,25 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
+## Rule inspection HTTP API (2026-11-23)
+
+The shared Rust runtime now serves GET /v1/proactive/rules,
+GET /v1/proactive/rules/{id}, and GET /v1/proactive/rules/{id}/runs after
+identity verification and OPA proactive:read authorization. Every query is
+tenant-scoped. History locks and verifies its parent rule and filters child
+run records by tenant, including inconsistent legacy rows.
+
+Rule lists accept trigger_type and enabled filters; run lists accept status.
+Pagination is bounded to 200 rows with deterministic timestamp/ID ordering,
+and encoded responses are capped at 1 MiB. Invalid, duplicate, or unknown query
+parameters are rejected. Foreign and missing IDs both return 404.
+
+PostgreSQL HTTP coverage checks authentication, scoped detail/list/history
+reads, mismatched parent/child tenants, filtering, pagination, input rejection,
+and aggregate response limits. These routes currently support reads only;
+rule creation, updates, deletion, and cron scheduling are still pending.
+The running Python routes remain until standalone application cutover.
+
 ## Owned health/rule scheduler (2026-11-23)
 
 Runtime::start_health_rule_worker now owns a periodic health/rule pipeline for
