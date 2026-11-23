@@ -8380,3 +8380,49 @@ prior import is reported as already present, making an uncertain run safe to
 inspect/repeat. A changed, independently created, or soft-deleted destination
 causes a conflict. The source is never modified or deleted. Keep legacy records
 until worker credential delivery and the full application cutover are verified.
+
+### Testing an entered provider key
+
+`POST /v1/agent/api-keys/test` now uses Rust and requires `api_keys:write` with a
+verified tenant/user identity. It accepts the same input fields as saving a key,
+but does not read or write Vault. It performs one GET against an explicitly
+configured, authenticated model-list endpoint; it does not generate text or
+choose a hardcoded model. Successful listing does not prove inference access.
+
+Set `CODETETHER_PROVIDER_PROBES_FILE` to an operator-owned JSON array:
+
+```json
+[
+  {
+    "provider_id": "openai",
+    "base_url": "https://api.openai.com/v1",
+    "default": true,
+    "address": "127.0.0.1:18443",
+    "path": "/v1/models",
+    "auth": "bearer",
+    "response_field": "data"
+  }
+]
+```
+
+`address` is a loopback TLS gateway that forwards to the stated provider URL and
+verifies upstream TLS. `path` is the upstream model-list request target. Supported
+credential headers are `bearer`, `x-api-key`, `api-key`, and `x-goog-api-key`.
+An optional `version` supplies `Anthropic-Version` for an API version that requires
+it. `response_field` is `data` or `models`; success requires HTTP 200 and a JSON
+array at that field. Configure an authenticated endpoint, not a public catalog.
+The file is limited to 64 bindings; duplicate provider/URL pairs and multiple
+defaults for a provider are rejected.
+
+An entered `base_url` must match the configured URL exactly. When omitted, the
+provider's explicit default binding is used. An unconfigured combination returns
+`success:false,tested:false`; it never silently falls back to another provider URL.
+Missing/invalid configuration returns 503. Calls use a ten-second timeout, no
+redirects and no retries. Authorization is rechecked before and after the request.
+Only a fixed outcome message and `success`/`tested` flags are returned; provider
+response bodies and entered credentials are never echoed. Transport failure is
+reported as an incomplete test, not proof that a key is invalid.
+
+The Python test endpoint, request model, and provider test function have been
+removed. Current protocol references: [OpenAI model listing](https://developers.openai.com/api/reference/resources/models/methods/list)
+and [Claude API overview](https://platform.claude.com/docs/en/api/overview).

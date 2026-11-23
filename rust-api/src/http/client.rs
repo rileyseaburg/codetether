@@ -115,6 +115,22 @@ impl LocalClient {
         }
         self.request_typed("POST",path,body,&[("Idempotency-Key",key.into()),("Stripe-Version",version.into())],"application/x-www-form-urlencoded")
     }
+    /// Read-only provider credential probe through an operator-bound gateway.
+    pub(crate) fn get_provider_models(&self, path: &str, key: &str, auth: &str, version: Option<&str>) -> Result<ClientResponse, Error> {
+        if key.is_empty() || key.len()>8192 || !key.bytes().all(|b| (33..=126).contains(&b)) { return Err(Error::BadRequest); }
+        let mut headers = match auth {
+            "bearer" => vec![("Authorization", format!("Bearer {key}"))],
+            "x-api-key" => vec![("X-API-Key", key.to_owned())],
+            "api-key" => vec![("Api-Key", key.to_owned())],
+            "x-goog-api-key" => vec![("X-Goog-Api-Key", key.to_owned())],
+            _ => return Err(Error::BadRequest),
+        };
+        if let Some(v) = version {
+            if v.is_empty() || v.len()>64 || !v.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b)) { return Err(Error::BadRequest); }
+            headers.push(("Anthropic-Version", v.into()));
+        }
+        self.request("GET", path, &[], &headers)
+    }
     /// Explicit internal-service API key, in addition to any gateway bearer.
     pub fn post_api_key_json(&self, path: &str, body: &[u8], api_key: &str) -> Result<ClientResponse, Error> {
         if api_key.is_empty() || api_key.len()>4096 || !api_key.bytes().all(|b| (33..=126).contains(&b)) {

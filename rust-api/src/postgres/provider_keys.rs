@@ -1,5 +1,6 @@
 //! Tenant/user-owned provider credentials in versioned Vault storage.
 pub mod import;
+pub mod probe;
 use super::execution_rest::{failure, no_store};
 use crate::{
     http::{Request, Response},

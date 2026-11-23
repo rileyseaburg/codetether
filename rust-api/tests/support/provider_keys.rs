@@ -74,6 +74,7 @@ pub fn exercise(store: &Store) {
         std::thread::sleep(Duration::from_millis(20));
     }
     let roles = RoleConfig::default();
+    exercise_probe(&opa, &roles);
     let now = Timestamp::now_naive_utc().unwrap();
     let call =
         |method: &str, path: &str, body: &str, tenant: &str, user: &str, role: &str, revoke| {
@@ -384,4 +385,104 @@ fn exercise_import(store: &Store) {
         ),
         Err(codetether_api::vault::Error::Forbidden)
     ));
+}
+
+fn exercise_probe(opa: &Opa, roles: &RoleConfig) {
+    use codetether_api::{
+        http::{self},
+        postgres::provider_keys::probe,
+    };
+    use std::io::{BufReader, Write};
+    for (status, upstream, success, tested) in [
+        (200, r#"{"data":[]}"#, true, true),
+        (401, r#"{"error":"entered-secret-key"}"#, false, true),
+        (302, "entered-secret-key", false, true),
+        (200, r#"{"unexpected":"entered-secret-key"}"#, false, true),
+        (0, "", false, false),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let raw = format!(
+            r#"[{{"provider_id":"openai","base_url":"https://example.test/v1","default":true,"address":"{address}","path":"/v1/models","auth":"bearer","response_field":"data"}}]"#
+        );
+        let config = probe::Config::parse(&raw).unwrap();
+        let call = |role, revoke, body: &str| {
+            probe::handle(
+                &Request {
+                    method: "POST".into(),
+                    target: probe::PATH.into(),
+                    headers: vec![Header {
+                        name: "content-type".into(),
+                        value: b"application/json".to_vec(),
+                    }],
+                    trailers: vec![],
+                    body: body.as_bytes().to_vec(),
+                },
+                &Identity {
+                    tenant: "t1",
+                    user: "u1",
+                    role,
+                    revoke,
+                    calls: Cell::new(0),
+                },
+                opa,
+                roles,
+                Some(&config),
+            )
+        };
+        let body = r#"{"provider_id":"openai","api_key":"entered-secret-key"}"#;
+        assert_eq!(call("viewer", false, body).status, 403);
+        assert_eq!(call("editor", true, body).status, 403);
+        let unsupported = call(
+            "editor",
+            false,
+            r#"{"provider_id":"openai","api_key":"entered-secret-key","base_url":"https://other.test/v1"}"#,
+        );
+        assert_eq!(unsupported.status, 200);
+        assert!(
+            String::from_utf8(unsupported.body)
+                .unwrap()
+                .contains("\"tested\":false")
+        );
+        listener.set_nonblocking(true).unwrap();
+        assert!(listener.accept().is_err());
+        listener.set_nonblocking(false).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let request = http::read_request(&mut BufReader::new(&mut stream)).unwrap();
+            assert_eq!(request.method, "GET");
+            assert_eq!(request.target, "/v1/models");
+            assert!(request.body.is_empty());
+            assert!(
+                request
+                    .headers
+                    .iter()
+                    .any(|h| h.name.eq_ignore_ascii_case("authorization")
+                        && h.value == b"Bearer entered-secret-key")
+            );
+            if status != 0 {
+                write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{upstream}",upstream.len()).unwrap();
+            }
+        });
+        let response = call("editor", false, body);
+        server.join().unwrap();
+        assert_eq!(response.status, 200);
+        let text = String::from_utf8(response.body).unwrap();
+        assert!(!text.contains("entered-secret-key"));
+        let Value::Object(result) = json::parse(&text).unwrap() else {
+            panic!()
+        };
+        assert_eq!(result["success"], Value::Bool(success));
+        assert_eq!(result["tested"], Value::Bool(tested));
+        // Invalid and duplicate routes must never silently choose a destination.
+        assert!(
+            probe::Config::parse(&raw.replace(&address.to_string(), "192.0.2.1:443")).is_none()
+        );
+        let entry = &raw[1..raw.len() - 1];
+        assert!(probe::Config::parse(&format!("[{entry},{entry}]")).is_none());
+        assert!(probe::Config::parse(&raw.replace("bearer", "arbitrary-header")).is_none());
+    }
 }

@@ -56,7 +56,6 @@ from a2a_server.task_metadata_trust import sanitize_external_metadata
 from .task_orchestration import orchestrate_task_route
 from .vault_client import (
     get_worker_sync_data,
-    test_api_key as vault_test_api_key,
 )
 
 try:
@@ -5211,15 +5210,6 @@ async def get_current_api_key_user(
     return None
 
 
-class APIKeyCreate(BaseModel):
-    """Request model for creating/updating an API key."""
-
-    provider_id: str  # e.g., 'anthropic', 'openai', 'minimax-m2'
-    api_key: str
-    provider_name: Optional[str] = None  # Display name
-    base_url: Optional[str] = None  # Custom base URL for provider
-
-
 @agent_router_alias.get('/api-keys/sync')
 async def get_api_keys_for_sync(
     user_id: Optional[str] = None,
@@ -5250,17 +5240,6 @@ async def get_api_keys_for_sync(
 
     sync_data = await get_worker_sync_data(target_user_id)
     return sync_data
-
-
-@agent_router_alias.post('/api-keys/test')
-async def test_api_key_endpoint(
-    key_data: APIKeyCreate,
-    user: Optional[ApiKeyUser] = Depends(get_current_api_key_user),
-):
-    """Test an API key by making a simple request to the provider."""
-    # Allow testing without auth (just testing the key itself)
-    result = await vault_test_api_key(key_data.provider_id, key_data.api_key)
-    return result
 
 
 # =============================================================================
