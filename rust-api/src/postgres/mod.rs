@@ -986,3 +986,5 @@ mod mcp_spotless;
 pub mod tenant_provision;
 
 pub mod tenant_provisioning;
+
+pub mod tenant_provisioning_secrets;

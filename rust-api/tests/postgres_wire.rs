@@ -19365,19 +19365,23 @@ fn exercise_tenant_provisioning_workflow(db:&Database,config:&codetether_api::po
     use codetether_api::{http::{self,client::LocalClient},identity::tenant_realm::{Import,Input},postgres::{tenant_provisioning::{self,Request},execution_claim::Error},json::Value};
     use std::{io::BufReader,net::TcpListener};
     let mut c=db.connect();
-    c.batch("INSERT INTO users(id,email,password_hash,status) SELECT id,id||'@example.test','unused','active' FROM unnest(ARRAY['tp-success','tp-db-failure','tp-unknown','tp-rejected','tp-ready','tp-nocommit','tp-service']) AS id").unwrap();
+    c.batch("INSERT INTO users(id,email,password_hash,status) SELECT id,id||'@example.test','unused','active' FROM unnest(ARRAY['tp-success','tp-db-failure','tp-unknown','tp-rejected','tp-ready','tp-nocommit','tp-service','tp-vault']) AS id").unwrap();
     let make_import=|id:&str|Import::new(Input{slug:id,domain:"example.test",tenant_id:id,operation_id:"provision-one",admin_id:id,email:"owner@example.test",password:"credential-that-must-never-appear",first_name:"Owner",last_name:"Test",email_verified:true,api_secret:"secret-that-must-never-appear-in-journal",web_redirects:&["https://app.example.test/callback"],web_origins:&["https://app.example.test"],mobile_redirects:&["codetether://callback/app"]}).unwrap();
     let request=|id|Request{user:id,display_name:"Workspace",password_version:"vault:user-password#version1",api_secret_version:"vault:api-secret#version1"};
     let listener=TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
     let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(3)).unwrap().with_bearer("synthetic-admin-token").unwrap();
     let server=std::thread::spawn(move|| {
-        for (method,path,status) in [("POST","/admin/realms",201),("POST","/admin/realms",201),("POST","/admin/realms",0),("GET","/admin/realms/tp-unknown.example.test",404),("POST","/admin/realms",403),("POST","/admin/realms",201),("POST","/realms/master/protocol/openid-connect/token",200),("POST","/admin/realms",201)] {
+        for (method,path,status) in [("POST","/admin/realms",201),("POST","/admin/realms",201),("POST","/admin/realms",0),("GET","/admin/realms/tp-unknown.example.test",404),("POST","/admin/realms",403),("POST","/admin/realms",201),("POST","/realms/master/protocol/openid-connect/token",200),("POST","/admin/realms",201),("GET","/v1/secret/data/signup/password?version=1",200),("GET","/v1/secret/data/signup/api?version=1",200),("GET","/v1/secret/data/service/keycloak?version=1",200),("POST","/realms/master/protocol/openid-connect/token",200),("POST","/admin/realms",201)] {
             let deadline=Instant::now()+Duration::from_secs(20);
             let mut stream=loop{match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline,"missing {method} {path}");std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
             stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             let req=http::read_request(&mut BufReader::new(&mut stream)).unwrap();assert_eq!(req.method,method);assert_eq!(req.target,path);
             if status!=0{
-                let body=if path=="/realms/master/protocol/openid-connect/token" {assert_eq!(req.body,b"grant_type=client_credentials&client_id=provisioner&client_secret=synthetic-secret");r#"{"access_token":"native-service-token","token_type":"Bearer","expires_in":300}"#}else{""};
+                let body=if path=="/realms/master/protocol/openid-connect/token" {assert_eq!(req.body,b"grant_type=client_credentials&client_id=provisioner&client_secret=synthetic-secret");r#"{"access_token":"native-service-token","token_type":"Bearer","expires_in":300}"#.to_owned()}else if path.starts_with("/v1/secret/data/") {
+                    assert!(req.headers.iter().any(|h|h.name.eq_ignore_ascii_case("x-vault-token")&&h.value==b"synthetic-vault-token"));
+                    let value=if path.contains("/password?"){"credential-that-must-never-appear"}else if path.contains("/api?"){"secret-that-must-never-appear-in-journal"}else{"synthetic-secret"};
+                    format!(r#"{{"data":{{"data":{{"value":"{value}"}},"metadata":{{"version":1,"destroyed":false,"deletion_time":""}}}}}}"#)
+                }else{String::new()};
                 write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
             }
         }
@@ -19411,6 +19415,14 @@ fn exercise_tenant_provisioning_workflow(db:&Database,config:&codetether_api::po
     assert_eq!(run("tp-ready").unwrap()["phase"],Value::String("completed".into()));
     let result=tenant_provisioning::run_service_account(config,&make_import("tp-service"),request("tp-service"),&client,codetether_api::identity::keycloak_service_account::Account{realm:"master",client_id:"provisioner",secret:"synthetic-secret"},||true).unwrap();
     assert_eq!(result["phase"],Value::String("completed".into()));
+    use codetether_api::postgres::tenant_provisioning_secrets as from_vault;
+    let vault=codetether_api::vault::Store::new(client.clone(),"synthetic-vault-token".into(),"secret".into()).unwrap();
+    let password=vault.version("signup/password",1).unwrap();let api=vault.version("signup/api",1).unwrap();let service=vault.version("service/keycloak",1).unwrap();
+    let mut seen=std::collections::BTreeSet::new();
+    let result=from_vault::run(from_vault::Services{database:config,vault:&vault,keycloak:&client,service_realm:"master",service_client:"provisioner",service_secret:&service},from_vault::Request{user:"tp-vault",display_name:"Workspace",profile:from_vault::Profile{slug:"tp-vault",domain:"example.test",tenant_id:"tp-vault",operation_id:"provision-one",admin_id:"tp-vault",email:"owner@example.test",first_name:"Owner",last_name:"Test",email_verified:true,web_redirects:&["https://app.example.test/callback"],web_origins:&["https://app.example.test"],mobile_redirects:&["codetether://callback/app"]},password:&password,api_secret:&api},||true,|v|{seen.insert(v.reference());true}).unwrap();
+    assert_eq!(seen.len(),3);assert_eq!(result["phase"],Value::String("completed".into()));
+    let journal=c.query("SELECT intent::text FROM tenant_provisioning_operations WHERE user_id='tp-vault'",&[]).unwrap().rows[0][0].clone().unwrap();
+    assert!(journal.contains(&password.reference()));assert!(journal.contains(&api.reference()));assert!(!journal.contains("credential-that-must-never-appear"));assert!(!journal.contains("secret-that-must-never-appear-in-journal"));assert!(!journal.contains("synthetic-secret"));
     server.join().unwrap();
     c.batch("DELETE FROM tenant_provisioning_operations WHERE user_id LIKE 'tp-%'; DELETE FROM users WHERE id LIKE 'tp-%'; DELETE FROM tenants WHERE id LIKE 'tp-%'").unwrap();
 }

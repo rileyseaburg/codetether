@@ -6252,3 +6252,22 @@ KV test with a local Vault binary (optionally selected by
 loopback port, disables writing the development token to the user's token file,
 and stops the process afterward. Verified with Vault 1.15.4; no live deployment
 or existing Vault data is used.
+
+
+`postgres::tenant_provisioning_secrets::run` connects these versioned reads to
+realm provisioning. Supply a public tenant profile, exact password/API-secret
+versions, and operator-owned Keycloak service configuration with its own exact
+secret version. Each KV object stores the credential under the string field
+`value`. The wrapper validates the public profile before fetching credentials,
+checks request authorization and access to all three versions throughout the
+workflow, and obtains a fresh Keycloak service token. Missing, deleted, malformed,
+or forbidden versions stop provisioning; it never substitutes another version.
+The durable journal contains canonical password/API-secret references, never
+credential values. The caller must bind authorization to the supplied user,
+tenant, profile, and versions. Public signup intake and secret creation/retention
+are still separate integration work.
+
+Run `cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test tenant_provisioning_secrets`
+for denied, invalid, missing, and revoked credential checks. The focused PostgreSQL
+provisioning test above also exercises Vault reads through token exchange and
+realm import to the committed tenant link, verifying the journal excludes secrets.
