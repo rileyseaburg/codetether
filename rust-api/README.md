@@ -3415,3 +3415,20 @@ these records. Malformed requests rejected during initial validation never
 create an operation. This coordination covers the native resume HTTP path;
 legacy Python and direct agent clients remain outside it, so automatic GC
 cutover is still unfinished.
+
+`postgres::knative_cleanup_cycle::run` provides a bounded cleanup pass for
+workers created by native provisioning. It selects the latest published
+provisioning receipt for each workspace/session, requires its namespace and
+Kubernetes gateway address to match the configured target, and uses the recorded
+Service/Trigger UIDs. It excludes recent sessions, queued/running work,
+unfinished trigger operations, and active/uncertain interactive operations.
+Existing cleanup records are prioritized. The limit is 1–64 candidates and each
+candidate advances at most one resource stage per call. Completed cleanup for
+the same resource UIDs is not admitted again. Selection is advisory: admission
+and execution repeat their locked eligibility checks.
+
+The pass reports considered, admitted, pending, progressed, completed, and failed
+counts. An authorization callback must authorize the configured tenant. This is
+not yet a runtime-owned timer. Legacy workers without native receipts and
+orphaned resources require separate discovery/reconciliation before the Python
+collector can be removed; this pass does not guess their identities by name.

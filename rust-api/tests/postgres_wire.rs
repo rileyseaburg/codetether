@@ -2386,6 +2386,7 @@ fn exercise_conversation_runtime(
     exercise_dispatch_journal(db,&runtime,now);
     exercise_dispatch_post(db,&runtime,now);
     exercise_knative_cleanup(db,&runtime,now);
+    exercise_knative_cleanup_cycle(db,&runtime,now);
     exercise_agent_trigger_journal(db,&runtime);
     exercise_agent_trigger_admission(db,&runtime,now);
     exercise_user_subscription(db, &runtime.database, now);
@@ -12967,4 +12968,33 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
  assert_eq!(c.query("SELECT worker_status,knative_service_name FROM sessions WHERE id='gc-session'",&[]).unwrap().rows,vec![vec![Some("terminated".into()),None]]);
  assert_eq!(gc::admit(&runtime.database,plan(),||true).unwrap()["uncertain"],Value::Bool(false));
  c.batch("DELETE FROM interactive_session_operations WHERE id='gc-interactive'; DELETE FROM knative_cleanup_operations WHERE workspace_id='gc-workspace'; DELETE FROM agent_trigger_operations WHERE task_id='gc-task'; DELETE FROM workspaces WHERE id='gc-workspace'; DELETE FROM users WHERE id='gc-user'").unwrap();
+}
+
+fn exercise_knative_cleanup_cycle<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+ use codetether_api::{http::{self,client::LocalClient},json::{self,Object,Value},postgres::knative_cleanup_cycle::{run,Options}};
+ use std::{net::TcpListener,io::{BufReader,Write}};
+ let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+ let gateway=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap();
+ let mut c=db.connect();
+ c.batch("INSERT INTO workspaces(id,name,path,tenant_id) VALUES('cycle-workspace','Cycle','/cycle','t1'); INSERT INTO sessions(id,workspace_id,tenant_id,created_at,updated_at,last_activity_at) VALUES('cycle-session','cycle-workspace','t1','2000-01-01','2000-01-01','2000-01-01')").unwrap();
+ let plan=json::encode(&Value::Object(Object::from([("namespace".into(),Value::String("workers".into())),("kube_address".into(),Value::String(gateway.address().to_string()))])));
+ c.query("INSERT INTO agent_trigger_operations(tenant_id,user_id,workspace_id,operation_key,task_id,session_id,intent,plan,status,phase,result,receipts) VALUES('t1','cycle-user','cycle-workspace','cycle-source','cycle-task','cycle-session','{}',$1::jsonb,'completed','published','{}','{\"provisioned\":{\"service_uid\":\"service-uid\",\"trigger_uid\":\"trigger-uid\"}}')",&[Some(&plan)]).unwrap();
+ let options=|tenant|Options{tenant,namespace:"workers",idle_before:now,limit:1};
+ assert_eq!(run(&runtime.database,&gateway,options("t2"),||true).unwrap().considered,0);
+ c.batch("INSERT INTO interactive_session_operations(id,tenant_id,workspace_id,session_id) VALUES('cycle-interactive','t1','cycle-workspace','cycle-session')").unwrap();
+ assert_eq!(run(&runtime.database,&gateway,options("t1"),||true).unwrap().considered,0);
+ c.batch("DELETE FROM interactive_session_operations WHERE id='cycle-interactive'").unwrap();
+ let server=std::thread::spawn(move||{
+  for name in ["trigger-session-cycle-session","codetether-session-cycle-session"] {
+   let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+   let request=http::read_request(&mut BufReader::new(&stream)).unwrap();assert_eq!(request.method,"GET");assert!(request.target.ends_with(name));
+   let body=format!(r#"{{"kind":"Status","reason":"NotFound","details":{{"name":"{name}"}}}}"#);
+   write!(stream,"HTTP/1.1 404 Not Found\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+  }
+ });
+ let first=run(&runtime.database,&gateway,options("t1"),||true).unwrap();assert_eq!(first.admitted,1);assert_eq!(first.progressed,1);
+ let second=run(&runtime.database,&gateway,options("t1"),||true).unwrap();assert_eq!(second.admitted,0);assert_eq!(second.completed,1);
+ server.join().unwrap();
+ assert_eq!(run(&runtime.database,&gateway,options("t1"),||true).unwrap().considered,0);
+ c.batch("DELETE FROM knative_cleanup_operations WHERE workspace_id='cycle-workspace'; DELETE FROM agent_trigger_operations WHERE task_id='cycle-task'; DELETE FROM workspaces WHERE id='cycle-workspace'").unwrap();
 }
