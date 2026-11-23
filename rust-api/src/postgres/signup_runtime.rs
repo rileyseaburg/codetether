@@ -1,0 +1,190 @@
+//! Explicit operator configuration for public signup; absent configuration disables it.
+mod config;
+use super::{
+    signup_admission, tenant_provisioning_secrets::Services, tenant_signup_http,
+    tenant_signup_stored::Realm, usage,
+};
+use crate::{
+    http::{Request, Response, client::LocalClient},
+    json::{Object, Value},
+    policy::{Opa, Rule},
+    tenant_signup::Plan,
+    vault::{Store, Version},
+};
+pub struct Settings {
+    vault: Store,
+    keycloak: LocalClient,
+    service_secret: Version,
+    service_realm: String,
+    service_client: String,
+    domain: String,
+    public_keycloak_origin: String,
+    web_redirects: Vec<String>,
+    web_origins: Vec<String>,
+    mobile_redirects: Vec<String>,
+    plans: Vec<Plan>,
+    limit: u32,
+}
+fn failure(status: u16, detail: &str) -> Response {
+    let mut r = Response::json(
+        status,
+        &Value::Object(Object::from([(
+            "detail".into(),
+            Value::String(detail.into()),
+        )])),
+    );
+    r.headers.push(("Cache-Control".into(), "no-store".into()));
+    r
+}
+pub fn handle(
+    request: &Request,
+    database: &usage::Config,
+    opa: &Opa,
+    settings: Option<&Settings>,
+) -> Response {
+    let Some(s) = settings else {
+        return failure(503, "signup_disabled");
+    };
+    let origins = request.header_values("origin").collect::<Vec<_>>();
+    let origin = match origins.as_slice() {
+        [] => None,
+        [value] => match s.web_origins.iter().find(|o| o.as_bytes() == *value) {
+            Some(origin) => Some(origin.as_str()),
+            None => return failure(403, "signup_origin_not_allowed"),
+        },
+        _ => return failure(403, "signup_origin_not_allowed"),
+    };
+    if request.method == "OPTIONS" {
+        let method = request
+            .header_values("access-control-request-method")
+            .collect::<Vec<_>>();
+        let headers = request
+            .header_values("access-control-request-headers")
+            .collect::<Vec<_>>();
+        let allowed_headers = headers.is_empty()
+            || (headers.len() == 1
+                && std::str::from_utf8(headers[0]).is_ok_and(|v| {
+                    v.split(',').all(|h| {
+                        ["content-type", "idempotency-key"]
+                            .iter()
+                            .any(|allowed| h.trim().eq_ignore_ascii_case(allowed))
+                    })
+                }));
+        if origin.is_none() || method.as_slice() != [b"POST".as_slice()] || !allowed_headers {
+            return failure(403, "signup_preflight_not_allowed");
+        }
+        return Response {
+            status: 204,
+            body: vec![],
+            headers: vec![
+                ("Access-Control-Allow-Origin".into(), origin.unwrap().into()),
+                ("Access-Control-Allow-Methods".into(), "POST".into()),
+                (
+                    "Access-Control-Allow-Headers".into(),
+                    "Content-Type, Idempotency-Key".into(),
+                ),
+                ("Access-Control-Max-Age".into(), "600".into()),
+                (
+                    "Vary".into(),
+                    "Origin, Access-Control-Request-Method, Access-Control-Request-Headers".into(),
+                ),
+            ],
+        };
+    }
+    let mut response = handle_admitted(request, database, opa, s);
+    response.headers.push(("Vary".into(), "Origin".into()));
+    if let Some(origin) = origin {
+        response
+            .headers
+            .push(("Access-Control-Allow-Origin".into(), origin.into()));
+    }
+    response
+}
+fn handle_admitted(
+    request: &Request,
+    database: &usage::Config,
+    opa: &Opa,
+    s: &Settings,
+) -> Response {
+    if request.method == "POST" {
+        match signup_admission::admit(database, s.limit) {
+            Ok(true) => (),
+            Ok(false) => {
+                let mut r = failure(429, "signup_rate_limit_exceeded");
+                r.headers.push(("Retry-After".into(), "60".into()));
+                return r;
+            }
+            Err(_) => return failure(503, "signup_admission_unavailable"),
+        }
+    }
+    let redirects = s
+        .web_redirects
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    let origins = s.web_origins.iter().map(String::as_str).collect::<Vec<_>>();
+    let mobile = s
+        .mobile_redirects
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>();
+    tenant_signup_http::handle(
+        request,
+        Services {
+            database,
+            vault: &s.vault,
+            keycloak: &s.keycloak,
+            service_realm: &s.service_realm,
+            service_client: &s.service_client,
+            service_secret: &s.service_secret,
+        },
+        tenant_signup_http::Config {
+            public_keycloak_origin: &s.public_keycloak_origin,
+            realm: Realm {
+                domain: &s.domain,
+                web_redirects: &redirects,
+                web_origins: &origins,
+                mobile_redirects: &mobile,
+            },
+        },
+        |attempt| {
+            if !s.plans.contains(&attempt.input.plan) {
+                return false;
+            }
+            let input = Object::from([
+                ("action".into(), Value::String("auth:register".into())),
+                (
+                    "user".into(),
+                    Value::Object(Object::from([
+                        ("user_id".into(), Value::String(String::new())),
+                        ("tenant_id".into(), Value::Null),
+                        ("roles".into(), Value::Array(vec![])),
+                        ("scopes".into(), Value::Array(vec![])),
+                        ("auth_source".into(), Value::String("public".into())),
+                    ])),
+                ),
+                (
+                    "resource".into(),
+                    Value::Object(Object::from([
+                        ("type".into(), Value::String("tenant_signup".into())),
+                        ("id".into(), Value::String(attempt.operation_id.clone())),
+                        (
+                            "plan".into(),
+                            Value::String(attempt.input.plan.as_str().into()),
+                        ),
+                        ("domain".into(), Value::String(s.domain.clone())),
+                    ])),
+                ),
+            ]);
+            opa.evaluate(Rule::Access, &input).unwrap_or(false)
+        },
+        |v| {
+            // Store::read enforces this store's mount; bundle paths are generated by
+            // the trusted intake service and checked against the retained operation.
+            v == &s.service_secret
+                || s.vault.resolve(&v.reference()).is_ok_and(|owned| {
+                    owned.number() == 1 && owned.reference().contains("/data/signup-attempts/")
+                })
+        },
+    )
+}

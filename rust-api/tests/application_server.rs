@@ -61,7 +61,7 @@ fn runtime(calls: Arc<AtomicUsize>, dropped: Arc<AtomicBool>) -> Runtime<Authent
         opa: Opa::new("127.0.0.1:1".parse().unwrap()).unwrap(),
         roles: Default::default(),
         loops: Default::default(),
-        tenant_billing:None,billing_portal:None,execution_publisher: Arc::new(|_: &codetether_api::execution::AgentTask| Err(())),
+        signup:None,tenant_billing:None,billing_portal:None,execution_publisher: Arc::new(|_: &codetether_api::execution::AgentTask| Err(())),
         mcp: None,
         workers: codetether_api::workers::ConnectedRegistry::new(3, 8).unwrap(),
         routing: Default::default(),
@@ -94,6 +94,7 @@ fn application_host_routes_probes_and_authenticated_apis_and_stops() {
         "/v1/queue/my",
         "/v1/queue/runs",
         "/v1/queue/runs/run-1",
+        "/v1/tenants/signup",
     ];
     let responses: Vec<_> = paths.iter().map(|path| client.get_json(path)).collect();
     stop.store(true, Ordering::Release);
@@ -103,7 +104,7 @@ fn application_host_routes_probes_and_authenticated_apis_and_stops() {
     assert!(card.contains("/v1/a2a"));
     assert!(card.contains("protocolVersion"));
     let statuses: Vec<_> = responses.into_iter().map(|r| r.unwrap().status).collect();
-    assert_eq!(statuses, [200, 200, 503, 404, 410, 401, 401, 401, 401, 401, 401, 401]);
+    assert_eq!(statuses, [200, 200, 503, 404, 410, 401, 401, 401, 401, 401, 401, 401, 503]);
     assert_eq!(calls.load(Ordering::SeqCst), 7);
     assert!(dropped.load(Ordering::SeqCst));
 }

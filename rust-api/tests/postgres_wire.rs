@@ -2312,7 +2312,7 @@ fn exercise_conversation_runtime(
     let events = published.clone();
     let mut runtime = Runtime {
         loops: Default::default(),
-        tenant_billing:None,billing_portal:None,execution_publisher: Arc::new(move |task: &codetether_api::execution::AgentTask| {
+        signup:None,tenant_billing:None,billing_portal:None,execution_publisher: Arc::new(move |task: &codetether_api::execution::AgentTask| {
             events.lock().unwrap().push(task.clone());
             Err(())
         }),
@@ -7399,7 +7399,7 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
     assert!(matches!(unavailable.authenticate(&duplicate),Err(AccessError::Unauthenticated)));
     let runtime=Runtime {
         authentication:auth,database:config,opa:Opa::new("127.0.0.1:1".parse().unwrap()).unwrap(),roles:Default::default(),loops:Default::default(),
-        tenant_billing:None,billing_portal:None,execution_publisher:Arc::new(|_:&codetether_api::execution::AgentTask|Err(())),mcp:None,
+        signup:None,tenant_billing:None,billing_portal:None,execution_publisher:Arc::new(|_:&codetether_api::execution::AgentTask|Err(())),mcp:None,
         workers:codetether_api::workers::ConnectedRegistry::new(3,8).unwrap(),routing:Default::default(),local_bearer:None,local_runtime:None,
     };
     let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -8894,7 +8894,7 @@ fn exercise_notification_dispatch(db: &Database, config: &codetether_api::postgr
     let allowed=Arc::new(AtomicBool::new(true));
     let runtime=Runtime {
         authentication:Auth(allowed.clone()), database:config.clone(), opa, roles:Default::default(), loops:Default::default(),
-        tenant_billing:None,billing_portal:None,execution_publisher:Arc::new(|_: &codetether_api::execution::AgentTask|Err(())), mcp:None,
+        signup:None,tenant_billing:None,billing_portal:None,execution_publisher:Arc::new(|_: &codetether_api::execution::AgentTask|Err(())), mcp:None,
         workers:codetether_api::workers::ConnectedRegistry::new(3,8).unwrap(), routing:Default::default(),local_bearer:None,local_runtime:None,
     };
     let mut setup=db.connect();
@@ -10646,7 +10646,7 @@ fn exercise_funnel_state<A: codetether_api::postgres::conversation_runtime::Auth
     use codetether_api::postgres::{conversation_runtime::Runtime,funnel_worker::Options};
     struct Live(Arc<AtomicBool>);
     impl IdentityVerifier for Live {fn verify(&self)->Result<Object,AccessError>{let role=if self.0.load(Ordering::SeqCst){"admin"}else{"viewer"};let Value::Object(v)=json::parse(&format!(r#"{{"user_id":"snapshot-service","tenant_id":"t1","roles":["{role}"],"auth_source":"keycloak","scopes":[]}}"#)).unwrap()else{panic!()};Ok(v)}}
-    let mut worker_runtime=Runtime{tenant_billing:None,billing_portal:None,execution_publisher:runtime.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:runtime.database.clone(),opa:runtime.opa.clone(),roles:runtime.roles.clone(),workers:runtime.workers.clone(),routing:runtime.routing.clone(),local_bearer:None,local_runtime:None};
+    let mut worker_runtime=Runtime{signup:None,tenant_billing:None,billing_portal:None,execution_publisher:runtime.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:runtime.database.clone(),opa:runtime.opa.clone(),roles:runtime.roles.clone(),workers:runtime.workers.clone(),routing:runtime.routing.clone(),local_bearer:None,local_runtime:None};
     let live=Arc::new(AtomicBool::new(true));let identity=Arc::new(Live(live.clone()));
     let report=||Report::parse(br#"{"funnelBrain":{},"adBrain":{}}"#);
     let options=||Options{interval:Duration::from_secs(3600),initial_delay:Duration::ZERO};
@@ -12176,7 +12176,7 @@ fn exercise_marketing_worker<A>(db:&Database,runtime:&codetether_api::postgres::
     impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{let Value::Object(mut o)=json::parse(r#"{"user_id":"marketing-worker-admin","tenant_id":"t1","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap()else{panic!()};o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)}}
     struct Fake(std::sync::Arc<std::sync::atomic::AtomicUsize>);
     impl Executor for Fake{fn execute(&mut self,step:&Step)->Result<Value,Failure>{self.0.fetch_add(1,std::sync::atomic::Ordering::SeqCst);if matches!(step.action,Action::AdSync{..}){Err(Failure::Unknown("timeout".into()))}else{Ok(Value::Object(Object::new()))}}}
-    let mut local=Runtime{tenant_billing:None,billing_portal:None,execution_publisher:runtime.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:runtime.database.clone(),opa:runtime.opa.clone(),roles:runtime.roles.clone(),workers:runtime.workers.clone(),routing:runtime.routing.clone(),local_bearer:None,local_runtime:None};
+    let mut local=Runtime{signup:None,tenant_billing:None,billing_portal:None,execution_publisher:runtime.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:runtime.database.clone(),opa:runtime.opa.clone(),roles:runtime.roles.clone(),workers:runtime.workers.clone(),routing:runtime.routing.clone(),local_bearer:None,local_runtime:None};
     let calls=std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let options=||Options{interval:Duration::from_secs(3600),initial_delay:Duration::ZERO,max_videos:3};
     assert_eq!(local.start_marketing_worker(std::sync::Arc::new(Identity("viewer")),options(),Fake(calls.clone())),Err(Error::Forbidden));
@@ -19445,6 +19445,7 @@ fn tenant_provisioning_journals_imports_and_recovers_database_failures() {
     exercise_tenant_provisioning_workflow(&db,&config);
     exercise_stored_signup(&db,&config);
     exercise_signup_intake(&db,&config);
+    exercise_signup_admission(&db,&config);
     exercise_signup_http(&db,&config);
 }
 
@@ -19591,7 +19592,8 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
     use codetether_api::{http::{self,Request,Header,client::LocalClient},json::{self,Value},vault::Store,postgres::{tenant_signup_http::{self,Config as HttpConfig},tenant_signup_stored::Realm,tenant_provisioning_secrets::Services}};
     use std::{io::BufReader,net::TcpListener};
     let listener=TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
-    let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(3)).unwrap();
+    let gateway_address=listener.local_addr().unwrap();
+    let client=LocalClient::new(gateway_address,Duration::from_secs(3)).unwrap();
     let vault=Store::new(client.clone(),"synthetic-token".into(),"secret".into()).unwrap();
     let service=vault.version("service/keycloak",1).unwrap();
     let server=std::thread::spawn(move||{
@@ -19622,11 +19624,39 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
     });
     let services=||Services{database:config,vault:&vault,keycloak:&client,service_realm:"master",service_client:"provisioner",service_secret:&service};
     let settings=HttpConfig{public_keycloak_origin:"https://auth.example.test",realm:Realm{domain:"example.test",web_redirects:&["https://app.example.test/callback"],web_origins:&["https://app.example.test"],mobile_redirects:&["codetether://callback/app"]}};
+    use codetether_api::{policy::Opa,postgres::signup_runtime};
+    let opa_listener=TcpListener::bind("127.0.0.1:0").unwrap();opa_listener.set_nonblocking(true).unwrap();
+    let opa=Opa::new(opa_listener.local_addr().unwrap()).unwrap();
+    let opa_stop=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let opa_allow=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let stop=opa_stop.clone();let allow=opa_allow.clone();
+    let policy=std::thread::spawn(move||{
+        while !stop.load(std::sync::atomic::Ordering::SeqCst) {
+            let mut stream=match opa_listener.accept(){Ok((s,_))=>s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{std::thread::sleep(Duration::from_millis(2));continue},Err(e)=>panic!("{e}")};
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let req=http::read_request(&mut BufReader::new(&mut stream)).unwrap();
+            assert_eq!(req.target,"/v1/data/access/allow");
+            let body=std::str::from_utf8(&req.body).unwrap();assert!(body.contains("auth:register"));assert!(!body.contains("synthetic-password"));assert!(!body.contains("admin_password"));
+            let body=if allow.load(std::sync::atomic::Ordering::SeqCst){r#"{"result":true}"#}else{r#"{"result":false}"#};
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let token_path=db.dir.join("signup-fixture-token");std::fs::write(&token_path,"synthetic-token").unwrap();
+    let Value::Object(mut conf)=json::parse(r#"{"vault_address":"","vault_token_file":"","vault_mount":"secret","keycloak_address":"","keycloak_gateway_token_file":"","service_secret_version":"/v1/secret/data/service/keycloak?version=1","service_realm":"master","service_client":"provisioner","domain":"example.test","public_keycloak_origin":"https://auth.example.test","web_redirects":["https://app.example.test/callback"],"web_origins":["https://app.example.test"],"mobile_redirects":["codetether://callback/app"],"allowed_plans":["free"],"requests_per_minute":10}"#).unwrap() else {panic!()};
+    for field in ["vault_address","keycloak_address"] {conf.insert(field.into(),Value::String(gateway_address.to_string()));}
+    for field in ["vault_token_file","keycloak_gateway_token_file"] {conf.insert(field.into(),Value::String(token_path.to_str().unwrap().into()));}
+    let config_path=db.dir.join("signup-fixture.json");std::fs::write(&config_path,json::encode(&Value::Object(conf))).unwrap();
+    let configured=signup_runtime::Settings::load(&config_path).unwrap();
     let mut request=Request{method:"POST".into(),target:tenant_signup_http::PATH.into(),headers:vec![Header{name:"Content-Type".into(),value:b"application/json".to_vec()},Header{name:"Idempotency-Key".into(),value:b"http-signup-test-key".to_vec()}],trailers:vec![],body:br#"{"org_name":"HTTP Signup","admin_email":"http-signup@example.test","admin_password":"synthetic-password","plan":"free"}"#.to_vec()};
-    let first=tenant_signup_http::handle(&request,services(),settings,|_|true,|_|true);
+    let preflight=Request{method:"OPTIONS".into(),target:tenant_signup_http::PATH.into(),body:vec![],trailers:vec![],headers:vec![Header{name:"Origin".into(),value:b"https://app.example.test".to_vec()},Header{name:"Access-Control-Request-Method".into(),value:b"POST".to_vec()},Header{name:"Access-Control-Request-Headers".into(),value:b"content-type,idempotency-key".to_vec()}]};
+    assert_eq!(signup_runtime::handle(&preflight,config,&opa,Some(&configured)).status,204);
+    request.headers.push(Header{name:"Origin".into(),value:b"https://app.example.test".to_vec()});
+    let first=signup_runtime::handle(&request,config,&opa,Some(&configured));
     assert_eq!(first.status,201,"{}",String::from_utf8_lossy(&first.body));
     assert!(first.headers.iter().any(|(k,v)|k=="Cache-Control"&&v=="no-store"));
-    let repeated=tenant_signup_http::handle(&request,services(),settings,|_|true,|_|true);
+    assert!(first.headers.iter().any(|(k,v)|k=="Access-Control-Allow-Origin"&&v=="https://app.example.test"));
+    request.headers.pop();
+    let repeated=signup_runtime::handle(&request,config,&opa,Some(&configured));
     assert_eq!(repeated.status,201);assert_eq!(repeated.body,first.body);
     let Value::Object(result)=json::parse(std::str::from_utf8(&first.body).unwrap()).unwrap() else {panic!()};
     let Value::String(tenant)=&result["tenant_id"] else {panic!()};
@@ -19635,11 +19665,20 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
     assert_eq!(result["instance_url"],Value::Null);
     assert!(!String::from_utf8_lossy(&first.body).contains("synthetic-password"));
     request.body=br#"{"org_name":"HTTP Signup","admin_email":"http-signup@example.test","admin_password":"different-password","plan":"free"}"#.to_vec();
-    assert_eq!(tenant_signup_http::handle(&request,services(),settings,|_|true,|_|true).status,403);
+    assert_eq!(signup_runtime::handle(&request,config,&opa,Some(&configured)).status,403);
     request.headers.push(Header{name:"Idempotency-Key".into(),value:b"duplicate-header".to_vec()});
     assert_eq!(tenant_signup_http::handle(&request,services(),settings,|_|panic!("invalid request"),|_|panic!("invalid request")).status,400);
     request.method="GET".into();
     assert_eq!(tenant_signup_http::handle(&request,services(),settings,|_|panic!(),|_|panic!()).status,405);
+    request.method="POST".into();request.headers.pop();
+    opa_allow.store(false,std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(signup_runtime::handle(&request,config,&opa,Some(&configured)).status,403);
+    request.headers.push(Header{name:"Origin".into(),value:b"https://foreign.example.test".to_vec()});
+    assert_eq!(signup_runtime::handle(&request,config,&opa,Some(&configured)).status,403);
+    request.headers.pop();
+    let mut quota=db.connect();quota.batch("UPDATE signup_admission SET requests=10").unwrap();
+    assert_eq!(signup_runtime::handle(&request,config,&opa,Some(&configured)).status,429);
+    opa_stop.store(true,std::sync::atomic::Ordering::SeqCst);policy.join().unwrap();
     server.join().unwrap();
     let mut c=db.connect();
     assert_eq!(c.query("SELECT count(*) FROM signup_intakes WHERE request_key='http-signup-test-key'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
@@ -19647,4 +19686,23 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
     c.query("DELETE FROM users WHERE tenant_id=$1",&[Some(tenant)]).unwrap();
     c.query("DELETE FROM tenants WHERE id=$1",&[Some(tenant)]).unwrap();
     c.batch("DELETE FROM signup_intakes WHERE request_key='http-signup-test-key'").unwrap();
+}
+
+fn exercise_signup_admission(db:&Database,config:&codetether_api::postgres::usage::Config) {
+    use codetether_api::postgres::{signup_admission,execution_claim::Error};
+    let mut c=db.connect();c.batch("DELETE FROM signup_admission").unwrap();
+    assert_eq!(signup_admission::admit(config,0),Err(Error::Invalid));
+    let results=std::thread::scope(|scope|{
+        let handles=(0..8).map(|_|scope.spawn(||signup_admission::admit(config,3).unwrap())).collect::<Vec<_>>();
+        handles.into_iter().map(|h|h.join().unwrap()).collect::<Vec<_>>()
+    });
+    assert_eq!(results.iter().filter(|v|**v).count(),3);
+    assert_eq!(signup_admission::admit(config,3),Ok(false));
+    c.batch("UPDATE signup_admission SET window_started=clock_timestamp()-INTERVAL '61 seconds'").unwrap();
+    assert_eq!(signup_admission::admit(config,3),Ok(true));
+    assert_eq!(c.query("SELECT requests FROM signup_admission",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+    c.batch("DELETE FROM signup_admission; CREATE FUNCTION reject_signup_quota() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected quota failure'; END $$; CREATE CONSTRAINT TRIGGER reject_signup_quota AFTER INSERT ON signup_admission DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_signup_quota()").unwrap();
+    assert_eq!(signup_admission::admit(config,3),Err(Error::OutcomeUnknown));
+    c.batch("DROP TRIGGER reject_signup_quota ON signup_admission; DROP FUNCTION reject_signup_quota()").unwrap();
+    assert_eq!(c.query("SELECT count(*) FROM signup_admission",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
 }

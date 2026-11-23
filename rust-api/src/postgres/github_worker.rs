@@ -284,7 +284,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let runtime = Arc::new(Runtime {
-            tenant_billing: None,
+            signup: None, tenant_billing: None,
             billing_portal: None,
             execution_publisher: Arc::new(|_: &crate::execution::AgentTask| Ok(())),
             loops: Default::default(),

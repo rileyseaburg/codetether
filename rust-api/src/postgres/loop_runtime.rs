@@ -229,13 +229,13 @@ impl Services {
 impl<A> Runtime<A> {
     pub fn start_marketing_worker<I:IdentityVerifier+Send+Sync+'static,E:crate::marketing::Executor+Send+'static>(&mut self,identity:Arc<I>,options:super::marketing_worker::Options,executor:E)->Result<(),Error>{
         if self.loops.marketing.is_some(){return Err(Error::Conflict);}
-        let context=Runtime {tenant_billing:None,billing_portal:None,execution_publisher:self.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:self.database.clone(),opa:self.opa.clone(),roles:self.roles.clone(),workers:self.workers.clone(),routing:self.routing.clone(),local_bearer:None,local_runtime:None};
+        let context=Runtime {signup:None,tenant_billing:None,billing_portal:None,execution_publisher:self.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:self.database.clone(),opa:self.opa.clone(),roles:self.roles.clone(),workers:self.workers.clone(),routing:self.routing.clone(),local_bearer:None,local_runtime:None};
         self.loops.marketing=Some(super::marketing_worker::Worker::start(context,identity,options,executor)?);Ok(())
     }
 
     pub fn start_billing_worker<I:IdentityVerifier+Send+Sync+'static>(&mut self,identity:Arc<I>,options:super::billing_worker::Options,stripe:crate::http::client::LocalClient,cluster:Option<crate::http::client::LocalClient>,marketing:Option<crate::http::client::LocalClient>)->Result<(),Error>{
         if self.loops.billing.is_some(){return Err(Error::Conflict);}
-        let context=Runtime {tenant_billing:None,billing_portal:None,execution_publisher:self.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:self.database.clone(),opa:self.opa.clone(),roles:self.roles.clone(),workers:self.workers.clone(),routing:self.routing.clone(),local_bearer:None,local_runtime:None};
+        let context=Runtime {signup:None,tenant_billing:None,billing_portal:None,execution_publisher:self.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:self.database.clone(),opa:self.opa.clone(),roles:self.roles.clone(),workers:self.workers.clone(),routing:self.routing.clone(),local_bearer:None,local_runtime:None};
         self.loops.billing=Some(super::billing_worker::Worker::start(context,identity,options,stripe,cluster,marketing)?);Ok(())
     }
 
@@ -244,7 +244,7 @@ impl<A> Runtime<A> {
         options.validate()?;
         if self.loops.funnel.is_some(){return Err(Error::Conflict);}
         let context=Runtime {
-            tenant_billing:None,billing_portal:None,execution_publisher:self.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),
+            signup:None,tenant_billing:None,billing_portal:None,execution_publisher:self.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),
             database:self.database.clone(),opa:self.opa.clone(),roles:self.roles.clone(),workers:self.workers.clone(),routing:self.routing.clone(),
             local_bearer:None,local_runtime:None,
         };
@@ -262,7 +262,7 @@ impl<A> Runtime<A> {
         }, "cronjobs:write").map_err(|r| if r.status==503 {Error::Unavailable}else{Error::Forbidden})?;
         if self.loops.cron_reconcile.contains_key(&tenant) { return Err(Error::Conflict); }
         let context = Runtime {
-            tenant_billing:None,billing_portal:None,execution_publisher:self.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),
+            signup:None,tenant_billing:None,billing_portal:None,execution_publisher:self.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),
             database:self.database.clone(),opa:self.opa.clone(),roles:self.roles.clone(),workers:self.workers.clone(),
             routing:self.routing.clone(),local_bearer:None,local_runtime:None,
         };
@@ -282,7 +282,7 @@ impl<A> Runtime<A> {
         let binding = self.authorize_rule_workspace(identity.as_ref(), workspace)?;
         if self.loops.ralph.contains_key(workspace) { return Err(Error::Conflict); }
         let context = Runtime {
-            tenant_billing:None,billing_portal:None,execution_publisher: self.execution_publisher.clone(),
+            signup:None,tenant_billing:None,billing_portal:None,execution_publisher: self.execution_publisher.clone(),
             loops: Default::default(), mcp: None, authentication: (),
             database: self.database.clone(), opa: self.opa.clone(), roles: self.roles.clone(),
             workers: self.workers.clone(), routing: self.routing.clone(),
@@ -303,7 +303,7 @@ impl<A> Runtime<A> {
         let binding = self.authorize_rule_workspace(identity.as_ref(), workspace)?;
         if self.loops.cronjobs.contains_key(workspace) { return Err(Error::Conflict); }
         let context = Runtime {
-            tenant_billing:None,billing_portal:None,execution_publisher: self.execution_publisher.clone(),
+            signup:None,tenant_billing:None,billing_portal:None,execution_publisher: self.execution_publisher.clone(),
             loops: Default::default(), mcp: None, authentication: (),
             database: self.database.clone(), opa: self.opa.clone(), roles: self.roles.clone(),
             workers: self.workers.clone(), routing: self.routing.clone(),
@@ -323,7 +323,7 @@ impl<A> Runtime<A> {
         let binding = self.authorize_rule_workspace(identity.as_ref(), workspace)?;
         if self.loops.cron.contains_key(workspace) { return Err(Error::Conflict); }
         let context = Runtime {
-            tenant_billing:None,billing_portal:None,execution_publisher: self.execution_publisher.clone(),
+            signup:None,tenant_billing:None,billing_portal:None,execution_publisher: self.execution_publisher.clone(),
             loops: Default::default(), mcp: None, authentication: (),
             database: self.database.clone(), opa: self.opa.clone(), roles: self.roles.clone(),
             workers: self.workers.clone(), routing: self.routing.clone(),
@@ -353,7 +353,7 @@ impl<A> Runtime<A> {
             return Err(Error::Conflict);
         }
         let context = Runtime {
-            tenant_billing:None,billing_portal:None,execution_publisher: self.execution_publisher.clone(),
+            signup:None,tenant_billing:None,billing_portal:None,execution_publisher: self.execution_publisher.clone(),
             loops: Default::default(),
             mcp: None,
             authentication: (),
@@ -503,7 +503,7 @@ impl<A> Runtime<A> {
             publisher.publish(task)
         };
         let authorization = Runtime {
-            tenant_billing:None,billing_portal:None,execution_publisher: self.execution_publisher.clone(),
+            signup:None,tenant_billing:None,billing_portal:None,execution_publisher: self.execution_publisher.clone(),
             loops: Default::default(), mcp: None, authentication: (),
             database: self.database.clone(), opa: self.opa.clone(), roles: self.roles.clone(),
             workers: self.workers.clone(), routing: self.routing.clone(),
@@ -584,7 +584,7 @@ impl<A> Runtime<A> {
   options.validate()?;
   let owner=super::queue_runs::authorize(identity.as_ref(),&super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},"tasks:write").map_err(|_|Error::Forbidden)?;
   if self.loops.reapers.contains_key(&owner.0){return Err(Error::Conflict);}
-  let context=Runtime{tenant_billing:None,billing_portal:None,execution_publisher:self.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:self.database.clone(),opa:self.opa.clone(),roles:self.roles.clone(),workers:self.workers.clone(),routing:self.routing.clone(),local_bearer:None,local_runtime:None};
+  let context=Runtime{signup:None,tenant_billing:None,billing_portal:None,execution_publisher:self.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:self.database.clone(),opa:self.opa.clone(),roles:self.roles.clone(),workers:self.workers.clone(),routing:self.routing.clone(),local_bearer:None,local_runtime:None};
   let tenant=owner.0.clone();let recovery=options.recovery.clone();
   let worker=super::reaper_worker::Worker::start(options,move|stop|{
    let check=||!stop.load(std::sync::atomic::Ordering::Acquire)&&super::queue_runs::authorize(identity.as_ref(),&super::loop_http::Services{database:&context.database,opa:&context.opa,roles:&context.roles},"tasks:write").ok().as_ref()==Some(&owner);

@@ -44,6 +44,7 @@ struct KnativeCleanup {
 }
 
 pub struct Application {
+    signup: Option<codetether_api::postgres::signup_runtime::Settings>,
     registry: Option<codetether_api::redis::Client>,
     reaper:Option<(std::path::PathBuf,codetether_api::postgres::reaper_worker::Options)>,
     cleanup: Option<KnativeCleanup>,
@@ -356,7 +357,9 @@ impl Application {
             None
         };
         let local_agent=optional("CODETETHER_LOCAL_AGENT_CONFIG")?.map(|path|codetether_api::postgres::agent_runtime_config::Settings::load(Path::new(&path))).transpose().map_err(str::to_owned)?;
+        let signup = optional("CODETETHER_SIGNUP_CONFIG_FILE")?.map(|path| codetether_api::postgres::signup_runtime::Settings::load(Path::new(&path))).transpose().map_err(str::to_owned)?;
         Ok(Self {
+            signup,
             registry: registry_configuration()?,
             reaper,
             cleanup,
@@ -386,6 +389,7 @@ impl Application {
     ) -> Result<Runtime<codetether_api::postgres::authentication::Authentication>, String> {
         let local_runtime=self.local_agent.map(|settings|codetether_api::postgres::agent_runtime::Runtime::new(settings.into_config(database.clone()))).transpose().map_err(|_|"local agent runtime initialization failed")?;
         let mut runtime = Runtime {
+            signup: self.signup,
             tenant_billing:self.tenant_billing,
             billing_portal: self.billing_portal,
             authentication: codetether_api::postgres::authentication::Authentication {

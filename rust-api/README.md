@@ -6290,10 +6290,9 @@ The normal coordinator then reserves and sends the realm import and links the
 tenant. Enrollment and realm provisioning are separate durable stages; failure
 after enrollment retains the pending user for recovery.
 
-This is the signup service entry point, not yet a public HTTP route. HTTP intake
-still needs request validation/rate limits, persistent attempt identifiers,
-initial Vault writes, and deployment configuration. The existing Python signup
-route remains until that wiring and the optional DNS/instance stages are migrated.
+The configured native HTTP route uses this service through the retained-bundle
+workflow described below. The Python signup route remains while DNS/instance
+stages and deployment cutover are unfinished.
 The focused PostgreSQL provisioning test covers enrollment rollback, concurrent
 replay, account conflicts, and the complete Vault-backed signup service flow.
 
@@ -6309,8 +6308,8 @@ an error. Credential-bearing input and attempt types do not implement Debug or
 serialization; access to their secrets is explicit.
 
 The attempt must be retained durably, with credentials in Vault, before starting
-external provisioning. Reconstructing a new attempt is not a retry. HTTP mounting,
-that persistence step, and rate limiting remain unfinished.
+external provisioning. Reconstructing a new attempt is not a retry; the native
+HTTP intake recovers the original reservation before provisioning.
 
 Provisioning requests now carry a typed plan through enrollment, the operation
 journal, and tenant creation. The authorization callback must authorize that
@@ -6339,9 +6338,8 @@ bundles stay in Vault and are not included in the provisioning journal.
 The storage round-trip and lost-response recovery tests are in
 `tests/tenant_signup_storage.rs`; the existing isolated live Vault test also covers
 complete signup bundles, duplicate creation, path substitution, permission
-revocation, and deletion. HTTP intake still needs to retain the reference and
-invoke the stored-attempt provisioning service before Python signup can be
-removed.
+revocation, and deletion. Native HTTP intake retains the reference and invokes
+the stored-attempt provisioning service.
 
 ### Provisioning a stored signup
 
@@ -6364,8 +6362,7 @@ malformed bundles do not fall back to another version.
 The focused PostgreSQL provisioning test exercises bundle creation, loading,
 service-token exchange, realm import, tenant linkage, and replay. It asserts a
 single realm import, preserved subject/plan, denial before enrollment, and no
-credential values in the journal. This completes the stored-attempt service path;
-public HTTP intake and its durable reference storage still need wiring.
+credential values in the journal. The native HTTP intake uses this service path.
 
 ### Retaining the initial Vault reference
 
@@ -6386,8 +6383,8 @@ Before resuming, the intake layer must check `Reservation::matches` against the
 recovered bundle and verify the submitted credentials against it. Public input
 matching alone does not authenticate a retry. If a reservation exists but its
 bundle is missing after a crash, the outcome remains unresolved; this primitive
-does not infer permission to resend a potentially completed write. HTTP request
-handling and that recovery/error response remain to be connected.
+does not infer permission to resend a potentially completed write. The HTTP
+handler returns an unavailable outcome with instructions to retain the same key.
 
 The focused PostgreSQL provisioning test covers concurrent claims, replay with
 new proposals, authorization revocation, deferred commit failure, collisions,
@@ -6409,10 +6406,60 @@ resume provisioning. Invalid/duplicate headers are rejected. Responses use
 SPA client, and login URL fields. Unknown write/commit outcomes return 503 and
 instruct callers to retry with the same key.
 
-This adapter is not yet mounted in the runtime. Startup configuration and public
-signup admission/rate limiting must be connected first. The handler's repeated
-policy callback is for authorization, not a per-call rate-limit counter. DNS and
+The runtime mounts this adapter with the configuration below. The handler's
+repeated policy callback is for authorization; admission counts a request once. DNS and
 instance stages remain separate; current success reports `identity_ready` with
 null instance fields, rather than claiming an instance was deployed. The focused
 PostgreSQL test exercises the handler's complete flow, identical replay, password
 mismatch, and invalid HTTP headers using mock Vault/Keycloak transports.
+
+
+### Enabling the native signup route
+
+Set `CODETETHER_SIGNUP_CONFIG_FILE` to an absolute operator-owned JSON file.
+Without it, `/v1/tenants/signup` returns 503 `signup_disabled`. Invalid configuration
+fails startup. The file configures local TLS gateways, token-file paths, an exact
+Vault service-credential version, permitted public plans, and a shared request quota:
+
+```json
+{
+  "vault_address": "127.0.0.1:8200",
+  "vault_token_file": "/run/secrets/signup-vault-token",
+  "vault_mount": "secret",
+  "keycloak_address": "127.0.0.1:8080",
+  "keycloak_gateway_token_file": "/run/secrets/keycloak-gateway-token",
+  "service_secret_version": "/v1/secret/data/service/keycloak?version=1",
+  "service_realm": "master",
+  "service_client": "provisioner",
+  "domain": "example.test",
+  "public_keycloak_origin": "https://auth.example.test",
+  "web_redirects": ["https://app.example.test/api/auth/callback/keycloak"],
+  "web_origins": ["https://app.example.test"],
+  "mobile_redirects": ["codetether://callback/app"],
+  "allowed_plans": ["free"],
+  "requests_per_minute": 10
+}
+```
+
+The Vault service record must contain its credential in the string field `value`.
+The configured gateways must supply TLS to their upstream services. Token files
+are read at startup and never included in diagnostics. Plan parsing does not
+establish payment: only explicitly listed plans may use this public route.
+
+OPA checks the existing `auth:register` action at each authorization boundary
+using an explicit anonymous subject and a signup resource. Request claims never
+supply roles or an authenticated identity. Denial or an unavailable OPA blocks
+provisioning. The configured origin list rejects foreign browser origins and
+permits preflight only for POST with Content-Type and Idempotency-Key. Responses
+for an allowed browser origin include CORS headers, including errors.
+
+Migration 130 adds a single database-backed quota shared by all API processes.
+It uses the database clock and counts POST requests once before the handler;
+exhaustion returns 429 with `Retry-After: 60`. Preflights do not consume quota.
+This is a deployment-wide limit, not a client-IP limit; it makes no trust
+assumptions about forwarded IP headers. Database failures deny admission.
+
+Validation covers configuration rejection, disabled routing through the real
+application host, configured signup with mock OPA/Vault/Keycloak, CORS preflight,
+policy denial, shared quota concurrency, expiry, and commit failure. This does
+not complete DNS/instance provisioning or the deployment switch from Python.

@@ -996,3 +996,6 @@ pub mod tenant_signup_stored;
 pub mod signup_intake;
 
 pub mod tenant_signup_http;
+
+pub mod signup_admission;
+pub mod signup_runtime;
