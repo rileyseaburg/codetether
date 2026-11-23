@@ -560,3 +560,5 @@ pub mod token_pricing_write;
 pub mod token_credits;
 
 pub mod token_budget;
+
+pub mod transcript_ingest;

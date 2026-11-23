@@ -2298,6 +2298,7 @@ fn exercise_conversation_runtime(
         local_runtime: None,
     };
     exercise_finops_costs(db, &runtime, now);
+    exercise_external_ingest(db, &runtime, now);
     exercise_workflow_monitor(db, &runtime, now);
     exercise_analytics_reports(db, &runtime, now);
     exercise_crash_reports(db, &runtime, now);
@@ -8831,4 +8832,40 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
         422
     );
     connection.batch("DELETE FROM token_usage WHERE provider='anomaly-test'; DELETE FROM daily_cost_snapshots WHERE provider='anomaly-test'; DELETE FROM cost_alerts WHERE tenant_id='t1' AND title='Cost anomaly: cost_jump'").unwrap();
+}
+
+fn exercise_external_ingest<A: codetether_api::postgres::conversation_runtime::Authenticate>(
+    db: &Database,
+    runtime: &codetether_api::postgres::conversation_runtime::Runtime<A>,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{http::{Header,Request},json::{self,Value}};
+    let request=|path:&str,body:&str|Request {method:"POST".into(),target:path.into(),body:body.as_bytes().to_vec(),trailers:vec![],headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}]};
+    let path="/v1/agent/workspaces/w1/sessions/external-ingest-test/ingest";
+    let body=r#"{"source":" vscode ","worker_id":"informational-only","session":{"title":"Imported chat","created":1735689600000,"projectID":"project","path":"/one","summary":{"topic":"Rust"}},"messages":[{"id":"external-message-test","info":{"role":"assistant","model":{"providerID":"test","modelID":"model"}},"parts":[{"type":"text","text":"Imported content"}],"tokens":{"input":10},"toolCalls":[{"id":"tool"}]}]}"#;
+    for _ in 0..2 {
+        let response=runtime.handle(&request(path,body),now).unwrap();
+        assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+        let Value::Object(result)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};
+        assert_eq!(result["source"],Value::String("vscode".into()));
+        assert_eq!(result["messages_ingested"],Value::from(1_u64));
+    }
+    let mut connection=db.connect();
+    assert_eq!(connection.query("SELECT tenant_id,title,project_id,directory,summary->>'source',summary->>'worker_id' FROM sessions WHERE id='external-ingest-test'",&[]).unwrap().rows,vec![vec![Some("t1".into()),Some("Imported chat".into()),Some("project".into()),Some("/one".into()),Some("vscode".into()),Some("informational-only".into())]]);
+    assert_eq!(connection.query("SELECT role,content,model,tool_calls->0->>'id' FROM session_messages WHERE id='external-message-test'",&[]).unwrap().rows,vec![vec![Some("assistant".into()),Some("Imported content".into()),Some("test/model".into()),Some("tool".into())]]);
+    assert_eq!(connection.query("SELECT count(*)::text FROM token_usage WHERE session_id='external-ingest-test'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(connection.query("SELECT extract(epoch FROM created_at)::bigint::text FROM sessions WHERE id='external-ingest-test'",&[]).unwrap().rows,vec![vec![Some("1735689600".into())]]);
+    assert_eq!(runtime.handle(&request("/v1/agent/codebases/w1/sessions/external-ingest-test/ingest",body),now).unwrap().status,200);
+    let generated=runtime.handle(&request(path,r#"{"messages":[{"role":"user","content":"New id"}]}"#),now).unwrap();
+    assert_eq!(generated.status,200);
+    assert_eq!(connection.query("SELECT count(*)::text FROM session_messages WHERE session_id='external-ingest-test'",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+    let foreign="/v1/agent/workspaces/w2/sessions/foreign-ingest-test/ingest";
+    assert_eq!(runtime.handle(&request(foreign,body),now).unwrap().status,403);
+    let conflicting="/v1/agent/workspaces/w1/sessions/other-ingest-test/ingest";
+    assert_eq!(runtime.handle(&request(conflicting,body),now).unwrap().status,403);
+    assert_eq!(connection.query("SELECT session_id FROM session_messages WHERE id='external-message-test'",&[]).unwrap().rows,vec![vec![Some("external-ingest-test".into())]]);
+    assert_eq!(runtime.handle(&request(path,r#"{"messages":[{"session_id":"foreign"}]}"#),now).unwrap().status,422);
+    let mut anonymous=request(path,body);anonymous.headers.clear();
+    assert_eq!(runtime.handle(&anonymous,now).unwrap().status,401);
+    connection.batch("DELETE FROM session_messages WHERE session_id IN ('external-ingest-test','other-ingest-test'); DELETE FROM sessions WHERE id IN ('external-ingest-test','other-ingest-test')").unwrap();
 }

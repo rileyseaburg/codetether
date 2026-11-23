@@ -141,6 +141,7 @@ impl<A: Authenticate> Runtime<A> {
         let token_pricing = path == super::token_pricing::PATH;
         let token_credits = path == super::token_credits::PATH;
         let token_budget = path == super::token_budget::PATH;
+        let transcript_ingest = super::transcript_ingest::route(path).is_some();
         let token_recent = path == super::token_recent::PATH;
         let finops_anomalies = path == super::finops_anomalies::PATH;
         let budget_check = path == super::finops_guard::PATH;
@@ -192,6 +193,7 @@ impl<A: Authenticate> Runtime<A> {
             && !token_pricing
             && !token_credits
             && !token_budget
+            && !transcript_ingest
             && !token_recent
             && !finops_anomalies
             && !budget_check
@@ -248,6 +250,11 @@ impl<A: Authenticate> Runtime<A> {
             return Some(super::token_budget::handle(request, &identity, super::loop_http::Services {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
             }));
+        }
+        if transcript_ingest {
+            return Some(super::transcript_ingest::handle(request, &identity, super::loop_http::Services {
+                database: &self.database, opa: &self.opa, roles: &self.roles,
+            }, now));
         }
         if token_recent {
             return Some(super::token_recent::handle(request, &identity, super::loop_http::Services {

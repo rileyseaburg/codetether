@@ -1235,3 +1235,17 @@ while preserving the original directory/project metadata, matching the existing
 upsert contract. PostgreSQL integration checks cover those updates and rejected
 worker/tenant forgeries. Native readers use PostgreSQL as the durable source;
 this route does not require the legacy in-memory bridge or Redis snapshots.
+
+External transcripts are accepted by native
+`POST /v1/agent/workspaces/{workspace}/sessions/{session}/ingest` (also the
+`codebases` alias). Verified identity and `sessions:write` authorization bind
+all writes to the workspace tenant. Optional session metadata, source and worker
+labels, message-field aliases, and generated IDs for messages without IDs are
+supported. Worker labels are descriptive metadata and grant no authority.
+Requests are bounded to 1 MiB and 4096 messages. Supplied message IDs allow
+replay; missing IDs get new UUIDs per request. Imports do not charge token usage
+or update worker caches. PostgreSQL errors return explicit failure with the
+number of committed messages and an uncertain-commit flag; a session or earlier
+messages can already have committed. The Python ingestion route/model and its
+superseded mocked tests are removed. Integration tests exercise durable imports,
+replays, millisecond timestamps, generated IDs, and ownership conflicts.
