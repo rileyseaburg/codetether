@@ -262,6 +262,7 @@ impl<A: Authenticate> Runtime<A> {
         let token_credits = path == super::token_credits::PATH;
         let billing_portal = matches!(path, super::billing_portal_http::PATH | super::billing_portal_http::CHECKOUT_PATH | super::tenant_portal::PATH | super::tenant_checkout::PATH);
         let user_profile = path == super::user_profile::PATH;
+        let user_api_keys = super::user_api_keys::recognizes(path);
         let user_billing_status = path == super::user_billing_status::PATH;
         let tenant_subscription_write = matches!(path, super::tenant_subscription_write::CANCEL | super::tenant_subscription_write::CHANGE);
         let tenant_setup = path == super::tenant_setup::PATH;
@@ -356,6 +357,7 @@ impl<A: Authenticate> Runtime<A> {
             && !token_credits
             && !billing_portal
             && !user_profile
+            && !user_api_keys
             && !user_billing_status
             && !tenant_subscription_write
             && !tenant_setup
@@ -418,6 +420,9 @@ impl<A: Authenticate> Runtime<A> {
         }
         if billing_portal {
             return Some(super::billing_portal_http::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},now,self.billing_portal.as_ref()));
+        }
+        if user_api_keys {
+            return Some(super::user_api_keys::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));
         }
         if user_profile {
             return Some(super::user_profile::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));

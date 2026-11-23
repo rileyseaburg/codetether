@@ -20206,6 +20206,7 @@ fn native_user_profile_checks_owner_tenant_and_live_authority() {
     c.batch("UPDATE users SET tenant_id='profile-tenant' WHERE id='profile-user'").unwrap();
     c.batch("UPDATE users SET status='suspended' WHERE id='profile-user'").unwrap();
     assert_eq!(call("GET",user_profile::PATH,&identity("profile-tenant",false)).status,404);
+    exercise_user_api_keys(&db,&config,&opa);
     exercise_atomic_password_reset(&db,&config);
     exercise_password_reset_http(&db,&config,&opa);
     exercise_password_reset_issuance(&db,&config);
@@ -20375,4 +20376,47 @@ fn exercise_password_reset_delivery(db:&Database,config:&codetether_api::postgre
     while worker.is_running() {assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(5));}
     assert_eq!(worker.status().unwrap().halted,Some(Error::Forbidden));worker.shutdown().unwrap();
 
+}
+
+
+fn exercise_user_api_keys(db:&Database,config:&codetether_api::postgres::usage::Config,opa:&codetether_api::policy::Opa) {
+    use codetether_api::{http::{Request,Header},json::{self,Object,Value},policy::{access::IdentityVerifier,input::RoleConfig},postgres::{user_api_keys,loop_http::Services},protocol::rpc::tasks::AccessError};
+    use std::cell::Cell;
+    struct Identity{user:Object,calls:Cell<u32>,revoke:bool}
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{self.calls.set(self.calls.get()+1);if self.revoke&&self.calls.get()>1{Err(AccessError::Forbidden)}else{Ok(self.user.clone())}}}
+    let identity=|tenant:&str,revoke|{let Value::Object(mut user)=json::parse(r#"{"user_id":"profile-user","auth_source":"keycloak","roles":["viewer"],"scopes":[]}"#).unwrap()else{panic!()};user.insert("tenant_id".into(),Value::String(tenant.into()));Identity{user,calls:Cell::new(0),revoke}};
+    let call=|method:&str,path:&str,body:&str,id:&Identity|user_api_keys::handle(&Request{method:method.into(),target:path.into(),headers:vec![Header{name:"content-type".into(),value:b"application/json".to_vec()}],trailers:vec![],body:body.as_bytes().to_vec()},id,Services{database:config,opa,roles:&RoleConfig::default()});
+    let mut c=db.connect();c.batch("UPDATE users SET status='active' WHERE id='profile-user'").unwrap();
+    let create=r#"{"name":"workstation","expires_in_days":7}"#;
+    assert_eq!(call("POST",user_api_keys::PATH,create,&identity("foreign-tenant",false)).status,404);
+    assert_eq!(call("POST",user_api_keys::PATH,create,&identity("profile-tenant",true)).status,403);
+    assert_eq!(c.query("SELECT count(*) FROM api_keys",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    let created=call("POST",user_api_keys::PATH,create,&identity("profile-tenant",false));assert_eq!(created.status,200,"{}",String::from_utf8_lossy(&created.body));
+    assert!(created.headers.iter().any(|(k,v)|k=="Cache-Control"&&v=="no-store"));
+    let Value::Object(key)=json::parse(std::str::from_utf8(&created.body).unwrap()).unwrap()else{panic!()};
+    let Value::String(raw)=&key["key"]else{panic!()};let Value::String(id)=&key["id"]else{panic!()};
+    assert!(raw.starts_with("ct_"));assert_eq!(raw.len(),46);
+    let saved=c.query("SELECT key_hash=encode(digest($1,'sha256'),'hex'),key_prefix=left($1,11),expires_at>clock_timestamp()+interval '6 days',scopes::text FROM api_keys WHERE id=$2",&[Some(raw),Some(id)]).unwrap();
+    assert_eq!(saved.rows[0],vec![Some("t".into()),Some("t".into()),Some("t".into()),Some("{tasks:read,tasks:write}".into())]);
+    let list=call("GET",user_api_keys::PATH,"",&identity("profile-tenant",false));assert_eq!(list.status,200);let body=String::from_utf8(list.body).unwrap();assert!(!body.contains(raw));assert!(!body.contains("key_hash"));assert!(body.contains(id));
+    assert_eq!(call("GET",user_api_keys::PATH,"",&identity("profile-tenant",true)).status,403);
+    assert_eq!(call("POST",user_api_keys::PATH,r#"{"name":"bad","expires_in_days":-1}"#,&identity("profile-tenant",false)).status,422);
+    let mut api=identity("profile-tenant",false);api.user.insert("auth_source".into(),Value::String("api_key".into()));
+    assert_eq!(call("GET",user_api_keys::PATH,"",&api).status,403);
+    api.user.insert("scopes".into(),Value::Array(vec![Value::String("api_keys:*".into())]));
+    assert_eq!(call("GET",user_api_keys::PATH,"",&api).status,200);
+    assert_eq!(call("POST",user_api_keys::PATH,create,&api).status,403);
+    api.user.remove("auth_source");api.user.insert("api_key_scopes".into(),Value::Array(vec![Value::String("api_keys:*".into())]));
+    assert_eq!(call("POST",user_api_keys::PATH,create,&api).status,403);
+    let path=format!("{}/{id}",user_api_keys::PATH);
+    c.batch("INSERT INTO users(id,email,password_hash,tenant_id,status) VALUES('other-key-owner','other-key@example.test','unused','profile-tenant','active')").unwrap();
+    let mut other=identity("profile-tenant",false);other.user.insert("user_id".into(),Value::String("other-key-owner".into()));
+    assert_eq!(call("DELETE",&path,"",&other).status,404);
+    let other_list=call("GET",user_api_keys::PATH,"",&other);assert_eq!(other_list.status,200);assert_eq!(other_list.body,b"[]");
+    assert_eq!(call("DELETE",&path,"",&identity("foreign-tenant",false)).status,404);
+    assert_eq!(call("DELETE",&path,"",&identity("profile-tenant",true)).status,403);
+    assert_eq!(c.query("SELECT status FROM api_keys WHERE id=$1",&[Some(id)]).unwrap().rows[0][0].as_deref(),Some("active"));
+    assert_eq!(call("DELETE",&path,"",&identity("profile-tenant",false)).status,200);
+    assert_eq!(c.query("SELECT status FROM api_keys WHERE id=$1",&[Some(id)]).unwrap().rows[0][0].as_deref(),Some("revoked"));
+    assert_eq!(call("DELETE","/v1/users/api-keys/missing","",&identity("profile-tenant",false)).status,404);
 }

@@ -7166,3 +7166,28 @@ cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test postgre
 cd web
 npx jest --config jest.reset-password.config.cjs --runInBand
 ```
+
+## Account API-key management
+
+The native API owns `GET`/`POST /v1/users/api-keys` and
+`DELETE /v1/users/api-keys/{id}`. Requests require a verified identity, a matching
+active durable account and live OPA authorization. Each operation stays scoped
+to that account, including administrators. The `user_api_keys` policy resource
+allows account holders to manage their own keys; API-key callers additionally
+need the corresponding scope and cannot create new keys.
+
+Creation accepts `name`, optional `scopes` (default `tasks:read`, `tasks:write`),
+and optional positive `expires_in_days` (at most 36500). Names are bounded to
+256 bytes and scope arrays to 64 entries. PostgreSQL generates 32 random bytes
+for the `ct_` credential and stores only its SHA-256 hash and display prefix.
+The full credential appears only in the creation response. Listing projects
+metadata without hashes or raw keys; deletion revokes the key. Responses disable
+caching. A final identity/OPA check occurs before commit, so authorization loss
+rolls back creation or revocation. A lost commit acknowledgement reports an
+uncertain outcome without retrying credential creation.
+
+The replaced Python API-key management routes and their request/response models
+are removed. Native production credential selection still accepts Keycloak and
+SPIFFE only; accepting these database API keys is a remaining authentication
+migration task. The management integration test injects verified identities and
+does not claim end-to-end API-key authentication coverage.

@@ -62,6 +62,7 @@ reasons contains "no matching role permission" if {
     not input.action in data.public_endpoints
     not self_billing
     not self_profile
+    not self_api_keys
 }
 
 reasons contains "tenant mismatch" if {
@@ -103,5 +104,19 @@ self_profile if {
 
 allow if {
     self_profile
+    provenance.allow
+}
+
+# Account holders manage only their own keys. API-key callers still need scopes.
+self_api_keys if {
+    input.action in {"api_keys:read", "api_keys:write", "api_keys:delete"}
+    input.resource.type == "user_api_keys"
+    input.resource.owner_id == input.user.user_id
+    input.user.user_id != ""
+    input.user.auth_source in {"keycloak", "self-service", "api_key"}
+}
+
+allow if {
+    self_api_keys
     provenance.allow
 }
