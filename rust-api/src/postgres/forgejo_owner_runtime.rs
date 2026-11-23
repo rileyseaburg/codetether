@@ -26,6 +26,25 @@ pub struct Observation<'a> {
     pub attempt: u64,
     pub task: &'a str,
 }
+pub struct StepOptions<'a> {
+    pub workspace: &'a str,
+    pub worker: &'a str,
+    pub model: &'a str,
+    pub attempt: u64,
+}
+#[derive(Debug, PartialEq, Eq)]
+pub enum Step {
+    WaitingForWriter,
+    Reviewing {
+        completed: usize,
+        total: usize,
+        active: usize,
+    },
+    Finished {
+        verdict: String,
+    },
+    Cancelled,
+}
 struct Authorization<'a, A> {
     runtime: &'a Runtime<A>,
     scope: &'a Scope<'a>,
@@ -118,6 +137,149 @@ impl<A: Authenticate> Authorization<'_, A> {
     }
 }
 impl<A: Authenticate> Runtime<A> {
+    /// One restartable progression tick; the caller schedules subsequent ticks.
+    pub fn advance_forgejo_owner(
+        &self,
+        scope: &Scope<'_>,
+        client: &Client,
+        options: &StepOptions<'_>,
+        credential: &Request,
+    ) -> Result<Step, Error> {
+        use super::{
+            forgejo_chunk_result::State,
+            forgejo_owner_progress::{self, Progress},
+        };
+        if client.repository() != scope.repository {
+            return Err(Error::Invalid);
+        }
+        let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?.to_owned();
+        let auth = Authorization {
+            runtime: self,
+            scope,
+            workspace: options.workspace,
+            request: credential,
+            subject,
+        };
+        let load = || {
+            forgejo_owner_progress::load(&self.database, scope, options.attempt, |owner| {
+                auth.check(owner, &auth.workspace()?)
+            })
+        };
+        let mut progress = load()?;
+        if matches!(progress, Progress::Prepare) {
+            let prepared = self.prepare_forgejo_owner(
+                scope,
+                options.workspace,
+                client,
+                &forgejo_review_prepare::Options {
+                    worker: options.worker,
+                    attempt: options.attempt,
+                },
+                credential,
+            )?;
+            if prepared == forgejo_review_prepare::Outcome::WaitingForWriter {
+                return Ok(Step::WaitingForWriter);
+            }
+            progress = load()?;
+        }
+        match progress {
+            Progress::Cancelled => return Ok(Step::Cancelled),
+            Progress::Published(verdict) => return Ok(Step::Finished { verdict }),
+            Progress::Staged(_) => (),
+            Progress::Ready {
+                total,
+                admitted,
+                cancelled_chunks,
+            } => {
+                let mut completed = 0;
+                let mut pending = Vec::new();
+                let mut blocked = cancelled_chunks;
+                if !blocked {
+                    for (index, id) in &admitted {
+                        match self.observe_forgejo_chunk(
+                            scope,
+                            client,
+                            &Observation {
+                                workspace: options.workspace,
+                                attempt: options.attempt,
+                                task: id,
+                            },
+                            credential,
+                        )? {
+                            State::Pending => pending.push(*index),
+                            State::Approved | State::ChangesRequested => completed += 1,
+                            State::Blocked => {
+                                blocked = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if blocked {
+                    self.cancel_forgejo_owner(
+                        scope,
+                        options.workspace,
+                        options.attempt,
+                        true,
+                        credential,
+                    )?;
+                } else if completed != total {
+                    // Drain the current batch before admitting the next two chunks.
+                    let indices = if pending.is_empty() {
+                        ((admitted.len() + 1)..=(admitted.len() + 2).min(total)).collect::<Vec<_>>()
+                    } else {
+                        pending
+                    };
+                    for index in &indices {
+                        self.dispatch_forgejo_chunk(
+                            scope,
+                            client,
+                            &forgejo_chunk_admission::Options {
+                                user: &auth.subject,
+                                workspace: options.workspace,
+                                model: options.model,
+                                attempt: options.attempt,
+                                index: *index,
+                            },
+                            credential,
+                        )?;
+                    }
+                    return Ok(Step::Reviewing {
+                        completed,
+                        total,
+                        active: indices.len(),
+                    });
+                }
+                self.stage_forgejo_review(
+                    scope,
+                    client,
+                    options.workspace,
+                    options.attempt,
+                    credential,
+                )?;
+            }
+            Progress::Prepare => return Err(Error::Conflict),
+        }
+        let Progress::Staged(verdict) = load()? else {
+            return Err(Error::Conflict);
+        };
+        self.publish_forgejo_owner_review(
+            scope,
+            client,
+            options.workspace,
+            options.attempt,
+            credential,
+        )?;
+        self.finish_forgejo_owner(
+            scope,
+            client,
+            options.workspace,
+            options.attempt,
+            credential,
+        )?;
+        Ok(Step::Finished { verdict })
+    }
     /// Returns the number of cancelled chunks and whether all notifications succeeded.
     /// Pausing automation never prevents an authorized cancellation.
     pub fn cancel_forgejo_owner(

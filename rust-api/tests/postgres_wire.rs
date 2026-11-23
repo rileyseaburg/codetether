@@ -2574,6 +2574,7 @@ fn exercise_conversation_runtime(
 
     exercise_forgejo_worker(db, &runtime);
     exercise_forgejo_review_owner(db, &runtime);
+    exercise_forgejo_owner_progress(db, &runtime);
     calls.store(0, Ordering::SeqCst);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -14192,4 +14193,85 @@ fn forgejo_owner_cancellation_fences_chunk_runs() {
     assert_eq!(cancel::cancel(&config,&scope,1,false,&now,|_|Ok(())).unwrap().len(),2);
     assert_eq!(c.query("SELECT t.status,t.error,d.state FROM tasks t JOIN forgejo_review_decisions d ON d.owner_task_id=t.id",&[]).unwrap().rows,
         vec![vec![Some("cancelled".into()),Some("review_cancelled_or_stale".into()),Some("cancelled".into())]]);
+}
+
+fn exercise_forgejo_owner_progress<A: codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>) {
+    use codetether_api::{postgres::{forgejo_owner_runtime::{Step,StepOptions},forgejo_review_snapshot::Scope,execution_claim::Error},forgejo::client::Client,http::{Request,Header},json::{self,Value}};
+    use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+    let mut c=db.connect();
+    let added=c.query("INSERT INTO users(id,email,password_hash,tenant_id,status,tasks_limit,concurrency_limit) VALUES('test','progress@example.test','unused','t1','active',1000,1000) ON CONFLICT(id) DO NOTHING",&[]).unwrap().command=="INSERT 0 1";
+    c.batch(r#"INSERT INTO workers(worker_id,name,tenant_id,capabilities) VALUES('progress-worker','progress-worker','t1','["review-readonly"]')"#).unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let client=Client::new(listener.local_addr().unwrap(),"synthetic","owner/repo",1).unwrap();
+    let stop=Arc::new(AtomicBool::new(false));let stopped=stop.clone();
+    let server=std::thread::spawn(move || {
+        let deadline=std::time::Instant::now()+Duration::from_secs(60);
+        let (mut diffs,mut reviews,mut statuses)=(0,0,0);
+        while !stopped.load(Ordering::SeqCst) {
+            assert!(std::time::Instant::now()<deadline,"progress fixture timed out");
+            let socket=match listener.accept() {
+                Ok((socket,_))=>socket,
+                Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{std::thread::sleep(Duration::from_millis(5));continue},
+                Err(e)=>panic!("{e}"),
+            };
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();
+            let path=request.target.as_str();
+            let (code,body)=if request.method=="POST" {
+                let Value::Object(mut p)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
+                let code=if path.ends_with("/pulls/9/reviews") {
+                    reviews+=1;
+                    assert_eq!(p.remove("event"),Some(Value::String("COMMENT".into())));
+                    p.insert("state".into(),Value::String("COMMENT".into()));
+                    200
+                } else {
+                    assert!(path.ends_with("/statuses/1234567890123456789012345678901234567890"));
+                    statuses+=1;
+                    let state=p.remove("state").unwrap();p.insert("status".into(),state);
+                    201
+                };
+                p.insert("id".into(),99_u64.into());
+                (code,json::encode(&Value::Object(p)))
+            } else {
+                assert_eq!(request.method,"GET");
+                (200,if path.ends_with("/pulls/9") {
+                    r#"{"number":9,"state":"open","head":{"sha":"1234567890123456789012345678901234567890","ref":"work"},"base":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"title":"Change","body":"Details","html_url":"https://forgejo.example/pr/9"}"#.into()
+                } else if path.ends_with("/pulls/9.diff") {diffs+=1;"+change\n".into()}
+                else if path.contains("/status?page=") {r#"{"sha":"","total_count":0,"statuses":[]}"#.into()}
+                else {assert!(path.contains("/reviews?page="));"[]".into()})
+            };
+            write!(reader.get_mut(),"HTTP/1.1 {code} Response\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+        (diffs,reviews,statuses)
+    });
+    let credential=Request{method:"POST".into(),target:"/internal/review-owner".into(),headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}],trailers:vec![],body:vec![]};
+    let invalid=Request{method:"POST".into(),target:"/internal/review-owner".into(),headers:vec![],trailers:vec![],body:vec![]};
+    let options=StepOptions{workspace:"w1",worker:"progress-worker",model:"provider:model",attempt:1};
+    for verdict in ["APPROVED","CHANGES_REQUESTED","BLOCKED"] {
+        let owner=format!("progress-{verdict}");
+        c.query(r#"INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES($1,'t1','T','P','working','{"source":"forgejo-review-owner","review_owner":true,"repo":"owner/repo","pr_number":9,"pr_head_sha":"1234567890123456789012345678901234567890"}')"#,&[Some(&owner)]).unwrap();
+        let scope=Scope{tenant:"t1",owner:&owner,repository:"owner/repo",number:9,head:"1234567890123456789012345678901234567890"};
+        assert!(matches!(runtime.advance_forgejo_owner(&scope,&client,&options,&invalid),Err(Error::Forbidden)));
+        for _ in 0..2 {
+            assert_eq!(runtime.advance_forgejo_owner(&scope,&client,&options,&credential).unwrap(),Step::Reviewing{completed:0,total:1,active:1});
+        }
+        assert_eq!(c.query("SELECT count(*)::text FROM forgejo_review_chunk_admissions WHERE owner_task_id=$1",&[Some(&owner)]).unwrap().rows,vec![vec![Some("1".into())]]);
+        c.query("UPDATE tasks SET status='completed',result=jsonb_build_object('reviewed_chunk_sha256',metadata->>'review_chunk_sha256','summary','Evidence','verdict',$2::text,'findings',$3::jsonb)::text WHERE metadata->>'review_owner_id'=$1",
+            &[Some(&owner),Some(verdict),Some(if verdict=="CHANGES_REQUESTED" {r#"[{"severity":"blocking","description":"Fix bounds"}]"#}else{"[]"})]).unwrap();
+        for _ in 0..2 {
+            assert_eq!(runtime.advance_forgejo_owner(&scope,&client,&options,&credential).unwrap(),Step::Finished{verdict:verdict.into()});
+        }
+        assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(&owner)]).unwrap().rows,vec![vec![Some(if verdict=="BLOCKED" {"failed"}else{"completed"}.into())]]);
+        c.query("DELETE FROM task_runs WHERE task_id IN (SELECT task_id FROM forgejo_review_chunk_admissions WHERE owner_task_id=$1)",&[Some(&owner)]).unwrap();
+        c.query("DELETE FROM tasks WHERE metadata->>'review_owner_id'=$1",&[Some(&owner)]).unwrap();
+        c.query("DELETE FROM forgejo_review_chunk_admissions WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
+        c.query("DELETE FROM forgejo_review_decisions WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
+        c.query("DELETE FROM tasks WHERE id=$1",&[Some(&owner)]).unwrap();
+    }
+    stop.store(true,Ordering::SeqCst);
+    assert_eq!(server.join().unwrap(),(3,3,3));
+    c.batch("DELETE FROM workers WHERE worker_id='progress-worker'").unwrap();
+    if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
 }

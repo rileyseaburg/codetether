@@ -3892,3 +3892,17 @@ chunk. An automation pause does not prevent an authorized cancellation. Task
 notifications happen after commit, and retries can re-send them if publication
 failed. Remote cancellation-status publication and workflow scheduling still
 need integration; local cancellation does not claim a remote status was posted.
+
+Native `advance_forgejo_owner` now connects the owner activities into one
+restartable progression tick. It derives progress from the immutable snapshot,
+admission journal, live chunk results, and staged decision. It prepares missing
+evidence, drains each batch before admitting at most two more chunks, retries
+pending-task notifications, cancels remaining chunks after a blocked result,
+then stages, publishes, and finalizes the decision. Staged publication resumes
+without dispatching more work; completed owners return their recorded verdict
+without network writes. Caller credentials and resource permissions are
+rechecked by each activity.
+
+This is the progression entry point, not a background scheduler. Owner creation,
+scheduled ticks, durable deadlines, retry signals, pending/cancelled commit
+statuses, and legacy-workflow cutover still remain.
