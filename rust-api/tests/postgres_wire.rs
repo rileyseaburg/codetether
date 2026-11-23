@@ -3015,6 +3015,13 @@ fn exercise_conversation_runtime(
         for operation in ["/claim", "/complete", "/cancel", "/requeue"] { assert!(retired.contains(operation)); }
         assert_eq!(anonymous.put_json("/mcp/v1/tasks/runtime-mcp-task",br#"{"status":"completed"}"#).unwrap().status,401);
         assert_eq!(client.put_json("/mcp/v1/tasks/unknown",b"invalid JSON").unwrap().status,410);
+        let legacy="/v1/agent/tasks/runtime-mcp-task/status";
+        let response=client.put_json(legacy,br#"{"status":"completed"}"#).unwrap();
+        assert_eq!(response.status,410);
+        assert!(String::from_utf8(response.body).unwrap().contains("task_status_setter_removed"));
+        assert_eq!(anonymous.put_json(legacy,b"{}").unwrap().status,401);
+        assert_eq!(client.get_json(legacy).unwrap().status,405);
+        assert_eq!(client.put_json("/v1/agent/tasks/unknown/status",b"invalid JSON").unwrap().status,410);
         assert_eq!(db.connect().query("SELECT status FROM tasks WHERE id='runtime-mcp-task'",&[]).unwrap().rows[0][0].as_deref(),Some("cancelled"));
 
     }

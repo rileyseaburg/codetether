@@ -8777,3 +8777,17 @@ replay, streaming authorization changes, and transaction rollback.
 
 The remaining Python session routes and status setter still need migration;
 they are not a fallback for the removed output endpoints.
+
+### Retired task status setter
+
+`PUT /v1/agent/tasks/{id}/status` now returns HTTP 410 after user authentication
+and `tasks:write` authorization, matching the retired MCP REST setter. It does
+not inspect or mutate the named task. Other methods return 405. The response
+lists claim, complete, cancel, and requeue endpoints. Workers use the native
+claim/heartbeat/release lifecycle with workload identity and the current run
+lease; assigning an arbitrary status is no longer supported.
+
+The Python status route and its unused Redis worker-mirror writer are removed.
+Native completion owns post-clone admission, PRD completion, durable notification
+records, and loop feedback. Python bridge updates used by remaining internal
+producers are still present until those producers finish migrating.

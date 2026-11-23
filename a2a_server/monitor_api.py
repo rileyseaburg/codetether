@@ -1297,23 +1297,6 @@ def _redis_key_workspace_meta(workspace_id: str) -> str:
     return f'a2a:agent:workspaces:{workspace_id}:meta'
 
 
-async def _redis_upsert_worker(worker_info: Dict[str, Any]) -> None:
-    """Best-effort: mirror worker registry to Redis so all replicas can list it."""
-    client = await _get_redis_client()
-    if not client:
-        return
-
-    worker_id = worker_info.get('worker_id')
-    if not worker_id:
-        return
-
-    try:
-        await client.sadd(_redis_key_workers_index(), worker_id)
-        await client.set(_redis_key_worker(worker_id), json.dumps(worker_info))
-    except Exception as e:
-        logger.debug(f'Failed to persist worker to Redis: {e}')
-
-
 async def _redis_list_workers() -> List[Dict[str, Any]]:
     client = await _get_redis_client()
     if not client:
@@ -3451,89 +3434,7 @@ async def log_agent_message(
 _registered_workers: Dict[str, Dict[str, Any]] = {}
 
 
-class TaskStatusUpdate(BaseModel):
-    """Task status update from worker."""
-
-    status: str
-    worker_id: str
-    session_id: Optional[str] = None
-    result: Optional[str] = None
-    error: Optional[str] = None
-
-
 # Worker profiles and agent definition CRUD are served by the native Rust API.
-
-
-@agent_router_alias.put('/tasks/{task_id}/status')
-async def update_task_status(task_id: str, update: TaskStatusUpdate):
-    """Update task status (called by workers)."""
-    bridge = get_agent_bridge()
-    if bridge is None:
-        raise HTTPException(
-            status_code=503, detail='Agent bridge not available'
-        )
-
-    from .agent_bridge import AgentTaskStatus
-
-    try:
-        status = AgentTaskStatus(update.status)
-    except ValueError:
-        raise HTTPException(
-            status_code=400, detail=f'Invalid status: {update.status}'
-        )
-
-    task = await bridge.update_task_status(
-        task_id=task_id,
-        status=status,
-        result=update.result,
-        error=update.error,
-        session_id=update.session_id,
-        worker_id=update.worker_id,
-    )
-
-    if not task:
-        raise HTTPException(status_code=404, detail='Task not found')
-
-    # Update worker last-seen
-    if update.worker_id in _registered_workers:
-        _registered_workers[update.worker_id]['last_seen'] = (
-            datetime.utcnow().isoformat()
-        )
-        await _redis_upsert_worker(_registered_workers[update.worker_id])
-    else:
-        # Best-effort: keep Redis mirror fresh even if this instance missed initial registration.
-        redis_worker = await _redis_get_worker(update.worker_id)
-        if redis_worker is not None:
-            redis_worker['last_seen'] = datetime.utcnow().isoformat()
-            await _redis_upsert_worker(redis_worker)
-
-    await monitoring_service.log_message(
-        agent_name='Task Manager',
-        content=f"Task '{task.title}' status: {update.status}",
-        message_type='system',
-        metadata={
-            'task_id': task_id,
-            'status': update.status,
-            'worker_id': update.worker_id,
-            'session_id': update.session_id,
-        },
-    )
-
-    if update.status in {'completed', 'failed', 'cancelled'}:
-        try:
-            from .github_app.task_status_hook import (
-                handle_github_app_terminal_task,
-            )
-
-            await handle_github_app_terminal_task(task_id, update.worker_id)
-        except Exception as exc:
-            logger.exception(
-                'GitHub App completion notification failed for task %s: %s',
-                task_id,
-                exc,
-            )
-
-    return {'success': True, 'task': task.to_dict()}
 
 
 # ========================================

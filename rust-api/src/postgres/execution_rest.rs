@@ -17,6 +17,7 @@ use crate::{
 };
 pub enum Route {
     List,
+    RetiredStatus,
     WorkspaceList(String),
     Task { id: String, cancel: bool },
 }
@@ -39,6 +40,10 @@ pub fn route(path: &str) -> Option<Route> {
         });
     }
     let tail = path.strip_prefix("/v1/agent/tasks/")?;
+    if let Some(raw) = tail.strip_suffix("/status") {
+        crate::conversations::worker_sync_http::segment(raw)?;
+        return Some(Route::RetiredStatus);
+    }
     let (raw, cancel) = tail
         .strip_suffix("/cancel")
         .map_or((tail, false), |id| (id, true));
@@ -67,7 +72,8 @@ pub fn handle<P: Publisher>(
 ) -> Option<Response> {
     let route = route(request.path())?;
     let cancel = matches!(route, Route::Task { cancel: true, .. });
-    let retired_update = request.method == "PUT" && request.path().starts_with("/mcp/v1/tasks/");
+    let retired_update = request.method == "PUT"
+        && (matches!(route, Route::RetiredStatus) || request.path().starts_with("/mcp/v1/tasks/"));
     let user = match identity.verify() {
         Ok(user) => user,
         Err(error) => return Some(access_failure(error)),
@@ -78,7 +84,7 @@ pub fn handle<P: Publisher>(
     if tenant.is_empty() {
         return Some(failure(403, "tenant_required"));
     }
-    let permission = if cancel || retired_update {
+    let permission = if cancel || retired_update || matches!(route, Route::RetiredStatus) {
         "tasks:write"
     } else {
         "tasks:read"
@@ -96,6 +102,11 @@ pub fn handle<P: Publisher>(
         Ok(true) => (),
         Ok(false) => return Some(failure(403, "forbidden")),
         Err(_) => return Some(failure(503, "policy_unavailable")),
+    }
+    if matches!(route, Route::RetiredStatus) && request.method != "PUT" {
+        let mut response = failure(405, "method_not_allowed");
+        response.headers.push(("Allow".into(), "PUT".into()));
+        return Some(response);
     }
     if retired_update {
         return Some(retired_status_update());
@@ -140,6 +151,7 @@ pub fn handle<P: Publisher>(
         }
         Route::List => return Some(super::execution_listing::handle(request, &store, &access)),
         Route::Task { id, .. } => id,
+        Route::RetiredStatus => return Some(retired_status_update()),
     };
     if let Err(error) = access.check(permission, &id) {
         return Some(access_failure(error));
