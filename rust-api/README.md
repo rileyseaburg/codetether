@@ -989,3 +989,14 @@ platform response, and updates only that platform's flag and timestamp.
 Missing or inaccessible conversions return 404. These queue endpoints do not
 send data to advertising services; the forwarding integration is still pending
 migration. The superseded Python queue routes have been removed.
+
+`POST /v1/analytics/identify` links identities and backfills previously unset
+user/workspace fields in one native database transaction. It requires OPA
+`analytics:write` and a verified tenant. Workspace IDs must belong to that
+tenant; identity mappings and event backfills cannot cross tenant boundaries.
+The existing globally unique anonymous-ID schema is retained: collisions with
+foreign or unowned mappings return 409 rather than taking ownership. Missing
+optional fields preserve existing values. The optional `traits` object is
+accepted but not persisted, matching the previous API. Requests are limited to
+64 KiB, string fields to 1,024 bytes, and unknown fields are rejected. Event
+tracking and page views remain in Python pending their native replacement.

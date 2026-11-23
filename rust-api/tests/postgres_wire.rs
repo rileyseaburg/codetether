@@ -7914,5 +7914,56 @@ fn exercise_analytics_reports<A: codetether_api::postgres::conversation_runtime:
     connection
         .batch("DELETE FROM analytics_conversions WHERE id::text LIKE '22222222-%'")
         .unwrap();
+    connection.batch("INSERT INTO analytics_events(event_type,anonymous_id,tenant_id,user_id) VALUES ('test','report-a','t2',NULL),('test','report-a',NULL,NULL),('test','report-a','t1','existing-user')").unwrap();
+    let mut identify = request("/v1/analytics/identify");
+    identify.method = "POST".into();
+    identify.body=br#"{"anonymous_id":"report-a","user_id":"identified-user","workspace_id":"w1","email":"identified@example.test","traits":{"accepted":true}}"#.to_vec();
+    let linked = runtime.handle(&identify, now).unwrap();
+    assert_eq!(
+        linked.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&linked.body)
+    );
+    let saved=connection.query("SELECT user_id,workspace_id,email FROM analytics_identity_map WHERE anonymous_id='report-a'",&[]).unwrap();
+    assert_eq!(
+        saved.rows[0],
+        vec![
+            Some("identified-user".into()),
+            Some("w1".into()),
+            Some("identified@example.test".into())
+        ]
+    );
+    let history=connection.query("SELECT COUNT(*)::text FROM analytics_events WHERE anonymous_id='report-a' AND user_id='identified-user' AND workspace_id='w1' AND tenant_id='t1'",&[]).unwrap();
+    assert_eq!(history.rows[0][0].as_deref(), Some("3"));
+    identify.body =
+        br#"{"anonymous_id":"report-a","user_id":"replacement","workspace_id":"w2"}"#.to_vec();
+    assert_eq!(runtime.handle(&identify, now).unwrap().status, 409);
+    identify.body = br#"{"anonymous_id":"report-b","user_id":"replacement"}"#.to_vec();
+    assert_eq!(runtime.handle(&identify, now).unwrap().status, 409);
+    let foreign = connection
+        .query(
+            "SELECT user_id FROM analytics_identity_map WHERE anonymous_id='report-b'",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(foreign.rows[0][0].as_deref(), Some("report-user"));
+    identify.body = br#"{"anonymous_id":"report-new","workspace_id":"w1"}"#.to_vec();
+    assert_eq!(runtime.handle(&identify, now).unwrap().status, 200);
+    let new=connection.query("SELECT tenant_id,(workspace_linked_at IS NOT NULL)::text,(user_linked_at IS NULL)::text FROM analytics_identity_map WHERE anonymous_id='report-new'",&[]).unwrap();
+    assert_eq!(
+        new.rows[0],
+        vec![Some("t1".into()), Some("true".into()), Some("true".into())]
+    );
+    identify.body = br#"{"anonymous_id":"report-a"}"#.to_vec();
+    assert_eq!(runtime.handle(&identify, now).unwrap().status, 200);
+    let preserved=connection.query("SELECT user_id,workspace_id,email FROM analytics_identity_map WHERE anonymous_id='report-a'",&[]).unwrap();
+    assert_eq!(preserved.rows, saved.rows);
+    let isolated = connection.query("SELECT COUNT(*)::text FROM analytics_events WHERE anonymous_id='report-a' AND tenant_id IS DISTINCT FROM 't1' AND user_id IS NULL",&[]).unwrap();
+    assert_eq!(isolated.rows[0][0].as_deref(),Some("2"));
+    let existing = connection.query("SELECT COUNT(*)::text FROM analytics_events WHERE anonymous_id='report-a' AND user_id='existing-user'",&[]).unwrap();
+    assert_eq!(existing.rows[0][0].as_deref(),Some("1"));
+    identify.headers.clear();
+    assert_eq!(runtime.handle(&identify, now).unwrap().status, 401);
     connection.batch("DELETE FROM analytics_touchpoints WHERE anonymous_id LIKE 'report-%'; DELETE FROM analytics_events WHERE anonymous_id LIKE 'report-%'; DELETE FROM analytics_identity_map WHERE anonymous_id LIKE 'report-%'; DELETE FROM analytics_funnels WHERE id LIKE 'report-%';").unwrap();
 }

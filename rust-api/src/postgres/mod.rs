@@ -518,3 +518,5 @@ pub mod workflow_monitor;
 pub mod analytics_reports;
 
 pub mod analytics_queue;
+
+pub mod analytics_identity;

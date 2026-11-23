@@ -5,14 +5,12 @@ Phase 1 of vertical integration - CodeTether owns the event stream.
 
 This module provides:
 - Event ingestion (track_event)
-- Identity stitching (identify)
 
 Endpoints:
     POST /v1/analytics/track     - Track an event
-    POST /v1/analytics/identify  - Link anonymous ID to user
     POST /v1/analytics/page      - Track page view (convenience)
 
-Funnel, attribution, and conversion queue endpoints are implemented in rust-api.
+Identity linking, funnel, attribution, and conversion queue endpoints are implemented in rust-api.
 """
 
 import hashlib
@@ -106,24 +104,6 @@ class TrackEventResponse(BaseModel):
     success: bool
     event_id: str
     message: str = 'Event tracked'
-
-
-class IdentifyRequest(BaseModel):
-    """Request to link anonymous ID to a known user."""
-    
-    anonymous_id: str = Field(..., description='Anonymous visitor ID')
-    user_id: Optional[str] = None
-    workspace_id: Optional[str] = None
-    email: Optional[str] = None
-    
-    # Additional traits to store
-    traits: Dict[str, Any] = Field(default_factory=dict)
-
-
-class IdentifyResponse(BaseModel):
-    """Response from identify call."""
-    success: bool
-    message: str
 
 
 class PageViewRequest(BaseModel):
@@ -363,69 +343,6 @@ async def track_event(
         event_id=event_id,
         message=f'Event {req.event_type} tracked',
     )
-
-
-@router.post('/identify', response_model=IdentifyResponse)
-async def identify_user(req: IdentifyRequest) -> IdentifyResponse:
-    """
-    Link an anonymous ID to a known user.
-    
-    Called when a user signs up or logs in to stitch their
-    pre-signup activity to their account.
-    """
-    pool = await get_pool()
-    if not pool:
-        raise HTTPException(status_code=503, detail='Database unavailable')
-    
-    async with pool.acquire() as conn:
-        await conn.execute(
-            '''
-            INSERT INTO analytics_identity_map (
-                anonymous_id, user_id, workspace_id, email,
-                user_linked_at, last_seen_at
-            )
-            VALUES ($1, $2, $3, $4, NOW(), NOW())
-            ON CONFLICT (anonymous_id) DO UPDATE SET
-                user_id = COALESCE(EXCLUDED.user_id, analytics_identity_map.user_id),
-                workspace_id = COALESCE(EXCLUDED.workspace_id, analytics_identity_map.workspace_id),
-                email = COALESCE(EXCLUDED.email, analytics_identity_map.email),
-                user_linked_at = CASE 
-                    WHEN EXCLUDED.user_id IS NOT NULL AND analytics_identity_map.user_id IS NULL 
-                    THEN NOW() 
-                    ELSE analytics_identity_map.user_linked_at 
-                END,
-                workspace_linked_at = CASE 
-                    WHEN EXCLUDED.workspace_id IS NOT NULL AND analytics_identity_map.workspace_id IS NULL 
-                    THEN NOW() 
-                    ELSE analytics_identity_map.workspace_linked_at 
-                END,
-                last_seen_at = NOW()
-            ''',
-            req.anonymous_id, req.user_id, req.workspace_id, req.email,
-        )
-        
-        # Backfill user_id on past events for this anonymous_id
-        if req.user_id:
-            await conn.execute(
-                '''
-                UPDATE analytics_events 
-                SET user_id = $2
-                WHERE anonymous_id = $1 AND user_id IS NULL
-                ''',
-                req.anonymous_id, req.user_id,
-            )
-        
-        if req.workspace_id:
-            await conn.execute(
-                '''
-                UPDATE analytics_events 
-                SET workspace_id = $2
-                WHERE anonymous_id = $1 AND workspace_id IS NULL
-                ''',
-                req.anonymous_id, req.workspace_id,
-            )
-    
-    return IdentifyResponse(success=True, message='Identity linked')
 
 
 @router.post('/page', response_model=TrackEventResponse)
