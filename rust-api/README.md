@@ -5779,3 +5779,20 @@ and lease validation. Users can cancel pending/assigned work through `/cancel`
 or manually retry running/failed work through `/requeue` with an idempotency
 key. Requeue revokes old leases atomically. Existing terminal results are not
 rewritten by a generic status update.
+
+MCP `get_task_updates` now reads the native tenant-scoped execution repository;
+its Python registration, dispatcher branch, and helper are removed. Optional
+`task_ids` selects up to 1,000 distinct task IDs; an omitted or empty array means
+all authorized tasks. `since_timestamp` is an exclusive cutoff applied to the
+stored `updated_at`, with explicit timezone offsets normalized to UTC. Naive
+stored timestamps are interpreted as UTC. Invalid filters fail before storage
+access, and authorization outages fail rather than returning a partial list.
+
+Responses retain `success`, `updates`, and `total`, with the legacy `task_id`,
+`description`, and `working` status fields. `updated_at` is now the durable update
+time instead of a copy of creation time. Rows are ordered by newest update first,
+then task ID. The returned snapshot is capped at 1,000 rows and includes
+`truncated`; `total` counts returned rows. If truncated, narrow the task-ID
+selection before advancing a polling cutoff. This is a current-state snapshot,
+not an event history. More than 4,096 source records or an encoded result above
+900,000 bytes fails explicitly.

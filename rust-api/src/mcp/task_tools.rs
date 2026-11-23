@@ -2,6 +2,7 @@
 //! a TaskAccess bound to the SAME verified caller and authoritative resource data.
 use super::{Request, dispatch::HandlerError};
 mod listing;
+mod updates;
 use crate::{
     execution::repository::{self, Repository},
     json::{self, Object, Value},
@@ -38,13 +39,17 @@ impl<R: Repository, A: TaskAccess> TaskTools<'_, R, A> {
         let Some(Value::String(name)) = request.params.get("name") else {
             return Err(HandlerError::InvalidParams);
         };
-        if name == "list_tasks" {
+        if matches!(name.as_str(), "list_tasks" | "get_task_updates") {
             let arguments = match request.params.get("arguments") {
                 Some(Value::Object(arguments)) => arguments.clone(),
                 None => Object::new(),
                 _ => return Err(HandlerError::InvalidParams),
             };
-            return listing::list(self, &arguments);
+            return if name == "get_task_updates" {
+                updates::list(self, &arguments)
+            } else {
+                listing::list(self, &arguments)
+            };
         }
         let permission = match name.as_str() {
             "get_task" => "tasks:read",
@@ -129,5 +134,6 @@ pub fn definitions() -> Vec<Value> {
         ),
         definition("get_task", "Read the current stored task details by ID."),
         listing::definition(),
+        updates::definition(),
     ]
 }

@@ -285,24 +285,6 @@ class MCPHTTPServer:
                 },
             },
             {
-                'name': 'get_task_updates',
-                'description': 'Poll for recent task status changes. Filter by since_timestamp (ISO format) to get only new updates, or by specific task_ids. Returns tasks sorted by updated_at descending. Use for monitoring task progress without repeatedly calling get_task.',
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'since_timestamp': {
-                            'type': 'string',
-                            'description': 'ISO timestamp to get updates since (optional)',
-                        },
-                        'task_ids': {
-                            'type': 'array',
-                            'items': {'type': 'string'},
-                            'description': 'Specific task IDs to check (optional)',
-                        },
-                    },
-                },
-            },
-            {
                 'name': 'get_current_codebase',
                 'description': "Get the current codebase context. Returns codebase_id, name, and path for the codebase this MCP server is connected to. Use this to get the correct codebase_id for task creation. If no specific codebase is set, returns the default 'global' codebase info.",
                 'inputSchema': {'type': 'object', 'properties': {}},
@@ -690,8 +672,6 @@ class MCPHTTPServer:
             elif tool_name == 'get_messages':
                 return await self._get_messages(arguments)
 
-            elif tool_name == 'get_task_updates':
-                return await self._get_task_updates(arguments)
 
 
 
@@ -1547,59 +1527,6 @@ class MCPHTTPServer:
                 for msg in recent_messages
             ],
             'total': len(recent_messages),
-        }
-
-    async def _get_task_updates(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """Get recent task updates."""
-        bridge = get_agent_bridge()
-        if bridge is None:
-            return {'error': 'Agent bridge not available'}
-
-        since_timestamp = args.get('since_timestamp')
-        task_ids = args.get('task_ids', [])
-
-        all_tasks = await bridge.list_tasks()
-
-        if task_ids:
-            tasks = [t for t in all_tasks if t.id in task_ids]
-        else:
-            tasks = all_tasks
-
-        if since_timestamp:
-            from datetime import datetime
-
-            cutoff = datetime.fromisoformat(
-                since_timestamp.replace('Z', '+00:00')
-            )
-            tasks = [
-                t
-                for t in tasks
-                if t.created_at > cutoff
-                or (t.started_at and t.started_at > cutoff)
-                or (t.completed_at and t.completed_at > cutoff)
-            ]
-
-        tasks.sort(key=lambda t: t.created_at, reverse=True)
-
-        return {
-            'success': True,
-            'updates': [
-                {
-                    'task_id': task.id,
-                    'title': task.title,
-                    'description': task.prompt,
-                    'status': 'working'
-                    if task.status.value == 'running'
-                    else task.status.value,
-                    'created_at': task.created_at.isoformat(),
-                    'updated_at': task.created_at.isoformat(),
-                    'codebase_id': task.codebase_id,
-                    'agent_type': task.agent_type,
-                    'priority': task.priority,
-                }
-                for task in tasks
-            ],
-            'total': len(tasks),
         }
 
     async def start(self):

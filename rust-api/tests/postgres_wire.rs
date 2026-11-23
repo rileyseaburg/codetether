@@ -2802,6 +2802,14 @@ fn exercise_conversation_runtime(
     );
     assert_eq!(calls.load(Ordering::SeqCst), 15);
     {
+        let updates=mcp("tools/call",Some("get_task_updates"),r#"{"task_ids":["runtime-mcp-task","runtime-mcp-foreign"]}"#,true,false);assert_eq!(updates.status,200);
+        let updates=String::from_utf8(updates.body).unwrap();
+        assert!(updates.contains("runtime-mcp-task"));assert!(!updates.contains("runtime-mcp-foreign"));assert!(updates.contains("updated_at"));
+        assert_eq!(mcp("tools/call",Some("get_task_updates"),"{}",false,false).status,401);
+        assert_eq!(mcp("tools/call",Some("get_task_updates"),r#"{"since_timestamp":"bad"}"#,true,false).status,400);
+    }
+
+    {
         use codetether_api::json::{self, Value};
         let detail = client.get_json("/mcp/v1/tasks/runtime-mcp-task").unwrap();
         assert_eq!(detail.status, 200);

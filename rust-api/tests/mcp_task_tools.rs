@@ -28,7 +28,8 @@ impl Repository for Store {
         self.writes.set(self.writes.get() + 1);
         let mut task = self.task.borrow_mut();
         if let Some(task) = &mut *task
-            && !task.cancel_pending(now) {
+            && !task.cancel_pending(now)
+        {
             return Err(Error::NotCancelable);
         }
         Ok(task.clone())
@@ -216,7 +217,8 @@ fn catalog_contains_only_implemented_tools_in_stable_order() {
         vec![
             Value::String("cancel_task".into()),
             Value::String("get_task".into()),
-            Value::String("list_tasks".into())
+            Value::String("list_tasks".into()),
+            Value::String("get_task_updates".into())
         ]
     );
     request
@@ -385,4 +387,130 @@ fn listing_rejects_bad_filters_before_querying_and_marks_authorized_truncation()
         panic!()
     };
     assert_eq!(content["truncated"], Value::Bool(true));
+}
+
+#[test]
+fn updates_use_durable_time_normalize_offsets_and_filter_authorized_ids() {
+    let task = |id: &str, updated: &str| {
+        let Value::Object(row) = json::parse(&format!(r#"{{"id":"{id}","status":"running","created_at":"2025-01-01T00:00:00","updated_at":"{updated}"}}"#)).unwrap() else {panic!()};
+        AgentTask::from_row(&row, &now()).unwrap()
+    };
+    let storage = Listing(
+        vec![
+            task("old", "2026-01-01T12:00:00Z"),
+            task("recent", "2026-01-01T14:00:00+01:00"),
+            task("foreign", "2026-01-01T15:00:00Z"),
+        ],
+        Cell::new(0),
+    );
+    let access = ListAccess(None);
+    let now = now();
+    let tools = TaskTools {
+        tasks: &storage,
+        access: &access,
+        now: &now,
+    };
+    let result = tools
+        .invoke(&call(
+            "get_task_updates",
+            r#"{"since_timestamp":"2026-01-01T13:00:00+01:00"}"#,
+        ))
+        .unwrap();
+    let Value::Object(content) = &result["structuredContent"] else {
+        panic!()
+    };
+    let Value::Array(updates) = &content["updates"] else {
+        panic!()
+    };
+    assert_eq!(updates.len(), 1);
+    assert_eq!(content["total"], Value::from(1_u64));
+    let Value::Object(recent) = &updates[0] else {
+        panic!()
+    };
+    assert_eq!(recent["task_id"], Value::String("recent".into()));
+    assert_eq!(recent["status"], Value::String("working".into()));
+    assert_eq!(
+        recent["updated_at"],
+        Value::String("2026-01-01T14:00:00+01:00".into())
+    );
+    let result = tools
+        .invoke(&call(
+            "get_task_updates",
+            r#"{"task_ids":["old","foreign"]}"#,
+        ))
+        .unwrap();
+    let Value::Object(content) = &result["structuredContent"] else {
+        panic!()
+    };
+    let Value::Array(updates) = &content["updates"] else {
+        panic!()
+    };
+    assert_eq!(updates.len(), 1);
+    let broken = ListAccess(Some(AccessError::Unavailable));
+    let tools = TaskTools {
+        tasks: &storage,
+        access: &broken,
+        now: &now,
+    };
+    assert_eq!(
+        tools.invoke(&call("get_task_updates", "{}")),
+        Err(HandlerError::Unavailable)
+    );
+}
+#[test]
+fn updates_validate_before_storage_and_bound_results() {
+    let storage = Listing(vec![], Cell::new(0));
+    let access = ListAccess(None);
+    let now = now();
+    let tools = TaskTools {
+        tasks: &storage,
+        access: &access,
+        now: &now,
+    };
+    for args in [
+        r#"{"since_timestamp":"bad"}"#,
+        r#"{"since_timestamp":42}"#,
+        r#"{"task_ids":["a","a"]}"#,
+        r#"{"task_ids":[""]}"#,
+        r#"{"task_ids":"a"}"#,
+        r#"{"tenant_id":"other"}"#,
+    ] {
+        assert_eq!(
+            tools.invoke(&call("get_task_updates", args)),
+            Err(HandlerError::InvalidParams)
+        );
+    }
+    assert_eq!(storage.1.get(), 0);
+    let storage = Listing(
+        (0..1001)
+            .map(|i| {
+                execution(
+                    &format!("task-{i:04}"),
+                    0,
+                    "2026-01-01T00:00:00",
+                    "space",
+                    "pending",
+                )
+            })
+            .collect(),
+        Cell::new(0),
+    );
+    let tools = TaskTools {
+        tasks: &storage,
+        access: &access,
+        now: &now,
+    };
+    let result = tools.invoke(&call("get_task_updates", "{}")).unwrap();
+    let Value::Object(content) = &result["structuredContent"] else {
+        panic!()
+    };
+    assert_eq!(content["total"], Value::from(1000_u64));
+    assert_eq!(content["truncated"], Value::Bool(true));
+    let Value::Array(updates) = &content["updates"] else {
+        panic!()
+    };
+    let Value::Object(first) = &updates[0] else {
+        panic!()
+    };
+    assert_eq!(first["task_id"], Value::String("task-0000".into()));
 }
