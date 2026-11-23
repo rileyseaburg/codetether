@@ -224,34 +224,6 @@ async def evaluate_policies(
 
 
 # ========================================
-# Optimization Recommendations
-# ========================================
-
-
-@router.post('/recommendations/generate')
-async def generate_recommendations(
-    lookback_days: int = Query(default=30, ge=7, le=90),
-    user: UserSession = Depends(require_auth),
-    finops: FinOpsService = Depends(get_finops_service),
-):
-    """Generate fresh cost optimization recommendations based on usage patterns."""
-    tenant_id = _get_tenant_id(user)
-    recs = await finops.generate_recommendations(tenant_id, lookback_days=lookback_days)
-    return {
-        'generated_count': len(recs),
-        'recommendations': [
-            {
-                'type': r.recommendation_type,
-                'title': r.title,
-                'estimated_savings_percent': r.estimated_savings_percent,
-                'estimated_savings_dollars': r.estimated_savings_cents / 100,
-            }
-            for r in recs
-        ],
-    }
-
-
-# ========================================
 # Budget Check (Public for UI)
 # ========================================
 

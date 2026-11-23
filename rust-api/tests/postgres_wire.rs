@@ -8245,4 +8245,49 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
     connection
         .batch("DELETE FROM cost_recommendations WHERE title='recommendation-test'")
         .unwrap();
+    connection.query("INSERT INTO token_usage(tenant_id,provider,model,input_tokens,output_tokens,cost_micro_cents,created_at) SELECT 't1','anthropic','claude-opus-4-6',1000,100,CASE WHEN n<=200 THEN 100000 ELSE 10000000 END,$1::timestamptz FROM generate_series(1,206) n",&[Some(&now.isoformat())]).unwrap();
+    let mut generate = request("/v1/finops/recommendations/generate");
+    generate.method = "POST".into();
+    let response = runtime.handle(&generate, now).unwrap();
+    assert_eq!(
+        response.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&response.body)
+    );
+    let Value::Object(generated) =
+        json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(generated["generated_count"], Value::from(3_u64));
+    let stored=connection.query("SELECT recommendation_type,estimated_savings_cents::text FROM cost_recommendations WHERE tenant_id='t1' ORDER BY recommendation_type",&[]).unwrap();
+    assert_eq!(
+        stored.rows,
+        vec![
+            vec![Some("cache_optimization".into()), Some("1200".into())],
+            vec![Some("model_downgrade".into()), Some("6400".into())],
+            vec![Some("prompt_reduction".into()), Some("3000".into())]
+        ]
+    );
+    connection.batch("UPDATE model_pricing SET output_cost_per_m=0 WHERE provider='anthropic' AND model='claude-opus-4-6'; DELETE FROM cost_recommendations WHERE tenant_id='t1'").unwrap();
+    let zero_price=runtime.handle(&generate,now).unwrap();assert_eq!(zero_price.status,200);
+    let Value::Object(zero_price)=json::parse(std::str::from_utf8(&zero_price.body).unwrap()).unwrap() else {panic!()};assert_eq!(zero_price["generated_count"],Value::from(2_u64));
+    connection.batch("UPDATE model_pricing SET output_cost_per_m=75 WHERE provider='anthropic' AND model='claude-opus-4-6'").unwrap();
+    // Fail one class of insertion and ensure the other classes do not partially commit.
+    connection.batch("DELETE FROM cost_recommendations WHERE tenant_id='t1'; ALTER TABLE cost_recommendations ADD CONSTRAINT reject_prompt_test CHECK(recommendation_type!='prompt_reduction')").unwrap();
+    assert_eq!(runtime.handle(&generate, now).unwrap().status, 503);
+    assert!(read("/v1/finops/recommendations").is_empty());
+    connection.batch("ALTER TABLE cost_recommendations DROP CONSTRAINT reject_prompt_test; DELETE FROM token_usage WHERE tenant_id='t1' AND provider='anthropic' AND model='claude-opus-4-6';").unwrap();
+    let empty = runtime.handle(&generate, now).unwrap();
+    assert_eq!(empty.status, 200);
+    let Value::Object(empty) = json::parse(std::str::from_utf8(&empty.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(empty["generated_count"], Value::from(0_u64));
+    generate.target = "/v1/finops/recommendations/generate?lookback_days=6".into();
+    assert_eq!(runtime.handle(&generate, now).unwrap().status, 422);
+    generate.headers.clear();
+    assert_eq!(runtime.handle(&generate, now).unwrap().status, 401);
 }

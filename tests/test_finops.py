@@ -27,9 +27,7 @@ from a2a_server.finops import (
     CostAnomaly,
     CostForecast,
     FinOpsService,
-    OptimizationRecommendation,
     BudgetPolicyResult,
-    MODEL_TIERS,
     _stddev,
     get_finops_service,
 )
@@ -118,31 +116,6 @@ class TestBudgetRouteMatching(unittest.TestCase):
     def test_send_message_requires_check(self):
         assert _requires_budget_check('/v1/agent/send-message', 'POST') is True
         assert _requires_budget_check('/v1/agent/send-message/', 'POST') is True
-
-
-# =========================================================================
-# Unit Tests: Model tiers
-# =========================================================================
-
-
-class TestModelTiers(unittest.TestCase):
-    def test_opus_has_downgrade(self):
-        tier = MODEL_TIERS['claude-opus-4-6']
-        assert tier['alternative'] == 'claude-sonnet-4'
-        assert tier['tier'] == 1
-
-    def test_haiku_no_downgrade(self):
-        tier = MODEL_TIERS['claude-haiku-3-5']
-        assert tier['alternative'] is None
-        assert tier['tier'] == 4
-
-    def test_gpt52_has_downgrade(self):
-        tier = MODEL_TIERS['gpt-5.2']
-        assert tier['alternative'] == 'gpt-4.1'
-
-    def test_gemini_flash_no_downgrade(self):
-        tier = MODEL_TIERS['gemini-2.5-flash']
-        assert tier['alternative'] is None
 
 
 # =========================================================================
@@ -337,20 +310,6 @@ async def test_forecast_with_data():
 
 
 # =========================================================================
-# Async Tests: Cost Optimization Recommendations
-# =========================================================================
-
-
-@pytest.mark.asyncio
-async def test_recommendations_no_pool():
-    """Should return empty when DB pool unavailable."""
-    with patch('a2a_server.finops.get_pool', return_value=None):
-        svc = FinOpsService()
-        result = await svc.generate_recommendations('tenant-1')
-        assert result == []
-
-
-# =========================================================================
 # Async Tests: Budget Policy Management
 # =========================================================================
 
@@ -480,18 +439,6 @@ class TestDataClasses(unittest.TestCase):
             deviation_factor=3.0,
         )
         assert anomaly.deviation_factor == 3.0
-
-    def test_optimization_recommendation(self):
-        rec = OptimizationRecommendation(
-            recommendation_type='model_downgrade',
-            title='Switch to cheaper model',
-            description='Save money',
-            estimated_savings_percent=40.0,
-            estimated_savings_cents=500,
-            current_model='claude-opus-4-6',
-            suggested_model='claude-sonnet-4',
-        )
-        assert rec.estimated_savings_cents == 500
 
     def test_budget_policy_result(self):
         result = BudgetPolicyResult(

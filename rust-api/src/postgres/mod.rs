@@ -530,3 +530,5 @@ pub mod finops_costs;
 pub mod finops_alerts;
 
 pub mod finops_recommendations;
+
+pub mod finops_generate;

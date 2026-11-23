@@ -1060,6 +1060,17 @@ an optional `reason`. Listing accepts `open`, `accepted`, `dismissed`, or
 Dismissal requires `billing:write`; both operations enforce the verified tenant.
 Reasons are limited to 8 KiB, bodies to 16 KiB, and IDs must be positive integers.
 Missing or foreign IDs return 404; invalid input returns 422 and database errors
-return 503. Savings dollars use decimal conversion from cents. Recommendation
-generation remains in Python pending migration; its listing and dismissal
-routes and service methods have been removed.
+return 503. Savings dollars use decimal conversion from cents. Recommendation generation is native as described below; the Python
+recommendation routes and service methods have been removed.
+
+`POST /v1/finops/recommendations/generate` now requires `billing:write` and
+runs the existing three heuristics in one native database operation: cheaper
+models for short outputs, low Anthropic cache use, and requests costing more
+than three times the 95th percentile. `lookback_days` defaults to 30 and accepts
+7–90. Usage is restricted to the verified tenant and excludes future records.
+The existing model-alternative mapping and active-price provider preference
+are preserved; invalid zero-price comparisons are skipped. Savings use decimal
+arithmetic. Analysis and inserts share one statement snapshot and transaction,
+so an insert failure cannot leave a partially generated set. Repeated calls
+create new recommendations, matching the previous behavior. These are heuristic
+estimates; generation does not change model assignments or spending controls.
