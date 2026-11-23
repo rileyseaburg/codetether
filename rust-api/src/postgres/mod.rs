@@ -1092,3 +1092,6 @@ pub mod agent_memory;
 pub mod mcp_memory;
 
 pub mod health_sql_probe;
+
+pub mod rule_events;
+pub mod mcp_events;

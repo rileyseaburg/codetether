@@ -60,6 +60,7 @@ pub fn invoke<A>(
             | "calculate"
             | "analyze_text"
             | "agent_memory"
+            | "publish_event"
     ) {
         return None;
     }
@@ -77,6 +78,9 @@ pub fn invoke<A>(
             None => &empty,
             _ => return Err(HandlerError::InvalidParams),
         };
+        if name == "publish_event" {
+            return super::mcp_events::invoke(runtime,&Verified(user),args,now);
+        }
         if name == "agent_memory" {
             return super::mcp_memory::invoke(args,&Verified(user),Services {database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles});
         }
@@ -419,6 +423,7 @@ fn definitions() -> Value {
 ]"#).expect("static tool schemas");
     if let Value::Array(entries) = &mut tools {
         entries.push(super::mcp_memory::definition());
+        entries.push(super::mcp_events::definition());
         entries.extend(super::mcp_builtin::definitions());
         entries.push(super::mcp_media::definition());
         entries.push(super::mcp_models::definition());

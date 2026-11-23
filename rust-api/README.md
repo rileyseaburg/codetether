@@ -9903,3 +9903,54 @@ Without the file, SQL checks remain due and untouched. An invalid file fails
 the sweep. Results use the same authorized, atomic persistence and post-commit
 event/rule pipeline as HTTP checks. The Python health monitor and its lifecycle
 hooks are retired; Python event-rule ingestion remains separate migration work.
+
+### Durable caller events through MCP
+
+The `publish_event` MCP tool records an event and evaluates event-triggered
+rules in one explicitly selected workspace:
+
+```json
+{
+  "event_id": "build-184-finished",
+  "codebase_id": "workspace-id",
+  "event_type": "build.finished",
+  "data": {"success": false}
+}
+```
+
+The caller needs the same tenant/workspace access and `automation:write` and
+`tasks:write` permissions as native rule evaluation. The source identity is
+derived from the authenticated tenant and user; neither source nor tenant can
+be supplied as tool arguments. Event data is a caller assertion, not evidence
+of a provider payment, workload identity, or authorization grant.
+
+Migration 145 stores the event and a snapshot of up to 10,000 matching enabled
+rule IDs before any task is created. Payloads are limited to 256 KiB and the
+rule-ID snapshot to 512 KiB. Reusing an event ID with different workspace,
+type, or JSON data conflicts; equivalent JSON object key ordering is accepted.
+IDs are scoped to the authenticated tenant/user source.
+
+Each call processes at most 100 snapshot entries and stops starting another
+entry after 20 seconds. The response contains `event_id`, `source`,
+`processed_rules`, `total_rules`, and `status` (`pending` or `complete`).
+Repeat the exact same tool arguments while pending. `complete` means the
+snapshot has been evaluated, not that any resulting tasks have finished.
+
+Each rule's existing receipt commits with its task or deliberate skip. If the
+progress commit is lost, replay does not create those tasks again. Rules added
+after admission are not added to the snapshot; deleted or moved rules are
+skipped. Filters, enabled state, cooldown, and workspace ownership are checked
+again during dispatch. An invalid rule or unavailable dependency leaves the
+page resumable after the condition is resolved.
+
+Identity and workspace permissions are rechecked before admission commits,
+before each dispatch, and before progress commits. Previously committed tasks
+are not undone by a later revocation. Task creation uses native worker
+notification and durable pending-task polling; a failed live notification does
+not erase the task.
+
+This is an executable event-rule entry point, not a replacement for all broker
+publication. It does not forward raw Redis events or automatically resume an
+abandoned pending event. The Python broker callbacks and their producers remain
+until they can use authenticated native event ingestion; no global Redis
+payload is treated as tenant authority.

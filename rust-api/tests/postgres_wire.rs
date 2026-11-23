@@ -21545,3 +21545,11 @@ fn native_sql_health_enforces_readonly_scope_and_exact_thresholds() {
 fn executable_sql_health_publishes_and_dispatches_under_live_identity() {
     exercise_executable_service("health-sql");
 }
+
+#[path = "support/rule_events.rs"]
+mod rule_events;
+#[test]
+#[ignore = "requires Docker, PostgreSQL and OPA; durable event dispatch"]
+fn native_rule_events_resume_without_duplicate_tasks() {
+    rule_events::exercise();
+}
