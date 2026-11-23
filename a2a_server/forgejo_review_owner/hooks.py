@@ -1,16 +1,9 @@
-"""Signed PR events and bounded recovery attach to one review owner.
-
-``recovery`` and the package root import this module, so those two peers are
-resolved at call time through ``importlib`` rather than at import time.
-"""
+"""Legacy signed PR events and review reconciliation; repairs run in Rust."""
 
 import asyncio
 import json
 import logging
 import os
-
-from importlib import import_module
-from types import ModuleType
 
 from a2a_server import database as db
 from a2a_server.forgejo_automerge import required_checks
@@ -41,10 +34,6 @@ REVIEW_ACTIONS = {
     'reopened',
     'ready_for_review',
 }
-
-
-def _recovery() -> ModuleType:
-    return import_module('a2a_server.forgejo_review_owner.recovery')
 
 
 def start_reconciler():
@@ -193,8 +182,6 @@ async def reconcile():
     Most-recently-touched owners come first so new PRs are never starved by
     old ones, and one PR's failure cannot abort reconciliation of the rest.
     """
-    recovery = _recovery()
-    await recovery.watch_recoveries()
     pool = await db.get_pool()
     if pool is None:
         return
@@ -212,7 +199,6 @@ async def reconcile():
         try:
             task_id = await ensure_review(row['repo'], int(row['pr']))
             await retry_after_checks(task_id)
-            await recovery.ensure_recovery(task_id)
         except RuntimeError:
             pass  # Closed, paused, or advanced PRs are expected here.
         except Exception as error:

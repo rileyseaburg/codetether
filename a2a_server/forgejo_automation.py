@@ -337,15 +337,26 @@ async def create_forgejo_fix_followup(
 ) -> str | None:
     owner_metadata = review_task.get('metadata') or {}
     if owner_metadata.get('review_owner'):
-        from a2a_server.forgejo_review_owner.recovery import (
-            enabled as recovery_enabled,
-        )
-        from a2a_server.forgejo_review_owner.recovery import ensure_recovery
+        # Rust's scheduler owns admission; legacy workflows may only attach to
+        # the recorded task, never create a competing repair.
+        from a2a_server import database
 
-        if recovery_enabled(str(owner_metadata.get('repo') or '')):
-            return await ensure_recovery(
-                str(review_task['id']), ownership_held=ownership_held
-            )
+        task_id = owner_metadata.get('recovery_task_id')
+        if not task_id:
+            return None
+        task = await database.db_get_task(str(task_id))
+        metadata = (task or {}).get('metadata') or {}
+        if (not task or not review_task.get('tenant_id')
+                or task.get('tenant_id') != review_task.get('tenant_id')
+                or metadata.get('source') != 'forgejo-webhook'
+                or metadata.get('repo') != owner_metadata.get('repo')
+                or metadata.get('pr_number') != owner_metadata.get('pr_number')
+                or metadata.get('pr_head_sha') != owner_metadata.get('pr_head_sha')
+                or metadata.get('workflow_stage') != 'review_recovery'
+                or metadata.get('review_owner_id') != review_task.get('id')
+                or metadata.get('recovery_review_attempt') != owner_metadata.get('review_attempt', 1)):
+            return None
+        return str(task_id)
     verdict = (
         owner_metadata.get('review_verdict')
         if owner_metadata.get('review_owner')

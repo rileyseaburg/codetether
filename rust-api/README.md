@@ -4268,8 +4268,9 @@ It checks cancellation before verifying outcomes. Failed cancellation
 notifications keep the repair available for a later tick. It then considers a
 terminal review owner for the current remote head for repair admission. Existing
 receipts prevent duplicate tasks and outcomes. Service credentials retain the
-review worker's identity pinning and reload behavior. The legacy Python recovery
-path remains until the remaining migration and cutover checks are complete.
+review worker's identity pinning and reload behavior. The Python recovery implementation and its dispatch hooks have been removed.
+Enable the Rust worker and `recovery_api_base` to run repair automation; the old
+`FORGEJO_REVIEW_RECOVERY_REPOS` environment variable no longer starts it.
 
 Pre-admission recovery blockers are also durable. Infrastructure/scope blockers
 and a missing managed writer source are recorded on the review owner as
@@ -4277,3 +4278,10 @@ and a missing managed writer source are recorded on the review owner as
 Recording rechecks task authorization under the owner lock and rejects an
 observation made before the owner's metadata, status, workspace, or result
 changed. Repeated identical diagnostics do not change `updated_at`.
+
+
+The remaining Python Temporal activities only attach to a Rust-admitted repair
+or a review named by its durable recovery receipt. They do not perform repair
+admission, verify progress, or create another recovery review. A missing receipt
+remains retryable, and an operator-input outcome stops the legacy activity.
+These adapters remain until the enclosing Temporal orchestration is migrated.

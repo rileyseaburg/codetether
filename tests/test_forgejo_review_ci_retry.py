@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from a2a_server.forgejo_review_owner import hooks, recovery, state
+from a2a_server.forgejo_review_owner import hooks, state
 
 
 REQUIRED = {'api-build', 'rust-build'}
@@ -184,13 +184,9 @@ async def test_reconcile_orders_by_recency_and_isolates_failures(monkeypatch):
     monkeypatch.setattr(hooks, 'ensure_review', ensure)
     retry = AsyncMock()
     monkeypatch.setattr(hooks, 'retry_after_checks', retry)
-    monkeypatch.setattr(recovery, 'watch_recoveries', AsyncMock())
-    admit = AsyncMock()
-    monkeypatch.setattr(recovery, 'ensure_recovery', admit)
     await hooks.reconcile()
     assert seen == [NEWEST_PR, CLOSED_PR, HEALTHY_PR]
     retry.assert_awaited_once_with(f'owner-{HEALTHY_PR}')
-    admit.assert_awaited_once_with(f'owner-{HEALTHY_PR}')
     sql = conn.fetch.await_args.args[0]
     assert 'ORDER BY touched DESC' in sql
     assert 'GROUP BY' in sql

@@ -241,16 +241,11 @@ async def cancel(arg):
 @activity.defn(name='forgejo_review_snapshot')
 @safe_activity('review_snapshot_failed')
 async def snapshot(task_id):
-    from .recovery import enabled as recovery_enabled
-
     task = await db.db_get_task(task_id)
     if not task:
         raise ApplicationError('review_record_missing', non_retryable=True)
     return {
         'status': task['status'],
-        'review_owner': bool((task.get('metadata') or {}).get('review_owner'))
-        and recovery_enabled(
-            str((task.get('metadata') or {}).get('repo') or '')
-        ),
+        'review_owner': bool((task.get('metadata') or {}).get('review_owner')),
         'verdict': (task.get('metadata') or {}).get('review_verdict', ''),
     }

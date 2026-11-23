@@ -8,6 +8,7 @@ history.
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 
@@ -548,37 +549,60 @@ async def dispatch_review(request: ForgejoStageRequest) -> ForgejoStageResult:
     if (parent.get('metadata') or {}).get(
         'workflow_stage'
     ) == 'review_recovery':
-        from a2a_server.forgejo_review_owner.recovery import reconcile_recovery
+        # Rust owns recovery and the next review. This legacy activity only
+        # attaches its workflow to the durable result; it must not dispatch again.
         from a2a_server import database
 
-        owner_id = parent['metadata']['review_owner_id']
-        owner = await database.db_get_task(owner_id)
-        await reconcile_recovery(owner, str(parent['id']))
-        parent = await database.db_get_task(str(parent['id']))
-        progress = parent['metadata'].get('recovery_state')
-        if progress == 'needs_input' or parent['metadata'].get(
-            'recovery_blocker'
-        ):
-            raise ApplicationError(
-                'review_recovery_no_progress',
-                type='review_recovery_no_progress',
-                non_retryable=True,
+        pool = await database.get_pool()
+        async with pool.acquire() as conn:
+            receipt = await conn.fetchrow(
+                'SELECT owner_task_id,attempt,outcome FROM forgejo_recovery_outcomes '
+                'WHERE tenant_id=$1 AND task_id=$2',
+                parent.get('tenant_id'), str(parent['id']),
             )
+        if not receipt:
+            raise ApplicationError(
+                'review_recovery_progress_pending', type='review_recovery_progress_pending'
+            )
+        outcome = receipt['outcome']
+        if isinstance(outcome, str):
+            outcome = json.loads(outcome)
+        metadata = parent['metadata']
+        if (receipt['owner_task_id'] != metadata.get('review_owner_id')
+                or receipt['attempt'] != metadata.get('recovery_review_attempt')):
+            raise ApplicationError('review_recovery_receipt_mismatch', non_retryable=True)
+        progress = outcome.get('recovery_state')
         if progress not in {'new_head_review', 'validation_review'}:
             raise ApplicationError(
-                'review_recovery_progress_pending',
-                type='review_recovery_progress_pending',
+                'review_recovery_no_progress', type='review_recovery_no_progress',
+                non_retryable=True,
             )
-    async with _execution_ownership(request):
-        try:
-            task_id = await create_forgejo_review_task(parent)
-        except ForgejoReviewNotReady as error:
-            raise ApplicationError(
-                error.reason, type=error.reason, non_retryable=True
-            ) from None
+        task_id = (outcome.get('recovery_next_owner') if progress == 'new_head_review'
+                   else receipt['owner_task_id'])
+        target = await _codetether_task(str(task_id))
+        target_meta = target.get('metadata') or {}
+        expected_head = (outcome.get('recovery_head') if progress == 'new_head_review'
+                         else metadata.get('pr_head_sha'))
+        if (target.get('tenant_id') != parent.get('tenant_id')
+                or target_meta.get('source') != 'forgejo-review-owner'
+                or target_meta.get('review_owner') is not True
+                or target_meta.get('repo') != request.workflow.repository
+                or target_meta.get('repo') != metadata.get('repo')
+                or target_meta.get('pr_number') != metadata.get('pr_number')
+                or target_meta.get('pr_head_sha') != expected_head):
+            raise ApplicationError('review_recovery_receipt_mismatch', non_retryable=True)
+    else:
+        async with _execution_ownership(request):
+            try:
+                task_id = await create_forgejo_review_task(parent)
+            except ForgejoReviewNotReady as error:
+                raise ApplicationError(
+                    error.reason, type=error.reason, non_retryable=True
+                ) from None
     if not task_id:
         raise RuntimeError('Forgejo review task was not created')
-    task = await _codetether_task(str(task_id))
+    task = (target if (parent.get('metadata') or {}).get('workflow_stage') == 'review_recovery'
+            else await _codetether_task(str(task_id)))
     metadata = task.get('metadata') or {}
     await _report_stage_progress_safely(
         request,

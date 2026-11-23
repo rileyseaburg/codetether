@@ -155,3 +155,97 @@ async def test_evidence_failure_does_not_copy_exception_secret():
     )
     assert 'secret-canary' not in text
     assert '"unavailable": true' in text
+
+
+def test_empty_diff_is_not_reported_as_oversized():
+    from a2a_server.forgejo_review_owner.evidence import split_diff
+
+    with pytest.raises(ValueError, match='^review_diff_empty$'):
+        split_diff(b'')
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('progress', ['new_head_review', 'validation_review', 'needs_input', None])
+async def test_recovery_activity_attaches_to_rust_receipt(monkeypatch, progress):
+    from a2a_server import database
+
+    repair = parent('review_recovery')
+    repair['tenant_id'] = 'tenant'
+    repair['metadata'].update(review_owner_id='owner', recovery_review_attempt=1)
+    target = {
+        'id': 'next' if progress == 'new_head_review' else 'owner',
+        'tenant_id': 'tenant',
+        'metadata': {
+            **repair['metadata'], 'source': 'forgejo-review-owner',
+            'review_owner': True,
+            'pr_head_sha': 'new-head' if progress == 'new_head_review' else 'unchanged-head',
+        },
+    }
+    receipt = None if progress is None else {
+        'owner_task_id': 'owner', 'attempt': 1,
+        'outcome': {'recovery_state': progress, 'recovery_next_owner': 'next',
+                    'recovery_head': 'new-head'},
+    }
+    conn = AsyncMock()
+    conn.fetchrow.return_value = receipt
+
+    class Pool:
+        @asynccontextmanager
+        async def acquire(self):
+            yield conn
+
+    async def get(task_id):
+        return repair if task_id == repair['id'] else target
+
+    monkeypatch.setattr(database, 'get_pool', AsyncMock(return_value=Pool()))
+    monkeypatch.setattr(activities, '_codetether_task', get)
+    monkeypatch.setattr(activities, '_report_stage_progress_safely', AsyncMock())
+    create = AsyncMock(side_effect=AssertionError('Rust already created the review'))
+    monkeypatch.setattr(automation, 'create_forgejo_review_task', create)
+    request = ForgejoStageRequest(
+        workflow_id='legacy-workflow',
+        workflow=ForgejoAgentWorkflowInput(
+            forgejo_task_id=472, repository='owner/repo', issue_number=5900,
+            workspace_id='workspace', operation='fix', pull_request_number=5901,
+            branch='codetether/issue-5900', head_sha='unchanged-head',
+        ),
+        stage='review', parent_task_id=repair['id'],
+    )
+    if progress in {'new_head_review', 'validation_review'}:
+        result = await activities.dispatch_review(request)
+        assert result.task_id == target['id']
+        target['tenant_id'] = 'foreign'
+        with pytest.raises(ApplicationError):
+            await activities.dispatch_review(request)
+    else:
+        with pytest.raises(ApplicationError) as error:
+            await activities.dispatch_review(request)
+        assert error.value.non_retryable == (progress == 'needs_input')
+    assert conn.fetchrow.await_args.args[1:] == ('tenant', repair['id'])
+    create.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_python_does_not_admit_repairs_for_native_review_owner(monkeypatch):
+    review = parent('review')
+    review['metadata'].update(review_owner=True, review_verdict='CHANGES_REQUESTED')
+    monkeypatch.setenv('FORGEJO_REVIEW_RECOVERY_REPOS', 'owner/repo')
+    assert await automation.create_forgejo_fix_followup(review) is None
+
+
+@pytest.mark.asyncio
+async def test_python_only_attaches_to_the_recorded_native_repair(monkeypatch):
+    from a2a_server import database
+
+    review = parent('review')
+    review['tenant_id'] = 'tenant'
+    review['metadata'].update(review_owner=True, recovery_task_id='repair', review_attempt=2)
+    repair = {'tenant_id': 'tenant', 'metadata': {
+        **review['metadata'], 'source': 'forgejo-webhook',
+        'workflow_stage': 'review_recovery', 'review_owner_id': review['id'],
+        'recovery_review_attempt': 2,
+    }}
+    monkeypatch.setattr(database, 'db_get_task', AsyncMock(return_value=repair))
+    assert await automation.create_forgejo_fix_followup(review) == 'repair'
+    repair['tenant_id'] = 'foreign'
+    assert await automation.create_forgejo_fix_followup(review) is None
