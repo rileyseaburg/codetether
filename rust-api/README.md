@@ -3487,8 +3487,8 @@ again checks eligibility under the workspace lock and records the observed UIDs.
 
 A missing Service or Trigger is not replaced with a synthetic UID; it returns a
 conflict for reconciliation. Missing sessions, orphaned workspaces, and active
-sessions are not adopted by this path. Automatic inventory-to-admission wiring and partial/orphan resource cleanup
-remain unfinished. Recovery selection for adopted records is described below. Existing Python GC therefore remains in place.
+sessions are not adopted by this path. Automatic inventory-to-admission wiring is described below. Partial/orphan
+resource cleanup remains unfinished. Existing Python GC therefore remains in place.
 
 Migration 076 binds cleanup records to `kube_address`. Every new admission stores
 an explicit canonical loopback gateway address; replay with a changed address
@@ -3502,3 +3502,19 @@ Native provisioning receipts are still used to discover new candidates, but are
 not required to resume an already-admitted cleanup. A record for another gateway
 is neither selected nor executed. Automatic legacy inventory scanning and
 partial/orphan resource handling remain unfinished.
+
+Set `CODETETHER_KNATIVE_GC_DISCOVER_LEGACY=true` alongside the cleanup enable flag
+to scan existing Services after each recovery cycle. Discovery is opt-in and
+uses the same verified tenant, namespace, gateway, and authorization callback.
+It reads bounded inventory pages, skips recently created Services and resources
+already represented by cleanup records, then invokes verified pair adoption.
+The adoption key is a deterministic hash of tenant, namespace, workspace,
+session, Service UID, and gateway. At most the configured batch count is adopted
+per pass. Inventory retains its 128-page / 16,384-worker bound.
+
+Discovery records UIDs but issues no deletes. Adopted work is picked up by the
+normal journal recovery pass on a later tick. Runtime reports include observed
+and adopted counts; discovery transport/adoption failures remain visible. The
+scanner still rejects missing sessions, missing paired resources, and orphaned
+workspaces. Those cases require reconciliation before the Python collector can
+be fully removed.

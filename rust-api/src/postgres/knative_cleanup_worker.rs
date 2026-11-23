@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 pub struct Options {
+    pub discover_legacy: bool,
     pub interval: Duration,
     pub initial_delay: Duration,
     pub idle_age: Duration,
@@ -134,6 +135,7 @@ mod tests {
     use super::*;
     fn options() -> Options {
         Options {
+            discover_legacy: false,
             interval: Duration::from_secs(3600),
             initial_delay: Duration::ZERO,
             idle_age: Duration::from_secs(86400),

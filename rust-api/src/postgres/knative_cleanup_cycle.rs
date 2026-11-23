@@ -15,6 +15,8 @@ pub struct Options<'a> {
 }
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct Report {
+    pub discovered: u32,
+    pub adopted: u32,
     pub considered: u32,
     pub admitted: u32,
     pub pending: u32,

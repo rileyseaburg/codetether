@@ -1,0 +1,103 @@
+//! Bounded inventory-to-journal adoption. Never deletes Kubernetes resources.
+use super::{
+    Transaction,
+    execution_claim::{Error, command, one},
+    knative_cleanup::Scope,
+    knative_cleanup_legacy::{self as legacy, Candidate},
+    usage::Config,
+};
+use crate::{
+    http::client::LocalClient,
+    json::{self, Value},
+    knative_worker::inventory::Pager,
+    timestamp::Timestamp,
+};
+#[derive(Default, Debug)]
+pub struct Report {
+    pub observed: u32,
+    pub adopted: u32,
+    pub skipped: u32,
+    pub failed: u32,
+}
+pub fn run(
+    config: &Config,
+    gateway: &LocalClient,
+    tenant: &str,
+    namespace: &str,
+    cutoff: &Timestamp,
+    limit: u32,
+    mut authorize: impl FnMut() -> bool,
+) -> Result<Report, Error> {
+    if !(1..=64).contains(&limit) {
+        return Err(Error::Invalid);
+    }
+    let mut pager = Pager::new(namespace, tenant, 128).map_err(|_| Error::Invalid)?;
+    let mut report = Report::default();
+    while !pager.complete() && report.adopted < limit {
+        let workers = pager.next(gateway, &mut authorize).map_err(|e| match e {
+            crate::knative_worker::inventory::Error::Forbidden => Error::Forbidden,
+            _ => Error::Unavailable,
+        })?;
+        for worker in workers {
+            if report.adopted == limit {
+                break;
+            }
+            if !authorize() {
+                return Err(Error::Forbidden);
+            }
+            report.observed += 1;
+            let mut c = config.connect().map_err(|_| Error::Unavailable)?;
+            command(&mut c, "BEGIN", Transaction::InTransaction)?;
+            let recorded=one(&mut c,"SELECT jsonb_build_object('recorded',true) FROM knative_cleanup_operations WHERE tenant_id=$1 AND workspace_id=$2 AND session_id=$3 AND (phase<>'completed' OR (namespace=$4 AND kube_address=$5 AND service_uid=$6)) LIMIT 1",&[Some(tenant),Some(&worker.workspace),Some(&worker.session),Some(namespace),Some(&gateway.address().to_string()),Some(&worker.observation.uid)])?.is_some();
+            command(&mut c, "ROLLBACK", Transaction::Idle)?;
+            drop(c);
+            let created = Timestamp::from_value(&Value::String(worker.created_at))
+                .map_err(|_| Error::Invalid)?;
+            if recorded || created.elapsed_utc_micros(cutoff) >= 0 {
+                report.skipped += 1;
+                continue;
+            }
+            let identity = Value::Array(
+                [
+                    tenant,
+                    namespace,
+                    &worker.workspace,
+                    &worker.session,
+                    &worker.observation.uid,
+                    &gateway.address().to_string(),
+                ]
+                .iter()
+                .map(|s| Value::String((*s).into()))
+                .collect(),
+            );
+            let key = format!(
+                "inventory-{}",
+                crate::hash::sha256(json::encode(&identity).as_bytes())
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            );
+            match legacy::admit(
+                config,
+                gateway,
+                Candidate {
+                    scope: Scope {
+                        tenant,
+                        workspace: &worker.workspace,
+                        session: &worker.session,
+                        key: &key,
+                    },
+                    namespace,
+                    service_uid: &worker.observation.uid,
+                    idle_before: cutoff,
+                },
+                &mut authorize,
+            ) {
+                Ok(_) => report.adopted += 1,
+                Err(Error::Forbidden | Error::Conflict) => report.skipped += 1,
+                Err(_) => report.failed += 1,
+            }
+        }
+    }
+    Ok(report)
+}

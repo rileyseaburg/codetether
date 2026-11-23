@@ -12927,18 +12927,24 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
  assert!(matches!(gc::admit(&runtime.database,plan(),||true),Err(Error::Conflict)));
  c.batch("UPDATE interactive_session_operations SET status='completed' WHERE id='gc-interactive'").unwrap();
  {
-  use std::{io::{BufReader,Write}};
-  use codetether_api::{http::{self,client::LocalClient},postgres::knative_cleanup_legacy::{self as legacy,Candidate}};
+  use std::io::{BufReader,Write};
+  use codetether_api::{http::{self,client::LocalClient},postgres::knative_cleanup_discovery};
   let listener=gc_listener.try_clone().unwrap();let gateway=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap();
   let server=std::thread::spawn(move||{
-   for (group,kind,name,uid) in [("serving.knative.dev","Service","codetether-session-gc-session","service-uid"),("eventing.knative.dev","Trigger","trigger-session-gc-session","trigger-uid")] {
-    let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();let req=http::read_request(&mut BufReader::new(&stream)).unwrap();assert_eq!(req.method,"GET");assert!(req.target.ends_with(name));
-    let body=format!(r#"{{"apiVersion":"{group}/v1","kind":"{kind}","metadata":{{"name":"{name}","namespace":"workers","uid":"{uid}","resourceVersion":"42","labels":{{"codetether.run/session":"gc-session","codetether.run/tenant":"t1","codetether.run/codebase":"gc-workspace"}}}}}}"#);
+   for index in 0..4 {
+    let (group,kind,name,uid)=if index==2 {("eventing.knative.dev","Trigger","trigger-session-gc-session","trigger-uid")}else{("serving.knative.dev","Service","codetether-session-gc-session","service-uid")};
+    let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();let req=http::read_request(&mut BufReader::new(&stream)).unwrap();assert_eq!(req.method,"GET");
+    let mut body=format!(r#"{{"apiVersion":"{group}/v1","kind":"{kind}","metadata":{{"name":"{name}","namespace":"workers","uid":"{uid}","resourceVersion":"42","generation":1,"creationTimestamp":"2000-01-01T00:00:00Z","labels":{{"codetether.run/session":"gc-session","codetether.run/tenant":"t1","codetether.run/codebase":"gc-workspace"}}}}}}"#);
+    if index==0||index==3 {assert!(req.target.contains("?limit=128"));body=format!(r#"{{"apiVersion":"serving.knative.dev/v1","kind":"ServiceList","metadata":{{"resourceVersion":"42"}},"items":[{body}]}}"#);}else{assert!(req.target.ends_with(name));}
     write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
    }
   });
-  let row=legacy::admit(&runtime.database,&gateway,Candidate{scope:scope(),namespace:"workers",service_uid:"service-uid",idle_before:now},||true).unwrap();
-  assert_eq!(row["trigger_uid"],Value::String("trigger-uid".into()));assert_eq!(row["phase"],Value::String("admitted".into()));server.join().unwrap();
+  let first=knative_cleanup_discovery::run(&runtime.database,&gateway,"t1","workers",now,1,||true).unwrap();assert_eq!(first.adopted,1);
+  let replay=knative_cleanup_discovery::run(&runtime.database,&gateway,"t1","workers",now,1,||true).unwrap();assert_eq!(replay.adopted,0);assert_eq!(replay.skipped,1);
+  server.join().unwrap();
+  assert_eq!(c.query("SELECT trigger_uid,phase FROM knative_cleanup_operations WHERE workspace_id='gc-workspace'",&[]).unwrap().rows,vec![vec![Some("trigger-uid".into()),Some("admitted".into())]]);
+  // Normalize the generated key for the state-transition fixture below.
+  c.batch("UPDATE knative_cleanup_operations SET operation_key='gc-key' WHERE workspace_id='gc-workspace'").unwrap();
  }
  let first=gc::admit(&runtime.database,plan(),||true).unwrap();assert_eq!(first["phase"],Value::String("admitted".into()));
  assert_eq!(gc::admit(&runtime.database,plan(),||true).unwrap()["service_uid"],Value::String("service-uid".into()));
@@ -13021,7 +13027,7 @@ fn exercise_knative_cleanup_cycle<A>(db:&Database,runtime:&mut codetether_api::p
  impl codetether_api::policy::access::IdentityVerifier for ServiceIdentity {
   fn verify(&self)->Result<Object,codetether_api::protocol::rpc::tasks::AccessError>{Ok(Object::from([("user_id".into(),Value::String("gc-service".into())),("tenant_id".into(),Value::String("t2".into())),("roles".into(),Value::Array(vec![Value::String("admin".into())])),("auth_source".into(),Value::String("keycloak".into()))]))}
  }
- runtime.start_cleanup_worker(std::sync::Arc::new(ServiceIdentity),codetether_api::postgres::knative_cleanup_worker::Options{interval:Duration::from_secs(3600),initial_delay:Duration::ZERO,idle_age:Duration::from_secs(86400),limit:1,namespace:"workers".into()},gateway.clone()).unwrap();
+ runtime.start_cleanup_worker(std::sync::Arc::new(ServiceIdentity),codetether_api::postgres::knative_cleanup_worker::Options{discover_legacy:false,interval:Duration::from_secs(3600),initial_delay:Duration::ZERO,idle_age:Duration::from_secs(86400),limit:1,namespace:"workers".into()},gateway.clone()).unwrap();
  let deadline=std::time::Instant::now()+Duration::from_secs(5);
  while runtime.loops.cleanup_status().unwrap().unwrap().cycles==0 {assert!(std::time::Instant::now()<deadline);std::thread::sleep(Duration::from_millis(5));}
  let status=runtime.loops.cleanup_status().unwrap().unwrap();assert_eq!(status.error,None);assert_eq!(status.last.unwrap().considered,0);

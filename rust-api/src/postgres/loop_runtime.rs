@@ -531,12 +531,18 @@ impl<A> Runtime<A> {
   let database=self.database.clone();let opa=self.opa.clone();let roles=self.roles.clone();
   let services=super::loop_http::Services{database:&database,opa:&opa,roles:&roles};
   let owner=super::queue_runs::authorize(identity.as_ref(),&services,"admin:access").map_err(|_|Error::Forbidden)?;
+  let discover=options.discover_legacy;
   let namespace=options.namespace.clone();let idle_age=options.idle_age;let limit=options.limit;
   self.loops.knative_cleanup=Some(super::knative_cleanup_worker::Worker::start(&options,move|stop|{
    let check=||!stop.load(std::sync::atomic::Ordering::Acquire)&&super::queue_runs::authorize(identity.as_ref(),&super::loop_http::Services{database:&database,opa:&opa,roles:&roles},"admin:access").ok().as_ref()==Some(&owner);
    let epoch=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_|Error::Unavailable)?.checked_sub(idle_age).ok_or(Error::Invalid)?;
    let cutoff=crate::timestamp::Timestamp::from_epoch_seconds(epoch.as_secs_f64()).map_err(|_|Error::Invalid)?;
-   super::knative_cleanup_cycle::run(&database,&gateway,super::knative_cleanup_cycle::Options{tenant:&owner.0,namespace:&namespace,idle_before:&cutoff,limit},check)
+   let mut report=super::knative_cleanup_cycle::run(&database,&gateway,super::knative_cleanup_cycle::Options{tenant:&owner.0,namespace:&namespace,idle_before:&cutoff,limit},check)?;
+   if discover {
+    let scan=super::knative_cleanup_discovery::run(&database,&gateway,&owner.0,&namespace,&cutoff,limit,check)?;
+    report.discovered=scan.observed;report.adopted=scan.adopted;report.failed+=scan.failed;
+   }
+   Ok(report)
   })?);Ok(())
  }
 }

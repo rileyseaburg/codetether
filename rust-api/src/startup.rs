@@ -146,6 +146,7 @@ impl Application {
             if !token.is_absolute(){return Err("Knative GC requires an absolute service token path".into());}
             let number=|name:&str,default:u64|->Result<u64,String>{optional(name)?.map(|s|s.parse().map_err(|_|format!("invalid {name}"))).unwrap_or(Ok(default))};
             let options=codetether_api::postgres::knative_cleanup_worker::Options{
+                discover_legacy:enabled("CODETETHER_KNATIVE_GC_DISCOVER_LEGACY")?,
                 interval:std::time::Duration::from_secs(number("CODETETHER_KNATIVE_GC_INTERVAL_SECONDS",3600)?),
                 initial_delay:std::time::Duration::from_secs(number("CODETETHER_KNATIVE_GC_INITIAL_DELAY_SECONDS",30)?),
                 idle_age:std::time::Duration::from_secs(number("CODETETHER_KNATIVE_GC_IDLE_SECONDS",86400)?),
