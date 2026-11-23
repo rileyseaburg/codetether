@@ -15,6 +15,29 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
+## Bounded health-to-rule orchestration (2026-11-23)
+
+Runtime::sweep_health_rules now runs a tenant's queue-health sweep and feeds its
+committed results into the authorized rule-evaluation/worker-delivery path.
+Callers explicitly select up to 16 authorized workspaces, up to 100 health
+checks, a rule page size up to 100, and a total budget up to 100 rule pages.
+The complete workspace scope is authorized before any health rows change;
+rule pages independently reauthorize the caller afterward.
+
+Health-event publication failures remain separate from rule execution. Rule
+failures do not undo committed health results. Unfinished pages are returned as
+continuations, with their workspace/check IDs and cursors; callers must retain
+and drain them. An uncertain rule commit halts processing and returns both
+the attempted IDs and the current continuation. Inspect the uncertain attempt
+before replaying that page; the continuation is not a safe automatic retry.
+
+Integration coverage exercises denied/full-scope authorization, committed
+health visibility, event-publication failure followed by rule dispatch, page
+budget exhaustion and continuation, no work before the next due time, and a
+rule commit failure that preserves health state and prevents later dispatch.
+This is a bounded control-plane operation: scheduling, durable continuation
+storage, and connection to the standalone server still remain unfinished.
+
 ## Rules and health integration checkpoint (2026-11-23)
 
 At implementation commit ae9ae3c3, both full reproducible checks pass:

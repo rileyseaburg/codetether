@@ -2173,6 +2173,7 @@ fn exercise_conversation_runtime(
     exercise_runtime_maintenance(db,&mut runtime,&loop_identity);
     exercise_runtime_health(db,&mut runtime,&loop_identity);
     exercise_runtime_rules(db,&runtime,&loop_identity,now);
+    exercise_health_rules(db,&runtime,&loop_identity,now);
     published.lock().unwrap().clear();
     let worker_connections = runtime.workers.clone();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -5000,4 +5001,65 @@ fn exercise_runtime_rules<A>(db:&Database,runtime:&codetether_api::postgres::con
     assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE workspace_id='runtime-rule-workspace' AND prompt LIKE '%PRIVATE-RULE-PROMPT%'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     runtime.workers.remove("t1","runtime-rule-worker").unwrap();
     probe.batch("DELETE FROM autonomous_decisions WHERE decision_data->>'rule_id' IN ('runtime-rule-a','runtime-rule-b'); DELETE FROM agent_rules WHERE id IN ('runtime-rule-a','runtime-rule-b'); DELETE FROM tasks WHERE workspace_id='runtime-rule-workspace'; DELETE FROM workspaces WHERE id='runtime-rule-workspace'; DELETE FROM workers WHERE worker_id='runtime-rule-worker'; DELETE FROM worker_profiles WHERE slug='runtime-rule-profile';").unwrap();
+}
+
+fn exercise_health_rules<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,identity:&impl codetether_api::policy::access::IdentityVerifier,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{Object,Value},policy::access::IdentityVerifier,postgres::{health_rules::Sweep,health_queue::Event,rule_runtime::Page,rule_dispatch::Trigger,execution_claim::Error},protocol::rpc::tasks::AccessError};
+    struct Verified(Object);
+    impl IdentityVerifier for Verified{fn verify(&self)->Result<Object,AccessError>{Ok(self.0.clone())}}
+    let mut claims=identity.verify().unwrap();
+    claims.insert("tenant_id".into(),Value::String("health-rules".into()));
+    let verified=Verified(claims.clone());
+    claims.insert("roles".into(),Value::Array(vec![Value::String("viewer".into())]));
+    let denied=Verified(claims);
+    let mut probe=db.connect();
+    probe.batch(r#"INSERT INTO tenants(id,realm_name) VALUES ('health-rules','health-rules');
+        INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('health-rules-workspace','Health rules','/health-rules','health-rules');
+        INSERT INTO health_checks(id,tenant_id,name,check_type,check_config) VALUES ('health-rules-check','health-rules','Queue','task_queue','{"max_pending":0}');
+        INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('health-rules-pending','health-rules','Pending','Pending','pending');
+        INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action) VALUES
+        ('health-rules-a','health-rules','a','threshold','{"health_check_id":"health-rules-check","condition":"status == ''degraded''"}','{"codebase_id":"health-rules-workspace","prompt":"Investigate"}'),
+        ('health-rules-b','health-rules','b','threshold','{"health_check_id":"health-rules-check","condition":"status == ''degraded''"}','{"codebase_id":"health-rules-workspace","prompt":"Investigate second"}');"#).unwrap();
+    let workspaces=vec!["health-rules-workspace".into()];
+    let args=||Sweep{workspaces:&workspaces,check_limit:10,rule_page_size:1,rule_page_budget:1,now};
+    let calls=std::cell::Cell::new(0);
+    let publish=|event:&Event|{
+        assert_eq!(event.kind,"health.check.degraded");
+        assert_eq!(db.connect().query("SELECT last_status FROM health_checks WHERE id='health-rules-check'",&[]).unwrap().rows,vec![vec![Some("degraded".into())]]);
+        calls.set(calls.get()+1);
+        Err::<(),()>(())
+    };
+    assert!(matches!(runtime.sweep_health_rules(&denied,args(),publish),Err(Error::Forbidden)));
+    let bad_scope=vec!["health-rules-workspace".into(),"w2".into()];
+    assert!(matches!(runtime.sweep_health_rules(&verified,Sweep{workspaces:&bad_scope,..args()},publish),Err(Error::Forbidden)));
+    assert_eq!(probe.query("SELECT last_checked_at::text FROM health_checks WHERE id='health-rules-check'",&[]).unwrap().rows,vec![vec![None]]);
+    let report=runtime.sweep_health_rules(&verified,args(),publish).unwrap();
+    assert_eq!(report.health.degraded,1);
+    assert_eq!(report.health.publication_failed,1);
+    assert_eq!(report.evaluated.len(),1);
+    assert_eq!(report.evaluated[0].result.as_ref().unwrap().evaluation.dispatched,1);
+    assert_eq!(report.pending.len(),1);
+    let next=&report.pending[0];
+    assert_eq!(next.after.as_deref(),Some("health-rules-a"));
+    let continued=runtime.evaluate_rule_page(&verified,&next.workspace,Page{
+        trigger:Trigger::Health{check_id:&next.health_check_id},after:next.after.as_deref(),limit:1,now,
+    }).unwrap();
+    assert_eq!(continued.evaluation.dispatched,1);
+    assert!(continued.evaluation.next_cursor.is_none());
+    assert_eq!(calls.get(),1);
+    let none=runtime.sweep_health_rules(&verified,args(),publish).unwrap();
+    assert!(none.evaluated.is_empty());
+    assert!(none.pending.is_empty());
+    assert_eq!(calls.get(),1);
+    probe.batch("UPDATE health_checks SET next_check_at=NULL WHERE id='health-rules-check'; UPDATE agent_rules SET last_triggered_at=NULL WHERE tenant_id='health-rules'; CREATE FUNCTION reject_health_rule() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='health-rules-a' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_health_rule AFTER UPDATE ON agent_rules DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_health_rule();").unwrap();
+    let stopped=runtime.sweep_health_rules(&verified,Sweep{rule_page_budget:10,..args()},publish).unwrap();
+    assert_eq!(stopped.health.degraded,1);
+    assert_eq!(stopped.evaluated.len(),1);
+    let uncertain=stopped.evaluated[0].result.as_ref().unwrap().evaluation.uncertain.as_ref().unwrap();
+    assert_eq!(uncertain.rule_id,"health-rules-a");
+    assert_eq!(stopped.pending.len(),1);
+    assert!(stopped.pending[0].after.is_none());
+    assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE id=$1",&[Some(&uncertain.task_id)]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(probe.query("SELECT trigger_count::text FROM agent_rules WHERE id='health-rules-b'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    probe.batch("DROP TRIGGER reject_health_rule ON agent_rules; DROP FUNCTION reject_health_rule(); DELETE FROM autonomous_decisions WHERE tenant_id='health-rules'; DELETE FROM agent_rules WHERE tenant_id='health-rules'; DELETE FROM health_checks WHERE tenant_id='health-rules'; DELETE FROM tasks WHERE tenant_id='health-rules'; DELETE FROM workspaces WHERE tenant_id='health-rules'; DELETE FROM tenants WHERE id='health-rules';").unwrap();
 }

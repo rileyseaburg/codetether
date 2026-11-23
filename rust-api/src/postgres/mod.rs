@@ -361,3 +361,5 @@ pub mod rule_dispatch;
 pub mod rule_scan;
 
 pub mod rule_runtime;
+
+pub mod health_rules;
