@@ -6598,6 +6598,7 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
 
 fn configure_application(command: &mut Command, directory: &std::path::Path) {
     command.env_remove("SPIFFE_BUNDLE_FILE");
+    command.env_remove("CODETETHER_CRONJOB_WORKSPACES");
     command.env_remove("CODETETHER_CRON_WORKSPACES").env_remove("CODETETHER_SERVICE_TOKEN_FILE");
     command.env_remove("CODETETHER_HEALTH_WORKSPACES");
     command.env_remove("CODETETHER_RECOVERY_ENABLED").env_remove("CODETETHER_LOOP_WORKSPACES");
@@ -6636,7 +6637,14 @@ fn executable_loops_recheck_live_identity_before_dispatch() {
     exercise_executable_service("loops");
 }
 
+#[test]
+#[ignore = "requires Docker, local postgres:16-alpine image and OPA; executable cronjob startup"]
+fn executable_cronjobs_use_live_signed_service_identity() {
+    exercise_executable_service("cronjobs");
+}
+
 fn exercise_executable_service(mode: &str) {
+    let cronjobs=mode=="cronjobs";
     let health=mode=="health";
     let recovery=mode=="recovery";
     let loops=mode=="loops";
@@ -6672,6 +6680,11 @@ fn exercise_executable_service(mode: &str) {
     let token=|name:&str| { let Value::String(token)=&tokens[name] else {panic!()}; token.as_str() };
     if loops {
         setup.batch("INSERT INTO perpetual_loops(id,tenant_id,workspace_id,persona_slug,max_iterations_per_day) VALUES ('startup-loop','cron-tenant','cron-space','test',1);").unwrap();
+    }
+    if cronjobs {
+        setup.batch(r#"UPDATE tenants SET billing_model='subscription' WHERE id='cron-tenant';
+            INSERT INTO cronjobs(id,tenant_id,name,cron_expression,task_template) VALUES
+            ('99999999-9999-4999-8999-999999999999','cron-tenant','Startup','0 0 1 1 *','{"codebase_id":"cron-space","prompt":"Scheduled work"}');"#).unwrap();
     }
     let token_path=db.dir.join("service-token");
     let rotate=|name:&str| {
@@ -6719,6 +6732,9 @@ fn exercise_executable_service(mode: &str) {
         .env("CODETETHER_SERVICE_TOKEN_FILE",&token_path).stderr(Stdio::piped());
     if loops {
         command.env_remove("CODETETHER_CRON_WORKSPACES").env("CODETETHER_LOOP_WORKSPACES","cron-space");
+    }
+    if cronjobs {
+        command.env_remove("CODETETHER_CRON_WORKSPACES").env("CODETETHER_CRONJOB_WORKSPACES","cron-space").env("CRON_DRIVER","app");
     }
     let mut redis_process=None;
     let mut subscription=None;
@@ -6776,6 +6792,10 @@ fn exercise_executable_service(mode: &str) {
     if loops {
         assert_eq!(setup.query("SELECT count(*)::text FROM perpetual_loop_iterations WHERE loop_id='startup-loop' AND task_id IS NOT NULL",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
     }
+    if cronjobs {
+        assert_eq!(setup.query("SELECT count(*)::text FROM cronjob_runs WHERE tenant_id='cron-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+        setup.batch("UPDATE cronjobs SET next_run_at='2000-01-01' WHERE tenant_id='cron-tenant';").unwrap();
+    }
     rotate("expired");
     if loops {
         setup.batch("INSERT INTO perpetual_loops(id,tenant_id,workspace_id,persona_slug,max_iterations_per_day) VALUES ('blocked-loop','cron-tenant','cron-space','test',1);").unwrap();
@@ -6783,7 +6803,7 @@ fn exercise_executable_service(mode: &str) {
     if recovery {
         setup.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('blocked-recovery','cron-tenant','Blocked','Blocked','running'); INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('blocked-recovery-run','blocked-recovery','cron-tenant','running','2000-01-01',60);").unwrap();
     }
-    assert_eq!(receive.recv_timeout(Duration::from_secs(40)).unwrap(),if health {"Health background worker halted: Forbidden"} else if recovery {"Recovery background worker halted: authorization unavailable or denied"} else if loops {"Loop background worker halted: Forbidden"} else {"Cron background worker halted: Forbidden"});
+    assert_eq!(receive.recv_timeout(Duration::from_secs(40)).unwrap(),if health {"Health background worker halted: Forbidden"} else if recovery {"Recovery background worker halted: authorization unavailable or denied"} else if loops {"Loop background worker halted: Forbidden"} else if cronjobs {"Cronjob background worker halted: Forbidden"} else {"Cron background worker halted: Forbidden"});
     assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some(if health || recovery {"2"} else {"1"}));
     if recovery {
         assert_eq!(setup.query("SELECT status FROM tasks WHERE id='blocked-recovery'",&[]).unwrap().rows[0][0].as_deref(),Some("running"));
@@ -6803,7 +6823,7 @@ fn exercise_executable_service(mode: &str) {
     let output=command.output().unwrap();
     assert!(!output.status.success());
     let error=String::from_utf8_lossy(&output.stderr);
-    assert!(error.contains(if health {"background health startup failed"} else if recovery {"background recovery startup failed"} else if loops {"background loop startup failed"} else {"background cron startup failed"}));
+    assert!(error.contains(if health {"background health startup failed"} else if recovery {"background recovery startup failed"} else if loops {"background loop startup failed"} else if cronjobs {"background cronjob startup failed"} else {"background cron startup failed"}));
     assert!(!error.contains("Rust API listening"));
     assert!(!error.contains(token("viewer")));
     drop(redis_process);

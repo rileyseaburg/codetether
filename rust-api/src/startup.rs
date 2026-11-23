@@ -16,6 +16,7 @@ pub struct Application {
     spiffe: Option<codetether_api::identity::spiffe_bundle_file::BundleFile>,
     roles: RoleConfig,
     opa: Opa,
+    cronjobs: Option<(std::path::PathBuf, Vec<String>)>,
     cron: Option<(std::path::PathBuf, Vec<String>)>,
     loops: Option<(std::path::PathBuf, Vec<String>)>,
     recovery: Option<std::path::PathBuf>,
@@ -93,10 +94,18 @@ impl Application {
             .parse()
             .map_err(|_| "invalid OPA_ADDR")?;
         let opa = Opa::new(address).map_err(|_| "OPA_ADDR must be a local address")?;
+        let cronjob_scope = optional("CODETETHER_CRONJOB_WORKSPACES")?;
         let cron_scope = optional("CODETETHER_CRON_WORKSPACES")?;
         let health_scope = optional("CODETETHER_HEALTH_WORKSPACES")?;
         let loop_scope = optional("CODETETHER_LOOP_WORKSPACES")?;
         let token = optional("CODETETHER_SERVICE_TOKEN_FILE")?;
+        let cronjobs = if cronjob_scope.is_some() {
+            if codetether_api::postgres::cronjob_read::configured_driver()
+                != codetether_api::cron::Driver::App {
+                return Err("CODETETHER_CRONJOB_WORKSPACES requires CRON_DRIVER=app".into());
+            }
+            workspace_configuration(cronjob_scope, token.clone())?
+        } else { None };
         let loops = if loop_scope.is_some() {
             workspace_configuration(loop_scope, token.clone())?
         } else {
@@ -118,7 +127,7 @@ impl Application {
             _ => return Err("CODETETHER_RECOVERY_ENABLED must be true or false".into()),
         };
         let cron = if cron_scope.is_some()
-            || (health_scope.is_none() && recovery.is_none() && loops.is_none())
+            || (health_scope.is_none() && recovery.is_none() && loops.is_none() && cronjobs.is_none())
         {
             workspace_configuration(cron_scope, token.clone())?
         } else {
@@ -156,6 +165,7 @@ impl Application {
             roles,
             opa,
             cron,
+            cronjobs,
             loops,
             recovery,
             health,
@@ -239,6 +249,31 @@ impl Application {
                 )
                 .map_err(|_| "background health startup failed")?;
             eprintln!("Started authorized health and rule poller");
+        }
+        if let Some((path, workspaces)) = self.cronjobs {
+            let identity = Arc::new(
+                codetether_api::postgres::keycloak_service::ServiceIdentity::new(
+                    runtime.authentication.users.clone(),
+                    path,
+                )
+                .map_err(|_| "background service credential verification failed")?,
+            );
+            for workspace in &workspaces {
+                runtime
+                    .start_cronjob_worker(
+                        identity.clone(),
+                        workspace,
+                        codetether_api::postgres::cronjob_worker::Options {
+                            interval: std::time::Duration::from_secs(30),
+                            page_size: 100,
+                        },
+                    )
+                    .map_err(|_| "background cronjob startup failed")?;
+            }
+            eprintln!(
+                "Started {} authorized cronjob workspace pollers",
+                workspaces.len()
+            );
         }
         if let Some((path, workspaces)) = self.cron {
             let identity = Arc::new(

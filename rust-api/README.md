@@ -200,7 +200,7 @@ Normal startup requires these exported settings before it applies migrations:
 
 Provision the key snapshot through a trusted channel. The mounted file is reloaded for every authentication, so atomic file replacement takes effect without restarting. Missing, invalid, oversized, or expired keys fail closed without a cached fallback. Replacement does not extend `CODETETHER_JWKS_VALID_UNTIL`; fetching keys from Keycloak automatically is not implemented. OPA must be available for policy-protected operations. RS256 SPIFFE worker authentication is available with an explicit bundle configuration (below); extra execution lifecycle callbacks remain unconfigured. Cron, task-health scheduling, tenant recovery, and loop dispatch are available with the explicit service configuration below; other background services are not automatically started. Owned handlers retain their scoped worker notifications.
 
-To start cron scheduling with the API, set both `CODETETHER_CRON_WORKSPACES`
+To start cron-triggered rule scheduling with the API, set both `CODETETHER_CRON_WORKSPACES`
 (comma-separated workspace IDs, at most 64 unique entries) and
 `CODETETHER_SERVICE_TOKEN_FILE` (an absolute path to a trusted regular file
 containing a Keycloak bearer access token, optionally followed by one newline).
@@ -1492,3 +1492,23 @@ uncertain commits halt polling with the attempt IDs retained. Duplicate starts
 are rejected, and stop/runtime shutdown wake the poll interval and join the
 thread. This lifecycle API still needs application startup configuration before
 it replaces the Python scheduler in deployed processes.
+
+To start the stored cronjob scheduler with the API, configure:
+
+```sh
+export CRON_DRIVER=app
+export CODETETHER_CRONJOB_WORKSPACES=workspace-id
+export CODETETHER_SERVICE_TOKEN_FILE=/absolute/path/to/service-token
+```
+
+`CODETETHER_CRONJOB_WORKSPACES` accepts up to 64 unique comma-separated IDs.
+Startup validates the service identity and its cron/task/workspace permissions
+before opening the listener. Each workspace gets a 30-second poller with pages
+of at most 100 jobs. The token file is reloaded and verified on every page;
+expiry or revocation halts the worker. This setting schedules stored `cronjobs`,
+while `CODETETHER_CRON_WORKSPACES` schedules cron-triggered `agent_rules`; they
+can be configured together. Knative and disabled backends reject native cronjob
+polling at startup. Jobs outside the configured workspaces are not polled.
+Python app-mode polling, task dispatch, and schedule calculation are removed.
+The remaining Python scheduler only reconciles Knative resources; that path
+and the internal trigger endpoint still require migration.
