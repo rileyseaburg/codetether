@@ -17106,6 +17106,7 @@ fn exercise_github_merge_execute<A:codetether_api::postgres::conversation_runtim
     c.batch("DROP TRIGGER reject_merge_finish ON github_merge_intents; DROP FUNCTION reject_merge_finish()").unwrap();
     assert_eq!(runtime.execute_github_merge_checked(binding,&gateway,&message(205),credential,||Ok(())).unwrap(),Outcome::Existing("reserved".into()));
     server.join().unwrap();
+    exercise_github_merge_reconcile(runtime,binding,token,credential,&message(202));
     let mut checks=0;
     assert!(matches!(runtime.execute_github_merge_checked(binding,&gateway,&message(206),credential,||{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
     assert_eq!(runtime.execute_github_merge_checked(binding,&gateway,&message(206),credential,||Ok(())).unwrap(),Outcome::Existing("reserved".into()));
@@ -17204,4 +17205,34 @@ fn exercise_github_merge_runtime<A:codetether_api::postgres::conversation_runtim
     assert_eq!(c.query("SELECT (last_merge_check_at IS NOT NULL)::text FROM github_review_admissions WHERE task_id=$1",&[Some(&completed.task)]).unwrap().rows,vec![vec![Some("true".into())]]);
     server.join().unwrap();
     assert_eq!(c.query("SELECT state,head_sha,method,merge_sha FROM github_merge_intents WHERE pr_number=55",&[]).unwrap().rows,vec![vec![Some("merged".into()),Some(completed.head.clone()),Some("squash".into()),Some("e".repeat(40))]]);
+}
+
+fn exercise_github_merge_reconcile<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,
+    binding:&codetether_api::postgres::github_inbox::Binding<'_>,
+    token:&codetether_api::github::installation_token::Token,credential:&codetether_api::http::Request,
+    message:&codetether_api::postgres::github_merge_execute::Message<'_>,
+) {
+    use codetether_api::postgres::{github_publish::Gateway,github_merge_execute::Outcome,execution_claim::Error};
+    use std::io::BufRead;
+    let good=format!(r#"{{"number":202,"url":"https://api.github.com/repos/owner/repo/pulls/202","html_url":"https://github.com/owner/repo/pull/202","state":"closed","merged":true,"merge_commit_sha":"{}","head":{{"sha":"{}","repo":{{"full_name":"owner/repo"}}}},"base":{{"repo":{{"full_name":"owner/repo"}}}},"merged_by":{{"type":"Bot","login":"codetether[bot]"}}}}"#,"b".repeat(40),"a".repeat(40));
+    let bodies=vec![good.replace("codetether[bot]","other[bot]"),good.replace("\"merged\":true","\"merged\":false"),good.clone(),good.clone(),good.replace(&"b".repeat(40),&"c".repeat(40))];
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    let server=std::thread::spawn(move||{
+        for body in bodies {
+            let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();assert_eq!(line,"GET /repos/owner/repo/pulls/202 HTTP/1.1\r\n");
+            loop {line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}}
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let gateway=Gateway{address,token};
+    assert!(matches!(runtime.reconcile_github_merge(binding,&gateway,message,"codetether",credential),Err(Error::Conflict)));
+    assert_eq!(runtime.execute_github_merge_checked(binding,&gateway,message,credential,||Ok(())).unwrap(),Outcome::Existing("unknown".into()));
+    assert!(runtime.reconcile_github_merge(binding,&gateway,message,"codetether",credential).unwrap().is_none());
+    assert_eq!(runtime.execute_github_merge_checked(binding,&gateway,message,credential,||Ok(())).unwrap(),Outcome::Existing("unknown".into()));
+    for _ in 0..2 {assert_eq!(runtime.reconcile_github_merge(binding,&gateway,message,"codetether",credential).unwrap().unwrap().commit,"b".repeat(40));}
+    assert!(matches!(runtime.reconcile_github_merge(binding,&gateway,message,"codetether",credential),Err(Error::Conflict)));
+    assert_eq!(runtime.execute_github_merge_checked(binding,&gateway,message,credential,||Ok(())).unwrap(),Outcome::Existing("merged".into()));
+    server.join().unwrap();
 }

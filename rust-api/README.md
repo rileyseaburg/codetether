@@ -283,7 +283,7 @@ mandatory workflow callback runs before reservation and before submission; the
 caller must use it to verify review approval, provenance, and current remote
 evidence. This is an internal primitive, not a public HTTP endpoint. A denied
 pre-send gate keeps the reservation; an uncertain final database commit cannot
-cause a resend. Background startup wiring and remote outcome reconciliation remain
+cause a resend. Background startup wiring and automatic recovery scheduling remain
 before the Python merge path can be removed.
 `github::merge_plan` builds the merge-only provenance envelope from trusted
 review admission metadata and fresh PR proof. It requires a matching repository,
@@ -308,14 +308,23 @@ explicitly enabled repository merge method from live evidence. Before reserving
 and before submitting, it refetches the PR, reviews, checks, and settings while
 rechecking the local approval, authenticated subject, workspace, and token.
 Changed proof, changed approval, blocked CI, or a disabled method prevents the
-write. This is an internal entrypoint; background startup wiring, remote outcome
-reconciliation, and the remaining Python automation paths are still pending.
+write. This is an internal entrypoint; background startup wiring, automatic
+recovery scheduling, and the remaining Python automation paths are still pending.
 `Runtime::process_github_merges` evaluates up to 32 approved reviews per batch.
 Discovery requires completed task/run records and matching confirmed approval
 publications, and excludes every PR that already has a merge intent regardless
 of its state. Migration 115 records the last merge check to rotate blocked
 candidates; this cursor cannot authorize a retry. Each result is returned
 separately, so one stale or blocked PR does not stop the rest of the batch.
+`Runtime::reconcile_github_merge` recovers a specific existing merge intent using
+only a version-pinned PR GET. It verifies the repository, PR URLs, reviewed head,
+closed/merged state, merge commit, and expected GitHub App bot identity, checking
+the persisted intent and authorization around the read. The
+[PR API](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) exposes
+the final merge commit; this does not prove which HTTP attempt or merge method
+produced it. A verified result can complete a reserved or unknown intent. An
+unmerged PR leaves it unchanged, and different evidence cannot overwrite an
+already recorded merge commit. No recovery result authorizes another PUT.
 GitHub branch protection remains authoritative.
 
 ## Agent provenance verifier

@@ -26,3 +26,5 @@ pub mod merge_evidence;
 pub mod merge;
 
 pub mod merge_plan;
+
+pub mod merge_verify;
