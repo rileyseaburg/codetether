@@ -1983,6 +1983,9 @@ To enable processing at native executable startup:
 | `CODETETHER_BILLING_INTERVAL_SECONDS` | Poll interval, 1–86400; default 5 |
 | `CODETETHER_BILLING_INITIAL_DELAY_SECONDS` | Initial delay, 0–86400; default 0 |
 | `CODETETHER_BILLING_BATCH_SIZE` | Events per page, 1–100; default 25 |
+| `CODETETHER_BILLING_CONVERSIONS_ENABLED` | Forward stored conversions; defaults to `true` when the billing worker is enabled |
+| `CODETETHER_MARKETING_GATEWAY_ADDR` | Nonzero loopback address, required when conversion forwarding is enabled |
+| `CODETETHER_MARKETING_GATEWAY_TOKEN` | Marketing gateway bearer, required when conversion forwarding is enabled |
 | `CODETETHER_BILLING_SCALING_ENABLED` | `true` to execute instance scaling; defaults to `false` |
 | `CODETETHER_KUBE_GATEWAY_ADDR` | Nonzero loopback socket address, required when scaling is enabled |
 | `CODETETHER_KUBE_GATEWAY_TOKEN` | Kubernetes gateway bearer, required when scaling is enabled |
@@ -1994,3 +1997,14 @@ expiry/revocation stops the worker. The gateways must handle authenticated upstr
 TLS, upstream credentials, and Stripe API versioning. These are not public proxy
 addresses. Collection may be enabled independently of processing, and processing
 may drain previously collected events while collection is disabled.
+
+
+The billing worker also runs a bounded conversion-delivery pass through
+`postgres::conversion_forward`. It considers the same last-seven-day eligible
+records as the manual retry endpoint, checks live authorization before claims
+and immediately before sends, and uses durable per-target delivery receipts.
+Already attempted deliveries are not resent automatically. Unknown outcomes halt
+the worker and expose the conversion ID through `conversion_halted`;
+`conversions_delivered` reports acknowledged deliveries. Forwarding can be disabled
+independently of inbox processing. Conversion-triggered event-rule delivery still
+needs to be connected before removing the remaining Python conversion hooks.

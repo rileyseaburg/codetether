@@ -38,6 +38,8 @@ pub struct Status {
     pub inspected: u64,
     pub completed: u64,
     pub errors: u64,
+    pub conversions_delivered: u64,
+    pub conversion_halted: Option<String>,
     pub last_event: Option<String>,
     pub halted: Option<Error>,
 }
@@ -53,6 +55,7 @@ impl Worker {
         options: Options,
         stripe: LocalClient,
         cluster: Option<LocalClient>,
+        marketing: Option<LocalClient>,
     ) -> Result<Self, Error> {
         options.validate()?;
         if options.scaling_enabled && cluster.is_none() {
@@ -104,6 +107,19 @@ impl Worker {
                             if let Some(e)=auth_failed.get(){halt(e);return;}
                             if matches!(result,Err(Error::Forbidden|Error::OutcomeUnknown)){halt(result.unwrap_err());return;}
                         }
+                    }
+                }
+                if let Some(marketing)=&marketing {
+                    let now=match Timestamp::now_naive_utc(){Ok(t)=>t,Err(_)=>{halt(Error::Unavailable);return;}};
+                    let mut sender=super::conversion_delivery::LocalMarketing(marketing.clone());
+                    match super::conversion_forward::batch(&runtime.database,&now,&mut sender,||stripe_instance::authorize(&services,identity.as_ref())) {
+                        Ok(report)=>{
+                            if let Ok(mut state)=shared.lock(){state.conversions_delivered=state.conversions_delivered.saturating_add(report.delivered);state.conversion_halted=report.halted.clone();}else{return;}
+                            if report.halted.is_some(){halt(Error::OutcomeUnknown);return;}
+                        },
+                        Err(Error::Forbidden)=>{halt(Error::Forbidden);return;},
+                        Err(e)=>{if let Ok(mut state)=shared.lock(){state.errors=state.errors.saturating_add(1);}
+                            if e==Error::OutcomeUnknown{halt(e);return;}}
                     }
                 }
                 if !matches!(receiver.recv_timeout(options.interval),Err(mpsc::RecvTimeoutError::Timeout)){return;}

@@ -208,10 +208,10 @@ impl Services {
 // Worker::drop joins threads when the runtime-owned services are dropped.
 
 impl<A> Runtime<A> {
-    pub fn start_billing_worker<I:IdentityVerifier+Send+Sync+'static>(&mut self,identity:Arc<I>,options:super::billing_worker::Options,stripe:crate::http::client::LocalClient,cluster:Option<crate::http::client::LocalClient>)->Result<(),Error>{
+    pub fn start_billing_worker<I:IdentityVerifier+Send+Sync+'static>(&mut self,identity:Arc<I>,options:super::billing_worker::Options,stripe:crate::http::client::LocalClient,cluster:Option<crate::http::client::LocalClient>,marketing:Option<crate::http::client::LocalClient>)->Result<(),Error>{
         if self.loops.billing.is_some(){return Err(Error::Conflict);}
         let context=Runtime {execution_publisher:self.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:self.database.clone(),opa:self.opa.clone(),roles:self.roles.clone(),workers:self.workers.clone(),routing:self.routing.clone(),local_bearer:None,local_runtime:None};
-        self.loops.billing=Some(super::billing_worker::Worker::start(context,identity,options,stripe,cluster)?);Ok(())
+        self.loops.billing=Some(super::billing_worker::Worker::start(context,identity,options,stripe,cluster,marketing)?);Ok(())
     }
 
     pub fn start_funnel_worker<I,F>(&mut self,identity:Arc<I>,options:super::funnel_worker::Options,fetch:F)->Result<(),Error>

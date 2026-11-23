@@ -2322,6 +2322,7 @@ fn exercise_conversation_runtime(
     exercise_stripe_dispatch(db, &runtime.database, now);
     exercise_stripe_instance(db, &runtime, now);
     exercise_billing_worker(db, &mut runtime);
+    exercise_conversion_forward(db, &runtime.database, now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_playbook_admission(db, &runtime, now);
     exercise_funnel_state(db, &runtime, now);
@@ -6820,8 +6821,15 @@ fn exercise_executable_service(mode: &str) {
         let stop=Arc::new(std::sync::atomic::AtomicBool::new(false));let shutdown=stop.clone();let count=writes.clone();
         let thread=std::thread::spawn(move||{
             codetether_api::http::serve(listener,Default::default(),shutdown,move|request|{
-                assert_eq!(request.method,"GET");assert_eq!(request.path(),"/v1/subscriptions/sub_startup");
                 assert_eq!(request.header_values("authorization").next(),Some(b"Bearer synthetic-gateway".as_slice()));
+                if request.method=="POST" {
+                    assert_eq!(request.path(),"/api/google/conversions");
+                    let Value::Object(body)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap()else{panic!()};
+                    assert_eq!(body.get("email"),Some(&Value::String("startup@example.invalid".into())));
+                    count.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+                    return codetether_api::http::Response::json(200,&json::parse(r#"{"success":true,"conversionsUploaded":1}"#).unwrap());
+                }
+                assert_eq!(request.method,"GET");assert_eq!(request.path(),"/v1/subscriptions/sub_startup");
                 count.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
                 codetether_api::http::Response::json(200,&json::parse(r#"{"id":"sub_startup","object":"subscription","customer":"cus_startup","status":"active","items":{"data":[{"price":{"id":"price_pro_monthly"},"current_period_start":100,"current_period_end":200}]}}"#).unwrap())
             }).unwrap();
@@ -6829,6 +6837,7 @@ fn exercise_executable_service(mode: &str) {
         gateway=Some(Gateway{stop,thread:Some(thread)});
         command.env_remove("CODETETHER_CRON_WORKSPACES").env("CODETETHER_BILLING_WORKER_ENABLED","true")
             .env("CODETETHER_STRIPE_GATEWAY_ADDR",gateway_address.to_string()).env("CODETETHER_STRIPE_GATEWAY_TOKEN","synthetic-gateway")
+            .env("CODETETHER_MARKETING_GATEWAY_ADDR",gateway_address.to_string()).env("CODETETHER_MARKETING_GATEWAY_TOKEN","synthetic-gateway")
             .env("CODETETHER_BILLING_INTERVAL_SECONDS","3").env("CODETETHER_BILLING_INITIAL_DELAY_SECONDS","0");
     }
     if funnel {
@@ -6882,7 +6891,7 @@ fn exercise_executable_service(mode: &str) {
     assert!(receive.recv_timeout(Duration::from_secs(10)).unwrap().starts_with("Rust API listening"));
     let deadline=Instant::now()+Duration::from_secs(10);
     loop {
-        let rows=setup.query(if billing {"SELECT count(*)::text FROM stripe_webhook_inbox WHERE event_id='evt_startup' AND status='completed'"} else if funnel {"SELECT count(*)::text FROM funnel_state_snapshots"} else if reconcile {"SELECT count(*)::text FROM cronjobs WHERE tenant_id='cron-tenant' AND scheduler_last_synced_at IS NOT NULL"} else if recovery {"SELECT count(*)::text FROM tasks WHERE id='expired-startup' AND status='failed'"} else {"SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'"},&[]).unwrap().rows;
+        let rows=setup.query(if billing {"SELECT count(*)::text FROM stripe_webhook_inbox WHERE event_id='evt_startup' AND status='completed' AND EXISTS(SELECT 1 FROM conversion_events WHERE google_forwarded)"} else if funnel {"SELECT count(*)::text FROM funnel_state_snapshots"} else if reconcile {"SELECT count(*)::text FROM cronjobs WHERE tenant_id='cron-tenant' AND scheduler_last_synced_at IS NOT NULL"} else if recovery {"SELECT count(*)::text FROM tasks WHERE id='expired-startup' AND status='failed'"} else {"SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'"},&[]).unwrap().rows;
         if rows[0][0].as_deref()==Some(if health {"2"} else {"1"}) {break;}
         assert!(Instant::now()<deadline,"{rows:?}");
         std::thread::sleep(Duration::from_millis(20));
@@ -6958,7 +6967,7 @@ fn exercise_executable_service(mode: &str) {
         let output=command.env("CODETETHER_STRIPE_GATEWAY_ADDR","192.0.2.1:8080").output().unwrap();
         assert!(!output.status.success());assert!(String::from_utf8_lossy(&output.stderr).contains("CODETETHER_STRIPE_GATEWAY_ADDR must be loopback"));
     }
-    if reconcile || funnel || billing {assert_eq!(writes.load(std::sync::atomic::Ordering::SeqCst),1);}
+    if reconcile || funnel || billing {assert_eq!(writes.load(std::sync::atomic::Ordering::SeqCst),if billing {2} else {1});}
     drop(gateway);
     drop(redis_process);
     if health {
@@ -10285,19 +10294,37 @@ fn exercise_billing_worker<A:codetether_api::postgres::conversation_runtime::Aut
     let options=|interval|Options{interval,initial_delay:Duration::ZERO,batch_size:1,scaling_enabled:false};
     let client=||LocalClient::new("127.0.0.1:9".parse().unwrap(),Duration::from_secs(1)).unwrap();
     let identity=Arc::new(Identity(AtomicBool::new(true)));
-    runtime.start_billing_worker(identity.clone(),options(Duration::from_millis(10)),client(),None).unwrap();
-    assert_eq!(runtime.start_billing_worker(identity.clone(),options(Duration::from_millis(10)),client(),None),Err(Error::Conflict));
+    runtime.start_billing_worker(identity.clone(),options(Duration::from_millis(10)),client(),None,None).unwrap();
+    assert_eq!(runtime.start_billing_worker(identity.clone(),options(Duration::from_millis(10)),client(),None,None),Err(Error::Conflict));
     let deadline=Instant::now()+Duration::from_secs(15);
     loop {let status=runtime.loops.billing_status().unwrap().unwrap();assert!(status.halted.is_none(),"{status:?}");if status.completed>=3 {break;}assert!(Instant::now()<deadline,"{status:?}");std::thread::sleep(Duration::from_millis(10));}
     assert_eq!(conn.query("SELECT status FROM stripe_webhook_inbox WHERE event_id='evt_worker_pending'",&[]).unwrap().rows[0][0].as_deref(),Some("pending"));
     identity.0.store(false,Ordering::SeqCst);
     loop {let status=runtime.loops.billing_status().unwrap().unwrap();if let Some(error)=status.halted{assert_eq!(error,Error::Forbidden);break;}assert!(Instant::now()<deadline,"{status:?}");std::thread::sleep(Duration::from_millis(10));}
     runtime.loops.stop_billing().unwrap();
-    assert_eq!(runtime.start_billing_worker(identity.clone(),options(Duration::from_millis(10)),client(),None),Err(Error::Forbidden));
+    assert_eq!(runtime.start_billing_worker(identity.clone(),options(Duration::from_millis(10)),client(),None,None),Err(Error::Forbidden));
     identity.0.store(true,Ordering::SeqCst);
-    runtime.start_billing_worker(identity,options(Duration::from_secs(3600)),client(),None).unwrap();
+    runtime.start_billing_worker(identity,options(Duration::from_secs(3600)),client(),None,None).unwrap();
     let deadline=Instant::now()+Duration::from_secs(10);
     while runtime.loops.billing_status().unwrap().unwrap().ticks==0 {assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(10));}
     let started=Instant::now();runtime.loops.stop_billing().unwrap();assert!(started.elapsed()<Duration::from_secs(2));
     conn.batch("DELETE FROM stripe_webhook_inbox WHERE event_id LIKE 'evt_worker%'").unwrap();
+}
+
+fn exercise_conversion_forward(db:&Database,config:&codetether_api::postgres::usage::Config,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::Value,postgres::{conversion_forward::batch,conversion_delivery::{Sender,Target,Outcome},execution_claim::Error}};
+    struct Fake(usize,Outcome);
+    impl Sender for Fake{fn send(&mut self,target:Target,_:&Value)->Outcome{assert_eq!(target,Target::Google);self.0+=1;self.1}}
+    let mut conn=db.connect();
+    conn.query("INSERT INTO conversion_events(id,event_type,email,value_dollars,created_at) VALUES ('automatic-one','subscription','one@example.invalid',29.00,$1::timestamptz)",&[Some(&now.isoformat())]).unwrap();
+    let mut sender=Fake(0,Outcome::Delivered);
+    assert!(matches!(batch(config,now,&mut sender,||Err(Error::Forbidden)),Err(Error::Forbidden)));assert_eq!(sender.0,0);
+    assert_eq!(batch(config,now,&mut sender,||Ok(())).unwrap().delivered,1);assert_eq!(sender.0,1);
+    assert_eq!(batch(config,now,&mut sender,||Ok(())).unwrap().delivered,0);assert_eq!(sender.0,1);
+    conn.query("INSERT INTO conversion_events(id,event_type,email,value_dollars,created_at) VALUES ('automatic-two','subscription','two@example.invalid',29.00,$1::timestamptz)",&[Some(&now.isoformat())]).unwrap();
+    let mut checks=0;
+    assert!(matches!(batch(config,now,&mut sender,||{checks+=1;if checks==3{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));assert_eq!(sender.0,1);
+    assert_eq!(conn.query("SELECT state FROM conversion_deliveries WHERE conversion_id='automatic-two'",&[]).unwrap().rows[0][0].as_deref(),Some("unknown"));
+    assert_eq!(batch(config,now,&mut sender,||Ok(())).unwrap().delivered,0);assert_eq!(sender.0,1);
+    conn.batch("DELETE FROM conversion_deliveries WHERE conversion_id IN ('automatic-one','automatic-two'); DELETE FROM conversion_events WHERE id IN ('automatic-one','automatic-two')").unwrap();
 }
