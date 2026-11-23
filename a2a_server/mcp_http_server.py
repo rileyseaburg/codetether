@@ -678,20 +678,6 @@ class MCPHTTPServer:
                     'required': ['project', 'branch_name', 'user_stories'],
                 },
             },
-            {
-                'name': 'ralph_cancel_run',
-                'description': 'Cancel a running Ralph run. The run will stop after the current iteration completes.',
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'run_id': {
-                            'type': 'string',
-                            'description': 'The Ralph run ID to cancel',
-                        },
-                    },
-                    'required': ['run_id'],
-                },
-            },
             # PRD Chat tools
             {
                 'name': 'prd_chat',
@@ -1238,9 +1224,6 @@ class MCPHTTPServer:
             # Ralph (PRD-driven development) tools
             elif tool_name == 'ralph_create_run':
                 return await self._ralph_create_run(arguments)
-
-            elif tool_name == 'ralph_cancel_run':
-                return await self._ralph_cancel_run(arguments)
 
             # PRD Chat tools
             elif tool_name == 'prd_chat':
@@ -2564,36 +2547,6 @@ class MCPHTTPServer:
                         error_text = await resp.text()
                         return {
                             'error': f'Failed to create Ralph run: {error_text}'
-                        }
-        except Exception as e:
-            return {'error': f'Failed to call Ralph API: {str(e)}'}
-
-    async def _ralph_cancel_run(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """Cancel a Ralph run."""
-        import aiohttp
-
-        run_id = args.get('run_id')
-        if not run_id:
-            return {'error': 'run_id is required'}
-
-        api_url = f'http://localhost:8001/v1/ralph/runs/{run_id}/cancel'
-        try:
-            async with aiohttp.ClientSession() as session:
-                async with session.post(api_url) as resp:
-                    if resp.status == 200:
-                        data = await resp.json()
-                        return {
-                            'success': True,
-                            'run_id': run_id,
-                            'status': data.get('status', 'cancelled'),
-                            'message': 'Ralph run cancelled',
-                        }
-                    elif resp.status == 404:
-                        return {'error': f'Ralph run not found: {run_id}'}
-                    else:
-                        error_text = await resp.text()
-                        return {
-                            'error': f'Failed to cancel Ralph run: {error_text}'
                         }
         except Exception as e:
             return {'error': f'Failed to call Ralph API: {str(e)}'}

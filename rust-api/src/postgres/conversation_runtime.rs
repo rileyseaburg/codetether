@@ -174,7 +174,7 @@ impl<A: Authenticate> Runtime<A> {
                 &self.database,
                 |task: &crate::execution::AgentTask| self.execution_publisher.publish(task),
                 now,
-                |call,user|super::mcp_ralph::invoke(call,user,&self.database,&self.opa,&self.roles,now),
+                |call,user|super::mcp_ralph::invoke(call,user,self,now),
             ));
         }
         let sync =

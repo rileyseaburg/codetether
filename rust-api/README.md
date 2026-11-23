@@ -5551,3 +5551,12 @@ single path segment. Listing accepts an optional status and a limit of 1–200
 reported as tool errors without exposing another tenant's run. The corresponding
 Python tool definitions, dispatch branches, and HTTP read adapters are removed.
 Other legacy MCP tools remain to be migrated.
+
+MCP `ralph_cancel_run` now uses the native cancellation transaction and the
+verified MCP caller. It enforces `ralph:write` and current workspace permissions,
+cancels active child tasks, and revokes their leases before publishing updates.
+The tool keeps the `run_id`, `status`, `success`, and `message` success fields.
+Uncertain commits remain explicit tool errors containing
+`cancellation_outcome_unknown`; they are not converted into success or hidden by
+a generic transport error. Confirmed cancellations with publication failures
+include `publication_errors`. The Python cancellation adapter is removed.

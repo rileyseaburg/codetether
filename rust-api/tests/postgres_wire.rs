@@ -2799,7 +2799,7 @@ fn exercise_conversation_runtime(
     db.connect().batch("INSERT INTO ralph_runs(id,tenant_id,prd,status) VALUES ('mcp-ralph%25?x','t1','{}','pending'),('mcp-ralph-private','t2','{}','failed')").unwrap();
     let listed=mcp("tools/list",None,"{}",true,false);assert_eq!(listed.status,200);
     let listed=String::from_utf8(listed.body).unwrap();
-    for name in ["ralph_get_run","ralph_list_runs","get_task"]{assert!(listed.contains(name));}
+    for name in ["ralph_get_run","ralph_list_runs","ralph_cancel_run","get_task"]{assert!(listed.contains(name));}
     let own=mcp("tools/call",Some("ralph_get_run"),r#"{"run_id":"mcp-ralph%25?x"}"#,true,false);
     assert_eq!(own.status,200);let own=String::from_utf8(own.body).unwrap();assert!(own.contains("mcp-ralph%25?x"));assert!(own.contains("\"isError\":false"));
     let foreign=mcp("tools/call",Some("ralph_get_run"),r#"{"run_id":"mcp-ralph-private"}"#,true,false);
@@ -2809,6 +2809,31 @@ fn exercise_conversation_runtime(
     for args in [r#"{"run_id":"x/y"}"#,r#"{"run_id":"mcp-ralph%25?x","tenant_id":"t2"}"#]{assert_eq!(mcp("tools/call",Some("ralph_get_run"),args,true,false).status,400);}
     assert_eq!(mcp("tools/call",Some("ralph_list_runs"),r#"{"limit":0}"#,true,false).status,400);
     assert_eq!(mcp("tools/call",Some("ralph_list_runs"),"{}",false,false).status,401);
+
+    let mut cancel_db=db.connect();
+    cancel_db.batch(r#"INSERT INTO workspaces(id,name,path,tenant_id) VALUES('mcp-ralph-workspace','Ralph','/mcp-ralph','t1');
+    INSERT INTO workers(worker_id,name,tenant_id,status) VALUES('mcp-ralph-worker','Worker','t1','active');
+    INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,worker_id,metadata) VALUES('mcp-ralph-child','t1','mcp-ralph-workspace','Story','Implement','running','mcp-ralph-worker','{"ralph_run_id":"mcp-ralph-cancel","story_id":"one"}');
+    INSERT INTO task_runs(id,task_id,tenant_id,status,lease_owner,lease_expires_at) VALUES('mcp-ralph-lease','mcp-ralph-child','t1','running','mcp-ralph-worker','2999-01-01');
+    INSERT INTO ralph_runs(id,tenant_id,workspace_id,prd,status,story_results) VALUES('mcp-ralph-cancel','t1','mcp-ralph-workspace','{}','running','[{"story_id":"one","status":"running","task_id":"mcp-ralph-child"}]');"#).unwrap();
+    let cancel_args=r#"{"run_id":"mcp-ralph-cancel"}"#;
+    assert_eq!(mcp("tools/call",Some("ralph_cancel_run"),cancel_args,false,false).status,401);
+    cancel_db.batch("CREATE FUNCTION fail_mcp_ralph_cancel() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER fail_mcp_ralph_cancel AFTER UPDATE ON ralph_runs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.id='mcp-ralph-cancel') EXECUTE FUNCTION fail_mcp_ralph_cancel()").unwrap();
+    let failed=mcp("tools/call",Some("ralph_cancel_run"),cancel_args,true,false);
+    assert_eq!(failed.status,200);let failed=String::from_utf8(failed.body).unwrap();assert!(failed.contains("cancellation_outcome_unknown"));assert!(failed.contains("\"isError\":true"));
+    assert_eq!(cancel_db.query("SELECT status FROM tasks WHERE id='mcp-ralph-child'",&[]).unwrap().rows[0][0].as_deref(),Some("running"));
+    assert_eq!(cancel_db.query("SELECT lease_owner FROM task_runs WHERE id='mcp-ralph-lease'",&[]).unwrap().rows[0][0].as_deref(),Some("mcp-ralph-worker"));
+    cancel_db.batch("DROP TRIGGER fail_mcp_ralph_cancel ON ralph_runs; DROP FUNCTION fail_mcp_ralph_cancel()").unwrap();
+    for _ in 0..2 {
+        let cancelled=mcp("tools/call",Some("ralph_cancel_run"),cancel_args,true,false);assert_eq!(cancelled.status,200);
+        let cancelled=String::from_utf8(cancelled.body).unwrap();assert!(cancelled.contains("\"isError\":false"));assert!(cancelled.contains("\"success\":true"));
+    }
+    assert_eq!(cancel_db.query("SELECT status FROM tasks WHERE id='mcp-ralph-child'",&[]).unwrap().rows[0][0].as_deref(),Some("cancelled"));
+    assert_eq!(cancel_db.query("SELECT status,lease_owner,lease_expires_at::text FROM task_runs WHERE id='mcp-ralph-lease'",&[]).unwrap().rows[0],vec![Some("cancelled".into()),None,None]);
+    let foreign=mcp("tools/call",Some("ralph_cancel_run"),r#"{"run_id":"mcp-ralph-private"}"#,true,false);
+    assert_eq!(foreign.status,200);assert!(String::from_utf8(foreign.body).unwrap().contains("\"isError\":true"));
+    assert_eq!(cancel_db.query("SELECT status FROM ralph_runs WHERE id='mcp-ralph-private'",&[]).unwrap().rows[0][0].as_deref(),Some("failed"));
+    cancel_db.batch("DELETE FROM ralph_runs WHERE id='mcp-ralph-cancel'; DELETE FROM tasks WHERE id='mcp-ralph-child'; DELETE FROM workers WHERE worker_id='mcp-ralph-worker'; DELETE FROM workspaces WHERE id='mcp-ralph-workspace'").unwrap();
     db.connect().batch("DELETE FROM ralph_runs WHERE id IN ('mcp-ralph%25?x','mcp-ralph-private')").unwrap();
 
     exercise_loop_http(db,address);

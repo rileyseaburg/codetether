@@ -1,10 +1,10 @@
-//! Ralph MCP reads call the native API implementation with the verified caller.
-use super::{loop_http::Services, usage::Config};
+//! Ralph MCP tools call the native API implementation with the verified caller.
+use super::{conversation_runtime::Runtime, loop_http::Services};
 use crate::{
     http::{Request, Response},
     json::{self, Object, Value},
     mcp::{Request as Call, dispatch::HandlerError},
-    policy::{Opa, access::IdentityVerifier, input::RoleConfig},
+    policy::access::IdentityVerifier,
     protocol::rpc::tasks::AccessError,
     timestamp::Timestamp,
 };
@@ -14,12 +14,10 @@ impl IdentityVerifier for Verified<'_> {
         Ok(self.0.clone())
     }
 }
-pub fn invoke(
+pub fn invoke<A>(
     call: &Call,
     user: &Object,
-    database: &Config,
-    opa: &Opa,
-    roles: &RoleConfig,
+    runtime: &Runtime<A>,
     now: &Timestamp,
 ) -> Option<Result<Object, HandlerError>> {
     if call.method == "tools/list" {
@@ -31,7 +29,10 @@ pub fn invoke(
     let Some(Value::String(name)) = call.params.get("name") else {
         return None;
     };
-    if !matches!(name.as_str(), "ralph_get_run" | "ralph_list_runs") {
+    if !matches!(
+        name.as_str(),
+        "ralph_get_run" | "ralph_list_runs" | "ralph_cancel_run"
+    ) {
         return None;
     }
     Some((|| {
@@ -50,28 +51,37 @@ pub fn invoke(
         };
         let target = target(name, args)?;
         let request = Request {
-            method: "GET".into(),
+            method: if name == "ralph_cancel_run" {
+                "POST"
+            } else {
+                "GET"
+            }
+            .into(),
             target,
             headers: vec![],
             trailers: vec![],
             body: vec![],
         };
-        let response = super::ralph_runs::handle(
-            &request,
-            &Verified(user),
-            Services {
-                database,
-                opa,
-                roles,
-            },
-            now,
-        );
-        output(response, name == "ralph_list_runs")
+        let response = if name == "ralph_cancel_run" {
+            super::ralph_cancel::handle(runtime, &request, &Verified(user), now)
+        } else {
+            super::ralph_runs::handle(
+                &request,
+                &Verified(user),
+                Services {
+                    database: &runtime.database,
+                    opa: &runtime.opa,
+                    roles: &runtime.roles,
+                },
+                now,
+            )
+        };
+        output(response, name)
     })())
 }
 fn target(name: &str, args: &Object) -> Result<String, HandlerError> {
     let invalid = || HandlerError::InvalidParams;
-    if name == "ralph_get_run" {
+    if matches!(name, "ralph_get_run" | "ralph_cancel_run") {
         let Some(Value::String(id)) = args.get("run_id") else {
             return Err(invalid());
         };
@@ -92,7 +102,14 @@ fn target(name: &str, args: &Object) -> Result<String, HandlerError> {
                 write!(&mut encoded, "%{b:02X}").map_err(|_| invalid())?;
             }
         }
-        Ok(format!("/v1/ralph/runs/{encoded}"))
+        Ok(format!(
+            "/v1/ralph/runs/{encoded}{}",
+            if name == "ralph_cancel_run" {
+                "/cancel"
+            } else {
+                ""
+            }
+        ))
     } else {
         if args
             .keys()
@@ -125,18 +142,35 @@ fn target(name: &str, args: &Object) -> Result<String, HandlerError> {
         Ok(target)
     }
 }
-fn output(response: Response, list: bool) -> Result<Object, HandlerError> {
+fn output(response: Response, name: &str) -> Result<Object, HandlerError> {
     match response.status {
         401 => return Err(HandlerError::Unauthorized),
         403 => return Err(HandlerError::Forbidden),
-        500..=599 => return Err(HandlerError::Unavailable),
+        500..=599 if name != "ralph_cancel_run" => return Err(HandlerError::Unavailable),
         _ => (),
     }
     let mut body =
         json::parse(std::str::from_utf8(&response.body).map_err(|_| HandlerError::Unavailable)?)
             .map_err(|_| HandlerError::Unavailable)?;
-    if list && response.status == 200 {
+    if name == "ralph_list_runs" && response.status == 200 {
         body = Value::Object(Object::from([("runs".into(), body)]));
+    }
+    if name == "ralph_cancel_run"
+        && response.status == 200
+        && let Value::Object(ref mut object) = body
+    {
+        object.insert("success".into(), Value::Bool(true));
+        object.insert(
+            "message".into(),
+            Value::String("Ralph run cancelled".into()),
+        );
+        if let Some((_, count)) = response
+            .headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("X-CodeTether-Publication-Errors"))
+        {
+            object.insert("publication_errors".into(), Value::String(count.clone()));
+        }
     }
     Ok(Object::from([
         ("resultType".into(), Value::String("complete".into())),
@@ -153,6 +187,7 @@ fn output(response: Response, list: bool) -> Result<Object, HandlerError> {
 }
 fn definitions() -> Value {
     json::parse(r#"[
+ {"name":"ralph_cancel_run","description":"Cancel a Ralph run and revoke its active child execution leases.","inputSchema":{"type":"object","properties":{"run_id":{"type":"string","minLength":1,"maxLength":512}},"required":["run_id"],"additionalProperties":false}},
  {"name":"ralph_get_run","description":"Read a Ralph run in your tenant.","inputSchema":{"type":"object","properties":{"run_id":{"type":"string","minLength":1,"maxLength":512}},"required":["run_id"],"additionalProperties":false}},
  {"name":"ralph_list_runs","description":"List Ralph runs in your tenant, newest first.","inputSchema":{"type":"object","properties":{"status":{"type":"string","enum":["pending","running","completed","failed","cancelled"]},"limit":{"type":"integer","minimum":1,"maximum":200,"default":20}},"additionalProperties":false}}
 ]"#).expect("static tool schemas")
