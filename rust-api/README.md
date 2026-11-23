@@ -1152,3 +1152,13 @@ and accepts 1–500; invalid or duplicate parameters are rejected. As a ledger
 view, this includes historical and future-dated entries. Database errors return
 503 instead of an empty history. The Python route, response model, and service
 method have been removed. Other token-billing routes remain to be migrated.
+
+Token billing `GET /v1/token-billing/usage/summary` is native and requires
+`billing:read` for the verified tenant. The optional `month=YYYY-MM` defaults
+to the current UTC month. One SQL statement reads balances, usage totals, and
+per-model totals from the same snapshot, with exact decimal dollar conversion.
+Calendar boundaries include leap days and exclude the following month. Empty
+months return zero totals and an empty model list. A zero-dollar spending limit
+is reported as zero, and only a null limit is unlimited. Invalid months return
+400; database failures return 503. The Python summary route and service method
+are removed.

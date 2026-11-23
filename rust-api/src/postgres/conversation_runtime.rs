@@ -135,6 +135,7 @@ impl<A: Authenticate> Runtime<A> {
         let queue_summary = path == super::queue_summary::PATH;
         let queue_admin = path == super::queue_admin::PATH;
         let workflow_monitor = path == super::workflow_monitor::PATH;
+        let token_summary = path == super::token_summary::PATH;
         let token_recent = path == super::token_recent::PATH;
         let finops_anomalies = path == super::finops_anomalies::PATH;
         let budget_check = path == super::finops_guard::PATH;
@@ -180,6 +181,7 @@ impl<A: Authenticate> Runtime<A> {
             && !queue_summary
             && !queue_runs
             && !workflow_monitor
+            && !token_summary
             && !token_recent
             && !finops_anomalies
             && !budget_check
@@ -206,6 +208,11 @@ impl<A: Authenticate> Runtime<A> {
             && let Some(response) = super::finops_guard::handle(request, &identity, &self.database, now)
         {
             return Some(response);
+        }
+        if token_summary {
+            return Some(super::token_summary::handle(request, &identity, super::loop_http::Services {
+                database: &self.database, opa: &self.opa, roles: &self.roles,
+            }, now));
         }
         if token_recent {
             return Some(super::token_recent::handle(request, &identity, super::loop_http::Services {

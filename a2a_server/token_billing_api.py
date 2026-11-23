@@ -6,7 +6,6 @@ and model pricing administration.
 """
 
 import logging
-from datetime import datetime, timezone
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -18,7 +17,6 @@ from .token_billing import (
     get_token_billing_service,
     MICRO_CENTS_PER_DOLLAR,
 )
-from .database import get_tenant_by_id
 
 logger = logging.getLogger(__name__)
 
@@ -28,16 +26,6 @@ router = APIRouter(prefix='/v1/token-billing', tags=['token-billing'])
 # ========================================
 # Response Models
 # ========================================
-
-
-class UsageSummaryResponse(BaseModel):
-    tenant_id: str
-    month: str
-    billing_model: str
-    balance_dollars: float
-    monthly_limit_dollars: Optional[float]
-    totals: dict
-    by_model: List[dict]
 
 
 class BudgetCheckResponse(BaseModel):
@@ -93,31 +81,6 @@ class UpsertModelPricingRequest(BaseModel):
 # ========================================
 # Usage Endpoints
 # ========================================
-
-
-@router.get('/usage/summary', response_model=UsageSummaryResponse)
-async def get_usage_summary(
-    month: Optional[str] = Query(None, description='Month as YYYY-MM (default: current)'),
-    user: UserSession = Depends(require_auth),
-    billing: TokenBillingService = Depends(get_token_billing_service),
-):
-    """Get aggregated token usage summary for the current tenant."""
-    tenant_id = getattr(user, 'tenant_id', None)
-    if not tenant_id:
-        raise HTTPException(status_code=400, detail='No tenant associated')
-
-    month_dt = None
-    if month:
-        try:
-            month_dt = datetime.strptime(month, '%Y-%m').replace(tzinfo=timezone.utc)
-        except ValueError:
-            raise HTTPException(status_code=400, detail='Invalid month format, use YYYY-MM')
-
-    summary = await billing.get_tenant_usage_summary(tenant_id, month_dt)
-    if 'error' in summary:
-        raise HTTPException(status_code=500, detail=summary['error'])
-
-    return summary
 
 
 @router.get('/budget', response_model=BudgetCheckResponse)

@@ -8131,6 +8131,37 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
     bad_method.method = "GET".into();
     bad_method.headers.clear();
     assert_eq!(runtime.handle(&bad_method, now).unwrap().status, 401);
+    connection.batch("UPDATE tenants SET token_balance_micro_cents=1234500,monthly_spend_limit_cents=0 WHERE id='t1'; INSERT INTO token_usage(tenant_id,provider,model,input_tokens,output_tokens,reasoning_tokens,cache_read_tokens,cache_write_tokens,cost_micro_cents,base_cost_micro_cents,created_at) VALUES ('t1','summary-test','one',10,20,3,4,5,1234500,1000000,'2024-02-01T00:00:00Z'),('t1','summary-test','two',1,2,0,0,0,1000000,500000,'2024-02-29T23:59:59Z'),('t1','summary-test','excluded',1,2,0,0,0,99999999,99999999,'2024-03-01T00:00:00Z'),('t1','summary-test','excluded',1,2,0,0,0,99999999,99999999,'2024-01-31T23:59:59Z'),('t2','summary-test','foreign',1,2,0,0,0,99999999,99999999,'2024-02-15T00:00:00Z');").unwrap();
+    let summary_request = request("/v1/token-billing/usage/summary?month=2024-02");
+    let response = runtime.handle(&summary_request, now).unwrap();
+    assert_eq!(response.status, 200, "{}", String::from_utf8_lossy(&response.body));
+    let Value::Object(summary) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else { panic!() };
+    assert_eq!(summary["tenant_id"], Value::String("t1".into()));
+    assert_eq!(summary["month"], Value::String("2024-02-01T00:00:00+00:00".into()));
+    assert_eq!(json::encode(&summary["monthly_limit_dollars"]).parse::<f64>().unwrap(), 0.0);
+    assert_eq!(json::encode(&summary["balance_dollars"]).parse::<f64>().unwrap(), 1.2345);
+    let Value::Object(totals) = &summary["totals"] else { panic!() };
+    assert_eq!(totals["request_count"], Value::from(2_u64));
+    assert_eq!(totals["input_tokens"], Value::from(11_u64));
+    assert_eq!(totals["reasoning_tokens"], Value::from(3_u64));
+    assert_eq!(totals["cache_read_tokens"], Value::from(4_u64));
+    assert_eq!(totals["cache_write_tokens"], Value::from(5_u64));
+    assert_eq!(json::encode(&totals["cost_dollars"]).parse::<f64>().unwrap(), 2.2345);
+    assert_eq!(json::encode(&totals["base_cost_dollars"]).parse::<f64>().unwrap(), 1.5);
+    let Value::Array(models) = &summary["by_model"] else { panic!() };
+    assert_eq!(models.len(), 2);
+    let Value::Object(model) = &models[0] else { panic!() };
+    assert_eq!(model["model"], Value::String("one".into()));
+    assert_eq!(model["total_tokens"], Value::from(33_u64));
+    let empty = runtime.handle(&request("/v1/token-billing/usage/summary?month=2050-12"), now).unwrap();
+    assert_eq!(empty.status, 200);
+    let Value::Object(empty) = json::parse(std::str::from_utf8(&empty.body).unwrap()).unwrap() else { panic!() };
+    assert_eq!(empty["by_model"], Value::Array(vec![]));
+    assert_eq!(runtime.handle(&request("/v1/token-billing/usage/summary"), now).unwrap().status, 200);
+    for query in ["month=2024-13", "month=0000-01", "month=2024-2", "month=2024-02&month=2024-03", "tenant_id=t2", "month=%F0%9F%98%80"] {
+        assert_eq!(runtime.handle(&request(&format!("/v1/token-billing/usage/summary?{query}")), now).unwrap().status, 400);
+    }
+    connection.batch("DELETE FROM token_usage WHERE provider='summary-test'; UPDATE tenants SET token_balance_micro_cents=0,monthly_spend_limit_cents=NULL WHERE id='t1';").unwrap();
     let breakdown = read("/v1/finops/cost-breakdown");
     assert_eq!(breakdown.len(), 1);
     let Value::Object(row) = &breakdown[0] else {
