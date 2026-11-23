@@ -6151,3 +6151,40 @@ retain the original durable operation and secret references, and must not treat
 absence or mismatch as automatic permission to resend, overwrite, or delete.
 Live tests also change client grant policy, remove the admin role mapping, and
 rotate the API secret to verify these no longer match the original intent.
+
+`postgres::tenant_provisioning::run` connects realm import/inspection to atomic
+local tenant creation. Migration 126 records one initial provisioning operation
+per user, with unique tenant and realm names. Admission locks the existing user,
+checks active/pending status and the current tenant link, reserves the import,
+and commits before any Keycloak request. Replays must match the complete
+non-secret realm configuration, display name, operation ID, and secret version
+references. The trusted secret-store adapter must resolve an immutable version
+to the same value; plaintext passwords and client secrets are stripped from the
+journal and never returned in workflow results.
+
+A confirmed import advances to `realm_confirmed`, then creates/links the local
+tenant and records `completed`. If local creation fails, replay resumes that
+database step without another import. An unresolved import is inspected only;
+an absent realm remains an unknown outcome and does not authorize resending.
+An explicit upstream refusal is retained as `rejected` for operator resolution.
+If authorization fails inside `Import::send` before any network I/O, the journal
+returns to `ready`; a later authorized call can reserve that unsent attempt.
+Changing permissions during admission rolls back the reservation. Completed
+results still require current authorization and the same active user binding.
+
+This coordinator performs no DNS/Kubernetes provisioning yet and is not mounted
+as a signup route. The caller supplies live authorization for the entire
+user/tenant/realm binding, a current Keycloak admin client, and immutable secret
+versions. It is the first two stages of the native provisioning workflow, not a
+claim that the Python signup service can already be deleted.
+
+The focused PostgreSQL test exercises durable admission, secret redaction,
+intent conflicts, user unlinking, an accepted realm followed by a failed local
+commit, uncertain imports, explicit rejection, and authorization revoked before
+sending. It uses a disposable database and loopback Keycloak responses:
+
+```sh
+cargo test --manifest-path rust-api/Cargo.toml --locked --offline \
+  --test postgres_wire tenant_provisioning_journals_imports_and_recovers_database_failures \
+  -- --ignored --exact
+```

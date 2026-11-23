@@ -984,3 +984,5 @@ pub mod spotless_operation;
 mod mcp_spotless;
 
 pub mod tenant_provision;
+
+pub mod tenant_provisioning;

@@ -260,6 +260,39 @@ impl Import {
             admin_id: input.admin_id.into(),
         })
     }
+    /// Non-secret configuration for durable intent comparison. Secret versions
+    /// must be supplied separately by the trusted secret-store adapter.
+    pub(crate) fn manifest(&self) -> Result<Object, Error> {
+        let Value::Object(mut manifest) = json::parse(&self.body).map_err(|_| Error::Invalid)?
+        else {
+            return Err(Error::Invalid);
+        };
+        let Some(Value::Array(clients)) = manifest.remove("clients") else {
+            return Err(Error::Invalid);
+        };
+        let mut public_clients = Vec::new();
+        for client in clients {
+            let Value::Object(mut client) = client else {
+                return Err(Error::Invalid);
+            };
+            client.remove("secret");
+            public_clients.push(Value::Object(client));
+        }
+        manifest.insert("clients".into(), Value::Array(public_clients));
+        let Some(Value::Array(users)) = manifest.remove("users") else {
+            return Err(Error::Invalid);
+        };
+        let mut public_users = Vec::new();
+        for user in users {
+            let Value::Object(mut user) = user else {
+                return Err(Error::Invalid);
+            };
+            user.remove("credentials");
+            public_users.push(Value::Object(user));
+        }
+        manifest.insert("users".into(), Value::Array(public_users));
+        Ok(manifest)
+    }
     pub fn realm(&self) -> &str {
         &self.realm
     }

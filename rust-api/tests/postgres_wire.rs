@@ -2407,6 +2407,7 @@ fn exercise_conversation_runtime(
     exercise_workspace_removal(db,&runtime);
     exercise_spotless_operations(db,&runtime);
     exercise_tenant_provision(db,&runtime);
+    exercise_tenant_provisioning_workflow(db,&runtime.database);
     exercise_task_requeue(db,&runtime,now);
     exercise_stuck_tasks(db,&runtime,now);
     exercise_ralph_logs(db,&runtime,now);
@@ -19358,4 +19359,64 @@ fn exercise_tenant_provision<A>(db:&Database,runtime:&codetether_api::postgres::
     let other=Intent{user:"provision-other",tenant:"other-tenant",realm:"other.example.test",..intent};
     assert!(tenant_provision::create_and_link(config,other,||true).unwrap().created);
     c.batch("DELETE FROM users WHERE id IN ('provision-user','provision-other','provision-suspended'); DELETE FROM tenants WHERE id IN ('provision-tenant','other-tenant')").unwrap();
+}
+
+fn exercise_tenant_provisioning_workflow(db:&Database,config:&codetether_api::postgres::usage::Config) {
+    use codetether_api::{http::{self,client::LocalClient},identity::tenant_realm::{Import,Input},postgres::{tenant_provisioning::{self,Request},execution_claim::Error},json::Value};
+    use std::{io::BufReader,net::TcpListener};
+    let mut c=db.connect();
+    c.batch("INSERT INTO users(id,email,password_hash,status) SELECT id,id||'@example.test','unused','active' FROM unnest(ARRAY['tp-success','tp-db-failure','tp-unknown','tp-rejected','tp-ready','tp-nocommit']) AS id").unwrap();
+    let make_import=|id:&str|Import::new(Input{slug:id,domain:"example.test",tenant_id:id,operation_id:"provision-one",admin_id:id,email:"owner@example.test",password:"credential-that-must-never-appear",first_name:"Owner",last_name:"Test",email_verified:true,api_secret:"secret-that-must-never-appear-in-journal",web_redirects:&["https://app.example.test/callback"],web_origins:&["https://app.example.test"],mobile_redirects:&["codetether://callback/app"]}).unwrap();
+    let request=|id|Request{user:id,display_name:"Workspace",password_version:"vault:user-password#version1",api_secret_version:"vault:api-secret#version1"};
+    let listener=TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
+    let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(3)).unwrap().with_bearer("synthetic-admin-token").unwrap();
+    let server=std::thread::spawn(move|| {
+        for (method,path,status) in [("POST","/admin/realms",201),("POST","/admin/realms",201),("POST","/admin/realms",0),("GET","/admin/realms/tp-unknown.example.test",404),("POST","/admin/realms",403),("POST","/admin/realms",201)] {
+            let deadline=Instant::now()+Duration::from_secs(20);
+            let mut stream=loop{match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline,"missing {method} {path}");std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let req=http::read_request(&mut BufReader::new(&mut stream)).unwrap();assert_eq!(req.method,method);assert_eq!(req.target,path);
+            if status!=0{write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();}
+        }
+        std::thread::sleep(Duration::from_millis(50));assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+    });
+    let run=|id|tenant_provisioning::run(config,&make_import(id),request(id),&client,||true);
+    c.batch("CREATE FUNCTION reject_provision_admission() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$; CREATE CONSTRAINT TRIGGER reject_provision_admission AFTER INSERT ON tenant_provisioning_operations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.user_id='tp-nocommit') EXECUTE FUNCTION reject_provision_admission()").unwrap();
+    assert_eq!(run("tp-nocommit"),Err(Error::OutcomeUnknown));
+    assert_eq!(c.query("SELECT count(*) FROM tenant_provisioning_operations WHERE user_id='tp-nocommit'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    c.batch("DROP TRIGGER reject_provision_admission ON tenant_provisioning_operations; DROP FUNCTION reject_provision_admission()").unwrap();
+    let result=run("tp-success").unwrap();assert_eq!(result["phase"],Value::String("completed".into()));assert!(!result.contains_key("intent"));
+    assert_eq!(run("tp-success").unwrap()["phase"],Value::String("completed".into()));
+    c.batch("UPDATE users SET tenant_id=NULL WHERE id='tp-success'").unwrap();
+    assert_eq!(run("tp-success"),Err(Error::Conflict));
+    c.batch("UPDATE users SET tenant_id='tp-success' WHERE id='tp-success'").unwrap();
+    let journal=c.query("SELECT intent::text FROM tenant_provisioning_operations WHERE user_id='tp-success'",&[]).unwrap().rows[0][0].clone().unwrap();
+    assert!(!journal.contains("credential-that-must-never-appear"));assert!(!journal.contains("secret-that-must-never-appear-in-journal"));assert!(journal.contains("vault:user-password#version1"));
+    assert_eq!(tenant_provisioning::run(config,&make_import("tp-success"),Request{display_name:"changed",..request("tp-success")},&client,||true),Err(Error::Conflict));
+    assert_eq!(tenant_provisioning::run(config,&make_import("tp-success"),Request{password_version:"vault:user-password#version2",..request("tp-success")},&client,||true),Err(Error::Conflict));
+    c.batch("CREATE FUNCTION reject_provision_database() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$; CREATE CONSTRAINT TRIGGER reject_provision_database AFTER INSERT ON tenants DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.id='tp-db-failure') EXECUTE FUNCTION reject_provision_database()").unwrap();
+    assert_eq!(run("tp-db-failure"),Err(Error::OutcomeUnknown));
+    assert_eq!(c.query("SELECT phase FROM tenant_provisioning_operations WHERE user_id='tp-db-failure'",&[]).unwrap().rows[0][0].as_deref(),Some("realm_confirmed"));
+    assert!(c.query("SELECT tenant_id FROM users WHERE id='tp-db-failure'",&[]).unwrap().rows[0][0].is_none());
+    c.batch("DROP TRIGGER reject_provision_database ON tenants; DROP FUNCTION reject_provision_database()").unwrap();
+    assert_eq!(run("tp-db-failure").unwrap()["phase"],Value::String("completed".into()));
+    assert_eq!(run("tp-unknown"),Err(Error::OutcomeUnknown));assert_eq!(run("tp-unknown"),Err(Error::OutcomeUnknown));
+    assert_eq!(c.query("SELECT phase FROM tenant_provisioning_operations WHERE user_id='tp-unknown'",&[]).unwrap().rows[0][0].as_deref(),Some("realm_started"));
+    assert_eq!(run("tp-rejected"),Err(Error::Unavailable));assert_eq!(run("tp-rejected"),Err(Error::Conflict));
+    let mut checks=0;assert_eq!(tenant_provisioning::run(config,&make_import("tp-ready"),request("tp-ready"),&client,||{checks+=1;checks<3}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT phase FROM tenant_provisioning_operations WHERE user_id='tp-ready'",&[]).unwrap().rows[0][0].as_deref(),Some("ready"));
+    assert_eq!(run("tp-ready").unwrap()["phase"],Value::String("completed".into()));
+    server.join().unwrap();
+    c.batch("DELETE FROM tenant_provisioning_operations WHERE user_id LIKE 'tp-%'; DELETE FROM users WHERE id LIKE 'tp-%'; DELETE FROM tenants WHERE id LIKE 'tp-%'").unwrap();
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image"]
+fn tenant_provisioning_journals_imports_and_recovers_database_failures() {
+    use codetether_api::{migrations,postgres::{migrations::Database as Migrator,usage::{Config,Endpoint}}};
+    let db=Database::start();
+    let plan=migrations::discover(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations")).unwrap();
+    migrations::run(Migrator::connect(&db.dir.join(".s.PGSQL.5432"),"postgres","postgres",Duration::from_secs(30)).unwrap(),&plan).unwrap();
+    let config=Config{endpoint:Endpoint::Unix(db.dir.join(".s.PGSQL.5432")),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(30)};
+    exercise_tenant_provisioning_workflow(&db,&config);
 }
