@@ -2166,3 +2166,19 @@ publication. Live authorization and the tenant's customer link are checked again
 after the network read. A replaced link returns 409. Upstream errors and malformed
 responses return 503 rather than presenting an empty invoice history. Responses
 are not cached. No live Stripe account was used for the integration fixtures.
+
+`GET /v1/billing/subscription` is now native under the same
+`CODETETHER_TENANT_BILLING_ENABLED` configuration. The Python read route and its
+unused Stripe retrieval wrapper are removed. Tenant setup, checkout, portal,
+cancellation, and plan changes remain in Python.
+
+The native reader verifies both subscription and customer identity, retains the
+four response fields, uses the first item's current billing period, and accepts
+legacy top-level periods. This follows Stripe's
+[item-level period migration](https://docs.stripe.com/changelog/basil/2025-03-31/deprecate-subscription-current-period-start-and-end)
+and current [subscription retrieval API](https://docs.stripe.com/api/subscriptions/retrieve).
+Known tenant prices select pro/enterprise; unknown prices retain the stored plan.
+A tenant without a subscription or an explicit Stripe `resource_missing` 404 gets
+the legacy stored-plan fallback. Other upstream failures return 503. The reader
+rechecks live authorization and the tenant's subscription/customer/plan snapshot
+before returning data, and returns 409 if that snapshot changed during the fetch.

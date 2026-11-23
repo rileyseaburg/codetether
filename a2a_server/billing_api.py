@@ -284,63 +284,6 @@ async def create_portal(
     return PortalResponse(portal_url=portal_url)
 
 
-@router.get('/subscription', response_model=SubscriptionResponse)
-async def get_subscription(
-    user: UserSession = Depends(require_auth),
-    billing: BillingService = Depends(get_billing_service),
-):
-    """
-    Get the current subscription details for the tenant.
-    """
-    tenant_id = getattr(user, 'tenant_id', None)
-    if not tenant_id:
-        raise HTTPException(
-            status_code=400, detail='No tenant associated with this user'
-        )
-
-    tenant = await get_tenant_by_id(tenant_id)
-    if not tenant:
-        raise HTTPException(status_code=404, detail='Tenant not found')
-
-    # Check for Stripe subscription
-    subscription_id = tenant.get('stripe_subscription_id')
-    if subscription_id:
-        try:
-            sub = await billing.get_subscription(subscription_id)
-            # Determine plan from price ID
-            plan = tenant.get('plan', 'free')
-            if sub.get('items'):
-                price_id = sub['items'][0].get('price_id')
-                for plan_name, plan_data in PLANS.items():
-                    if plan_data.get('price_id') == price_id:
-                        plan = plan_name
-                        break
-
-            current_period_end = sub.get('current_period_end')
-            if current_period_end and isinstance(current_period_end, int):
-                current_period_end = datetime.fromtimestamp(current_period_end)
-
-            return SubscriptionResponse(
-                plan=plan,
-                status=sub.get('status', 'active'),
-                current_period_end=current_period_end,
-                cancel_at_period_end=sub.get('cancel_at_period_end', False),
-            )
-        except SubscriptionNotFoundError:
-            pass  # Fall through to return free plan
-        except BillingServiceError as e:
-            logger.error(f'Failed to get subscription: {e}')
-            raise HTTPException(status_code=500, detail=str(e))
-
-    # No active subscription - return free plan
-    return SubscriptionResponse(
-        plan=tenant.get('plan', 'free'),
-        status='active',
-        current_period_end=None,
-        cancel_at_period_end=False,
-    )
-
-
 @router.post('/subscription/cancel', response_model=SubscriptionResponse)
 async def cancel_subscription(
     request: CancelSubscriptionRequest,

@@ -166,6 +166,7 @@ impl<A: Authenticate> Runtime<A> {
         let billing_portal = matches!(path, super::billing_portal_http::PATH | super::billing_portal_http::CHECKOUT_PATH);
         let user_billing_status = path == super::user_billing_status::PATH;
         let tenant_invoices = path == super::tenant_invoices::PATH;
+        let tenant_subscription_read = path == super::tenant_subscription_read::PATH;
         let billing_usage = path == super::billing_usage::PATH;
         let token_budget = path == super::token_budget::PATH;
         let transcript_ingest = super::transcript_ingest::route(path).is_some();
@@ -232,6 +233,7 @@ impl<A: Authenticate> Runtime<A> {
             && !billing_portal
             && !user_billing_status
             && !tenant_invoices
+            && !tenant_subscription_read
             && !billing_usage
             && !token_budget
             && !transcript_ingest
@@ -295,6 +297,9 @@ impl<A: Authenticate> Runtime<A> {
         }
         if tenant_invoices {
             return Some(super::tenant_invoices::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},self.tenant_billing.as_ref()));
+        }
+        if tenant_subscription_read {
+            return Some(super::tenant_subscription_read::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},self.tenant_billing.as_ref()));
         }
         if billing_usage {
             return Some(super::billing_usage::handle(request, &identity, super::loop_http::Services {

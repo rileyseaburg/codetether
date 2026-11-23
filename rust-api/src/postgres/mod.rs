@@ -638,3 +638,5 @@ pub mod billing_checkout;
 pub mod user_billing_status;
 
 pub mod tenant_invoices;
+
+pub mod tenant_subscription_read;

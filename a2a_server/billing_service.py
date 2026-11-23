@@ -412,31 +412,6 @@ class BillingService:
             )
             raise BillingServiceError(f'Failed to update subscription: {e}')
 
-    async def get_subscription(self, subscription_id: str) -> Dict[str, Any]:
-        """
-        Get subscription details.
-
-        Args:
-            subscription_id: Stripe subscription ID
-
-        Returns:
-            Subscription data dictionary
-        """
-        try:
-            subscription = await self._run_sync(
-                stripe.Subscription.retrieve, subscription_id
-            )
-            return self._format_subscription(subscription)
-        except stripe.InvalidRequestError as e:
-            if 'No such subscription' in str(e):
-                raise SubscriptionNotFoundError(
-                    f'Subscription {subscription_id} not found'
-                )
-            raise BillingServiceError(f'Failed to get subscription: {e}')
-        except stripe.StripeError as e:
-            logger.error(f'Failed to get subscription {subscription_id}: {e}')
-            raise BillingServiceError(f'Failed to get subscription: {e}')
-
     def _format_subscription(
         self, subscription: stripe.Subscription
     ) -> Dict[str, Any]:

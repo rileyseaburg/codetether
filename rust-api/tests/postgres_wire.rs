@@ -2330,6 +2330,7 @@ fn exercise_conversation_runtime(
     exercise_billing_checkout(db, &runtime, now);
     exercise_user_billing_status(db, &runtime);
     exercise_tenant_invoices(db, &runtime);
+    exercise_tenant_subscription_read(db, &runtime);
     {
         let request=codetether_api::http::Request{method:"POST".into(),target:codetether_api::postgres::billing_portal_http::PATH.into(),headers:vec![],trailers:vec![],body:br#"{"return_url":"https://app.example/account"}"#.to_vec()};
         assert_eq!(runtime.handle(&request,now).unwrap().status,401);
@@ -10613,4 +10614,31 @@ fn exercise_tenant_invoices<A>(db:&Database,runtime:&codetether_api::postgres::c
     });
     c.batch("UPDATE tenants SET stripe_customer_id=NULL WHERE id='invoice-native'").unwrap();assert_eq!(run(&req,"admin").body,br#"{"invoices":[]}"#);
     c.batch("DELETE FROM tenants WHERE id='invoice-native'").unwrap();
+}
+
+fn exercise_tenant_subscription_read<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+    use codetether_api::{json::{self,Object,Value},http::{self,client::LocalClient},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{tenant_subscription_read::{handle,PATH},loop_http::Services}};
+    use std::io::{BufReader,Write};
+    struct Identity;
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{let Value::Object(o)=json::parse(r#"{"user_id":"subscription-reader","tenant_id":"subscription-native","auth_source":"keycloak","roles":["admin"],"scopes":[]}"#).unwrap() else{panic!()};Ok(o)}}
+    let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name,stripe_customer_id,stripe_subscription_id,plan) VALUES ('subscription-native','subscription-native','cus_subscription','sub_native','free')").unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(5)).unwrap().with_bearer("test-gateway").unwrap();
+    let req=http::Request{method:"GET".into(),target:PATH.into(),headers:vec![],trailers:vec![],body:vec![]};
+    let run=||handle(&req,&Identity,Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},Some(&client));
+    std::thread::scope(|scope|{
+        let gateway=scope.spawn(||{
+            for index in 0..4 {
+                let (mut socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();let request=http::read_request(&mut BufReader::new(&mut socket)).unwrap();assert_eq!(request.target,"/v1/subscriptions/sub_native");
+                if index==3{let mut c=db.connect();c.batch("UPDATE tenants SET stripe_subscription_id='sub_replaced' WHERE id='subscription-native'").unwrap();}
+                let customer=if index==2{"cus_foreign"}else{"cus_subscription"};
+                let body=if index==1{r#"{"error":{"code":"resource_missing"}}"#.to_owned()}else{format!(r#"{{"id":"sub_native","object":"subscription","customer":"{customer}","status":"active","cancel_at_period_end":true,"items":{{"data":[{{"price":{{"id":"price_1SoawKE8yr4fu4JjkHQA2Y2c"}},"current_period_end":86400}}]}}}}"#)};
+                let status=if index==1{404}else{200};write!(socket,"HTTP/1.1 {status} Response\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        let response=run();assert_eq!(response.status,200);assert_eq!(json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap(),json::parse(r#"{"plan":"pro","status":"active","current_period_end":"1970-01-02T00:00:00","cancel_at_period_end":true}"#).unwrap());
+        let response=run();assert_eq!(response.status,200);assert!(std::str::from_utf8(&response.body).unwrap().contains("free"));
+        assert_eq!(run().status,503);assert_eq!(run().status,409);gateway.join().unwrap();
+    });
+    c.batch("UPDATE tenants SET stripe_subscription_id=NULL WHERE id='subscription-native'").unwrap();assert_eq!(run().status,200);
+    c.batch("DELETE FROM tenants WHERE id='subscription-native'").unwrap();
 }

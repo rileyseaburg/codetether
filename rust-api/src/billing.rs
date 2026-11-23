@@ -65,3 +65,5 @@ fn count(value: Option<&Value>) -> Result<u32, InvalidCount> {
 }
 
 pub mod invoices;
+
+pub mod subscription;
