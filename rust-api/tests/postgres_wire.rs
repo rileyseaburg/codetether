@@ -2579,6 +2579,7 @@ fn exercise_conversation_runtime(
     exercise_forgejo_review_intake(db, &runtime);
     exercise_forgejo_recovery_dispatch(db, &runtime);
     exercise_forgejo_recovery_scheduler(db, &runtime);
+    exercise_forgejo_merge_runtime(db, &runtime);
     calls.store(0, Ordering::SeqCst);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -15210,6 +15211,9 @@ fn forgejo_merge_context_requires_tenant_publication_and_delivered_approval() {
     assert!(matches!(inspect(0).unwrap(),State::Ineligible("not-managed")));
     c.batch(r#"INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES('merge-source','merge-tenant','merge-writer','Source','P','completed','{"source":"forgejo-webhook","repo":"org/repo","issue_number":3,"forgejo_agent_task_id":7,"forgejo_published_pr":{"number":9}}');"#).unwrap();
     assert!(matches!(inspect(0).unwrap(),State::Ineligible("single-review-not-approved")));
+    c.batch("UPDATE tasks SET status='cancelled' WHERE id='merge-source'").unwrap();
+    assert!(matches!(inspect(0).unwrap(),State::Ineligible("source-cancelled")));
+    c.batch("UPDATE tasks SET status='completed' WHERE id='merge-source'").unwrap();
     let (owner,_)=identities("org/repo",9,&head).unwrap();
     c.query("INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES($1,'merge-tenant','merge-review','Review','P','completed',jsonb_build_object('source','forgejo-review-owner','review_owner',true,'repo','org/repo','pr_number',9,'pr_head_sha',$2::text,'review_attempt',1,'review_verdict','APPROVED','review_published',true))",&[Some(&owner),Some(&head)]).unwrap();
     assert!(matches!(inspect(0).unwrap(),State::Ineligible("review-receipt-missing")));
@@ -15269,4 +15273,101 @@ fn forgejo_merge_journal_survives_restart_without_resubmission() {
     let changed_scope=Scope{head:&different_head,..scope};
     let mut journal=Journal::open(&config,&changed_scope,base,||Ok(())).unwrap();
     assert!(matches!(journal.read(||Ok(())),Err(Error::Conflict)));
+}
+
+fn exercise_forgejo_merge_runtime<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>) {
+    use codetether_api::{postgres::{forgejo_merge_runtime::{Target,Outcome},forgejo_merge_context::Scope,execution_claim::Error},http::{Request,Header}};
+    use std::sync::{Arc,atomic::{AtomicBool,AtomicUsize,Ordering}};
+    let mut c=db.connect();
+    let added=c.query("INSERT INTO users(id,email,password_hash,tenant_id,status,tasks_limit,concurrency_limit) VALUES('test','merge-runtime@example.test','unused','t1','active',1000,1000) ON CONFLICT(id) DO NOTHING",&[]).unwrap().command=="INSERT 0 1";
+    c.batch(r#"INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES('runtime-merge-source','t1','w1','Source','P','completed','{"source":"forgejo-webhook","repo":"merge/repo","forgejo_published_pr":{"number":9},"issue_number":3,"forgejo_agent_task_id":7}');"#).unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();let address=listener.local_addr().unwrap();
+    let stop=Arc::new(AtomicBool::new(false));let stopped=stop.clone();
+    let merged=Arc::new(AtomicBool::new(false));let remote_merged=merged.clone();
+    let posts=Arc::new(AtomicUsize::new(0));let post_count=posts.clone();
+    let requests=Arc::new(AtomicUsize::new(0));let request_count=requests.clone();
+    let lost=Arc::new(AtomicBool::new(false));let lose_response=lost.clone();
+    let server=std::thread::spawn(move||{
+        let deadline=std::time::Instant::now()+Duration::from_secs(90);
+        while !stopped.load(Ordering::SeqCst) {
+            assert!(std::time::Instant::now()<deadline,"merge runtime fixture timed out");
+            let socket=match listener.accept() {Ok((s,_))=>s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{std::thread::sleep(Duration::from_millis(5));continue},Err(e)=>panic!("{e}")};
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();
+            request_count.fetch_add(1,Ordering::SeqCst);
+            let body=if request.method=="POST" {
+                assert!(request.target.ends_with("/pulls/9/merge"));
+                let value=codetether_api::json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap();
+                let codetether_api::json::Value::Object(body)=value else {panic!()};
+                assert_eq!(body.get("force_merge"),Some(&codetether_api::json::Value::Bool(false)));
+                post_count.fetch_add(1,Ordering::SeqCst);
+                remote_merged.store(true,Ordering::SeqCst);
+                if lose_response.load(Ordering::SeqCst) {continue;}
+                String::new()
+            } else if request.target.ends_with("/pulls/9") {
+                if remote_merged.load(Ordering::SeqCst) {
+                    r#"{"number":9,"state":"closed","merged":true,"merge_commit_sha":"cccccccccccccccccccccccccccccccccccccccc","html_url":"https://forgejo.example/merge/repo/pulls/9","head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ref":"codetether/issue-3","repo":{"full_name":"merge/repo"}}}"#.into()
+                } else {
+                    r#"{"number":9,"state":"open","merged":false,"mergeable":true,"head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ref":"codetether/issue-3","repo":{"full_name":"merge/repo"}},"base":{"ref":"main","sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}"#.into()
+                }
+            } else if request.target.ends_with("/agent/tasks/7") {
+                r#"{"id":7,"issue_index":3,"operation":"fix","status":"completed","branch":"codetether/issue-3"}"#.into()
+            } else if request.target=="/api/v1/repos/merge/repo" {
+                r#"{"full_name":"merge/repo","default_branch":"main","allow_merge_commits":true}"#.into()
+            } else if request.target.contains("/reviews?") {
+                "[]".into()
+            } else if request.target.contains("/status?page=1") {
+                r#"{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","total_count":1,"statuses":[{"id":1,"context":"CI","status":"success","description":"ok"}]}"#.into()
+            } else {
+                assert!(request.target.contains("/status?page=2"),"{}",request.target);
+                r#"{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","total_count":1,"statuses":[]}"#.into()
+            };
+            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let gateway=address.to_string();
+    let scope=Scope{tenant:"t1",repository:"merge/repo",number:9,issue:3,native_task:7,head:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",review_workspace:None,gateway:&gateway};
+    let target=Target{address,api_base:"https://forgejo.example",required:&["CI".into()]};
+    let mut credential=Request{method:"POST".into(),target:"/".into(),headers:vec![],trailers:vec![],body:vec![]};
+    assert!(matches!(runtime.merge_forgejo(&scope,&target,"synthetic",&credential),Err(Error::Forbidden)));
+    assert_eq!(requests.load(Ordering::SeqCst),0);
+    credential.headers.push(Header{name:"Authorization".into(),value:"Bearer synthetic-test-credential".into()});
+    let reviewed=Scope{review_workspace:Some("w1"),..scope};
+    assert_eq!(runtime.merge_forgejo(&reviewed,&target,"synthetic",&credential).unwrap(),Outcome::Ineligible("single-review-not-approved"));
+    assert_eq!(requests.load(Ordering::SeqCst),0);
+    assert!(matches!(runtime.merge_forgejo(&scope,&target,"synthetic",&credential).unwrap(),Outcome::Merged{created:true,..}));
+    assert_eq!(posts.load(Ordering::SeqCst),1);
+    assert_eq!(c.query("SELECT metadata->'forgejo_published_pr'->>'automerge_terminal' FROM tasks WHERE id='runtime-merge-source'",&[]).unwrap().rows,vec![vec![Some("true".into())]]);
+    assert!(matches!(runtime.merge_forgejo(&scope,&target,"synthetic",&credential).unwrap(),Outcome::Merged{created:false,..}));
+    assert_eq!(posts.load(Ordering::SeqCst),1);
+    // Simulate another isolated attempt, then lose the successful POST response.
+    c.batch("DELETE FROM forgejo_merge_intents WHERE repository='merge/repo'; UPDATE tasks SET metadata=jsonb_set(metadata,'{forgejo_published_pr,automerge_terminal}','false') WHERE id='runtime-merge-source'").unwrap();
+    merged.store(false,Ordering::SeqCst);lost.store(true,Ordering::SeqCst);
+    assert!(matches!(runtime.merge_forgejo(&scope,&target,"synthetic",&credential),Err(Error::OutcomeUnknown)));
+    assert_eq!(posts.load(Ordering::SeqCst),2);
+    assert_eq!(c.query("SELECT state FROM forgejo_merge_intents WHERE repository='merge/repo'",&[]).unwrap().rows,vec![vec![Some("posting".into())]]);
+    // An open read-back does not justify repeating an uncertain POST.
+    merged.store(false,Ordering::SeqCst);
+    assert_eq!(runtime.merge_forgejo(&scope,&target,"synthetic",&credential).unwrap(),Outcome::Unresolved);
+    assert_eq!(posts.load(Ordering::SeqCst),2);
+    merged.store(true,Ordering::SeqCst);
+    // A failed source checkpoint rolls back the receipt in the same transaction.
+    c.batch(r#"CREATE FUNCTION reject_merge_checkpoint() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN IF NEW.id='runtime-merge-source' THEN RAISE EXCEPTION 'synthetic checkpoint failure'; END IF; RETURN NEW; END $$;
+        CREATE TRIGGER reject_merge_checkpoint BEFORE UPDATE ON tasks FOR EACH ROW EXECUTE FUNCTION reject_merge_checkpoint();"#).unwrap();
+    assert!(matches!(runtime.merge_forgejo(&scope,&target,"synthetic",&credential),Err(Error::Unavailable)));
+    assert_eq!(c.query("SELECT state FROM forgejo_merge_intents WHERE repository='merge/repo'",&[]).unwrap().rows,vec![vec![Some("posting".into())]]);
+    assert_eq!(c.query("SELECT metadata->'forgejo_published_pr'->>'automerge_terminal' FROM tasks WHERE id='runtime-merge-source'",&[]).unwrap().rows,vec![vec![Some("false".into())]]);
+    c.batch("DROP TRIGGER reject_merge_checkpoint ON tasks; DROP FUNCTION reject_merge_checkpoint()").unwrap();
+    assert!(matches!(runtime.merge_forgejo(&scope,&target,"synthetic",&credential).unwrap(),Outcome::Merged{created:true,..}));
+    assert_eq!(posts.load(Ordering::SeqCst),2);
+    // Revoking the source tenant prevents even read-only remote reconciliation.
+    let before=requests.load(Ordering::SeqCst);
+    c.batch("UPDATE tasks SET tenant_id='t2' WHERE id='runtime-merge-source'").unwrap();
+    assert!(matches!(runtime.merge_forgejo(&scope,&target,"synthetic",&credential),Err(Error::Forbidden)));
+    assert_eq!(requests.load(Ordering::SeqCst),before);
+    stop.store(true,Ordering::SeqCst);server.join().unwrap();
+    c.batch("DELETE FROM forgejo_merge_intents WHERE repository='merge/repo'; DELETE FROM tasks WHERE id='runtime-merge-source'").unwrap();
+    if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
 }

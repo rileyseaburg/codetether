@@ -77,6 +77,9 @@ pub fn load(
         return Ok(State::Ineligible("not-managed"));
     };
     authorize(&source)?;
+    if text(&source, "status")? == Some("cancelled") {
+        return Ok(State::Ineligible("source-cancelled"));
+    }
     if text(&source, "workspace_id")?.is_none_or(|w| w.is_empty() || w == "global") {
         return Ok(State::Ineligible("writer-workspace-missing"));
     }

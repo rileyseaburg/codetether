@@ -171,6 +171,15 @@ impl Journal {
         receipt: &Receipt,
         mut authorize: impl FnMut() -> Result<(), Error>,
     ) -> Result<bool, Error> {
+        self.confirm_with(receipt, &mut authorize, |_| Ok(()))
+    }
+    /// Finalize the managed source in the same transaction as the receipt.
+    pub(crate) fn confirm_with(
+        &mut self,
+        receipt: &Receipt,
+        mut authorize: impl FnMut() -> Result<(), Error>,
+        mut finalize: impl FnMut(&mut Session) -> Result<(), Error>,
+    ) -> Result<bool, Error> {
         if self.uncertain {
             return Err(Error::OutcomeUnknown);
         }
@@ -206,12 +215,15 @@ impl Journal {
                 if row.get("receipt") != Some(&receipt) {
                     return Err(Error::Conflict);
                 }
+                finalize(&mut self.connection)?;
                 authorize()?;
-                command(&mut self.connection, "ROLLBACK", Transaction::Idle)?;
+                command(&mut self.connection, "COMMIT", Transaction::Idle)
+                    .map_err(|_| Error::OutcomeUnknown)?;
                 return Ok(false);
             }
             self.connection.query("UPDATE forgejo_merge_intents SET state='merged',receipt=$4::jsonb,updated_at=NOW() WHERE tenant_id=$1 AND repository=$2 AND pr_number=$3::bigint AND state='posting'",
                 &[Some(&self.tenant),Some(&self.repository),Some(&self.number),Some(&json::encode(&receipt))]).map_err(|_|Error::Unavailable)?;
+            finalize(&mut self.connection)?;
             authorize()?;
             command(&mut self.connection, "COMMIT", Transaction::Idle)
                 .map_err(|_| Error::OutcomeUnknown)?;

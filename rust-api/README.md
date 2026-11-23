@@ -4349,7 +4349,7 @@ the deterministic current-head owner in the configured review workspace, an
 approved published decision, delivered review/status receipts from the configured
 gateway, and no outstanding next-review signal. Authorization is rechecked for
 the source and owner before returning. This complements remote eligibility;
-merge execution and scheduler integration are still pending.
+scheduler integration is still pending.
 
 The native merge transport now submits one head-pinned request, with force merge,
 deferred merge and branch deletion disabled. It requires a matching closed,
@@ -4358,7 +4358,7 @@ Connection loss, unexpected status, mismatched head/repository, and failed
 read-back remain outcome-unknown. Separate read-only reconciliation distinguishes
 open, closed-unmerged, and confirmed merged state; it never repeats a POST.
 The caller must persist intent and hold merge ownership before submission.
-Runtime authorization and scheduler wiring remain next.
+Scheduler wiring remains next.
 
 The PostgreSQL merge journal now persists intent before submission while holding
 the shared Forgejo merge lock across tenants. Only a newly committed intent
@@ -4367,5 +4367,15 @@ The journal binds the exact head, native task, issue, gateway, review workspace
 and caller-supplied authorization proof, and stores an immutable confirmed
 receipt. Authorization is rechecked before writes commit. An uncertain commit
 makes the handle unusable, requiring a fresh connection and reconciliation.
-Runtime and scheduler integration remain pending; this journal alone does not
+Scheduler integration remains pending; this journal alone does not
 enable automatic merges.
+
+The authenticated Rust merge runtime now combines local publication/review proof,
+complete remote eligibility checks, the merge journal and head-pinned submission.
+It rechecks the service identity, task permission and workspace write permission,
+and repeats eligibility after committing intent, immediately before the POST.
+Existing intents take a read-only recovery path, including when the remote PR is
+still open: an uncertain submission is never retried automatically. A confirmed
+merge receipt and the source publication's terminal marker commit together.
+The scheduler does not yet call this runtime; the Python auto-merge loop remains
+until that final cutover.
