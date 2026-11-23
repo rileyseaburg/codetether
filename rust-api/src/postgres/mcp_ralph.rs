@@ -29,7 +29,7 @@ pub fn invoke<A>(
     let Some(Value::String(name)) = call.params.get("name") else {
         return None;
     };
-    if !matches!(
+    if crate::marketing::spotless::access::permission(name).is_err() && !matches!(
         name.as_str(),
         "ralph_get_run"
             | "ralph_list_runs"
@@ -73,6 +73,9 @@ pub fn invoke<A>(
             None => &empty,
             _ => return Err(HandlerError::InvalidParams),
         };
+        if crate::marketing::spotless::access::permission(name).is_ok() {
+            return super::mcp_spotless::invoke(name,args,runtime,&Verified(user));
+        }
         if matches!(
             name.as_str(),
             "list_codebases" | "get_codebase" | "create_codebase" | "delete_codebase"
@@ -408,6 +411,7 @@ fn definitions() -> Value {
         entries.push(super::mcp_send_message::async_definition());
         entries.push(super::mcp_send_to_agent::definition());
         entries.extend(super::mcp_workspaces::definitions());
+        entries.extend(super::mcp_spotless::definitions());
         entries.extend(super::mcp_queue::definitions());
         entries.extend(crate::mcp::catalog::definitions());
         entries.push(crate::mcp::agent_card::definition());

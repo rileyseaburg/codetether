@@ -2317,6 +2317,7 @@ fn exercise_conversation_runtime(
             Err(())
         }),
         mcp: Some(codetether_api::postgres::conversation_runtime::McpConfig {
+            spotless: None,
             agent_max_age_seconds: 120,
             registry: None,
             agent_card: Some(codetether_api::protocol::v1::discovery::Discovery::new("https://api.example.test").unwrap().card().clone()),
@@ -2532,6 +2533,7 @@ fn exercise_conversation_runtime(
         runtime.routing=previous_routing;
     }
     let worker_connections = runtime.workers.clone();
+    exercise_spotless_mcp(db,&mut runtime,now);
     let runtime = Arc::new(runtime);
     exercise_ralph_stream(db,&runtime,now);
     {
@@ -19274,4 +19276,49 @@ fn exercise_spotless_operations<A>(db:&Database,runtime:&codetether_api::postgre
     assert_eq!(c.query("SELECT count(*)::text FROM spotless_operations WHERE operation_key='uncommitted'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
     c.batch("DROP TRIGGER reject_spotless_admit ON spotless_operations; DROP FUNCTION reject_spotless_admit()").unwrap();
     c.batch("DELETE FROM spotless_operations WHERE user_id='marketing-user'").unwrap();
+}
+
+fn exercise_spotless_mcp<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&mut codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{http::{self,Request,Header},json::{self,Object,Value},marketing::spotless::config};
+    use std::{io::{BufReader,Write},net::TcpListener};
+    let listener=TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    let file=db.dir.join("spotless-mcp-config.json");let token=db.dir.join("spotless-mcp-token");std::fs::write(&token,"synthetic-spotless-token").unwrap();
+    let row=Object::from([("tenant_id".into(),Value::String("t1".into())),("account_id".into(),Value::String("spotless-account".into())),("orpc_address".into(),Value::String(address.to_string())),("rust_address".into(),Value::String(address.to_string())),("orpc_bearer_file".into(),Value::String(token.to_str().unwrap().into())),("rust_bearer_file".into(),Value::String(token.to_str().unwrap().into()))]);
+    std::fs::write(&file,json::encode(&Value::Object(Object::from([("bindings".into(),Value::Array(vec![Value::Object(row)]))])))).unwrap();
+    runtime.mcp.as_mut().unwrap().spotless=Some(config::Config::load(&file).unwrap());
+    let server=std::thread::spawn(move||{
+        listener.set_nonblocking(true).unwrap();
+        for (path,status,body) in [("/orpc/automations/create",201,r#"{"success":true,"id":"created-by-mcp"}"#),("/orpc/automations/updateStatus",500,r#"{"error":"activation failed"}"#),("/orpc/campaigns/list",200,r#"{"campaigns":[]}"#),("/orpc/campaigns/create",0,"")] {
+            let deadline=std::time::Instant::now()+Duration::from_secs(20);
+            let (mut stream,_)=loop{match listener.accept(){Ok(v)=>break v,Err(e)if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(std::time::Instant::now()<deadline,"missing upstream {path}");std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let request=http::read_request(&mut BufReader::new(&mut stream)).unwrap();assert_eq!(request.target,path);
+            assert!(request.headers.iter().any(|h|h.name.eq_ignore_ascii_case("authorization")&&h.value==b"Bearer synthetic-spotless-token"));
+            if status!=0 {write!(stream,"HTTP/1.1 {status} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();}
+        }
+    });
+    let call=|name:&str,args:&str,authenticated:bool|{
+        let params=Object::from([("name".into(),Value::String(name.into())),("arguments".into(),json::parse(args).unwrap()),("_meta".into(),json::parse(r#"{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}"#).unwrap())]);
+        let body=json::encode(&Value::Object(Object::from([("jsonrpc".into(),Value::String("2.0".into())),("id".into(),1_u64.into()),("method".into(),Value::String("tools/call".into())),("params".into(),Value::Object(params))])));
+        let mut headers=vec![Header{name:"content-type".into(),value:b"application/json".to_vec()},Header{name:"mcp-protocol-version".into(),value:b"2026-07-28".to_vec()},Header{name:"mcp-method".into(),value:b"tools/call".to_vec()},Header{name:"mcp-name".into(),value:name.as_bytes().to_vec()}];
+        if authenticated{headers.push(Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()});}
+        runtime.handle(&Request{method:"POST".into(),target:"/mcp".into(),headers,body:body.into_bytes(),trailers:vec![]},now).unwrap()
+    };
+    let args=r#"{"name":"Welcome","operation_key":"mcp-create-automation"}"#;
+    assert_eq!(call("spotless_create_automation",args,false).status,401);
+    assert_eq!(call("spotless_create_automation",r#"{"name":"Welcome"}"#,true).status,400);
+    assert_eq!(call("spotless_create_automation",r#"{"name":"Welcome","operation_key":"x","tenant_id":"t2"}"#,true).status,400);
+    let mut c=db.connect();
+    c.batch("CREATE FUNCTION reject_mcp_spotless() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER reject_mcp_spotless AFTER INSERT ON spotless_operations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_mcp_spotless()").unwrap();
+    let failed=call("spotless_create_automation",args,true);assert_eq!(failed.status,200);assert!(String::from_utf8_lossy(&failed.body).contains("operation_outcome_unknown"));
+    c.batch("DROP TRIGGER reject_mcp_spotless ON spotless_operations; DROP FUNCTION reject_mcp_spotless()").unwrap();
+    let created=call("spotless_create_automation",args,true);assert_eq!(created.status,200);let created=String::from_utf8(created.body).unwrap();assert!(created.contains("created-by-mcp"));assert!(created.contains("activation failed"));
+    let replay=call("spotless_create_automation",args,true);assert_eq!(replay.status,200);let replay=String::from_utf8(replay.body).unwrap();assert!(replay.contains("\"replayed\":true"));assert!(replay.contains("created-by-mcp"));assert!(!replay.contains("attempt_id"));
+    let report=call("spotless_list_campaigns","{}",true);assert_eq!(report.status,200);assert!(String::from_utf8_lossy(&report.body).contains("\"isError\":false"));
+    let args=r#"{"name":"Unknown campaign","operation_key":"mcp-unknown-campaign"}"#;
+    let unknown=call("spotless_create_campaign",args,true);assert_eq!(unknown.status,200);assert!(String::from_utf8_lossy(&unknown.body).contains("unknown"));
+    let replay=call("spotless_create_campaign",args,true);assert_eq!(replay.status,200);assert!(String::from_utf8_lossy(&replay.body).contains("\"replayed\":true"));
+    server.join().unwrap();
+    c.batch("DELETE FROM spotless_operations WHERE operation_key IN ('mcp-create-automation','mcp-unknown-campaign')").unwrap();
+    runtime.mcp.as_mut().unwrap().spotless=None;
 }

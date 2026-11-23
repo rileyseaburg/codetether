@@ -980,3 +980,5 @@ pub mod workspace_remove;
 pub mod workspace_remove_http;
 
 pub mod spotless_operation;
+
+mod mcp_spotless;

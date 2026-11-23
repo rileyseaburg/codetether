@@ -9,7 +9,7 @@ fn all_marketing_tools_preserve_legacy_requests() {
     else {
         panic!()
     };
-    assert_eq!(cases.len(), 54);
+    assert_eq!(cases.len(), 55);
     for case in cases {
         let Value::Object(case) = case else { panic!() };
         let Value::String(name) = &case["name"] else {

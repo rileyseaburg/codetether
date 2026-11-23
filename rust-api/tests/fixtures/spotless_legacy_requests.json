@@ -1267,5 +1267,135 @@
         }
       }
     ]
+  },
+  {
+    "name": "spotless_create_automation",
+    "arguments": {
+      "name": "Structured workflow",
+      "steps": [
+        {
+          "type": "email",
+          "name": "Welcome",
+          "config": {
+            "templateId": 7
+          }
+        },
+        {
+          "config": {
+            "custom": true
+          }
+        },
+        "wait_2_days"
+      ],
+      "auto_activate": false
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/automations/create",
+        "body": {
+          "name": "Structured workflow",
+          "nodes": [
+            {
+              "id": "start-1",
+              "type": "trigger",
+              "position": {
+                "x": 100,
+                "y": 100
+              },
+              "data": {
+                "type": "start",
+                "label": "Start",
+                "config": {
+                  "trigger": "form_submit"
+                }
+              }
+            },
+            {
+              "id": "node-1",
+              "type": "action",
+              "position": {
+                "x": 100,
+                "y": 200
+              },
+              "data": {
+                "type": "email",
+                "label": "Welcome",
+                "config": {
+                  "templateId": 7
+                }
+              }
+            },
+            {
+              "id": "node-2",
+              "type": "action",
+              "position": {
+                "x": 100,
+                "y": 300
+              },
+              "data": {
+                "type": "action",
+                "label": "action",
+                "config": {
+                  "custom": true
+                }
+              }
+            },
+            {
+              "id": "node-3",
+              "type": "action",
+              "position": {
+                "x": 100,
+                "y": 400
+              },
+              "data": {
+                "type": "wait",
+                "label": "wait_2_days",
+                "config": {
+                  "duration": 2,
+                  "unit": "days"
+                }
+              }
+            },
+            {
+              "id": "end-1",
+              "type": "end",
+              "position": {
+                "x": 100,
+                "y": 500
+              },
+              "data": {
+                "type": "end",
+                "label": "End",
+                "config": {}
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "edge-start-1-node-1",
+              "source": "start-1",
+              "target": "node-1"
+            },
+            {
+              "id": "edge-node-1-node-2",
+              "source": "node-1",
+              "target": "node-2"
+            },
+            {
+              "id": "edge-node-2-node-3",
+              "source": "node-2",
+              "target": "node-3"
+            },
+            {
+              "id": "edge-node-3-end-1",
+              "source": "node-3",
+              "target": "end-1"
+            }
+          ]
+        }
+      }
+    ]
   }
 ]

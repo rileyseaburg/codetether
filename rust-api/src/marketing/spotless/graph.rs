@@ -54,10 +54,25 @@ pub(super) fn build(a: &Object) -> Result<Object, Error> {
         return Err(Error::InvalidArguments);
     };
     for (i, step) in steps.iter().enumerate() {
-        let step = text(step)?;
-        let (kind, config) = parse(step)?;
+        let (kind, label, config) = match step {
+            Value::String(label) => {
+                let (kind, config) = parse(label)?;
+                (kind, label.as_str(), config)
+            }
+            Value::Object(o) => {
+                let kind = o.get("type").map(text).transpose()?.unwrap_or("action");
+                let label = o.get("name").map(text).transpose()?.unwrap_or(kind);
+                let config = match o.get("config") {
+                    None => Object::new(),
+                    Some(Value::Object(c)) => c.clone(),
+                    _ => return Err(Error::InvalidArguments),
+                };
+                (kind, label, config)
+            }
+            _ => return Err(Error::InvalidArguments),
+        };
         let id = format!("node-{}", i + 1);
-        nodes.push(node(&id, kind, step, config, (i as u64 + 2) * 100));
+        nodes.push(node(&id, kind, label, config, (i as u64 + 2) * 100));
         edges.push(edge(&previous, &id));
         previous = id;
     }

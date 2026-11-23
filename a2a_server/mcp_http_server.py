@@ -10,7 +10,6 @@ Integrates with the A2A server to expose actual agent capabilities as MCP tools.
 import asyncio
 import json
 import logging
-import os
 from typing import Any, Dict, List, Optional
 from datetime import datetime
 
@@ -30,31 +29,6 @@ from .worker_sse import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Import marketing tools (disabled by default - these call external Spotless Bin Co APIs)
-# Enable with MARKETING_TOOLS_ENABLED=true if running the Spotless backend
-MARKETING_TOOLS_ENABLED = (
-    os.environ.get('MARKETING_TOOLS_ENABLED', 'false').lower() == 'true'
-)
-
-if MARKETING_TOOLS_ENABLED:
-    try:
-        from .marketing_tools import (
-            get_marketing_tools,
-            MARKETING_TOOL_HANDLERS,
-        )
-
-        MARKETING_TOOLS_AVAILABLE = True
-        logger.info('Marketing tools enabled (MARKETING_TOOLS_ENABLED=true)')
-    except ImportError:
-        MARKETING_TOOLS_AVAILABLE = False
-        get_marketing_tools = lambda: []
-        MARKETING_TOOL_HANDLERS = {}
-        logger.warning('Marketing tools requested but import failed')
-else:
-    MARKETING_TOOLS_AVAILABLE = False
-    get_marketing_tools = lambda: []
-    MARKETING_TOOL_HANDLERS = {}
 
 # Import user authentication router for self-service signups
 try:
@@ -130,15 +104,8 @@ class MCPHTTPServer:
         self._setup_routes()
 
     def _get_tools_from_a2a_server(self) -> List[Dict[str, Any]]:
-        """Return the marketing tools that remain on the Python runtime."""
-        tools: List[Dict[str, Any]] = []
-
-        # Add marketing tools if available
-        if MARKETING_TOOLS_AVAILABLE:
-            tools.extend(get_marketing_tools())
-            logger.info(f'Added {len(get_marketing_tools())} marketing tools')
-
-        return tools
+        """Application MCP tools are served by the native Rust endpoint."""
+        return []
 
     def _get_fallback_tools(self) -> List[Dict[str, Any]]:
         """Fallback tools when no A2A server is available."""
@@ -158,10 +125,6 @@ class MCPHTTPServer:
                 },
             }
         ]
-
-        # Still include marketing tools even without A2A server
-        if MARKETING_TOOLS_AVAILABLE:
-            fallback.extend(get_marketing_tools())
 
         return fallback
 
@@ -459,29 +422,8 @@ class MCPHTTPServer:
                     status_code=500,
                 )
 
-    async def _call_tool(
-        self, tool_name: str, arguments: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """Execute A2A operations based on tool name.
-
-        Tools work by calling the agent bridge or REST APIs directly,
-        not requiring an in-process A2A server reference.
-        """
-        try:
-            # Check if it's a marketing tool
-            if (
-                MARKETING_TOOLS_AVAILABLE
-                and tool_name in MARKETING_TOOL_HANDLERS
-            ):
-                handler = MARKETING_TOOL_HANDLERS[tool_name]
-                return await handler(arguments)
-
-            else:
-                return {'error': f'Unknown tool: {tool_name}'}
-
-        except Exception as e:
-            logger.error(f'Error calling tool {tool_name}: {e}', exc_info=True)
-            return {'error': f'Tool execution error: {str(e)}'}
+    async def _call_tool(self, tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+        return {'error': f'Application tools require the native Rust MCP endpoint: {tool_name}'}
 
     async def _call_tool_from_payload(
         self, method: str, params: Dict[str, Any]

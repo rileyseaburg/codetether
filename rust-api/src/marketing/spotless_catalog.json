@@ -273,7 +273,26 @@
         "steps": {
           "type": "array",
           "items": {
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "config": {
+                    "type": "object"
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
           },
           "description": "Workflow steps like 'welcome_email', 'wait_2_days', 'follow_up_sms'"
         },

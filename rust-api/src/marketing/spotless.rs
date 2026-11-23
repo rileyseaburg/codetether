@@ -45,13 +45,27 @@ fn text(value: &Value) -> Result<&str, Error> {
     }
 }
 fn valid(value: &Value, schema: &Object) -> bool {
+    if let Some(Value::Array(choices)) = schema.get("anyOf") {
+        return choices
+            .iter()
+            .any(|s| obj(s).is_ok_and(|s| valid(value, s)));
+    }
     let kind = schema.get("type").and_then(|v| text(v).ok()).unwrap_or("");
     let typed = match (kind, value) {
         ("string", Value::String(s)) => !s.contains('\0') && s.len() <= 65536,
         ("integer", Value::Number(n)) => n.as_str().parse::<i64>().is_ok(),
-        ("number", Value::Number(_))
-        | ("boolean", Value::Bool(_))
-        | ("object", Value::Object(_)) => true,
+        ("number", Value::Number(_)) | ("boolean", Value::Bool(_)) => true,
+        ("object", Value::Object(o)) => schema
+            .get("properties")
+            .and_then(|v| obj(v).ok())
+            .is_none_or(|props| {
+                o.iter().all(|(k, v)| {
+                    props
+                        .get(k)
+                        .and_then(|s| obj(s).ok())
+                        .is_some_and(|s| valid(v, s))
+                })
+            }),
         ("array", Value::Array(a)) => {
             a.len() <= 1000
                 && a.iter().all(|v| {
@@ -378,5 +392,5 @@ pub fn plan(name: &str, args: &Object) -> Result<Plan, Error> {
     })
 }
 
-pub mod config;
 pub mod access;
+pub mod config;

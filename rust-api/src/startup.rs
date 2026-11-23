@@ -405,6 +405,7 @@ impl Application {
             // separately deliver committed-task notifications to their workers.
             execution_publisher: Arc::new(|_: &codetether_api::execution::AgentTask| Ok(())),
             mcp: Some(McpConfig {
+                spotless: optional("CODETETHER_SPOTLESS_CONFIG_FILE")?.map(|path|codetether_api::marketing::spotless::config::Config::load(Path::new(&path))).transpose().map_err(|_|"invalid Spotless account configuration")?,
                 agent_max_age_seconds: optional("A2A_AGENT_DISCOVERY_MAX_AGE")?.map(|s|s.parse::<i64>()).transpose().map_err(|_|"invalid A2A_AGENT_DISCOVERY_MAX_AGE")?.unwrap_or(120),
                 registry: self.registry,
                 agent_card: None,

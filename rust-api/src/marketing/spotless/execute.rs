@@ -47,7 +47,7 @@ impl Transport for Gateways {
         .map_err(|_| TransportError)
     }
 }
-fn send(
+pub fn send(
     transport: &impl Transport,
     request: &Plan,
     authorize: &mut impl FnMut() -> bool,

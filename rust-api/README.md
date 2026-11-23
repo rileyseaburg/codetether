@@ -5945,7 +5945,7 @@ or a Knative service must not be manually cleared to bypass cleanup.
 `marketing::spotless` now contains the request planner for all 27 legacy
 Spotless marketing MCP tools, plus a bounded executor over explicit upstream
 clients. The planner retains oRPC field names, defaults, GET request bodies,
-and string-based automation graphs. Its 54 request fixtures were captured from
+and string/structured automation graphs. Its 55 request fixtures were captured from
 `a2a_server/marketing_tools.py` using in-memory upstream stubs (no external
 requests). Inputs follow the advertised schemas, reject unknown keys, bound
 payloads/collections, and percent-encode zone IDs in query strings.
@@ -5956,12 +5956,8 @@ retained and activation is not reported as successful. Transport failures have
 an unknown outcome and are never retried automatically. Credentials and upstream
 addresses belong to configured clients, not tool arguments.
 
-This adapter is not yet registered in the Rust MCP dispatcher. Tenant-to-account
-binding, live OPA authorization, durable mutation admission, configuration, and
-MCP result projection must be connected before replacing the Python marketing
-tools. The existing Python implementation remains until that integration is
-verified. The graph planner currently accepts the catalog's string-step format;
-the Python helper's additional object-step format still needs migration.
+All 27 tools are registered in native MCP. Structured automation steps accept
+`type`, `name`, and `config`; string steps retain the legacy shorthand behavior.
 
 The Spotless adapter now has explicit account configuration and live policy
 checks. `marketing::spotless::config::Config::load` reads a bounded,
@@ -5995,9 +5991,11 @@ generation, sync, and event tools require `admin:access`, consistent with the
 existing marketing playbook executor. Policy denial and policy outage both
 prevent access. Reauthorization is required before every upstream stage.
 
-Startup loading, durable mutation admission, and MCP dispatch are still pending;
-this file format is the adapter's configuration interface, not yet an active
-server environment setting. These components alone do not enable the tools.
+Set `CODETETHER_SPOTLESS_CONFIG_FILE` to the absolute path of this file before
+starting the native server. Startup loads it once and rejects invalid settings.
+Without this configuration, marketing calls return unavailable; there are no
+implicit localhost account credentials. The old `MARKETING_TOOLS_ENABLED` and
+`SPOTLESSBINCO_*_URL` variables do not configure the Rust adapter.
 
 Migration `125_spotless_operations` and `postgres::spotless_operation` add durable
 marketing mutation records keyed by verified tenant, subject, and operation key.
@@ -6015,6 +6013,21 @@ do not authorize automatic upstream retries. Recording an upstream result uses
 the original private receipt, so a later policy revocation does not erase what
 already happened.
 
-The journal is a storage component, not yet the MCP execution coordinator. Wiring
-it to account authorization, upstream I/O, startup configuration, and MCP result
-projection remains required before retiring the Python marketing adapter.
+Native MCP routes mutations through this journal before upstream I/O. Every
+mutation takes an additional required `operation_key` (1–512 bytes), stable for
+one logical operation. Reusing it returns the stored result with `replayed: true`
+and sends no upstream request. Using it with a different request conflicts.
+Read-only tools do not accept this key or create journal entries.
+
+Responses contain `phase`, `initial_outcome`, and optional `activation_outcome`;
+mutations also return `operation_key`. Outcomes include `state`, `body`, and
+`http_status`. MCP marks failed, forbidden, incomplete, and unknown outcomes as
+tool errors. If journal persistence is uncertain, the response retains the key
+and any known upstream result. This response envelope replaces the old raw
+upstream body. Inspect the stored outcome rather than resubmitting with a new
+key after a timeout. Reauthorization occurs before each upstream stage.
+
+The Python `marketing_tools.py` implementation and its legacy MCP registration
+have been removed after native request, authorization, transport, journal, and
+MCP integration checks. The captured Python fixtures remain as static JSON;
+there is no Python dependency in the native marketing implementation.
