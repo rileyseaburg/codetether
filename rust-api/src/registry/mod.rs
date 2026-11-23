@@ -1,4 +1,5 @@
-//! Legacy Redis agent registry storage. Callers own card/schema validation and
+//! Tenant-scoped Redis agent registry storage with an explicit legacy namespace.
+//! Callers own card/schema validation and
 //! authorization; a registry record is not proof of workload identity.
 use crate::{
     json::{self, Object, Value},
@@ -20,14 +21,45 @@ impl From<crate::redis::Error> for Error {
 }
 pub struct Registry {
     client: Client,
+    namespace: String,
 }
 /// Opaque stored fields preserve extensions from older and newer servers.
 pub struct Record {
     pub fields: BTreeMap<String, String>,
 }
 impl Registry {
+    /// Legacy global namespace for migration and compatibility only. Tenant
+    /// request handlers must use `for_tenant` after verifying their caller.
     pub fn new(client: Client) -> Self {
-        Self { client }
+        Self {
+            client,
+            namespace: String::new(),
+        }
+    }
+    /// Use only a tenant derived from verified identity. Hex encoding keeps every
+    /// tenant in a disjoint key/channel namespace, including delimiter-like IDs.
+    pub fn for_tenant(client: Client, tenant: &str) -> Result<Self, Error> {
+        valid_segment(tenant)?;
+        if tenant.trim().is_empty() {
+            return Err(Error::InvalidRecord);
+        }
+        let encoded: String = tenant
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        Ok(Self {
+            client,
+            namespace: format!("codetether:tenant:{encoded}:"),
+        })
+    }
+    /// All-events channel for this registry scope; tenant events never publish
+    /// to the legacy global channel. Subscriptions require caller authorization.
+    pub fn event_channel(&self) -> String {
+        format!("{}events", self.namespace)
+    }
+    fn key(&self, suffix: &str) -> String {
+        format!("{}agents:{suffix}", self.namespace)
     }
     /// Store an already schema-validated card without dropping its extensions.
     /// Omitted routing fields retain their previous values, matching Python HSET.
@@ -88,7 +120,7 @@ impl Registry {
         valid_name(name)?;
         let Reply::Array(Some(parts)) = self
             .client
-            .command(&[b"HGETALL", format!("agents:{name}").as_bytes()])?
+            .command(&[b"HGETALL", self.key(name).as_bytes()])?
         else {
             return Err(Error::InvalidRecord);
         };
@@ -109,9 +141,9 @@ impl Registry {
     pub fn candidates(&self, role: Option<&str>) -> Result<Vec<String>, Error> {
         let key = if let Some(role) = role {
             valid_segment(role)?;
-            format!("agents:role:{role}")
+            self.key(&format!("role:{role}"))
         } else {
-            "agents:registry".into()
+            self.key("registry")
         };
         let Reply::Array(Some(parts)) = self.client.command(&[b"SMEMBERS", key.as_bytes()])? else {
             return Err(Error::InvalidRecord);
@@ -147,9 +179,11 @@ impl Registry {
         let mut args = vec![
             "EVAL".into(),
             include_str!("mutate.lua").into(),
-            "2".into(),
-            format!("agents:{name}"),
-            "agents:registry".into(),
+            "4".into(),
+            self.key(name),
+            self.key("registry"),
+            self.key("role:"),
+            self.event_channel(),
             mode.into(),
             name.into(),
             now.isoformat(),

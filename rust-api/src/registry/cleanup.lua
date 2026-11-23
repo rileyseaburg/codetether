@@ -12,12 +12,12 @@ if index_kind ~= 'none' and index_kind ~= 'set' then
     return redis.error_reply('WRONGTYPE registry index is not a set')
 end
 if role and role ~= '' then
-    local role_kind = redis.call('TYPE', 'agents:role:' .. role).ok
+    local role_kind = redis.call('TYPE', KEYS[3] .. role).ok
     if role_kind ~= 'none' and role_kind ~= 'set' then
         return redis.error_reply('WRONGTYPE role index is not a set')
     end
 end
 redis.call('SREM', KEYS[2], ARGV[1])
-if role and role ~= '' then redis.call('SREM', 'agents:role:' .. role, ARGV[1]) end
+if role and role ~= '' then redis.call('SREM', KEYS[3] .. role, ARGV[1]) end
 redis.call('HSET', KEYS[1], 'status', 'stale', 'stale_at', ARGV[2])
 return 1

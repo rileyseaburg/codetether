@@ -293,10 +293,7 @@ fn discovery_honors_explicit_plain_name_role_and_null_metadata() {
     use codetether_api::protocol::v1::{AgentCard, WireModel};
     let redis = support::Redis::start(None);
     let registry = Registry::new(redis.client());
-    let card = AgentCard::from_value(
-        &current_card("plain"),
-    )
-    .unwrap();
+    let card = AgentCard::from_value(&current_card("plain")).unwrap();
     registry
         .register_card(&card, Some("explicit"), None, &[], &now())
         .unwrap();
@@ -318,7 +315,10 @@ fn discovery_honors_explicit_plain_name_role_and_null_metadata() {
     assert_eq!(agent["role"], Value::String("explicit".into()));
     assert_eq!(agent["last_seen"], Value::Null);
     assert_eq!(agent["models_supported"], Value::Null);
-    assert_eq!(registry.discover_by_role("explicit", &now()).unwrap().len(), 1);
+    assert_eq!(
+        registry.discover_by_role("explicit", &now()).unwrap().len(),
+        1
+    );
 }
 
 #[test]
@@ -332,7 +332,150 @@ fn discovery_does_not_advertise_legacy_or_misnamed_cards_as_current() {
     let stored = registry.get("reviewer:machine:1").unwrap().unwrap();
     assert_eq!(json::parse(&stored.fields["card"]).unwrap(), legacy);
     let wrong = json::encode(&current_card("different"));
-    redis.client().command(&[b"HSET", b"agents:reviewer:machine:1", b"card", wrong.as_bytes()]).unwrap();
+    redis
+        .client()
+        .command(&[
+            b"HSET",
+            b"agents:reviewer:machine:1",
+            b"card",
+            wrong.as_bytes(),
+        ])
+        .unwrap();
     assert!(registry.discover(120, false, &now()).unwrap().is_empty());
     assert!(registry.get_card("reviewer:machine:1").unwrap().is_none());
+}
+
+#[test]
+fn tenant_records_roles_heartbeats_and_events_are_disjoint_from_each_other_and_legacy() {
+    let redis = support::Redis::start(None);
+    let a = Registry::for_tenant(redis.client(), "tenant:a").unwrap();
+    let b = Registry::for_tenant(redis.client(), "tenant:b").unwrap();
+    let legacy = Registry::new(redis.client());
+    let mut a_events = redis.client().subscribe(&a.event_channel()).unwrap();
+    let mut b_events = redis.client().subscribe(&b.event_channel()).unwrap();
+    let mut global_events = redis.client().subscribe(&legacy.event_channel()).unwrap();
+    let name = "reviewer:machine:1";
+    a.register(&current_card(name), Some("reviewer"), None, &[], &now())
+        .unwrap();
+    assert!(a_events.receive(Duration::from_secs(1)).unwrap().is_some());
+    assert!(
+        b_events
+            .receive(Duration::from_millis(10))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        global_events
+            .receive(Duration::from_millis(10))
+            .unwrap()
+            .is_none()
+    );
+    assert!(b.get(name).unwrap().is_none());
+    assert!(legacy.get(name).unwrap().is_none());
+    assert!(!b.heartbeat(name, &now()).unwrap());
+    assert!(b.candidates(None).unwrap().is_empty());
+    b.register(&current_card(name), Some("editor"), None, &[], &now())
+        .unwrap();
+    assert!(b_events.receive(Duration::from_secs(1)).unwrap().is_some());
+    assert!(
+        a_events
+            .receive(Duration::from_millis(10))
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(a.candidates(Some("reviewer")).unwrap(), [name]);
+    assert!(a.candidates(Some("editor")).unwrap().is_empty());
+    assert_eq!(b.candidates(Some("editor")).unwrap(), [name]);
+    assert!(b.candidates(Some("reviewer")).unwrap().is_empty());
+    legacy
+        .register(&current_card(name), Some("legacy"), None, &[], &now())
+        .unwrap();
+    assert!(
+        global_events
+            .receive(Duration::from_secs(1))
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        a_events
+            .receive(Duration::from_millis(10))
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        b_events
+            .receive(Duration::from_millis(10))
+            .unwrap()
+            .is_none()
+    );
+    a.unregister(name, &now()).unwrap();
+    assert!(a.candidates(None).unwrap().is_empty());
+    assert_eq!(b.discover(120, false, &now()).unwrap().len(), 1);
+    assert_eq!(legacy.discover(120, false, &now()).unwrap().len(), 1);
+    assert_eq!(b.get(name).unwrap().unwrap().fields["status"], "active");
+}
+
+#[test]
+fn tenant_cleanup_evidence_cannot_cross_scopes_and_new_heartbeats_win() {
+    let redis = support::Redis::start(None);
+    let a = Registry::for_tenant(redis.client(), "a").unwrap();
+    let b = Registry::for_tenant(redis.client(), "b").unwrap();
+    let name = "reviewer:machine:1";
+    let old = at("2026-11-22T11:00:00");
+    for registry in [&a, &b] {
+        registry
+            .register(&current_card(name), None, None, &[], &old)
+            .unwrap();
+    }
+    let evidence = a.scan(120, &now()).unwrap().stale.pop().unwrap();
+    assert_eq!(b.cleanup_stale(evidence, &now()), Err(Error::InvalidRecord));
+    assert_eq!(b.candidates(None).unwrap(), [name]);
+    let evidence = a.scan(120, &now()).unwrap().stale.pop().unwrap();
+    a.heartbeat(name, &now()).unwrap();
+    assert!(!a.cleanup_stale(evidence, &now()).unwrap());
+    let evidence = b.scan(120, &now()).unwrap().stale.pop().unwrap();
+    assert!(b.cleanup_stale(evidence, &now()).unwrap());
+    assert!(b.candidates(None).unwrap().is_empty());
+    assert!(b.candidates(Some("reviewer")).unwrap().is_empty());
+    assert_eq!(a.discover(120, false, &now()).unwrap().len(), 1);
+}
+
+#[test]
+fn tenant_namespaces_are_stable_and_do_not_collide_on_delimiters_or_unicode() {
+    let mut redis = support::Redis::start(None);
+    let tenants = ["a", "61", "a:role:reviewer", "a:registry", "é", "e\u{301}"];
+    let mut channels = std::collections::BTreeSet::new();
+    for tenant in tenants {
+        let registry = Registry::for_tenant(redis.client(), tenant).unwrap();
+        assert!(channels.insert(registry.event_channel()));
+        assert!(registry.candidates(None).unwrap().is_empty());
+        registry
+            .register(&current_card("same"), None, None, &[tenant.into()], &now())
+            .unwrap();
+    }
+    redis.restart();
+    for tenant in tenants {
+        let registry = Registry::for_tenant(redis.client(), tenant).unwrap();
+        let record = registry.get("same").unwrap().unwrap();
+        assert_eq!(
+            json::parse(&record.fields["models_supported"]).unwrap(),
+            Value::Array(vec![Value::String(tenant.into())])
+        );
+    }
+    for tenant in ["", " ", "bad\nvalue"] {
+        assert!(matches!(
+            Registry::for_tenant(redis.client(), tenant),
+            Err(Error::InvalidRecord)
+        ));
+    }
+    assert!(matches!(
+        Registry::for_tenant(redis.client(), &"x".repeat(513)),
+        Err(Error::InvalidRecord)
+    ));
+    assert!(
+        Registry::new(redis.client())
+            .candidates(None)
+            .unwrap()
+            .is_empty()
+    );
 }

@@ -8,6 +8,7 @@ pub struct DiscoverySnapshot {
 }
 /// Opaque evidence binds cleanup to the exact hash observed as stale.
 pub struct StaleRecord {
+    namespace: String,
     name: String,
     record: Option<Record>,
 }
@@ -35,7 +36,11 @@ impl Registry {
                     }),
             };
             if stale {
-                snapshot.stale.push(StaleRecord { name, record });
+                snapshot.stale.push(StaleRecord {
+                    name,
+                    record,
+                    namespace: self.namespace.clone(),
+                });
             } else if let Some(record) = record {
                 snapshot.live.push((name, record));
             }
@@ -45,13 +50,17 @@ impl Registry {
     /// Remove a stale candidate only if no field changed after the scan.
     /// False means a concurrent update won; no retry against a newer snapshot.
     pub fn cleanup_stale(&self, stale: StaleRecord, now: &Timestamp) -> Result<bool, Error> {
+        if stale.namespace != self.namespace {
+            return Err(Error::InvalidRecord);
+        }
         valid_name(&stale.name)?;
         let mut args = vec![
             "EVAL".into(),
             include_str!("cleanup.lua").into(),
-            "2".into(),
-            format!("agents:{}", stale.name),
-            "agents:registry".into(),
+            "3".into(),
+            self.key(&stale.name),
+            self.key("registry"),
+            self.key("role:"),
             stale.name,
             now.isoformat(),
             stale

@@ -5661,3 +5661,18 @@ The operation uses normal MCP authentication and rejects arguments. A runtime
 without a configured card fails unavailable instead of guessing a public URL.
 The native catalog includes the tool under `agents`; the Python card adapter
 and its tool registration are removed.
+
+The native Redis agent registry now supports `Registry::for_tenant`. Agent
+hashes, discovery indexes, role indexes, and both lifecycle event channels use
+a tenant-specific namespace. Tenant IDs are encoded without delimiter ambiguity;
+empty, blank, oversized, and control-character IDs are rejected. Applications
+must derive the tenant from verified identity and enforce OPA before using this
+storage API. Registry records do not establish workload identity.
+
+Stale-cleanup evidence is bound to its originating tenant namespace, and a newer
+heartbeat still wins over an older scan. `Registry::new` retains the legacy
+global namespace for migration compatibility; scoped reads never fall back to
+it. Existing global records therefore require an explicit ownership-aware
+migration before becoming tenant-visible. This storage change prepares the
+remaining MCP agent registration/discovery APIs; those Python adapters remain
+until their Rust request handlers and runtime configuration are connected.
