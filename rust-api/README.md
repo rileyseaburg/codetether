@@ -9768,3 +9768,38 @@ concurrent quota enforcement, and MCP authorization. Run:
 ```bash
 cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test postgres_wire native_agent_memory_is_durable_scoped_and_atomic -- --ignored --exact
 ```
+
+### Calling native tools without the Python agent examples
+
+The standard-library-only example uses the existing MCP endpoint and the
+2026-07-28 protocol, with explicit per-request metadata and bearer credentials:
+
+```bash
+export CODETETHER_API_ADDR=127.0.0.1:8003
+# Set CODETETHER_API_TOKEN to an authorized bearer token in your shell.
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline --example mcp_tools -- discover
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline --example mcp_tools -- list
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline --example mcp_tools -- call calculate '{"text":"2+3"}'
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline --example mcp_tools -- call agent_memory '{"command":"store example as hello"}'
+```
+
+This example targets CodeTether's tools through an explicit loopback endpoint
+(or a local authenticated gateway). It is not a general-purpose MCP SDK:
+remote TLS, custom schema-directed parameter headers, subscriptions, and
+automatic interactive input/resumption are not implemented. An
+`input_required` result is printed for the caller to inspect. The current
+CodeTether tool schemas do not require custom parameter headers.
+
+JSON and finite request-scoped SSE responses are supported, including HTTP
+chunked framing and progress notifications. Responses are buffered within a
+1 MiB limit and a 30-second request deadline; event streams must finish within
+that deadline. Missing or malformed results, redirects, and transport failures
+during a tool call report an uncertain outcome. Calls are never automatically
+retried. Tool errors return a nonzero exit status. Tokens are not printed.
+
+The legacy Python server no longer initializes or cleans up an empty built-in
+agent registry. Its remaining broker startup and shutdown still run; custom
+Python broker agents remain pending migration.
+
+Protocol reference:
+https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http

@@ -9,7 +9,7 @@ from typing import Optional
 
 from .server import A2AServer
 from .models import Message, Part
-from .enhanced_agents import route_message_to_agent, initialize_all_agents, cleanup_all_agents
+from .enhanced_agents import route_message_to_agent
 from .agent_card import AgentCard
 from .message_broker import MessageBroker, InMemoryMessageBroker
 
@@ -21,32 +21,30 @@ class EnhancedA2AServer(A2AServer):
 
     def __init__(self, *args, use_redis: bool = False, redis_url: str = "redis://localhost:6379", **kwargs):
         super().__init__(*args, **kwargs)
-        self._agents_initialized = False
+        self._broker_initialized = False
         self._use_redis = use_redis
         self._redis_url = redis_url
         # Note: message_broker is already set by parent class constructor
 
-    async def initialize_agents(self):
-        """Initialize local agents with the message broker."""
-        if not self._agents_initialized:
+    async def initialize_broker(self):
+        """Start the legacy message broker."""
+        if not self._broker_initialized:
             try:
                 # Use the message broker from parent class
                 await self.message_broker.start()
                 logger.info(f"Message broker started ({'Redis' if self._use_redis else 'In-Memory'})")
 
-                # Initialize agents with message broker
-                await initialize_all_agents(self.message_broker)
-                self._agents_initialized = True
-                logger.info("Enhanced agents initialized successfully with message broker")
+                self._broker_initialized = True
+                logger.info("Message broker initialization completed")
             except Exception as e:
-                logger.error(f"Failed to initialize enhanced agents: {e}")
+                logger.error(f"Failed to initialize message broker: {e}")
                 raise
 
     async def _process_message(self, message: Message, skill_id: Optional[str] = None) -> Message:
         """Process a message using local agents."""
-        # Ensure agents are initialized
-        if not self._agents_initialized:
-            await self.initialize_agents()
+        # Ensure the broker is initialized
+        if not self._broker_initialized:
+            await self.initialize_broker()
 
         try:
             # Route message to appropriate agent with message broker
@@ -70,19 +68,18 @@ class EnhancedA2AServer(A2AServer):
 
     async def start(self, host: str = "0.0.0.0", port: int = 8000) -> None:
         """Start the enhanced A2A server with proper initialization."""
-        # Initialize agents and message broker first
-        await self.initialize_agents()
+        # Initialize the message broker first
+        await self.initialize_broker()
 
         # Now call parent start method
         await super().start(host=host, port=port)
 
     async def cleanup(self):
         """Clean up server resources."""
-        if self._agents_initialized:
-            await cleanup_all_agents()
+        if self._broker_initialized:
             if self.message_broker:
                 await self.message_broker.stop()
-            self._agents_initialized = False
+            self._broker_initialized = False
         logger.info("Enhanced server cleanup completed")
 
 

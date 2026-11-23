@@ -76,6 +76,20 @@ impl LocalClient {
     pub fn post_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         self.request("POST", path, body, &[])
     }
+    /// Current MCP stateless request metadata mirrored in transport headers.
+    pub(crate) fn post_mcp_json(&self, method: &str, name: Option<&str>, body: &[u8]) -> Result<ClientResponse, Error> {
+        if !matches!(method, "server/discover" | "tools/list" | "tools/call") || (method == "tools/call") != name.is_some() {
+            return Err(Error::BadRequest);
+        }
+        let mut headers=vec![("Mcp-Protocol-Version",crate::mcp::VERSION.into()),("Mcp-Method",method.into())];
+        if let Some(name)=name {
+            if name.is_empty() || name.len()>512 || name.chars().any(char::is_control) { return Err(Error::BadRequest); }
+            headers.push(("Mcp-Name",format!("=?base64?{}?=",crate::base64::encode(name.as_bytes()))));
+        }
+        let mut client = self.clone();
+        client.accept = "application/json, text/event-stream";
+        client.request("POST", "/mcp", body, &headers)
+    }
     /// Structured CloudEvents JSON; context attributes remain in the body.
     /// No redirects or retries: callers must retain uncertain delivery state.
     pub fn post_cloudevent(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
@@ -270,7 +284,11 @@ impl LocalClient {
         }
         stream.write_all(b"\r\n")?;
         stream.write_all(body)?;
-        read_response_limited(&mut BufReader::new(stream), self.response_limit)
+        let mut reader = BufReader::new(stream);
+        if self.accept == "application/json, text/event-stream" {
+            return read_mcp_response(&mut reader, self.response_limit);
+        }
+        read_response_limited(&mut reader, self.response_limit)
     }
 }
 struct Timed {
@@ -348,6 +366,9 @@ fn read_response_headers<R: io::BufRead>(reader: &mut R) -> Result<(String, u16,
 }
 fn read_response_limited<R: io::BufRead>(reader: &mut R, limit: usize) -> Result<ClientResponse, Error> {
     let (version, status, headers) = read_response_headers(reader)?;
+    read_response_body(reader, limit, &version, status, &headers)
+}
+fn read_response_body<R: io::BufRead>(reader: &mut R, limit: usize, version: &str, status: u16, headers: &[super::Header]) -> Result<ClientResponse, Error> {
     let value = |name| {
         headers
             .iter()
@@ -396,6 +417,20 @@ fn read_response_limited<R: io::BufRead>(reader: &mut R, limit: usize) -> Result
         bytes
     };
     Ok(ClientResponse { status, body })
+}
+
+fn read_mcp_response<R: io::BufRead>(reader: &mut R, limit: usize) -> Result<ClientResponse, Error> {
+    let (version, status, headers) = read_response_headers(reader)?;
+    let types: Vec<_> = headers.iter().filter(|h| h.name == "content-type").collect();
+    if types.len() != 1 { return Err(Error::BadRequest); }
+    let kind = fields::trim(types[0].value.split(|b| *b == b';').next().ok_or(Error::BadRequest)?);
+    let sse = kind.eq_ignore_ascii_case(b"text/event-stream");
+    if !sse && !kind.eq_ignore_ascii_case(b"application/json") { return Err(Error::BadRequest); }
+    let mut response = read_response_body(reader, limit, &version, status, &headers)?;
+    if sse {
+        response.body = crate::mcp::client::decode_events(&response.body).map_err(|_| Error::BadRequest)?;
+    }
+    Ok(response)
 }
 
 #[cfg(test)]

@@ -221,17 +221,3 @@ async def route_message_to_agent(message: Message, message_broker=None) -> Messa
             logger.error(f"Failed to broadcast message: {e}")
 
     return Message(parts=[Part(type="text", content=response_text)])
-
-
-async def initialize_all_agents(message_broker=None):
-    """Initialize all agents with MCP connections and message broker."""
-    if not ENHANCED_AGENTS:
-        initialize_agent_registry(message_broker)
-
-    for agent in ENHANCED_AGENTS.values():
-        await agent.initialize(message_broker)
-
-
-async def cleanup_all_agents():
-    """Clean up all agent resources."""
-    pass
