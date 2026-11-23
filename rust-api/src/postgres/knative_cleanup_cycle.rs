@@ -13,7 +13,7 @@ pub struct Options<'a> {
     pub idle_before: &'a Timestamp,
     pub limit: u32,
 }
-#[derive(Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct Report {
     pub considered: u32,
     pub admitted: u32,

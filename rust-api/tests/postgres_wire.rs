@@ -2386,7 +2386,7 @@ fn exercise_conversation_runtime(
     exercise_dispatch_journal(db,&runtime,now);
     exercise_dispatch_post(db,&runtime,now);
     exercise_knative_cleanup(db,&runtime,now);
-    exercise_knative_cleanup_cycle(db,&runtime,now);
+    exercise_knative_cleanup_cycle(db,&mut runtime,now);
     exercise_agent_trigger_journal(db,&runtime);
     exercise_agent_trigger_admission(db,&runtime,now);
     exercise_user_subscription(db, &runtime.database, now);
@@ -12970,7 +12970,7 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
  c.batch("DELETE FROM interactive_session_operations WHERE id='gc-interactive'; DELETE FROM knative_cleanup_operations WHERE workspace_id='gc-workspace'; DELETE FROM agent_trigger_operations WHERE task_id='gc-task'; DELETE FROM workspaces WHERE id='gc-workspace'; DELETE FROM users WHERE id='gc-user'").unwrap();
 }
 
-fn exercise_knative_cleanup_cycle<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+fn exercise_knative_cleanup_cycle<A>(db:&Database,runtime:&mut codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
  use codetether_api::{http::{self,client::LocalClient},json::{self,Object,Value},postgres::knative_cleanup_cycle::{run,Options}};
  use std::{net::TcpListener,io::{BufReader,Write}};
  let listener=TcpListener::bind("127.0.0.1:0").unwrap();
@@ -12996,5 +12996,14 @@ fn exercise_knative_cleanup_cycle<A>(db:&Database,runtime:&codetether_api::postg
  let second=run(&runtime.database,&gateway,options("t1"),||true).unwrap();assert_eq!(second.admitted,0);assert_eq!(second.completed,1);
  server.join().unwrap();
  assert_eq!(run(&runtime.database,&gateway,options("t1"),||true).unwrap().considered,0);
+ struct ServiceIdentity;
+ impl codetether_api::policy::access::IdentityVerifier for ServiceIdentity {
+  fn verify(&self)->Result<Object,codetether_api::protocol::rpc::tasks::AccessError>{Ok(Object::from([("user_id".into(),Value::String("gc-service".into())),("tenant_id".into(),Value::String("t2".into())),("roles".into(),Value::Array(vec![Value::String("admin".into())])),("auth_source".into(),Value::String("keycloak".into()))]))}
+ }
+ runtime.start_cleanup_worker(std::sync::Arc::new(ServiceIdentity),codetether_api::postgres::knative_cleanup_worker::Options{interval:Duration::from_secs(3600),initial_delay:Duration::ZERO,idle_age:Duration::from_secs(86400),limit:1,namespace:"workers".into()},gateway.clone()).unwrap();
+ let deadline=std::time::Instant::now()+Duration::from_secs(5);
+ while runtime.loops.cleanup_status().unwrap().unwrap().cycles==0 {assert!(std::time::Instant::now()<deadline);std::thread::sleep(Duration::from_millis(5));}
+ let status=runtime.loops.cleanup_status().unwrap().unwrap();assert_eq!(status.error,None);assert_eq!(status.last.unwrap().considered,0);
+ runtime.loops.stop_cleanup().unwrap();assert!(runtime.loops.cleanup_status().unwrap().is_none());
  c.batch("DELETE FROM knative_cleanup_operations WHERE workspace_id='cycle-workspace'; DELETE FROM agent_trigger_operations WHERE task_id='cycle-task'; DELETE FROM workspaces WHERE id='cycle-workspace'").unwrap();
 }

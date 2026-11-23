@@ -3428,7 +3428,32 @@ the same resource UIDs is not admitted again. Selection is advisory: admission
 and execution repeat their locked eligibility checks.
 
 The pass reports considered, admitted, pending, progressed, completed, and failed
-counts. An authorization callback must authorize the configured tenant. This is
-not yet a runtime-owned timer. Legacy workers without native receipts and
+counts. An authorization callback must authorize the configured tenant. The runtime-owned timer is described below. Legacy workers without native receipts and
 orphaned resources require separate discovery/reconciliation before the Python
 collector can be removed; this pass does not guess their identities by name.
+
+The Rust application can now own the native cleanup timer. It is disabled by
+default. Set `CODETETHER_KNATIVE_GC_ENABLED=true` only for a deployment using the
+native execution paths. Required configuration:
+
+- `CODETETHER_SERVICE_TOKEN_FILE`: absolute path to a service token with
+  `admin:access`; its verified tenant is the cleanup scope.
+- `CODETETHER_KNATIVE_KUBE_GATEWAY_ADDR` and
+  `CODETETHER_KNATIVE_KUBE_GATEWAY_TOKEN`: explicit loopback Kubernetes gateway.
+- `KUBERNETES_NAMESPACE`: defaults to `a2a-server`.
+
+Optional settings are `CODETETHER_KNATIVE_GC_INTERVAL_SECONDS` (default 3600,
+range 1–86400), `CODETETHER_KNATIVE_GC_INITIAL_DELAY_SECONDS` (default 30,
+range 0–86400), `CODETETHER_KNATIVE_GC_IDLE_SECONDS` (default 86400,
+range 60–31536000), and `CODETETHER_KNATIVE_GC_BATCH` (default 16, range 1–64).
+Invalid settings or failed initial service authorization reject startup.
+
+The runtime owns the timer and joins it at shutdown. Waiting is interruptible;
+shutdown also prevents further authorized gateway operations between bounded
+requests. Each cycle recomputes the idle cutoff and revalidates the service
+identity, tenant, and OPA authorization. Denied authorization halts polling.
+Runtime status retains cycle count, the latest report, and the latest error.
+
+This timer processes native provisioning receipts only. It does not supersede
+legacy/orphan discovery yet, and the Python garbage collector remains pending
+that migration. Do not enable both collectors against the same workers.

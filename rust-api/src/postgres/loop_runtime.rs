@@ -23,6 +23,7 @@ struct Service {
 }
 #[derive(Default)]
 pub struct Services {
+    knative_cleanup: Option<super::knative_cleanup_worker::Worker>,
     marketing: Option<super::marketing_worker::Worker>,
     billing: Option<super::billing_worker::Worker>,
     funnel: Option<super::funnel_worker::Worker>,
@@ -39,6 +40,9 @@ pub struct Status {
     pub delivery: Delivery,
 }
 impl Services {
+    pub fn cleanup_status(&self)->Result<Option<super::knative_cleanup_worker::Status>,Error>{self.knative_cleanup.as_ref().map(|w|w.status()).transpose()}
+    pub fn stop_cleanup(&mut self)->Result<(),Error>{if let Some(mut w)=self.knative_cleanup.take(){w.shutdown()?;}Ok(())}
+
     pub fn marketing_health(&self)->Option<Object>{self.marketing.as_ref().map(|w|w.health())}
     pub fn marketing_status(&self)->Result<Option<super::marketing_worker::Status>,Error>{self.marketing.as_ref().map(|w|w.status()).transpose()}
     pub fn stop_marketing(&mut self)->Result<Option<super::marketing_worker::Status>,Error>{let Some(mut worker)=self.marketing.take() else{return Ok(None)};worker.shutdown()?;worker.status().map(Some)}
@@ -518,4 +522,21 @@ fn maintenance_tenant(
         }
     }
     Ok(tenant.clone())
+}
+
+impl<A> Runtime<A> {
+ pub fn start_cleanup_worker<I:IdentityVerifier+Send+Sync+'static>(&mut self,identity:Arc<I>,options:super::knative_cleanup_worker::Options,gateway:crate::http::client::LocalClient)->Result<(),Error>{
+  if self.loops.knative_cleanup.is_some(){return Err(Error::Conflict);}
+  options.validate()?;
+  let database=self.database.clone();let opa=self.opa.clone();let roles=self.roles.clone();
+  let services=super::loop_http::Services{database:&database,opa:&opa,roles:&roles};
+  let owner=super::queue_runs::authorize(identity.as_ref(),&services,"admin:access").map_err(|_|Error::Forbidden)?;
+  let namespace=options.namespace.clone();let idle_age=options.idle_age;let limit=options.limit;
+  self.loops.knative_cleanup=Some(super::knative_cleanup_worker::Worker::start(&options,move|stop|{
+   let check=||!stop.load(std::sync::atomic::Ordering::Acquire)&&super::queue_runs::authorize(identity.as_ref(),&super::loop_http::Services{database:&database,opa:&opa,roles:&roles},"admin:access").ok().as_ref()==Some(&owner);
+   let epoch=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_|Error::Unavailable)?.checked_sub(idle_age).ok_or(Error::Invalid)?;
+   let cutoff=crate::timestamp::Timestamp::from_epoch_seconds(epoch.as_secs_f64()).map_err(|_|Error::Invalid)?;
+   super::knative_cleanup_cycle::run(&database,&gateway,super::knative_cleanup_cycle::Options{tenant:&owner.0,namespace:&namespace,idle_before:&cutoff,limit},check)
+  })?);Ok(())
+ }
 }

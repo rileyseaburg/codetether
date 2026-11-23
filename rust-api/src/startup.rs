@@ -37,7 +37,14 @@ struct MarketingAutomation {
     options: codetether_api::postgres::marketing_worker::Options,
 }
 
+struct KnativeCleanup {
+    token: std::path::PathBuf,
+    gateway: codetether_api::http::client::LocalClient,
+    options: codetether_api::postgres::knative_cleanup_worker::Options,
+}
+
 pub struct Application {
+    cleanup: Option<KnativeCleanup>,
     local_agent: Option<codetether_api::postgres::agent_runtime_config::Settings>,
     marketing_loop: Option<(String,codetether_api::postgres::marketing_loop::Options)>,
     marketing_automation: Option<MarketingAutomation>,
@@ -134,6 +141,24 @@ impl Application {
         let loop_scope = optional("CODETETHER_LOOP_WORKSPACES")?;
         let token = optional("CODETETHER_SERVICE_TOKEN_FILE")?;
         let enabled=|name:&str|->Result<bool,String>{match optional(name)?.as_deref(){None|Some("false")=>Ok(false),Some("true")=>Ok(true),_=>Err(format!("{name} must be true or false"))}};
+        let cleanup=if enabled("CODETETHER_KNATIVE_GC_ENABLED")? {
+            let token=std::path::PathBuf::from(token.as_ref().ok_or("Knative GC requires CODETETHER_SERVICE_TOKEN_FILE")?);
+            if !token.is_absolute(){return Err("Knative GC requires an absolute service token path".into());}
+            let number=|name:&str,default:u64|->Result<u64,String>{optional(name)?.map(|s|s.parse().map_err(|_|format!("invalid {name}"))).unwrap_or(Ok(default))};
+            let options=codetether_api::postgres::knative_cleanup_worker::Options{
+                interval:std::time::Duration::from_secs(number("CODETETHER_KNATIVE_GC_INTERVAL_SECONDS",3600)?),
+                initial_delay:std::time::Duration::from_secs(number("CODETETHER_KNATIVE_GC_INITIAL_DELAY_SECONDS",30)?),
+                idle_age:std::time::Duration::from_secs(number("CODETETHER_KNATIVE_GC_IDLE_SECONDS",86400)?),
+                limit:u32::try_from(number("CODETETHER_KNATIVE_GC_BATCH",16)?).map_err(|_|"invalid cleanup batch")?,
+                namespace:optional("KUBERNETES_NAMESPACE")?.unwrap_or_else(||"a2a-server".into()),
+            };
+            options.validate().map_err(|_|"invalid Knative cleanup configuration")?;
+            let address=required("CODETETHER_KNATIVE_KUBE_GATEWAY_ADDR")?.parse::<std::net::SocketAddr>().map_err(|_|"invalid Kubernetes gateway address")?;
+            if address.port()==0{return Err("Kubernetes gateway port must be nonzero".into());}
+            let gateway=codetether_api::http::client::LocalClient::new(address,std::time::Duration::from_secs(10)).map_err(|_|"Kubernetes gateway must be loopback")?
+                .with_bearer(&required("CODETETHER_KNATIVE_KUBE_GATEWAY_TOKEN")?).map_err(|_|"invalid Kubernetes gateway token")?;
+            Some(KnativeCleanup{token,gateway,options})
+        }else{None};
         let tenant_billing=if enabled("CODETETHER_TENANT_BILLING_ENABLED")? {
             let address=required("CODETETHER_STRIPE_GATEWAY_ADDR")?.parse::<std::net::SocketAddr>().map_err(|_|"invalid Stripe gateway address")?;
             if address.port()==0{return Err("Stripe gateway port must be nonzero".into())}
@@ -318,6 +343,7 @@ impl Application {
         };
         let local_agent=optional("CODETETHER_LOCAL_AGENT_CONFIG")?.map(|path|codetether_api::postgres::agent_runtime_config::Settings::load(Path::new(&path))).transpose().map_err(str::to_owned)?;
         Ok(Self {
+            cleanup,
             local_agent,
             marketing_loop,
             tenant_billing,
@@ -381,6 +407,11 @@ impl Application {
             client
                 .ping()
                 .map_err(|_| "health event Redis connection failed")?;
+        }
+        if let Some(config)=self.cleanup {
+            let identity=Arc::new(codetether_api::postgres::keycloak_service::ServiceIdentity::new(runtime.authentication.users.clone(),config.token).map_err(|_|"cleanup service credential verification failed")?);
+            runtime.start_cleanup_worker(identity,config.options,config.gateway).map_err(|_|"Knative cleanup startup failed")?;
+            eprintln!("Started authorized native Knative cleanup worker");
         }
         if let Some(config)=self.marketing_automation {
             let identity=Arc::new(codetether_api::postgres::keycloak_service::ServiceIdentity::new(runtime.authentication.users.clone(),config.token).map_err(|_|"marketing service credential verification failed")?);
