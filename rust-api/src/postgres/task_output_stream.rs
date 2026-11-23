@@ -29,6 +29,9 @@ pub fn route(path: &str) -> Option<String> {
 impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
     /// Owned runtime dispatch lets a stream reverify credentials and authority.
     pub fn respond_shared(self: &Arc<Self>, request: Request, now: &Timestamp) -> Outgoing {
+        if matches!(request.path(), "/v1/a2a" | "/a2a/jsonrpc") {
+            return super::a2a_stream::handle(self, request, now);
+        }
         let Some(task) = route(request.path()) else {
             return self.respond(request, now);
         };

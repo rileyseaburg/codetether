@@ -86,7 +86,7 @@ impl<I: IdentityVerifier, R: ResourceResolver> TaskAccess for StreamPolicy<I, R>
         .check(permission, id)
     }
 }
-fn principal(user: &Object, roles: &RoleConfig) -> Result<Object, AccessError> {
+pub(crate) fn principal(user: &Object, roles: &RoleConfig) -> Result<Object, AccessError> {
     let input = build_input(user, "tasks:read", &Object::new(), roles)
         .map_err(|_| AccessError::Unauthenticated)?;
     let Some(Value::Object(subject)) = input.get("user") else {

@@ -2360,6 +2360,35 @@ fn exercise_conversation_runtime(
     }
     let worker_connections = runtime.workers.clone();
     let runtime = Arc::new(runtime);
+    {
+        let mut database=db.connect();
+        database.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('a2a-stream-own','t1','Stream','Prompt','pending'),('a2a-stream-revoked','t1','Stream','Prompt','pending'),('a2a-stream-foreign','t2','Foreign','Secret','pending');").unwrap();
+        let subscribe=|id:&str| Request {
+            method:"POST".into(),target:"/v1/a2a".into(),trailers:vec![],
+            headers:[("content-type","application/json"),("a2a-version","1.0"),("authorization","Bearer synthetic-test-credential")].into_iter().map(|(name,value)|http::Header{name:name.into(),value:value.as_bytes().to_vec()}).collect(),
+            body:format!(r#"{{"jsonrpc":"2.0","id":"stream-call","method":"SubscribeToTask","params":{{"id":"{id}"}}}}"#).into_bytes(),
+        };
+        let http::Outgoing::Buffered(foreign)=runtime.respond_shared(subscribe("a2a-stream-foreign"),now) else {panic!("foreign stream opened")};
+        assert_eq!(foreign.status,403);
+        let http::Outgoing::Events(stream)=runtime.respond_shared(subscribe("a2a-stream-own"),now) else {panic!("stream did not open")};
+        let checked=calls.load(Ordering::SeqCst);
+        database.query("UPDATE tasks SET status='completed',result='stream-result',completed_at=$1,updated_at=$1 WHERE id='a2a-stream-own'",&[Some(&now.isoformat())]).unwrap();
+        let output=receive_native_resume_stream(stream);
+        assert!(output.contains("text/event-stream"));
+        assert!(output.contains("TASK_STATE_SUBMITTED"));
+        assert!(output.contains("TASK_STATE_COMPLETED"));
+        assert!(output.find("stream-result").unwrap()<output.find("TASK_STATE_COMPLETED").unwrap());
+        assert!(calls.load(Ordering::SeqCst)>checked);
+        let http::Outgoing::Buffered(terminal)=runtime.respond_shared(subscribe("a2a-stream-own"),now) else {panic!("terminal subscription opened")};
+        assert!(String::from_utf8_lossy(&terminal.body).contains("Operation not supported"));
+        let http::Outgoing::Events(revoked)=runtime.respond_shared(subscribe("a2a-stream-revoked"),now) else {panic!("stream did not open")};
+        database.batch("UPDATE tasks SET tenant_id='t2' WHERE id='a2a-stream-revoked';").unwrap();
+        let output=receive_native_resume_stream(revoked);
+        assert!(!output.contains("TASK_STATE_SUBMITTED"));
+        assert!(!output.contains("a2a-stream-revoked"));
+        database.batch("DELETE FROM tasks WHERE id IN ('a2a-stream-own','a2a-stream-revoked','a2a-stream-foreign');").unwrap();
+    }
+
     exercise_forgejo_worker(db, &runtime);
     calls.store(0, Ordering::SeqCst);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

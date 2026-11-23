@@ -129,7 +129,7 @@ where
 }
 /// Emit complete replacements for changed artifacts, then status. The terminal
 /// status closes the stream only after its artifacts have been delivered.
-fn updates(id: &Value, task: &Task, previous: &[Artifact]) -> Result<Vec<Event>, Error> {
+pub(super) fn updates(id: &Value, task: &Task, previous: &[Artifact]) -> Result<Vec<Event>, Error> {
     let context_id = task.context_id.as_ref().ok_or(Error::InvalidResponse)?;
     let mut ids = std::collections::BTreeSet::new();
     if task
@@ -212,7 +212,7 @@ fn load<R: Repository>(tasks: &TaskService<R>, id: &str) -> Result<Task, Error> 
     }
     Task::try_from(&task).map_err(|_| Error::InvalidResponse)
 }
-fn snapshot(id: &Value, task: &Task) -> Result<Event, crate::http::events::EventError> {
+pub(super) fn snapshot(id: &Value, task: &Task) -> Result<Event, crate::http::events::EventError> {
     let event = Event::json(
         None,
         None,

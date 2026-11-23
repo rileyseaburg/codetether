@@ -510,3 +510,5 @@ pub mod email_http;
 pub mod a2a_http;
 
 mod a2a_submit;
+
+mod a2a_stream;

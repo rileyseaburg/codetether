@@ -20,7 +20,7 @@ pub enum Error {
     InvalidResponse,
 }
 impl Error {
-    pub(super) fn details(self) -> (u16, i64, &'static str) {
+    pub(crate) fn details(self) -> (u16, i64, &'static str) {
         match self {
             Self::UnsupportedOperation => (200, -32004, "Operation not supported"),
             Self::Unauthorized => (401, -32000, "Authentication required"),
