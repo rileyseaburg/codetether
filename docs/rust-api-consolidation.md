@@ -15,6 +15,26 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
+## Persona catalog reads (2026-11-23)
+
+The shared runtime now serves GET /v1/agent/worker-profiles and detail lookup
+by profile ID or slug. Both require a verified tenant identity and OPA
+workers:read. Visibility is limited to the current tenant's profiles plus
+builtin profiles whose tenant_id is NULL. A foreign profile marked builtin
+does not become globally visible; unowned non-builtin rows are also excluded.
+Exact IDs take precedence over slug matches.
+
+Lists support builtin_only, limit (1–200, default 200), and offset, with stable
+builtin/name/ID ordering. Caller-selected tenant_id and user_id filters are
+rejected. Detail requests reject query parameters. JSON arrays such as
+capabilities and allowed tools remain typed. SQL caps each selected page at
+1,000,000 JSON bytes before decoding, and the final response is capped at 1 MiB;
+oversized profiles/pages return 413 rather than being truncated.
+
+PostgreSQL HTTP coverage checks anonymous access, tenant visibility, ID/slug
+lookup, pagination, filter validation, and response bounds. Profile creation,
+editing, deletion, worker assignment, and standalone startup remain unfinished.
+
 ## Measured health metrics (2026-11-23)
 
 The native health sweep now executes metric checks as well as task_queue

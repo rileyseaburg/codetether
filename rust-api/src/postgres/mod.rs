@@ -373,3 +373,5 @@ mod rule_mutation;
 pub mod cron_worker;
 
 mod health_metric;
+
+pub mod profile_http;

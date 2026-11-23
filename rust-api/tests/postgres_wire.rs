@@ -4505,6 +4505,7 @@ fn exercise_loop_http(db: &Database, address: std::net::SocketAddr) {
     exercise_health_crud(db,address);
     exercise_rule_reads(db,address);
     exercise_rule_mutations(db,address);
+    exercise_profile_reads(db,address);
 
 }
 
@@ -5514,4 +5515,57 @@ fn exercise_health_metrics(db:&Database) {
     assert_eq!(probe.query("SELECT last_result->>'error' FROM health_checks WHERE id='hm-no-samples'",&[]).unwrap().rows,vec![vec![Some("No terminal task samples".into())]]);
     assert_eq!(probe.query("SELECT (last_checked_at IS NULL)::text FROM health_checks WHERE id='hm-foreign-check'",&[]).unwrap().rows,vec![vec![Some("true".into())]]);
     probe.batch("DELETE FROM health_checks WHERE id LIKE 'hm-%'; DELETE FROM tasks WHERE id LIKE 'hm-%'; DELETE FROM tenants WHERE id IN ('health-metric','health-no-samples');").unwrap();
+}
+
+fn exercise_profile_reads(db:&Database,address:std::net::SocketAddr) {
+    use codetether_api::{http::client::LocalClient,json::{self,Value}};
+    let client=LocalClient::new(address,Duration::from_secs(5)).unwrap().with_bearer("synthetic-test-credential").unwrap();
+    let path="/v1/agent/worker-profiles";
+    let mut probe=db.connect();
+    probe.batch(r#"INSERT INTO worker_profiles(id,slug,name,tenant_id,is_builtin,default_capabilities,allowed_tools) VALUES
+        ('catalog-own','catalog-own-slug','Catalog own','t1',false,'["read","edit"]','["read"]'),
+        ('catalog-global','catalog-global-slug','000 Catalog builtin',NULL,true,'["read"]','[]'),
+        ('catalog-foreign','catalog-foreign-slug','000 Foreign builtin','t2',true,'[]','[]'),
+        ('catalog-orphan','catalog-orphan-slug','Orphan',NULL,false,'[]','[]');"#).unwrap();
+    assert_eq!(LocalClient::new(address,Duration::from_secs(5)).unwrap().get_json(path).unwrap().status,401);
+    assert_eq!(client.post_json(path,b"{}").unwrap().status,405);
+    for query in ["tenant_id=t2","user_id=other","limit=0","limit=201","offset=-1","offset=2147483648","builtin_only=yes","builtin_only=true&builtin_only=false"] {
+        assert_eq!(client.get_json(&format!("{path}?{query}")).unwrap().status,422,"{query}");
+    }
+    let fetch=|path:&str| {
+        let response=client.get_json(path).unwrap();
+        assert_eq!(response.status,200);
+        json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    };
+    let Value::Array(profiles)=fetch(path) else {panic!("profiles");};
+    let ids:Vec<_>=profiles.iter().map(|p| { let Value::Object(p)=p else {panic!("row");}; p["id"].clone() }).collect();
+    assert!(ids.contains(&Value::String("catalog-own".into())));
+    assert!(ids.contains(&Value::String("catalog-global".into())));
+    assert!(!ids.contains(&Value::String("catalog-foreign".into())));
+    assert!(!ids.contains(&Value::String("catalog-orphan".into())));
+    let Value::Array(builtin)=fetch(&format!("{path}?builtin_only=true")) else {panic!("builtin");};
+    assert!(builtin.iter().all(|p|matches!(p,Value::Object(p) if p["is_builtin"]==Value::Bool(true) && p["id"]!=Value::String("catalog-foreign".into()))));
+    let Value::Array(page)=fetch(&format!("{path}?limit=1")) else {panic!("page");};
+    let Value::Object(first)=&page[0] else {panic!("row");};
+    assert_eq!(first["id"],Value::String("catalog-global".into()));
+    let Value::Array(next)=fetch(&format!("{path}?limit=1&offset=1")) else {panic!("page");};
+    assert_ne!(page,next);
+    let own=fetch(&format!("{path}/catalog-own"));
+    assert_eq!(own,fetch(&format!("{path}/catalog-own-slug")));
+    let Value::Object(own)=own else {panic!("own");};
+    assert_eq!(own["default_capabilities"],json::parse(r#"["read","edit"]"#).unwrap());
+    assert_eq!(own["allowed_tools"],json::parse(r#"["read"]"#).unwrap());
+    for id in ["catalog-foreign","catalog-foreign-slug","catalog-orphan","missing"] {
+        assert_eq!(client.get_json(&format!("{path}/{id}")).unwrap().status,404);
+    }
+    assert_eq!(client.get_json(&format!("{path}/catalog-own?limit=1")).unwrap().status,422);
+    probe.batch("UPDATE worker_profiles SET system_prompt=repeat('x',1100000) WHERE id='catalog-own';").unwrap();
+    assert_eq!(client.get_json(&format!("{path}/catalog-own")).unwrap().status,413);
+    assert_eq!(client.get_json(path).unwrap().status,413);
+    assert_eq!(client.get_json(&format!("{path}?builtin_only=true")).unwrap().status,200);
+    probe.batch("UPDATE worker_profiles SET system_prompt=repeat('x',600000) WHERE id IN ('catalog-own','catalog-global');").unwrap();
+    assert_eq!(client.get_json(&format!("{path}/catalog-own")).unwrap().status,200);
+    assert_eq!(client.get_json(path).unwrap().status,413);
+    assert_eq!(client.get_json(&format!("{path}?limit=1")).unwrap().status,200);
+    probe.batch("DELETE FROM worker_profiles WHERE id LIKE 'catalog-%';").unwrap();
 }
