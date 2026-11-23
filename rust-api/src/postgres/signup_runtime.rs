@@ -129,6 +129,15 @@ fn handle_admitted(
         return super::password_reset_http::handle(request, database, opa);
     }
     if request.path() == super::local_login::PATH {return super::local_login::from_env(request,database,opa);}
+    if request.path()==super::local_registration::PATH {
+        return match super::local_registration::translate(request) {
+            Ok((adapted,email))=>super::local_registration::response(handle_signup(&adapted,database,opa,s),&email),
+            Err(response)=>response,
+        };
+    }
+    handle_signup(request,database,opa,s)
+}
+fn handle_signup(request:&Request,database:&usage::Config,opa:&Opa,s:&Settings)->Response {
     let redirects = s
         .web_redirects
         .iter()

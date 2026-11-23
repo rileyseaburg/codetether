@@ -76,8 +76,18 @@ pub fn run(
         admin_id: &attempt.user_id,
         email: &attempt.input.admin_email,
         password: attempt.input.password(),
-        first_name: "",
-        last_name: "",
+        first_name: attempt
+            .input
+            .local_account
+            .as_ref()
+            .and_then(|p| p.first_name.as_deref())
+            .unwrap_or(""),
+        last_name: attempt
+            .input
+            .local_account
+            .as_ref()
+            .and_then(|p| p.last_name.as_deref())
+            .unwrap_or(""),
         email_verified: false,
         api_secret: attempt.api_secret(),
         web_redirects: realm.web_redirects,
@@ -106,7 +116,17 @@ pub fn run(
         password_version: &reference,
         api_secret_version: &reference,
     };
-    tenant_signup::prepare(services.database, &import, request, &mut allowed)?;
+    tenant_signup::prepare_account(
+        services.database,
+        &import,
+        request,
+        attempt
+            .input
+            .local_account
+            .as_ref()
+            .map(|p| (attempt.input.password(), p)),
+        &mut allowed,
+    )?;
     let mut result = tenant_provisioning::run_service_account(
         services.database,
         &import,
@@ -175,5 +195,6 @@ pub fn run(
         );
         result.insert("provisioning_status".into(), Value::String(state.into()));
     }
+    result.insert("user_id".into(), Value::String(attempt.user_id.clone()));
     Ok(result)
 }

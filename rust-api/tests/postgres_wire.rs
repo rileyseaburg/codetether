@@ -19523,10 +19523,11 @@ fn tenant_provisioning_journals_imports_and_recovers_database_failures() {
     exercise_stored_signup(&db,&config);
     exercise_signup_intake(&db,&config);
     exercise_signup_admission(&db,&config);
-    exercise_signup_http(&db,&config,false,false,false);
-    exercise_signup_http(&db,&config,true,false,false);
-    exercise_signup_http(&db,&config,true,true,false);
-    exercise_signup_http(&db,&config,true,false,true);
+    exercise_signup_http(&db,&config,false,false,false,false);
+    exercise_signup_http(&db,&config,false,false,false,true);
+    exercise_signup_http(&db,&config,true,false,false,false);
+    exercise_signup_http(&db,&config,true,true,false,false);
+    exercise_signup_http(&db,&config,true,false,true,false);
     exercise_tenant_dns(&db,&config);
     exercise_tenant_instance_resources(&db,&config);
     exercise_tenant_secret_journal(&db,&config);
@@ -19672,7 +19673,7 @@ fn exercise_signup_intake(db:&Database,config:&codetether_api::postgres::usage::
     c.query("DELETE FROM signup_intakes WHERE request_key=$1",&[Some(key)]).unwrap();
 }
 
-fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Config,dns:bool,lose_dns_reply:bool,instance:bool) {
+fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Config,dns:bool,lose_dns_reply:bool,instance:bool,local:bool) {
     use codetether_api::{http::{self,Request,Header,client::LocalClient},json::{self,Value},vault::Store,postgres::{tenant_signup_http::{self,Config as HttpConfig},tenant_signup_stored::Realm,tenant_provisioning_secrets::Services}};
     use std::{io::BufReader,net::TcpListener};
     db.connect().batch("DELETE FROM signup_admission").unwrap();
@@ -19774,32 +19775,40 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
     let config_path=db.dir.join("signup-fixture.json");std::fs::write(&config_path,json::encode(&Value::Object(conf))).unwrap();
     let configured=std::sync::Arc::new(signup_runtime::Settings::load(&config_path).unwrap());
     let mut request=Request{method:"POST".into(),target:tenant_signup_http::PATH.into(),headers:vec![Header{name:"Content-Type".into(),value:b"application/json".to_vec()},Header{name:"Idempotency-Key".into(),value:b"http-signup-test-key".to_vec()}],trailers:vec![],body:br#"{"org_name":"HTTP Signup","admin_email":"http-signup@example.test","admin_password":"synthetic-password","plan":"free"}"#.to_vec()};
+    if local {request.target="/v1/users/register".into();request.body=br#"{"email":"http-signup@example.test","password":"synthetic-password","first_name":"Local","last_name":"Owner","referral_source":"test"}"#.to_vec();}
     let preflight=Request{method:"OPTIONS".into(),target:tenant_signup_http::PATH.into(),body:vec![],trailers:vec![],headers:vec![Header{name:"Origin".into(),value:b"https://app.example.test".to_vec()},Header{name:"Access-Control-Request-Method".into(),value:b"POST".to_vec()},Header{name:"Access-Control-Request-Headers".into(),value:b"content-type,idempotency-key".to_vec()}]};
     assert_eq!(signup_runtime::handle(&preflight,config,&opa,Some(&configured)).status,204);
     request.headers.push(Header{name:"Origin".into(),value:b"https://app.example.test".to_vec()});
     let first=signup_runtime::handle(&request,config,&opa,Some(&configured));
-    assert_eq!(first.status,if lose_dns_reply {503} else {201},"{}",String::from_utf8_lossy(&first.body));
+    assert_eq!(first.status,if lose_dns_reply {503} else if local {200} else {201},"{}",String::from_utf8_lossy(&first.body));
     assert!(first.headers.iter().any(|(k,v)|k=="Cache-Control"&&v=="no-store"));
     assert!(first.headers.iter().any(|(k,v)|k=="Access-Control-Allow-Origin"&&v=="https://app.example.test"));
     request.headers.pop();
     let repeated=signup_runtime::handle(&request,config,&opa,Some(&configured));
-    assert_eq!(repeated.status,201,"{}",String::from_utf8_lossy(&repeated.body));if !lose_dns_reply {assert_eq!(repeated.body,first.body);} else {assert!(!String::from_utf8_lossy(&first.body).contains("instance_url"));}
+    assert_eq!(repeated.status,if local {200}else{201},"{}",String::from_utf8_lossy(&repeated.body));if !lose_dns_reply {assert_eq!(repeated.body,first.body);} else {assert!(!String::from_utf8_lossy(&first.body).contains("instance_url"));}
     let Value::Object(result)=json::parse(std::str::from_utf8(&repeated.body).unwrap()).unwrap() else {panic!()};
     let Value::String(tenant)=&result["tenant_id"] else {panic!()};
     let Value::String(realm)=&result["realm_name"] else {panic!()};
-    assert_eq!(result["login_url"],Value::String(format!("https://auth.example.test/realms/{realm}/protocol/openid-connect/auth")));
+    if local {
+        let user=codetether_api::postgres::local_password::verify(config,"http-signup@example.test","synthetic-password",||true).unwrap();
+        assert_eq!(user["id"],result["user_id"]);assert_eq!(user["first_name"],Value::String("Local".into()));
+        assert_eq!(db.connect().query("SELECT email_verified,referral_source FROM users WHERE email='http-signup@example.test'",&[]).unwrap().rows[0],vec![Some("f".into()),Some("test".into())]);
+    }else{assert_eq!(result["login_url"],Value::String(format!("https://auth.example.test/realms/{realm}/protocol/openid-connect/auth")));}
     assert_eq!(result["instance_url"],if dns || instance {Value::String(format!("https://{realm}"))} else {Value::Null});
     assert_eq!(result["provisioning_status"],Value::String(if instance {"instance_pending"} else if dns {"shared"} else {"identity_ready"}.into()));
     assert_eq!(result["instance_namespace"],if instance {Value::String(format!("tenant-{tenant}"))} else {Value::Null});
     if instance { exercise_signup_instance_lookup(config,tenant,&result); }
     assert!(!String::from_utf8_lossy(&first.body).contains("synthetic-password"));
     request.body=br#"{"org_name":"HTTP Signup","admin_email":"http-signup@example.test","admin_password":"different-password","plan":"free"}"#.to_vec();
+    if local {request.body=br#"{"email":"http-signup@example.test","password":"different-password","first_name":"Local","last_name":"Owner","referral_source":"test"}"#.to_vec();}
     assert_eq!(signup_runtime::handle(&request,config,&opa,Some(&configured)).status,403);
+    request.target=tenant_signup_http::PATH.into();
     request.headers.push(Header{name:"Idempotency-Key".into(),value:b"duplicate-header".to_vec()});
     assert_eq!(tenant_signup_http::handle(&request,services(),settings,|_|panic!("invalid request"),|_|panic!("invalid request")).status,400);
     request.method="GET".into();
     assert_eq!(tenant_signup_http::handle(&request,services(),settings,|_|panic!(),|_|panic!()).status,405);
     request.method="POST".into();request.headers.pop();
+    if local {request.target="/v1/users/register".into();}
     if instance {
         use codetether_api::{policy::{access::IdentityVerifier,input::RoleConfig},protocol::rpc::tasks::AccessError,postgres::signup_runtime::worker::{Worker,Options}};
         struct Workload(std::sync::Arc<std::sync::atomic::AtomicBool>);

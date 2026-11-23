@@ -122,6 +122,7 @@ pub fn handle(
                 reservation.matches(actual)
                     && actual.input.org_name == proposed.input.org_name
                     && actual.input.admin_email == proposed.input.admin_email
+                    && actual.input.local_account == proposed.input.local_account
                     && actual.input.plan == proposed.input.plan
                     && actual.input.password() == proposed.input.password()
                     && authorize(actual)
@@ -143,6 +144,10 @@ pub fn handle(
             response(
                 201,
                 Object::from([
+                    (
+                        "user_id".into(),
+                        row.get("user_id").cloned().unwrap_or(Value::Null),
+                    ),
                     ("tenant_id".into(), Value::String(tenant.clone())),
                     ("realm_name".into(), Value::String(realm.clone())),
                     (

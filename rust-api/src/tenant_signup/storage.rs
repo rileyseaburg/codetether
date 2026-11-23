@@ -24,16 +24,23 @@ fn uuid(s: &str) -> bool {
         && matches!(&s[16..17], "8" | "9" | "a" | "b")
 }
 fn restore(o: &Object) -> Result<Attempt, Error> {
-    if o.len() != 10 || !matches!(o.get("plan"), Some(Value::String(_))) {
+    if !matches!(o.len(), 10 | 11) || !matches!(o.get("plan"), Some(Value::String(_))) {
         return Err(Error::Invalid);
     }
-    if o.get("schema") != Some(&Value::String("codetether.signup.v1".into())) {
+    if (o.len() == 10 && o.get("schema") != Some(&Value::String("codetether.signup.v1".into())))
+        || (o.len() == 11
+            && (o.get("schema") != Some(&Value::String("codetether.signup.v2".into()))
+                || !matches!(o.get("local_account"), Some(Value::Object(_)))))
+    {
         return Err(Error::Invalid);
     }
-    let request = Object::from_iter(
+    let mut request = Object::from_iter(
         ["org_name", "admin_email", "admin_password", "plan"]
             .map(|key| (key.into(), o.get(key).cloned().unwrap_or(Value::Null))),
     );
+    if let Some(v) = o.get("local_account") {
+        request.insert("local_account".into(), v.clone());
+    }
     let input = Input::parse(json::encode(&Value::Object(request)).as_bytes())
         .map_err(|_| Error::Invalid)?;
     let operation_id = string(o, "operation_id")?;
@@ -76,7 +83,7 @@ fn restore(o: &Object) -> Result<Attempt, Error> {
     })
 }
 fn data(attempt: &Attempt) -> Result<Object, Error> {
-    let o = Object::from_iter(
+    let mut o = Object::from_iter(
         [
             ("schema", "codetether.signup.v1"),
             ("org_name", attempt.input.org_name.as_str()),
@@ -91,6 +98,13 @@ fn data(attempt: &Attempt) -> Result<Object, Error> {
         ]
         .map(|(k, v)| (k.into(), Value::String(v.into()))),
     );
+    if let Some(local) = &attempt.input.local_account {
+        o.insert(
+            "schema".into(),
+            Value::String("codetether.signup.v2".into()),
+        );
+        o.insert("local_account".into(), local.value());
+    }
     restore(&o)?;
     Ok(o)
 }

@@ -17,6 +17,20 @@ pub fn prepare(
     request: Request<'_>,
     mut authorize: impl FnMut() -> bool,
 ) -> Result<(), Error> {
+    prepare_account(config, import, request, None, &mut authorize)
+}
+pub fn prepare_account(
+    config: &Config,
+    import: &Import,
+    request: Request<'_>,
+    local: Option<(&str, &crate::tenant_signup::LocalAccount)>,
+    mut authorize: impl FnMut() -> bool,
+) -> Result<(), Error> {
+    if local.is_some_and(|(password, _)| {
+        password.chars().count() < 8 || password.len() > 72 || password.contains('\0')
+    }) {
+        return Err(Error::Invalid);
+    }
     let intent = Intent::new(import, request)?;
     let manifest = import.manifest().map_err(|_| Error::Invalid)?;
     let Some(Value::Array(users)) = manifest.get("users") else {
@@ -61,17 +75,32 @@ pub fn prepare(
     if existing.is_none() {
         // '!' cannot be a password hash. Authentication belongs to Keycloak;
         // the password is neither copied nor hashed into this local user row.
-        one(&mut c,"WITH added AS (INSERT INTO users(id,email,password_hash,first_name,last_name,status,email_verified) VALUES($1,$2,'!',$3,$4,'pending_verification',FALSE) ON CONFLICT DO NOTHING RETURNING id) SELECT to_jsonb(added) FROM added", &[Some(request.user),Some(email),Some(first),Some(last)])?.ok_or(Error::Conflict)?;
+        if let Some((password, profile)) = local {
+            one(&mut c,"WITH added AS (INSERT INTO users(id,email,password_hash,first_name,last_name,status,email_verified,referral_source,tasks_limit) VALUES($1,lower($2),crypt($3,gen_salt('bf',12)),$4,$5,'active',FALSE,$6,10) ON CONFLICT DO NOTHING RETURNING id) SELECT to_jsonb(added) FROM added",&[Some(request.user),Some(email),Some(password),profile.first_name.as_deref(),profile.last_name.as_deref(),profile.referral_source.as_deref()])?.ok_or(Error::Conflict)?;
+        } else {
+            one(&mut c,"WITH added AS (INSERT INTO users(id,email,password_hash,first_name,last_name,status,email_verified) VALUES($1,$2,'!',$3,$4,'pending_verification',FALSE) ON CONFLICT DO NOTHING RETURNING id) SELECT to_jsonb(added) FROM added", &[Some(request.user),Some(email),Some(first),Some(last)])?.ok_or(Error::Conflict)?;
+        }
         one(&mut c,"WITH added AS (INSERT INTO tenant_provisioning_operations(user_id,tenant_id,realm_name,operation_key,intent,phase,signup_enrollment) VALUES($1,$2,$3,$4,$5::jsonb,'ready',TRUE) ON CONFLICT DO NOTHING RETURNING user_id) SELECT to_jsonb(added) FROM added", &intent.params())?.ok_or(Error::Conflict)?;
     }
-    let user = one(&mut c,"SELECT jsonb_build_object('status',status,'tenant_id',tenant_id,'email',email) FROM users WHERE id=$1 FOR UPDATE", &[Some(request.user)])?.ok_or(Error::Conflict)?;
+    let user = one(&mut c,"SELECT jsonb_build_object('status',status,'tenant_id',tenant_id,'email',email,'local_password',password_hash!='!') FROM users WHERE id=$1 FOR UPDATE", &[Some(request.user)])?.ok_or(Error::Conflict)?;
+    if user.get("local_password") != Some(&Value::Bool(local.is_some())) {
+        return Err(Error::Conflict);
+    }
     if !matches!(
         text(&user, "status")?,
         Some("active" | "pending_verification")
     ) {
         return Err(Error::Forbidden);
     }
-    if text(&user, "email")? != Some(email)
+    if text(&user, "email")?
+        != Some(
+            if local.is_some() {
+                email.to_lowercase()
+            } else {
+                email.into()
+            }
+            .as_str(),
+        )
         || text(&user, "tenant_id")?.is_some_and(|id| id != intent.tenant)
     {
         return Err(Error::Conflict);

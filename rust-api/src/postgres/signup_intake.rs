@@ -43,7 +43,7 @@ pub fn reserve(
     let reference = storage::reference(vault, proposed)
         .map_err(|_| Error::Invalid)?
         .reference();
-    let public = json::encode(&Value::Object(Object::from([
+    let mut public = Object::from([
         (
             "org_name".into(),
             Value::String(proposed.input.org_name.clone()),
@@ -56,7 +56,11 @@ pub fn reserve(
             "plan".into(),
             Value::String(proposed.input.plan.as_str().into()),
         ),
-    ])));
+    ]);
+    if let Some(local) = &proposed.input.local_account {
+        public.insert("local_account".into(), local.value());
+    }
+    let public = json::encode(&Value::Object(public));
     if !authorize() {
         return Err(Error::Forbidden);
     }

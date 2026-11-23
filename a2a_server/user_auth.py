@@ -1,37 +1,24 @@
-"""
-Self-service user authentication for mid-market/consumer users.
+"""Legacy authentication and usage helpers for Python callers.
 
-This module provides email/password authentication that bypasses Keycloak,
-designed for self-service signups from the Zapier/ClickFunnels market.
-
-Features:
-- Email/password registration with verification
-- JWT token-based sessions
-- Password reset flow
-- API key generation
-- Usage tracking/limits
+Account registration, login, profile, API-key management and password reset are
+implemented by the native Rust API. Remove these helpers as callers migrate.
 """
 
 import os
-import uuid
 import hashlib
 import secrets
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any, List
 
-import bcrypt
 from jose import jwt, JWTError
-from pydantic import BaseModel, EmailStr, Field
-from fastapi import APIRouter, HTTPException, Depends, Request, BackgroundTasks
+from fastapi import APIRouter, HTTPException, Depends, Request
 from fastapi.security import (
     HTTPBearer,
     HTTPAuthorizationCredentials,
-    OAuth2PasswordRequestForm,
 )
 
 from .database import get_pool
-from .provisioning_service import provision_instance_for_new_user
 
 logger = logging.getLogger(__name__)
 
@@ -53,47 +40,6 @@ _keycloak_jwks_client = None
 security = HTTPBearer(auto_error=False)
 
 router = APIRouter(prefix='/v1/users', tags=['User Authentication'])
-
-
-# ========================================
-# Request/Response Models
-# ========================================
-
-
-class RegisterRequest(BaseModel):
-    """User registration request."""
-
-    email: EmailStr
-    password: str = Field(..., min_length=8)
-    first_name: Optional[str] = None
-    last_name: Optional[str] = None
-    referral_source: Optional[str] = None
-
-
-class RegisterResponse(BaseModel):
-    """Registration response."""
-
-    user_id: str
-    email: str
-    message: str
-    tenant_id: Optional[str] = None
-    realm_name: Optional[str] = None
-    # Kubernetes instance info
-    instance_url: Optional[str] = None
-    instance_namespace: Optional[str] = None
-    provisioning_status: str = 'pending'
-
-
-# ========================================
-# Password Hashing
-# ========================================
-
-
-def hash_password(password: str) -> str:
-    """Hash a password using bcrypt."""
-    return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode(
-        'utf-8'
-    )
 
 
 def hash_api_key(key: str) -> str:
@@ -606,19 +552,6 @@ async def _get_user_from_api_key(api_key: str) -> Dict[str, Any]:
 # ========================================
 
 
-async def get_user_by_email(email: str) -> Optional[Dict[str, Any]]:
-    """Get user by email."""
-    pool = await get_pool()
-    if not pool:
-        return None
-
-    async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            'SELECT * FROM users WHERE email = $1', email.lower()
-        )
-        return dict(row) if row else None
-
-
 async def get_user_by_id(user_id: str) -> Optional[Dict[str, Any]]:
     """Get user by ID."""
     pool = await get_pool()
@@ -628,64 +561,6 @@ async def get_user_by_id(user_id: str) -> Optional[Dict[str, Any]]:
     async with pool.acquire() as conn:
         row = await conn.fetchrow('SELECT * FROM users WHERE id = $1', user_id)
         return dict(row) if row else None
-
-
-async def create_user(
-    email: str,
-    password: str,
-    first_name: Optional[str] = None,
-    last_name: Optional[str] = None,
-    referral_source: Optional[str] = None,
-) -> Dict[str, Any]:
-    """Create a new user."""
-    pool = await get_pool()
-    if not pool:
-        raise HTTPException(status_code=503, detail='Database unavailable')
-
-    user_id = f'user_{uuid.uuid4().hex[:16]}'
-    password_hash = hash_password(password)
-    verification_token = secrets.token_urlsafe(32)
-    verification_expires = datetime.utcnow() + timedelta(hours=24)
-
-    async with pool.acquire() as conn:
-        # Check if email exists
-        existing = await conn.fetchval(
-            'SELECT id FROM users WHERE email = $1', email.lower()
-        )
-        if existing:
-            raise HTTPException(
-                status_code=400, detail='Email already registered'
-            )
-
-        # Create user
-        await conn.execute(
-            """
-            INSERT INTO users (
-                id, email, password_hash, first_name, last_name,
-                status, email_verified, email_verification_token, email_verification_expires,
-                referral_source, tasks_limit
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-        """,
-            user_id,
-            email.lower(),
-            password_hash,
-            first_name,
-            last_name,
-            'active',  # Skip email verification for MVP - activate immediately
-            True,  # Mark as verified for MVP
-            verification_token,
-            verification_expires,
-            referral_source,
-            10,  # Free tier: 10 tasks/month
-        )
-
-        return {
-            'id': user_id,
-            'email': email.lower(),
-            'first_name': first_name,
-            'last_name': last_name,
-            'verification_token': verification_token,
-        }
 
 
 async def increment_task_usage(user_id: str) -> bool:
@@ -710,88 +585,6 @@ async def increment_task_usage(user_id: str) -> bool:
         if result:
             return result['tasks_used_this_month'] <= result['tasks_limit']
         return False
-
-
-# ========================================
-# API Endpoints
-# ========================================
-
-
-@router.post('/register', response_model=RegisterResponse)
-async def register(request: RegisterRequest, background_tasks: BackgroundTasks):
-    """
-    Register a new user account and provision their instance.
-
-    Creates a new user with email/password authentication and automatically
-    provisions an isolated tenant/instance for the user.
-
-    For MVP, accounts are activated immediately without email verification.
-    Instance provisioning happens synchronously to ensure the user has
-    immediate access to their workspace.
-    """
-    from .provisioning_service import provision_instance_for_new_user
-
-    try:
-        # Step 1: Create user record
-        user = await create_user(
-            email=request.email,
-            password=request.password,
-            first_name=request.first_name,
-            last_name=request.last_name,
-            referral_source=request.referral_source,
-        )
-
-        logger.info(f'New user registered: {user["email"]}')
-
-        # Step 2: Provision instance for user
-        # This creates their isolated tenant/workspace
-        provisioning_result = await provision_instance_for_new_user(
-            user_id=user['id'],
-            email=request.email,
-            password=request.password,
-            first_name=request.first_name,
-            last_name=request.last_name,
-        )
-
-        if provisioning_result.success:
-            logger.info(
-                f'Instance provisioned for user {user["id"]}: '
-                f'tenant={provisioning_result.tenant_id}, '
-                f'k8s={provisioning_result.k8s_external_url}'
-            )
-            return RegisterResponse(
-                user_id=user['id'],
-                email=user['email'],
-                message='Account created successfully. Your workspace is ready.',
-                tenant_id=provisioning_result.tenant_id,
-                realm_name=provisioning_result.realm_name,
-                instance_url=provisioning_result.k8s_external_url,
-                instance_namespace=provisioning_result.k8s_namespace,
-                provisioning_status='completed',
-            )
-        else:
-            # User created but provisioning failed
-            # Log error but don't fail registration - user can retry provisioning later
-            logger.error(
-                f'Instance provisioning failed for user {user["id"]}: '
-                f'{provisioning_result.error_message}'
-            )
-            return RegisterResponse(
-                user_id=user['id'],
-                email=user['email'],
-                message='Account created. Workspace setup pending - please contact support if this persists.',
-                tenant_id=None,
-                realm_name=None,
-                instance_url=None,
-                instance_namespace=None,
-                provisioning_status='failed',
-            )
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f'Registration error: {e}')
-        raise HTTPException(status_code=500, detail='Registration failed')
 
 
 # ========================================

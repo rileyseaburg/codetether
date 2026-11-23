@@ -32,8 +32,64 @@ pub enum Error {
     Invalid,
     Entropy,
 }
+#[derive(Clone, PartialEq, Eq)]
+pub struct LocalAccount {
+    pub first_name: Option<String>,
+    pub last_name: Option<String>,
+    pub referral_source: Option<String>,
+}
+impl LocalAccount {
+    pub fn value(&self) -> Value {
+        Value::Object(crate::json::Object::from([
+            (
+                "first_name".into(),
+                self.first_name
+                    .clone()
+                    .map(Value::String)
+                    .unwrap_or(Value::Null),
+            ),
+            (
+                "last_name".into(),
+                self.last_name
+                    .clone()
+                    .map(Value::String)
+                    .unwrap_or(Value::Null),
+            ),
+            (
+                "referral_source".into(),
+                self.referral_source
+                    .clone()
+                    .map(Value::String)
+                    .unwrap_or(Value::Null),
+            ),
+        ]))
+    }
+    fn parse(value: &Value) -> Result<Self, Error> {
+        let Value::Object(o) = value else {
+            return Err(Error::Invalid);
+        };
+        if o.iter()
+            .any(|(k, _)| !matches!(k.as_str(), "first_name" | "last_name" | "referral_source"))
+        {
+            return Err(Error::Invalid);
+        }
+        let field = |k| match o.get(k) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(s)) if s.len() <= 256 && !s.chars().any(char::is_control) => {
+                Ok(Some(s.clone()))
+            }
+            _ => Err(Error::Invalid),
+        };
+        Ok(Self {
+            first_name: field("first_name")?,
+            last_name: field("last_name")?,
+            referral_source: field("referral_source")?,
+        })
+    }
+}
 pub struct Input {
     pub org_name: String,
+    pub local_account: Option<LocalAccount>,
     pub admin_email: String,
     password: String,
     pub plan: Plan,
@@ -87,7 +143,15 @@ impl Input {
             Some(Value::String(s)) => Plan::parse(s).ok_or(Error::Invalid)?,
             _ => return Err(Error::Invalid),
         };
+        let local_account = match o.get("local_account") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(LocalAccount::parse(v)?),
+        };
+        if local_account.is_some() && password.len() > 72 {
+            return Err(Error::Invalid);
+        }
         Ok(Self {
+            local_account,
             org_name,
             admin_email,
             password,

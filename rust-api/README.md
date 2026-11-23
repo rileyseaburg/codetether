@@ -7256,3 +7256,33 @@ worker-only operations. Tokens expire normally; a password change alone does
 not revoke already-issued tokens. Tests cover an independent Python-standard-
 library signature fixture, expiry, tampering, login-to-profile access, suspended
 accounts, and preservation of Keycloak authentication.
+
+
+## Local registration on the shared signup coordinator
+
+`POST /v1/users/register` accepts `email`, `password`, and optional `first_name`,
+`last_name`, and `referral_source`. It now requires the same 16–128 character
+`Idempotency-Key` as tenant signup. Reuse that key with the same input after an
+uncertain response. Registration passes through the existing origin, quota and
+OPA checks and provisions a free workspace with the native coordinator.
+
+The coordinator can now enroll an explicit `local_account` profile alongside
+its existing Keycloak-only mode. The mode and profile participate in retry
+matching. Local profiles are retained in `codetether.signup.v2` Vault bundles;
+existing v1 bundles still load. Passwords remain in the exact versioned Vault
+bundle needed for provisioning and are stored only as bcrypt hashes in users.
+Local enrollment, its hash and the provisioning operation commit together.
+Retries preserve the existing hash; they do not reset an account password.
+
+Local users are active with a 10-task initial allowance, but registration does
+not claim that the email has been verified. Keycloak-only enrollment keeps its
+unusable local password and pending-verification status. Local passwords are
+limited to 72 UTF-8 bytes; profile fields are bounded to 256 bytes. The legacy
+response fields are retained, with the actual provisioning status (for example
+`identity_ready`, `shared` or `instance_pending`) instead of a premature
+completed claim. Native signup responses also include `user_id`.
+
+The Python registration endpoint, its exclusive user-creation helpers and
+`a2a_server/provisioning_service.py` have been removed. Existing native
+Keycloak-only signup tests and local-registration-to-password-login tests pass
+through the same coordinator, including retained Vault bundles and retries.
