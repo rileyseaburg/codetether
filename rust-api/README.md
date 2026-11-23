@@ -1633,3 +1633,10 @@ those native services are wired. This describes the local Rust process, not
 other replicas or remaining Python processes.
 
 The legacy Python `/v1/proactive/status` handler is removed.
+
+Python cron-triggered rule polling and its cron/time-zone calculator are now
+removed from `rule_engine.py`. Configure `CODETETHER_CRON_WORKSPACES` and the
+service-token file on the Rust API to run those rules. The remaining Python
+rule engine only enables event and threshold callbacks; its start method no
+longer creates a polling task. Broker event ingestion and Python health callback
+retirement remain outstanding migration work.

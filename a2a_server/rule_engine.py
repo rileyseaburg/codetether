@@ -1,37 +1,16 @@
-"""
-Proactive Rule Engine - Event-driven and scheduled autonomous agent triggers.
+"""Remaining Python event and threshold rule callbacks.
 
-This module provides the server-side rule engine that enables agents to act
-proactively based on events, schedules, or threshold conditions. It backs the
-marketing claims about "monitoring personas that watch your systems" and
-"every autonomous decision audit-logged."
-
-Architecture:
-- Reuses the CronScheduler/TaskReaper background-loop pattern
-- Event-triggered rules are evaluated inline via publish_event() hook
-- Cron-triggered rules are evaluated on a polling loop (like CronScheduler)
-- Threshold-triggered rules are evaluated when health check results arrive
-- All triggers dispatch tasks via the existing cron_dispatch machinery
-
-Safety:
-- Per-rule cooldown prevents runaway trigger loops
-- All triggers are audit-logged in agent_rule_runs
-- Rules are tenant-isolated
-
-Usage:
-    engine = ProactiveRuleEngine()
-    await engine.start()
-    # Events flow in via evaluate_event_rules()
-    await engine.stop()
+Cron-triggered rule polling runs in the Rust API through
+CODETETHER_CRON_WORKSPACES and CODETETHER_SERVICE_TOKEN_FILE.
+Event publisher hooks and threshold callbacks remain here during migration.
 """
 
-import asyncio
 import json
 import logging
 import os
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from .cron_dispatch import dispatch_cron_task
@@ -66,20 +45,18 @@ class ProactiveRuleEngine:
     """
     Background service that evaluates and triggers proactive agent rules.
 
-    Supports three trigger types:
+    Supports the remaining callback trigger types:
     - event: evaluated in real-time when events are published
-    - cron: evaluated on a polling loop (reuses CronScheduler pattern)
     - threshold: evaluated when health check results are published
     """
 
     def __init__(self, check_interval: int = RULE_CHECK_INTERVAL):
         self.check_interval = check_interval
         self._running = False
-        self._task: Optional[asyncio.Task] = None
         self._last_stats: Optional[RuleEngineStats] = None
 
     async def start(self) -> None:
-        """Start the rule engine background loop."""
+        """Enable remaining event and threshold callbacks."""
         if not RULE_ENGINE_ENABLED:
             logger.info('Proactive rule engine disabled via RULE_ENGINE_ENABLED')
             return
@@ -88,97 +65,12 @@ class ProactiveRuleEngine:
             return
 
         self._running = True
-        self._task = asyncio.create_task(self._engine_loop())
-        logger.info(
-            'Proactive rule engine started (interval=%ss)', self.check_interval
-        )
+        logger.info('Python event and threshold rule callbacks enabled; cron polling runs in Rust')
 
     async def stop(self) -> None:
-        """Stop the rule engine background loop."""
+        """Disable the remaining callbacks."""
         self._running = False
-        if self._task:
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
-            self._task = None
-        logger.info('Proactive rule engine stopped')
-
-    # ------------------------------------------------------------------
-    # Background loop for cron-type rules
-    # ------------------------------------------------------------------
-
-    async def _engine_loop(self) -> None:
-        """Main loop for evaluating cron-type rules."""
-        await asyncio.sleep(15)  # let server start
-
-        while self._running:
-            try:
-                stats = await self._evaluate_cron_rules()
-                self._last_stats = stats
-                if stats.rules_triggered > 0:
-                    logger.info(
-                        'Rule engine: triggered=%d, cooldown_skipped=%d',
-                        stats.rules_triggered,
-                        stats.rules_cooldown_skipped,
-                    )
-            except Exception as e:
-                logger.error('Rule engine loop error: %s', e, exc_info=True)
-
-            await asyncio.sleep(self.check_interval)
-
-    async def _evaluate_cron_rules(self) -> RuleEngineStats:
-        """Evaluate cron-type rules that are due."""
-        stats = RuleEngineStats()
-        try:
-            from . import database as db
-
-            pool = await db.get_pool()
-            if not pool:
-                stats.errors.append('Database pool not available')
-                return stats
-
-            async with pool.acquire() as conn:
-                due_rules = await conn.fetch(
-                    """
-                    SELECT id, tenant_id, user_id, name, trigger_config, action,
-                           cooldown_seconds, last_triggered_at
-                    FROM agent_rules
-                    WHERE enabled = true
-                      AND trigger_type = 'cron'
-                      AND (next_run_at IS NULL OR next_run_at <= NOW())
-                    ORDER BY next_run_at ASC NULLS FIRST
-                    """
-                )
-                stats.rules_evaluated = len(due_rules)
-
-                for rule in due_rules:
-                    triggered = await self._try_trigger_rule(
-                        conn, rule, trigger_payload={'trigger': 'cron'}, stats=stats
-                    )
-                    if triggered:
-                        # Calculate next run
-                        trigger_config = rule['trigger_config']
-                        if isinstance(trigger_config, str):
-                            trigger_config = json.loads(trigger_config)
-                        cron_expr = trigger_config.get('cron_expression', '*/5 * * * *')
-                        tz = trigger_config.get('timezone', 'UTC')
-                        next_run = self._calculate_next_run(cron_expr, tz)
-                        await conn.execute(
-                            'UPDATE agent_rules SET next_run_at = $2 WHERE id = $1',
-                            rule['id'], next_run,
-                        )
-
-        except Exception as e:
-            stats.errors.append(f'Cron rule evaluation failed: {e}')
-            logger.error('Cron rule evaluation failed: %s', e, exc_info=True)
-
-        return stats
-
-    # ------------------------------------------------------------------
-    # Real-time event evaluation (called from publish_event hook)
-    # ------------------------------------------------------------------
+        logger.info('Python rule callbacks stopped')
 
     async def evaluate_event_rules(self, event_type: str, event_data: Any) -> None:
         """
@@ -467,24 +359,6 @@ class ProactiveRuleEngine:
 
         # Fallback: trigger on non-healthy
         return check_status != 'healthy'
-
-    def _calculate_next_run(self, cron_expression: str, timezone_str: str = 'UTC') -> datetime:
-        """Calculate next run time for a cron expression."""
-        try:
-            from croniter import croniter
-            import pytz
-
-            tz = pytz.timezone(timezone_str)
-            now = datetime.now(tz)
-            itr = croniter(cron_expression, now)
-            return itr.get_next(datetime)
-        except Exception as e:
-            logger.error('Failed to calculate next run for "%s": %s', cron_expression, e)
-            return datetime.now(timezone.utc) + timedelta(hours=1)
-
-    # ------------------------------------------------------------------
-    # Health / stats
-    # ------------------------------------------------------------------
 
     def get_stats(self) -> Optional[Dict[str, Any]]:
         if self._last_stats:
