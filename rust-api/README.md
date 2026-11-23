@@ -6529,3 +6529,38 @@ it does not recreate the realm or repeat uncertain DNS/tunnel writes.
 The PostgreSQL HTTP integration test runs with DNS disabled, enabled, and an
 injected lost tunnel-write response. It checks exactly one realm import, CNAME
 creation, and tunnel update, followed by read-only recovery of the lost receipt.
+
+## Native dedicated-instance manifests
+
+`tenant_instance::render` builds the namespace, apps/v1 Deployment, core/v1
+Service, and external route for a dedicated tenant instance. It accepts an
+operator-owned JSON pod spec rather than inferring an image, database credential,
+identity setup, or gateway. The pod must include exactly one `a2a-server`
+container. Rendering binds its TENANT_ID and USER_ID and applies the same free,
+pro, agency, and enterprise CPU/memory/replica values as native instance scaling.
+It preserves sidecars, arguments, volumes, secret references, security settings,
+and resource quantities other than the tier-managed CPU/memory fields.
+
+The namespace and Kubernetes resource names derive from the stable tenant ID;
+the public hostname uses the organization slug. This avoids overflowing the
+namespace name when a valid long organization name becomes a signup slug.
+Service selectors bind both the application name and tenant label. The configured
+service port targets the pod's supplied server/gateway on that numeric port.
+The pod template must arrange a reachable listener; the renderer does not change
+the Rust API's loopback transport boundary.
+
+Routing is explicit: Gateway API `gateway.networking.k8s.io/v1` HTTPRoute attaches
+to an operator-selected Gateway namespace/name/listener, or
+`networking.k8s.io/v1` Ingress preserves compatibility with existing ingress
+controllers and cert-manager ClusterIssuer configuration. Kubernetes recommends
+[Gateway API](https://kubernetes.io/docs/concepts/services-networking/gateway/)
+for new routing and documents [Ingress as frozen but supported](https://kubernetes.io/docs/concepts/services-networking/ingress/).
+The Gateway and TLS listener, including permission for tenant-namespace routes,
+are infrastructure prerequisites; the tenant renderer does not create them.
+
+Rendering performs no cluster writes, secret copying, or readiness claims.
+Authorized secret/service-account provisioning, durable resource creation,
+readiness observation, and signup integration remain to be implemented before
+this replaces the Python Kubernetes provisioner. Tests cover all four tiers,
+configuration preservation, matching selectors/backends, both routing formats,
+long slugs, and invalid scopes/templates.

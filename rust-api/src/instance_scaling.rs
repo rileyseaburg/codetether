@@ -21,7 +21,7 @@ pub enum Plan {
     Enterprise,
 }
 impl Plan {
-    fn resources(self) -> (u64, &'static str, &'static str, &'static str, &'static str) {
+    pub(crate) fn resources(self) -> (u64, &'static str, &'static str, &'static str, &'static str) {
         match self {
             Self::Free => (1, "50m", "200m", "64Mi", "256Mi"),
             Self::Pro => (1, "100m", "500m", "128Mi", "512Mi"),

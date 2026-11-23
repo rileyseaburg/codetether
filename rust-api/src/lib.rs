@@ -72,3 +72,5 @@ pub mod provenance;
 pub mod vault;
 
 pub mod tenant_signup;
+
+pub mod tenant_instance;
