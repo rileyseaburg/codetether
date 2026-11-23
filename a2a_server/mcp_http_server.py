@@ -20,14 +20,12 @@ from fastapi.responses import StreamingResponse, JSONResponse
 from pydantic import BaseModel
 import uvicorn
 
-from .models import Message, Part
 from a2a_server.task_metadata_trust import untrusted_mcp_metadata
 from .monitor_api import (
     monitor_router,
     nextauth_router,
     agent_router,
     voice_router,
-    log_agent_message,
     get_agent_bridge,
 )
 from .worker_sse import (
@@ -157,24 +155,6 @@ class MCPHTTPServer:
         """
         tools = [
             # Core A2A operations exposed as MCP tools
-            {
-                'name': 'send_message',
-                'description': 'Send a message to the A2A agent for processing and receive a response. Returns: success, response text, conversation_id (for threading follow-up messages), and timestamp. Use conversation_id in subsequent calls to maintain context.',
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'message': {
-                            'type': 'string',
-                            'description': 'The message to send to the agent',
-                        },
-                        'conversation_id': {
-                            'type': 'string',
-                            'description': 'Optional conversation ID for message threading',
-                        },
-                    },
-                    'required': ['message'],
-                },
-            },
             {
                 'name': 'send_message_async',
                 'description': 'Send a message asynchronously by creating a task that workers will pick up. Unlike send_message (synchronous), this immediately returns a task_id and run_id, allowing you to poll for results later. Use for long-running operations or when you want fire-and-forget semantics. Returns: task_id, run_id, status, conversation_id.',
@@ -642,10 +622,7 @@ class MCPHTTPServer:
         not requiring an in-process A2A server reference.
         """
         try:
-            if tool_name == 'send_message':
-                return await self._send_message(arguments)
-
-            elif tool_name == 'send_message_async':
+            if tool_name == 'send_message_async':
                 return await self._send_message_async(arguments)
 
             elif tool_name == 'send_to_agent':
@@ -704,98 +681,6 @@ class MCPHTTPServer:
                 return
         except Exception as exc:
             logger.error(f'Error processing notification {method}: {exc}')
-
-    async def _send_message(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """Send a message to the A2A agent."""
-        message_text = args.get('message', '')
-        conversation_id = args.get('conversation_id') or str(uuid.uuid4())
-
-        # Log to monitoring UI
-        await log_agent_message(
-            agent_name='MCP Client',
-            content=message_text,
-            message_type='human',
-            metadata={'conversation_id': conversation_id, 'source': 'mcp'},
-        )
-
-        # Publish to message broker for UI monitoring
-        if hasattr(self.a2a_server, 'message_broker'):
-            await self.a2a_server.message_broker.publish_event(
-                'mcp.message.received',
-                {
-                    'source': 'MCP Client',
-                    'message': message_text[:100],
-                    'timestamp': datetime.now().isoformat(),
-                    'conversation_id': conversation_id,
-                },
-            )
-
-        # Check if message is asking about tasks
-        if any(
-            keyword in message_text.lower()
-            for keyword in ['task', 'queue', 'status', 'update']
-        ):
-            # Include task queue information in the response
-            if hasattr(self.a2a_server, 'task_manager'):
-                tasks = await self.a2a_server.task_manager.list_tasks()
-                pending_tasks = [
-                    t for t in tasks if t.status.value == 'pending'
-                ]
-                working_tasks = [
-                    t for t in tasks if t.status.value == 'working'
-                ]
-
-                task_summary = f'\n\n📋 Task Queue Status:\n'
-                task_summary += f'• Pending: {len(pending_tasks)} tasks\n'
-                task_summary += f'• Working: {len(working_tasks)} tasks\n'
-
-                if pending_tasks:
-                    task_summary += f'\nPending tasks:\n'
-                    for task in pending_tasks[:3]:  # Show first 3
-                        task_summary += f'  - {task.title} (ID: {task.id})\n'
-
-                if working_tasks:
-                    task_summary += f'\nActive tasks:\n'
-                    for task in working_tasks[:3]:  # Show first 3
-                        task_summary += f'  - {task.title} (ID: {task.id})\n'
-
-                message_text += task_summary
-
-        message = Message(parts=[Part(type='text', content=message_text)])
-        response = await self.a2a_server._process_message(message)
-
-        response_text = ' '.join(
-            [part.text for part in response.parts if part.kind == 'text' and part.text]
-        )
-
-        # Log response to monitoring UI
-        await log_agent_message(
-            agent_name=self.a2a_server.agent_card.card.name
-            if hasattr(self.a2a_server, 'agent_card')
-            else 'A2A Agent',
-            content=response_text,
-            message_type='agent',
-            metadata={'conversation_id': conversation_id, 'source': 'a2a'},
-        )
-
-        # Publish response to message broker
-        if hasattr(self.a2a_server, 'message_broker'):
-            await self.a2a_server.message_broker.publish_event(
-                'mcp.message.sent',
-                {
-                    'source': 'A2A Agent',
-                    'response': response_text[:100],
-                    'timestamp': datetime.now().isoformat(),
-                    'conversation_id': conversation_id,
-                },
-            )
-
-        return {
-            'success': True,
-            'response': response_text,
-            'conversation_id': conversation_id,
-            'timestamp': datetime.now().isoformat(),
-        }
 
     def _resolve_codebase_id(self, codebase_id: Optional[str]) -> Optional[str]:
         """

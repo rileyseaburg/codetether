@@ -5811,3 +5811,23 @@ monitor-event fields. Results are chronological, oldest first, with a default
 limit of 50 and an accepted range of 1–1,000. Invalid limits and additional
 arguments are rejected. Encoded results above 900,000 bytes fail explicitly.
 There is no implicit global monitoring feed or process-local history fallback.
+
+MCP `send_message` now uses the native session-resume lifecycle; its Python
+handler and monitor-buffer logging are removed. It requires `codebase_id`,
+`conversation_id` (an existing native session ID), and a nonblank `message`.
+Optional fields are `agent`, `model`, `model_ref`, and `worker_personality`.
+Messages retain their supplied whitespace. Unrecognized fields, implicit global
+scope, and invented conversations are not accepted.
+
+The authoritative workspace selects remote-worker or local-agent execution.
+Remote submission persists the prompt, queues a session-resume task, and returns
+its `task_id`; local execution retains the native local-agent response behavior.
+The returned `conversation_id` can be used with `get_messages` to read the same
+persisted session. A queued task is not a completed agent response.
+
+MCP results preserve resume failure details, including `prompt_committed`,
+`task_id`, and `outcome_unknown` when supplied by the underlying operation.
+Notification/cache errors remain visible. No automatic write retry is added;
+callers must reconcile a potentially committed prompt/task before resubmitting.
+The older Python `send_message_async` and `send_to_agent` adapters remain pending
+migration.

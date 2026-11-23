@@ -968,3 +968,5 @@ mod mcp_agent_discovery;
 mod mcp_task_create;
 
 mod mcp_messages;
+
+mod mcp_send_message;

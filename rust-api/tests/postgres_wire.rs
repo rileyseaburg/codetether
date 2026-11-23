@@ -2802,6 +2802,28 @@ fn exercise_conversation_runtime(
     );
     assert_eq!(calls.load(Ordering::SeqCst), 15);
     {
+        use codetether_api::json::{self,Value};
+        let args=r#"{"codebase_id":"w1","conversation_id":"runtime-session","message":"MCP persisted followup"}"#;
+        assert_eq!(mcp("tools/call",Some("send_message"),args,false,false).status,401);
+        assert_eq!(mcp("tools/call",Some("send_message"),r#"{"codebase_id":"w2","conversation_id":"runtime-session","message":"No access"}"#,true,false).status,403);
+        assert_eq!(mcp("tools/call",Some("send_message"),r#"{"message":"Missing scope"}"#,true,false).status,400);
+        let sent=mcp("tools/call",Some("send_message"),args,true,false);assert_eq!(sent.status,200);
+        let Value::Object(envelope)=json::parse(std::str::from_utf8(&sent.body).unwrap()).unwrap() else {panic!()};
+        let Value::Object(result)=&envelope["result"] else{panic!()};assert_eq!(result["isError"],Value::Bool(false));
+        let Value::Object(body)=&result["structuredContent"] else{panic!()};
+        assert_eq!(body["conversation_id"],Value::String("runtime-session".into()));
+        let Value::String(id)=&body["task_id"] else{panic!()};
+        let mut c=db.connect();
+        assert_eq!(c.query("SELECT metadata->>'resume_session_id' FROM tasks WHERE id=$1 AND workspace_id='w1' AND tenant_id='t1'",&[Some(id)]).unwrap().rows[0][0].as_deref(),Some("runtime-session"));
+        let history=mcp("tools/call",Some("get_messages"),r#"{"codebase_id":"w1","conversation_id":"runtime-session"}"#,true,false);assert_eq!(history.status,200);assert!(String::from_utf8(history.body).unwrap().contains("MCP persisted followup"));
+        c.query("DELETE FROM tasks WHERE id=$1",&[Some(id)]).unwrap();
+        c.batch("CREATE FUNCTION fail_mcp_send() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER fail_mcp_send AFTER INSERT ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.metadata->>'resume_session_id'='runtime-session') EXECUTE FUNCTION fail_mcp_send()").unwrap();
+        let failed=mcp("tools/call",Some("send_message"),args,true,false);assert_eq!(failed.status,200);
+        let failed=String::from_utf8(failed.body).unwrap();assert!(failed.contains("\"isError\":true"),"{failed}");assert!(failed.contains("\"prompt_committed\":true"),"{failed}");assert!(failed.contains("\"outcome_unknown\":true"),"{failed}");assert!(failed.contains("task_id"));
+        c.batch("DROP TRIGGER fail_mcp_send ON tasks; DROP FUNCTION fail_mcp_send(); DELETE FROM interactive_session_operations WHERE session_id='runtime-session'; DELETE FROM session_messages WHERE session_id='runtime-session' AND content='MCP persisted followup'").unwrap();
+    }
+
+    {
         let args=r#"{"codebase_id":"w1","conversation_id":"runtime-session","limit":50}"#;
         let messages=mcp("tools/call",Some("get_messages"),args,true,false);assert_eq!(messages.status,200);
         let messages=String::from_utf8(messages.body).unwrap();assert!(messages.contains("Runtime persisted message"));assert!(messages.contains("runtime-message"));assert!(messages.contains("\"success\":true"));

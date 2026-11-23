@@ -52,6 +52,7 @@ pub fn invoke<A>(
             | "discover_agents"
             | "create_task"
             | "get_messages"
+            | "send_message"
     ) {
         return None;
     }
@@ -123,6 +124,9 @@ pub fn invoke<A>(
                     .and_then(|config| config.registry.as_ref()),
                 now,
             );
+        }
+        if name == "send_message" {
+            return super::mcp_send_message::invoke(args, runtime, &Verified(user), now);
         }
         if name == "get_messages" {
             return super::mcp_messages::invoke(args, runtime, &Verified(user));
@@ -394,6 +398,7 @@ fn definitions() -> Value {
         entries.push(super::mcp_models::definition());
         entries.push(super::mcp_task_create::definition());
         entries.push(super::mcp_messages::definition());
+        entries.push(super::mcp_send_message::definition());
         entries.extend(super::mcp_workspaces::definitions());
         entries.extend(super::mcp_queue::definitions());
         entries.extend(crate::mcp::catalog::definitions());
