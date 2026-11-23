@@ -45,7 +45,6 @@ from .forgejo_review_remediation import (
 from .git_auth_models import GitAuthConfig
 from .git_service import (
     default_clone_dir,
-    issue_git_credentials,
     store_git_credential_record,
 )
 
@@ -1518,17 +1517,6 @@ class WorkspaceRegistration(BaseModel):
     runtime: Literal['container'] = 'container'
 
 
-class GitCredentialRequest(BaseModel):
-    """Request model for worker-issued git credentials."""
-
-    operation: str = 'get'
-    protocol: Optional[str] = None
-    host: Optional[str] = None
-    path: Optional[str] = None
-
-
-
-
 # Agent API Router (primary - used by codetether-agent workers via SSE)
 agent_router = APIRouter(prefix='/v1/agent', tags=['agent'])
 from .workspace_session_access import router as session_access_router
@@ -1880,24 +1868,6 @@ async def register_workspace(registration: WorkspaceRegistration):
         raise HTTPException(
             status_code=500, detail='Failed to create registration task'
         )
-
-
-@agent_router_alias.post('/workspaces/{workspace_id}/git/credentials')
-async def get_workspace_git_credentials(
-    workspace_id: str,
-    raw_request: Request,
-    request: GitCredentialRequest,
-):
-    """Mint or return workspace-scoped Git credentials for helpers/workers."""
-    _require_ingest_auth(raw_request)
-    credentials = await issue_git_credentials(
-        workspace_id,
-        requested_host=request.host,
-        requested_path=request.path,
-    )
-    if not credentials:
-        raise HTTPException(status_code=404, detail='No Git credentials found')
-    return credentials
 
 
 def _parse_agent_output_line(

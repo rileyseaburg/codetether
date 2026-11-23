@@ -8853,9 +8853,8 @@ The unreachable Python VM-provisioning branch, fallback provisioner, and VM-spec
 builder have also been removed. Both registration implementations accept only
 `runtime:"container"`; requesting VM provisioning is rejected during validation.
 This does not remove a working provisioner: no `vm_workspace_provisioner` module
-exists in this repository. Git registration and credential delivery remain
-separate migration work; the surviving Python registration handler still serves
-those paths while the native equivalents are completed.
+exists in this repository. The surviving Python registration handler still supports legacy callers.
+Git credential HTTP delivery has moved exclusively to Rust.
 
 ### Git workspace admission
 
@@ -8863,7 +8862,8 @@ The user-authenticated `POST /v1/agent/workspaces` accepts `git_url` and optiona
 `git_branch` (default `main`) to reserve a repository workspace and queue its
 clone task. URLs and branches use the same strict validation as typed clone
 task submission. `git_token` and `git_auth` are not accepted by this endpoint;
-native credential provisioning remains separate migration work.
+provision credentials through the native credential-management endpoint or
+configure a tenant/workspace-bound GitHub App signer.
 
 A supplied `path` is a worker-side destination. When omitted or empty for a Git
 registration, it defaults to `/repos/<SHA-256 of workspace ID>`. The API never
@@ -8881,8 +8881,7 @@ An uncertain commit returns the allocated IDs for reconciliation.
 
 Integration tests verify admission, capability filtering, duplicate IDs, invalid
 inputs, and rollback after deferred commit failure. They do not exercise a real
-Git server or private-repository credentials. Python Git registration remains
-until the remaining credential path has migrated.
+Git server or private-repository credentials. Python Git registration remains for legacy callers pending their cutover.
 
 ### Git credential request scope
 
@@ -9057,3 +9056,16 @@ deletes the source or prints token bytes. An uncertain write requires inspecting
 the destination before retrying. Normal credential delivery has no legacy-key
 fallback. GitHub App records and SSH/deploy keys are rejected: configure the
 native GitHub App signer for installation credentials.
+
+
+### Retired Python Git credential routes
+
+Both Python handlers for `POST /v1/agent/workspaces/{workspace_id}/git/credentials`
+and their router wiring have been removed. Route this URL to the Rust API;
+there is no Python HTTP fallback. The native handler checks the authenticated
+worker, current tenant/workspace assignment, OPA permission, and exact Git
+remote before delivering PAT/OAuth or repository-limited GitHub App credentials.
+Legacy Python Git helpers remain temporarily for internal background callers;
+they are not exposed by the removed HTTP routes. Native credential management,
+GitHub App signing configuration, and the explicit legacy-token importer are
+described above.
