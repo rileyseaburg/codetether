@@ -2343,6 +2343,7 @@ fn exercise_conversation_runtime(
     exercise_agent_identity_binding(db,&runtime);
     exercise_agent_identity_operation(db,&runtime);
     exercise_agent_identity_provision(db,&runtime);
+    exercise_automation_reads(db,&runtime,now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -11530,4 +11531,133 @@ fn exercise_agent_identity_provision<A>(db:&Database,runtime:&codetether_api::po
   let mut c=db.connect();assert_eq!(c.query("SELECT status FROM agent_identity_operations WHERE provisioning_id=$1",&[Some(id)]).unwrap().rows,vec![vec![Some(if failed{"unknown"}else{"completed"}.into())]]);
   c.query("DELETE FROM agent_identity_bindings WHERE provisioning_id=$1",&[Some(id)]).unwrap();c.query("DELETE FROM agent_identity_operations WHERE provisioning_id=$1",&[Some(id)]).unwrap();
  }
+}
+
+fn exercise_automation_reads<A: codetether_api::postgres::conversation_runtime::Authenticate>(
+    db: &Database,
+    runtime: &codetether_api::postgres::conversation_runtime::Runtime<A>,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{
+        http::Request,
+        json::{self, Object, Value},
+        policy::access::IdentityVerifier,
+        postgres::{
+            automation_read::{PATH, handle},
+            loop_http::Services,
+        },
+        protocol::rpc::tasks::AccessError,
+    };
+    struct Identity(&'static str, &'static str);
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> {
+            Ok(Object::from([
+                ("user_id".into(), Value::String(self.0.into())),
+                ("tenant_id".into(), Value::String(self.1.into())),
+                (
+                    "roles".into(),
+                    Value::Array(vec![Value::String("viewer".into())]),
+                ),
+                ("auth_source".into(), Value::String("keycloak".into())),
+            ]))
+        }
+    }
+    let req = |target: &str| Request {
+        method: "GET".into(),
+        target: target.into(),
+        body: vec![],
+        headers: vec![],
+        trailers: vec![],
+    };
+    let call = |target: &str, user, tenant| {
+        handle(
+            &req(target),
+            &Identity(user, tenant),
+            Services {
+                database: &runtime.database,
+                opa: &runtime.opa,
+                roles: &runtime.roles,
+            },
+        )
+    };
+    assert_eq!(runtime.handle(&req(PATH), now).unwrap().status, 401);
+    let mut c = db.connect();
+    c.batch("INSERT INTO users(id,email,password_hash,tenant_id) VALUES ('automation-reader','auto-reader@example.invalid','unused','t1'),('other-reader','other-reader@example.invalid','unused','t1'); INSERT INTO tasks(id,title,prompt,tenant_id,model) VALUES ('automation-read-own','Own','Prompt','t1','default'),('automation-read-other','Other','Secret','t2','default'),('automation-read-null','Global','Secret',NULL,'default'); INSERT INTO task_runs(id,task_id,tenant_id,user_id,status,created_at) VALUES ('automation-read-1','automation-read-own','t1','automation-reader','completed','2026-01-01'),('automation-read-2','automation-read-own','t1','automation-reader','running','2026-01-01'),('automation-read-3','automation-read-own','t1','other-reader','queued','2026-01-02'),('automation-read-foreign','automation-read-other','t2','automation-reader','completed','2026-01-03'),('automation-read-mismatch','automation-read-other','t1','automation-reader','completed','2026-01-04'),('automation-read-global','automation-read-null',NULL,'automation-reader','completed','2026-01-05')").unwrap();
+    let body = |response: codetether_api::http::Response| {
+        assert_eq!(
+            response.status,
+            200,
+            "{}",
+            String::from_utf8_lossy(&response.body)
+        );
+        assert!(
+            response
+                .headers
+                .iter()
+                .any(|(k, v)| k == "X-RateLimit-Limit" && v == "60")
+        );
+        json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    };
+    let Value::Object(page) = body(call(&format!("{PATH}?limit=1"), "automation-reader", "t1"))
+    else {
+        panic!()
+    };
+    assert_eq!(page["total"], Value::from(2_u64));
+    let Value::Array(tasks) = &page["tasks"] else {
+        panic!()
+    };
+    let Value::Object(task) = &tasks[0] else {
+        panic!()
+    };
+    assert_eq!(task["run_id"], Value::String("automation-read-2".into()));
+    assert_eq!(task.len(), 12);
+    let Value::Object(task) = body(call(
+        &format!("{PATH}/automation-read-own"),
+        "automation-reader",
+        "t1",
+    )) else {
+        panic!()
+    };
+    assert_eq!(task["run_id"], Value::String("automation-read-2".into()));
+    let Value::Object(page) = body(call(
+        &format!("{PATH}?offset=20"),
+        "automation-reader",
+        "t1",
+    )) else {
+        panic!()
+    };
+    assert_eq!(page["total"], Value::from(2_u64));
+    assert_eq!(page["tasks"], Value::Array(vec![]));
+    let Value::Object(page) = body(call(
+        &format!("{PATH}?status=completed"),
+        "automation-reader",
+        "t1",
+    )) else {
+        panic!()
+    };
+    assert_eq!(page["total"], Value::from(1_u64));
+    for id in ["automation-read-other", "automation-read-null"] {
+        assert_eq!(
+            call(&format!("{PATH}/{id}"), "automation-reader", "t1").status,
+            404
+        );
+    }
+    assert_eq!(
+        call(&format!("{PATH}/automation-read-own"), "nobody", "t1").status,
+        404
+    );
+    assert_eq!(
+        call(
+            &format!("{PATH}/automation-read-own"),
+            "automation-reader",
+            "t2"
+        )
+        .status,
+        404
+    );
+    assert_eq!(
+        call(&format!("{PATH}?tenant_id=t2"), "automation-reader", "t1").status,
+        422
+    );
+    c.batch("DELETE FROM task_runs WHERE id LIKE 'automation-read-%'; DELETE FROM tasks WHERE id LIKE 'automation-read-%'; DELETE FROM users WHERE id IN ('automation-reader','other-reader')").unwrap();
 }

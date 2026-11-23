@@ -2848,3 +2848,19 @@ Recovery tests simulate a crash after the publication checkpoint with both
 `running` and `unknown` status, verify authorization and local completion, and
 reject an invalid stored acknowledgment. Failures before an acknowledged
 publication continue to block external retries.
+
+Automation task history is served natively by `GET /v1/automation/tasks` and
+`GET /v1/automation/tasks/{task_id}`. Both require a verified tenant, `tasks:read`,
+and a run owned by the verified user whose tenant matches the parent task.
+Tenantless, mismatched, and other users' runs are excluded. Detail returns the
+latest owned run with deterministic ID ordering for equal creation timestamps;
+list returns run history with `tasks`, `total`, `limit`, and `offset`. Counts and
+pages use one repeatable-read snapshot. Limits are 1–200 (default 50), offsets
+0–1,000,000, and responses at most 1 MiB. Query parameters cannot override identity.
+
+These reads enforce 60 requests per rolling minute per verified tenant/user,
+with `X-RateLimit-*` and `Retry-After` headers. The limiter is process-local,
+bounded to 4,096 active subjects, and fails closed at capacity. Multiple API
+instances need a shared gateway limit for a deployment-wide quota. The replaced
+Python read handlers and list model are removed; automation creation,
+cancellation, dispatch, and discovery remain to be migrated.

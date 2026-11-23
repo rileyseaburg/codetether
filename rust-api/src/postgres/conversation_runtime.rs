@@ -164,6 +164,7 @@ impl<A: Authenticate> Runtime<A> {
         let worker_input = super::worker_input::route(path).is_some();
         let pending = path == super::worker_pending::PATH;
         let runs = path == super::worker_runs::PATH;
+        let automation_read = super::automation_read::recognizes(path);
         let queue_runs = super::queue_runs::recognizes(path);
         let queue_summary = path == super::queue_summary::PATH;
         let queue_admin = path == super::queue_admin::PATH;
@@ -245,6 +246,7 @@ impl<A: Authenticate> Runtime<A> {
             && !runs
             && !queue_admin
             && !queue_summary
+            && !automation_read
             && !queue_runs
             && !workflow_monitor
             && !token_summary
@@ -566,6 +568,9 @@ impl<A: Authenticate> Runtime<A> {
             return Some(super::queue_summary::handle(request, &identity, super::loop_http::Services {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
             }));
+        }
+        if automation_read {
+            return Some(super::automation_read::handle(request, &identity, super::loop_http::Services {database: &self.database, opa: &self.opa, roles: &self.roles}));
         }
         if queue_runs {
             return Some(super::queue_runs::handle(request, &identity, super::loop_http::Services {
