@@ -55,11 +55,7 @@ from .task_routing import target_agent_mismatch
 from a2a_server.task_metadata_trust import sanitize_external_metadata
 from .task_orchestration import orchestrate_task_route
 from .vault_client import (
-    KNOWN_PROVIDERS,
-    delete_user_api_key,
-    get_all_user_api_keys_with_diagnostics,
     get_worker_sync_data,
-    set_user_api_key,
     test_api_key as vault_test_api_key,
 )
 
@@ -5222,103 +5218,6 @@ class APIKeyCreate(BaseModel):
     api_key: str
     provider_name: Optional[str] = None  # Display name
     base_url: Optional[str] = None  # Custom base URL for provider
-
-
-@agent_router_alias.get('/api-keys')
-async def list_api_keys(
-    user: Optional[ApiKeyUser] = Depends(get_current_api_key_user),
-):
-    """List all configured API keys for the current user (without exposing full keys)."""
-    if not user:
-        raise HTTPException(status_code=401, detail='Authentication required')
-
-    (
-        all_keys,
-        vault_error,
-        vault_error_status,
-    ) = await get_all_user_api_keys_with_diagnostics(user.user_id)
-
-    response = {
-        'keys': [
-            {
-                'provider_id': pid,
-                'provider_name': data.get('provider_name')
-                or KNOWN_PROVIDERS.get(pid, {}).get('name', pid),
-                'key_preview': f'...{data["api_key"][-4:]}'
-                if data.get('api_key') and len(data['api_key']) > 4
-                else '****',
-                'updated_at': data.get('updated_at', ''),
-                'has_base_url': 'base_url' in data,
-            }
-            for pid, data in all_keys.items()
-        ],
-        'user_id': user.user_id,
-    }
-
-    if vault_error:
-        response['vault_error'] = vault_error
-    if vault_error_status is not None:
-        response['vault_error_status'] = vault_error_status
-
-    return response
-
-
-@agent_router_alias.post('/api-keys')
-async def create_or_update_api_key(
-    key_data: APIKeyCreate,
-    user: Optional[ApiKeyUser] = Depends(get_current_api_key_user),
-):
-    """Create or update an API key for a provider for the current user."""
-    if not user:
-        raise HTTPException(status_code=401, detail='Authentication required')
-
-    if not key_data.provider_id or not key_data.api_key:
-        raise HTTPException(
-            status_code=400, detail='provider_id and api_key are required'
-        )
-
-    # Get provider name from known providers or use provided name
-    provider_name = key_data.provider_name or KNOWN_PROVIDERS.get(
-        key_data.provider_id, {}
-    ).get('name', key_data.provider_id)
-
-    result = await set_user_api_key(
-        user_id=user.user_id,
-        provider_id=key_data.provider_id,
-        api_key=key_data.api_key,
-        provider_name=provider_name,
-        base_url=key_data.base_url,
-    )
-
-    if not result:
-        raise HTTPException(
-            status_code=500, detail='Failed to save API key to Vault'
-        )
-
-    return {
-        'success': True,
-        'provider_id': key_data.provider_id,
-        'provider_name': provider_name,
-        'message': f'API key for {provider_name} saved successfully',
-    }
-
-
-@agent_router_alias.delete('/api-keys/{provider_id}')
-async def delete_api_key(
-    provider_id: str,
-    user: Optional[ApiKeyUser] = Depends(get_current_api_key_user),
-):
-    """Delete an API key for a provider for the current user."""
-    if not user:
-        raise HTTPException(status_code=401, detail='Authentication required')
-
-    result = await delete_user_api_key(user.user_id, provider_id)
-    if not result:
-        raise HTTPException(
-            status_code=404, detail=f'API key for {provider_id} not found'
-        )
-
-    return {'success': True, 'message': f'API key for {provider_id} deleted'}
 
 
 @agent_router_alias.get('/api-keys/sync')

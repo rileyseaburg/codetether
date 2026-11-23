@@ -370,49 +370,6 @@ async def get_user_api_key(
     return await client.read_secret(path)
 
 
-async def set_user_api_key(
-    user_id: str,
-    provider_id: str,
-    api_key: str,
-    provider_name: Optional[str] = None,
-    base_url: Optional[str] = None,
-    metadata: Optional[Dict] = None,
-) -> bool:
-    """Store an API key for a provider for a specific user."""
-    client = get_vault_client()
-    path = f'{_user_api_keys_path(user_id)}/{provider_id}'
-
-    # Get provider info
-    provider_info = KNOWN_PROVIDERS.get(provider_id, {})
-
-    data = {
-        'api_key': api_key,
-        'provider_id': provider_id,
-        'provider_name': provider_name
-        or provider_info.get('name', provider_id),
-        'user_id': user_id,
-        'updated_at': datetime.now(timezone.utc).isoformat(),
-    }
-
-    # Include base_url if provided or from known providers
-    if base_url:
-        data['base_url'] = base_url
-    elif 'base_url' in provider_info:
-        data['base_url'] = provider_info['base_url']
-
-    if metadata:
-        data['metadata'] = metadata
-
-    return await client.write_secret(path, data)
-
-
-async def delete_user_api_key(user_id: str, provider_id: str) -> bool:
-    """Delete an API key for a user."""
-    client = get_vault_client()
-    path = f'{_user_api_keys_path(user_id)}/{provider_id}'
-    return await client.delete_secret(path)
-
-
 async def list_user_api_keys(user_id: str) -> List[str]:
     """List all configured provider IDs for a user."""
     provider_ids, _, _ = await list_user_api_keys_with_diagnostics(user_id)

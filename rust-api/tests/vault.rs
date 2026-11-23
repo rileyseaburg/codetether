@@ -1,3 +1,5 @@
+#[path = "support/provider_keys.rs"]
+mod provider_keys;
 use codetether_api::{
     http::{self, client::LocalClient},
     json::{self, Object, Value},
@@ -216,6 +218,7 @@ fn real_vault_preserves_versions_rejects_stale_writes_and_deletes_only_selected_
         std::thread::sleep(Duration::from_millis(50));
     }
     let store = store(http);
+    provider_keys::exercise(&store);
     assert!(store.list("signup", || true).unwrap().is_empty());
     assert_eq!(store.current("signup/test", || true).unwrap(), None);
     assert_eq!(

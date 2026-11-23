@@ -8312,3 +8312,36 @@ new version written after soft deletion. These are storage primitives; they do
 not yet replace the Python provider-credential HTTP routes.
 
 Reference: [Vault KV v2 API](https://developer.hashicorp.com/vault/api-docs/secret/kv/kv-v2).
+
+### Native provider-key management
+
+The Rust API now handles `GET /v1/agent/api-keys`, `POST /v1/agent/api-keys`, and
+`DELETE /v1/agent/api-keys/{provider_id}` using `CODETETHER_PROVIDER_VAULT_FILE`.
+These require `api_keys:read`, `api_keys:write`, and `api_keys:delete` respectively.
+A verified, nonempty tenant and user identity are mandatory. Platform API-key
+credentials cannot manage provider credentials. OPA authorization and the same
+owner identity are checked throughout each Vault operation.
+
+Credentials are stored under `provider-keys/<owner-digest>/<provider_id>`, where
+`owner-digest` is the SHA-256 hex digest of the UTF-8 JSON array `[tenant_id,user_id]`.
+Each stored object also contains and verifies both owner identifiers. This avoids
+collisions from replacing slashes in user IDs. Existing Python-era secrets under
+`a2a/users/...` are left untouched; they are not automatically exposed under this
+new namespace. An explicit tenant-assigned import remains required for those
+secrets before production cutover.
+
+POST accepts only `provider_id`, `api_key`, optional `provider_name`, and optional
+HTTPS `base_url`. Provider IDs are bounded single path segments. A missing name
+defaults to the ID; no provider-specific URL is injected. GET returns the existing
+`keys` wrapper and user ID, but masks the entire key as `****`. Listings are capped
+at 100 provider entries. It never returns key bytes, URL values, or secret metadata.
+
+Updates use the observed current version as a CAS precondition. Deletes soft-delete
+only the observed version; a newer concurrent version is preserved. No failed or
+uncertain write is automatically retried. A lost confirmation or revoked authority
+after a mutation returns 503 rather than claiming it did not happen. Clients should
+refresh state before deciding how to proceed. Conflict responses are 409.
+
+The three Python handlers have been removed. `/api-keys/test` and `/api-keys/sync`
+remain separate migration work; this change does not claim to replace worker secret
+delivery or import legacy stored data.

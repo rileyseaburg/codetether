@@ -184,6 +184,11 @@ impl<A: Authenticate> Runtime<A> {
         if matches!(path, "/v1/a2a" | "/a2a/jsonrpc") {
             return Some(super::a2a_http::handle(self, request, now));
         }
+        if super::provider_keys::recognizes(path) {
+            let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
+            let store=super::vault_status::configured_store();
+            return Some(super::provider_keys::handle(request,&identity,&self.opa,&self.roles,store.as_ref(),now));
+        }
         if path == super::vault_status::PATH {
             let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
             let store=super::vault_status::configured_store();
