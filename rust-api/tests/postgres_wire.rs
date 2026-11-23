@@ -2336,6 +2336,7 @@ fn exercise_conversation_runtime(
     exercise_admin_dashboard(db,&runtime,now);
     exercise_admin_instance_control(db,&runtime);
     exercise_admin_instance_delete(db,&runtime);
+    exercise_admin_policy(&runtime);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -11231,4 +11232,32 @@ fn exercise_admin_instance_delete<A>(db:&Database,runtime:&codetether_api::postg
   c.query("DELETE FROM admin_instance_operations WHERE id=$1",&[Some(&key)]).unwrap();
   c.query("DELETE FROM tenants WHERE id=$1",&[Some(&ns)]).unwrap();
  }
+}
+
+fn exercise_admin_policy<A>(runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+ use codetether_api::{json::{self,Object,Value},http::Request,policy::{access::IdentityVerifier,input::RoleConfig},protocol::rpc::tasks::AccessError,postgres::{admin_policy::{handle,CATALOG},loop_http::Services}};
+ struct Identity(&'static str);
+ impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{
+  let Value::Object(mut o)=json::parse(r#"{"user_id":"policy-admin","tenant_id":"t1","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap()else{panic!()};
+  o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)
+ }}
+ let services=||Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles};
+ let dir=directory("policy-editor");let path=dir.join("data.json");
+ fs::copy(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../policies/data.json"),&path).unwrap();
+ let call=|method:&str,target:&str,body:&str,role|handle(&Request{method:method.into(),target:target.into(),headers:vec![],trailers:vec![],body:body.as_bytes().to_vec()},&Identity(role),services(),&path);
+ let before=fs::read(&path).unwrap();
+ assert_eq!(call("GET",CATALOG,"","viewer").status,403);
+ assert_eq!(call("PUT","/v1/admin/policy/roles/rust-auditor",r#"{"permissions":["tasks:read"]}"#,"operator").status,403);
+ assert_eq!(fs::read(&path).unwrap(),before);
+ let response=call("GET",CATALOG,"","admin");assert_eq!(response.status,200);
+ let Value::Object(data)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};
+ for key in ["roles","permissions","permissions_by_resource","metadata"]{assert!(data.contains_key(key));}
+ let Some(Value::Object(meta))=data.get("metadata")else{panic!()};assert_eq!(meta.get("reload_required"),Some(&Value::Bool(true)));
+ assert_eq!(call("PUT","/v1/admin/policy/roles/rust-auditor",r#"{"description":"Audit","permissions":["tasks:read","tasks:read"]}"#,"admin").status,200);
+ let loaded=RoleConfig::load(&path,"editor".into(),"editor".into()).unwrap();assert!(loaded.known_roles.contains("rust-auditor"));
+ let updated=fs::read(&path).unwrap();
+ assert_eq!(call("PUT","/v1/admin/policy/roles/rust-auditor",r#"{"inherits":"rust-auditor"}"#,"admin").status,422);
+ assert_eq!(fs::read(&path).unwrap(),updated);
+ let response=call("GET",CATALOG,"","admin");assert_eq!(response.status,200);assert!(String::from_utf8(response.body).unwrap().contains("rust-auditor"));
+ fs::remove_dir_all(dir).unwrap();
 }

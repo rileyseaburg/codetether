@@ -1,22 +1,7 @@
-"""
-Admin Dashboard API for A2A Server.
-
-Provides bird's eye view for administrators:
-- User and tenant statistics
-- Subscription/billing overview
-- Kubernetes instance health
-- System metrics and alerts
-
-All endpoints require Keycloak admin role authorization.
-Users must have 'admin' or 'a2a-admin' role in their Keycloak realm.
-"""
+"""Legacy Keycloak role and user administration awaiting native migration."""
 
 import logging
-import os
 import json
-import re
-import tempfile
-from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -28,7 +13,6 @@ from .keycloak_auth import require_admin, UserSession, KEYCLOAK_REALM
 from .policy import (
     OPA_LOCAL_MODE,
     POLICIES_DIR,
-    reload_local_policy_data,
     require_permission,
 )
 from .tenant_service import KeycloakTenantService, KeycloakTenantServiceError
@@ -41,39 +25,6 @@ router = APIRouter(prefix='/v1/admin', tags=['Admin'])
 # ========================================
 # Response Models
 # ========================================
-
-
-class PolicyRoleDefinition(BaseModel):
-    """Role definition stored in policies/data.json."""
-
-    description: str = ''
-    permissions: List[str] = []
-    inherits: Optional[str] = None
-
-
-class PolicyRBACResponse(BaseModel):
-    """RBAC policy payload for admin UI."""
-
-    roles: Dict[str, PolicyRoleDefinition]
-    permissions: List[str]
-    permissions_by_resource: Dict[str, List[str]]
-    metadata: Dict[str, Any]
-
-
-class UpdatePolicyRoleRequest(BaseModel):
-    """Create/update request for a policy role."""
-
-    description: str = ''
-    permissions: List[str] = []
-    inherits: Optional[str] = None
-
-
-class UpdatePolicyRoleResponse(BaseModel):
-    """Create/update response for a policy role."""
-
-    role_name: str
-    role: PolicyRoleDefinition
-    metadata: Dict[str, Any]
 
 
 class RBACRoleCatalogResponse(BaseModel):
@@ -142,11 +93,6 @@ class RBACUserRoleUpdateResponse(BaseModel):
     tenant_id: Optional[str] = None
     postgres_synced: bool = False
     metadata: Dict[str, Any]
-
-
-# Shared validation patterns for RBAC role edits.
-_ROLE_NAME_RE = re.compile(r'^[a-z0-9][a-z0-9_-]{1,63}$')
-_PERMISSION_RE = re.compile(r'^[a-z_][a-z0-9_]*:[a-z*][a-z0-9_*-]*$')
 
 
 # ========================================
@@ -289,23 +235,6 @@ async def _upsert_postgres_rbac_roles(
         return False
 
 
-def _policy_metadata(policy_file: Path) -> Dict[str, Any]:
-    mtime = None
-    if policy_file.exists():
-        mtime = datetime.utcfromtimestamp(
-            policy_file.stat().st_mtime
-        ).isoformat()
-
-    return {
-        'opa_local_mode': OPA_LOCAL_MODE,
-        'changes_apply_immediately': OPA_LOCAL_MODE,
-        'reload_required': not OPA_LOCAL_MODE,
-        'data_file': str(policy_file),
-        'writable': os.access(policy_file.parent, os.W_OK),
-        'updated_at': mtime,
-    }
-
-
 def _load_policy_data_or_error() -> Dict[str, Any]:
     policy_file = _policy_data_file()
     if not policy_file.exists():
@@ -341,216 +270,6 @@ def _load_policy_data_or_error() -> Dict[str, Any]:
         )
 
     return data
-
-
-def _write_policy_data_or_error(data: Dict[str, Any]) -> None:
-    policy_file = _policy_data_file()
-    policy_file.parent.mkdir(parents=True, exist_ok=True)
-
-    payload = json.dumps(data, indent=4) + '\n'
-    fd, tmp_path = tempfile.mkstemp(
-        prefix='policy-data-', suffix='.json', dir=str(policy_file.parent)
-    )
-
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as tmp_file:
-            tmp_file.write(payload)
-            tmp_file.flush()
-            os.fsync(tmp_file.fileno())
-        os.replace(tmp_path, policy_file)
-    except OSError as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f'Failed to persist policy data: {e}',
-        ) from e
-    finally:
-        if os.path.exists(tmp_path):
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
-
-
-def _build_permission_catalog(
-    roles: Dict[str, Any],
-) -> tuple[List[str], Dict[str, List[str]]]:
-    permissions: set[str] = set()
-
-    for role in roles.values():
-        if not isinstance(role, dict):
-            continue
-        for permission in role.get('permissions', []):
-            if isinstance(permission, str) and ':' in permission:
-                permissions.add(permission)
-
-    permission_list = sorted(permissions)
-    grouped: Dict[str, List[str]] = {}
-    for permission in permission_list:
-        resource = permission.split(':', 1)[0]
-        grouped.setdefault(resource, []).append(permission)
-
-    return permission_list, grouped
-
-
-def _normalize_role(
-    role_name: str,
-    request: UpdatePolicyRoleRequest,
-    existing_roles: Dict[str, Any],
-) -> PolicyRoleDefinition:
-    if not _ROLE_NAME_RE.match(role_name):
-        raise HTTPException(
-            status_code=400,
-            detail='Role name must be 2-64 chars: lowercase letters, numbers, "_" or "-"',
-        )
-
-    description = request.description.strip()
-    inherits = request.inherits.strip() if request.inherits else None
-
-    permissions = sorted(
-        {
-            permission.strip()
-            for permission in request.permissions
-            if isinstance(permission, str) and permission.strip()
-        }
-    )
-
-    if inherits:
-        if inherits == role_name:
-            raise HTTPException(
-                status_code=400, detail='A role cannot inherit from itself'
-            )
-        if inherits not in existing_roles:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Inherited role '{inherits}' does not exist",
-            )
-        if permissions:
-            raise HTTPException(
-                status_code=400,
-                detail='Inherited roles cannot also define explicit permissions',
-            )
-        return PolicyRoleDefinition(
-            description=description,
-            permissions=[],
-            inherits=inherits,
-        )
-
-    if not permissions:
-        raise HTTPException(
-            status_code=400,
-            detail='Custom roles must include at least one permission',
-        )
-
-    invalid_permissions = [
-        permission
-        for permission in permissions
-        if not _PERMISSION_RE.match(permission)
-    ]
-    if invalid_permissions:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid permission format: '{invalid_permissions[0]}'",
-        )
-
-    return PolicyRoleDefinition(
-        description=description,
-        permissions=permissions,
-        inherits=None,
-    )
-
-
-# ========================================
-# OPA Policy Management Endpoints
-# ========================================
-
-
-@router.get('/policy/rbac', response_model=PolicyRBACResponse)
-async def get_policy_rbac(
-    admin: UserSession = Depends(require_admin),
-    _: Dict[str, Any] = Depends(require_permission('admin:manage_policies')),
-):
-    """Return RBAC role/permission data used by the admin policy editor."""
-    data = _load_policy_data_or_error()
-    role_map = data.get('roles', {})
-
-    normalized_roles: Dict[str, PolicyRoleDefinition] = {}
-    for role_name, role_config in role_map.items():
-        if not isinstance(role_name, str) or not isinstance(role_config, dict):
-            continue
-
-        normalized_roles[role_name] = PolicyRoleDefinition(
-            description=str(role_config.get('description') or ''),
-            permissions=sorted(
-                {
-                    permission
-                    for permission in role_config.get('permissions', [])
-                    if isinstance(permission, str) and permission.strip()
-                }
-            ),
-            inherits=(
-                role_config.get('inherits')
-                if isinstance(role_config.get('inherits'), str)
-                else None
-            ),
-        )
-
-    permissions, permissions_by_resource = _build_permission_catalog(role_map)
-    return PolicyRBACResponse(
-        roles=normalized_roles,
-        permissions=permissions,
-        permissions_by_resource=permissions_by_resource,
-        metadata=_policy_metadata(_policy_data_file()),
-    )
-
-
-@router.put(
-    '/policy/roles/{role_name}',
-    response_model=UpdatePolicyRoleResponse,
-)
-async def upsert_policy_role(
-    role_name: str,
-    request: UpdatePolicyRoleRequest,
-    admin: UserSession = Depends(require_admin),
-    _: Dict[str, Any] = Depends(require_permission('admin:manage_policies')),
-):
-    """Create or update one role inside policies/data.json."""
-    data = _load_policy_data_or_error()
-    roles = data.get('roles', {})
-    if not isinstance(roles, dict):
-        raise HTTPException(status_code=500, detail='Invalid roles configuration')
-
-    role = _normalize_role(role_name, request, roles)
-    role_payload: Dict[str, Any] = {'description': role.description}
-    if role.inherits:
-        role_payload['inherits'] = role.inherits
-    else:
-        role_payload['permissions'] = role.permissions
-
-    roles[role_name] = role_payload
-    data['roles'] = roles
-    _write_policy_data_or_error(data)
-
-    if OPA_LOCAL_MODE:
-        try:
-            reload_local_policy_data()
-        except Exception as e:
-            logger.error(f'Failed to reload local policy cache: {e}')
-            raise HTTPException(
-                status_code=500,
-                detail='Role updated, but failed to reload local policy cache',
-            ) from e
-
-    logger.info(f"Admin {admin.email} updated OPA role '{role_name}'")
-    return UpdatePolicyRoleResponse(
-        role_name=role_name,
-        role=role,
-        metadata=_policy_metadata(_policy_data_file()),
-    )
-
-
-# ========================================
-# RBAC User Management (Keycloak + OPA)
-# ========================================
 
 
 @router.get('/rbac/roles', response_model=RBACRoleCatalogResponse)

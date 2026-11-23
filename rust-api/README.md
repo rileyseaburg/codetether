@@ -2592,3 +2592,33 @@ matching acknowledgements, changed-UID rejection, verified absence, generic
 404 rejection, permission checks, mapping cleanup, and replay behavior.
 See [Kubernetes delete preconditions](https://kubernetes.io/docs/reference/kubernetes-api/definitions/delete-options-v1-meta/)
 and [finalizer semantics](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
+
+### Native policy-file editor
+
+Rust serves `GET /v1/admin/policy/rbac` and
+`PUT /v1/admin/policy/roles/{role_name}` using
+`CODETETHER_POLICY_DATA_FILE`, the same source used for startup role names. The editor requires an absolute path.
+Both require global `admin:access` and `admin:manage_policies`.
+The catalog preserves the UI's role, permission, resource-group, and metadata
+fields. Updates normalize permissions, validate names and inherited roles, and
+reject self-reference or multi-role inheritance cycles.
+
+Writes preserve other policy data and file permissions. A per-file exclusive
+lock serializes cooperating API processes; the replacement file is synced,
+renamed atomically, and the directory is synced. Overlapping edits return 409.
+After an interrupted editor process, an operator must verify that no writer
+remains before removing its `.data.json.codetether-edit-lock` file (the prefix
+uses the actual policy filename). Read-only or mounted symlink policy sources
+can be inspected; symlink targets cannot be replaced through this API.
+
+The native runtime uses the OPA sidecar rather than Python's in-process policy
+cache. Saved changes require reloading/redeploying the sidecar, and the API must
+restart to load newly introduced role names. The response explicitly reports
+`changes_apply_immediately: false` and `reload_required: true`.
+No update is falsely reported as already active.
+
+The Python policy catalog and editor routes, their models and editing helpers
+are removed. Shared read helpers remain for the not-yet-migrated Keycloak role
+management endpoints. Tests cover data preservation, permission normalization,
+invalid names/permissions, missing inheritance targets, cycles, write conflicts,
+mounted-file reads, API authorization, and startup loading of saved role names.

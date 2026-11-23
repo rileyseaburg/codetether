@@ -675,3 +675,5 @@ pub mod admin_dashboard;
 pub mod admin_instance_control;
 
 mod admin_instance_delete;
+
+pub mod admin_policy;
