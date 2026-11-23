@@ -8805,3 +8805,25 @@ The optional `limit` defaults to 50 and accepts integers 1–4096. Unknown or du
 query parameters and request bodies are rejected. The Python agent-process proxy
 is removed. Workers must persist/sync messages for them to appear in this history;
 the remaining legacy workspace event stream is a separate migration.
+
+### Forgejo progress verification
+
+The unused Python progress publisher and its live-database verification scripts
+are removed. Rust's output transaction writes the typed transcript, and the
+native Forgejo worker publishes it with durable event IDs. The remaining Python
+terminal hook no longer references the retired in-memory throttle.
+
+Run the native transcript checks with Docker and the local `postgres:16-alpine`
+image available:
+
+```sh
+cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test postgres_wire output_transcripts_are_atomic_and_tenant_bound -- --ignored --exact
+cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test postgres_wire forgejo_publication_pages_and_rechecks_authority -- --ignored --exact
+```
+
+These checks use isolated test databases. They cover foreign-key-backed session
+creation, transaction rollback, tenant binding, typed tool result persistence and
+normalization, secret-field redaction, publication pagination, duplicate event
+prevention, and authorization changes. They do not publish to a live Forgejo
+installation. The Python terminal orchestration still awaits removal as its
+remaining internal callers migrate.

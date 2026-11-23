@@ -123,7 +123,7 @@ def _transcript_url(task_id: str, workspace_id: str) -> str:
     """Deep link to the live agent transcript for a CodeTether task.
 
     Worker narration is persisted under the deterministic session id
-    `task-<task_id>` (see forgejo_progress_events), so the link is valid before
+    `task-<task_id>` (see the Rust output_transcript module), so the link is valid before
     the worker has produced any output. Unset CODETETHER_DASHBOARD_URL disables it.
     """
     dashboard = os.environ.get('CODETETHER_DASHBOARD_URL', '').rstrip('/')

@@ -17,7 +17,6 @@ from a2a_server.forgejo_automation import (
     publish_forgejo_review,
     reviewer_verdict,
 )
-from a2a_server.forgejo_progress_events import forget
 from a2a_server.forgejo_webhooks import forgejo_json
 from a2a_server.session_view import _task_messages, build_task_session_url
 from a2a_server.temporal import client as temporal_client
@@ -61,8 +60,6 @@ async def sync_forgejo_agent_task(
         'cancelled',
     }:
         forgejo_status = 'failed'
-    with suppress(Exception):
-        forget(str(task.get('id') or ''))
     session_id, messages = await _task_messages(task, 10_000)
     lifecycle = {
         'external_task_id': str(task.get('id') or ''),

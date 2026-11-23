@@ -8541,6 +8541,19 @@ fn output_transcripts_are_atomic_and_tenant_bound() {
     setup.batch("UPDATE tasks SET metadata='{}' WHERE id='task';").unwrap();
     append("ordinary",None).unwrap();
     assert_eq!(setup.query("SELECT count(*)::text FROM session_messages",&[]).unwrap().rows[0][0].as_deref(),Some("8"));
+    // Verify the persisted typed event reaches the actual Forgejo normalizer.
+    setup.batch(r#"UPDATE tasks SET metadata='{"source":"forgejo-webhook","forgejo_agent_task_id":3,"session_id":"without-workspace"}' WHERE id='task';"#).unwrap();
+    let Value::Object(tool)=codetether_api::json::parse(r#"{"type":"tool.result","payload":{"tool":"bash","status":"completed","output":"verified","token":"synthetic-secret","codetether_event_type":"spoofed"}}"#).unwrap() else {panic!()};
+    append("tool finished",Some(&tool)).unwrap();
+    let row=setup.query("SELECT to_jsonb(m)::text FROM session_messages m WHERE content='tool finished'",&[]).unwrap();
+    let Value::Object(message)=codetether_api::json::parse(row.rows[0][0].as_deref().unwrap()).unwrap() else {panic!()};
+    let events=codetether_api::forgejo::events::normalize("task", &[message]).unwrap();
+    let tool=events.iter().find(|event|event.kind()=="tool.result").unwrap();
+    assert_eq!(tool.payload().get("tool"),Some(&Value::String("bash".into())));
+    assert_eq!(tool.payload().get("status"),Some(&Value::String("completed".into())));
+    assert_eq!(tool.payload().get("output"),Some(&Value::String("verified".into())));
+    assert!(!codetether_api::json::encode(&Value::Object(tool.payload().clone())).contains("synthetic-secret"));
+    assert!(events.iter().all(|event|event.kind()!="spoofed"));
 }
 
 #[test]
