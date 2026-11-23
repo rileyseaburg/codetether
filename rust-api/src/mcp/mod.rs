@@ -224,3 +224,5 @@ impl Discovery {
 mod tests;
 
 pub mod catalog;
+
+pub mod agent_card;

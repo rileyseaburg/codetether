@@ -83,6 +83,9 @@ impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
         let discovery =
             crate::protocol::v1::discovery::Discovery::from_environment(listener.local_addr()?)
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        if let Some(mcp) = &mut self.mcp {
+            mcp.agent_card = Some(discovery.card().clone());
+        }
         self.routing.post_clone_jobs = publication.as_ref().map_or_else(Vec::new, |config| {
             config.task_jobs.iter().map(|job| crate::task_jobs::Scope {
                 tenant: job.tenant.clone(), repository: job.repository.clone(), workspace: job.workspace.clone(),

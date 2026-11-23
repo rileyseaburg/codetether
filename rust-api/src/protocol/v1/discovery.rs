@@ -54,6 +54,9 @@ impl Discovery {
             .map(Self)
             .map_err(|_| "invalid built-in discovery card".into())
     }
+    pub fn card(&self) -> &AgentCard {
+        &self.0
+    }
     pub fn handle(&self, request: &Request) -> Option<Response> {
         if request.path() != "/.well-known/agent-card.json" {
             return None;

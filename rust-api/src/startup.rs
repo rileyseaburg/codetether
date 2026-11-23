@@ -403,6 +403,7 @@ impl Application {
             // separately deliver committed-task notifications to their workers.
             execution_publisher: Arc::new(|_: &codetether_api::execution::AgentTask| Ok(())),
             mcp: Some(McpConfig {
+                agent_card: None,
                 discovery: codetether_api::mcp::Discovery {
                     name: "CodeTether".into(),
                     version: env!("CARGO_PKG_VERSION").into(),

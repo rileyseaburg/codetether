@@ -2304,6 +2304,7 @@ fn exercise_conversation_runtime(
             Err(())
         }),
         mcp: Some(codetether_api::postgres::conversation_runtime::McpConfig {
+            agent_card: Some(codetether_api::protocol::v1::discovery::Discovery::new("https://api.example.test").unwrap().card().clone()),
             discovery: codetether_api::mcp::Discovery {
                 name: "CodeTether".into(),
                 version: "test".into(),
@@ -2799,7 +2800,7 @@ fn exercise_conversation_runtime(
     db.connect().batch("INSERT INTO ralph_runs(id,tenant_id,prd,status) VALUES ('mcp-ralph%25?x','t1','{}','pending'),('mcp-ralph-private','t2','{}','failed')").unwrap();
     let listed=mcp("tools/list",None,"{}",true,false);assert_eq!(listed.status,200);
     let listed=String::from_utf8(listed.body).unwrap();
-    for name in ["ralph_get_run","ralph_list_runs","ralph_cancel_run","prd_chat","prd_list_sessions","list_models","list_codebases","get_codebase","create_codebase","get_queue_stats","list_task_runs","search_tools","get_tool_schema","get_task"]{assert!(listed.contains(name));}
+    for name in ["ralph_get_run","ralph_list_runs","ralph_cancel_run","prd_chat","prd_list_sessions","list_models","list_codebases","get_codebase","create_codebase","get_queue_stats","list_task_runs","search_tools","get_tool_schema","get_agent_card","get_task"]{assert!(listed.contains(name));}
     {
         use codetether_api::json::{self,Value};
         let Value::Object(listed)=json::parse(&listed).unwrap() else{panic!("list")};
@@ -2820,6 +2821,16 @@ fn exercise_conversation_runtime(
         assert_eq!(mcp("tools/call",Some("get_tool_schema"),r#"{"tool_name":"get_task"}"#,false,false).status,401);
         assert_eq!(mcp("tools/call",Some("search_tools"),r#"{"query":"tasks","tenant_id":"t2"}"#,true,false).status,400);
         let missing=mcp("tools/call",Some("get_tool_schema"),r#"{"tool_name":"not-implemented"}"#,true,false);assert_eq!(missing.status,200);assert!(String::from_utf8(missing.body).unwrap().contains("\"isError\":true"));
+    }
+    {
+        use codetether_api::{json::{self,Value},protocol::v1::{discovery::Discovery,WireModel}};
+        let card=mcp("tools/call",Some("get_agent_card"),"{}",true,false);assert_eq!(card.status,200);
+        let Value::Object(card)=json::parse(std::str::from_utf8(&card.body).unwrap()).unwrap() else{panic!()};
+        let Value::Object(result)=&card["result"] else{panic!()};let Value::Object(body)=&result["structuredContent"] else{panic!()};
+        assert_eq!(body["agent_card"],Discovery::new("https://api.example.test").unwrap().card().to_value());
+        assert_eq!(body["url"],Value::String("https://api.example.test/v1/a2a".into()));
+        assert_eq!(mcp("tools/call",Some("get_agent_card"),"{}",false,false).status,401);
+        assert_eq!(mcp("tools/call",Some("get_agent_card"),r#"{"url":"https://forged.example.test"}"#,true,false).status,400);
     }
     let own=mcp("tools/call",Some("ralph_get_run"),r#"{"run_id":"mcp-ralph%25?x"}"#,true,false);
     assert_eq!(own.status,200);let own=String::from_utf8(own.body).unwrap();assert!(own.contains("mcp-ralph%25?x"));assert!(own.contains("\"isError\":false"));
@@ -7488,13 +7499,19 @@ fn exercise_executable_service(mode: &str) {
     if ralph {
         let addr=listening.strip_prefix("Rust API listening on http://").unwrap().split(';').next().unwrap().parse().unwrap();
         let client=codetether_api::http::client::LocalClient::new(addr,Duration::from_secs(5)).unwrap();
-        let mcp_create=|arguments:&str,bearer:&str|{
-            let body=format!(r#"{{"jsonrpc":"2.0","id":"create","method":"tools/call","params":{{"_meta":{{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{{}}}},"name":"ralph_create_run","arguments":{arguments}}}}}"#);
+        let mcp_call=|name:&str,arguments:&str,bearer:&str|{
+            let body=format!(r#"{{"jsonrpc":"2.0","id":"create","method":"tools/call","params":{{"_meta":{{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{{}}}},"name":"{name}","arguments":{arguments}}}}}"#);
             let mut stream=std::net::TcpStream::connect(addr).unwrap();
             stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-            write!(stream,"POST /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nMcp-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\nMcp-Name: ralph_create_run\r\nAuthorization: Bearer {bearer}\r\n\r\n{body}",body.len()).unwrap();
+            write!(stream,"POST /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nMcp-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\nMcp-Name: {name}\r\nAuthorization: Bearer {bearer}\r\n\r\n{body}",body.len()).unwrap();
             codetether_api::http::client::read_response(&mut std::io::BufReader::new(stream)).unwrap()
         };
+        let mcp_create=|arguments:&str,bearer:&str|mcp_call("ralph_create_run",arguments,bearer);
+        let public=client.get_json("/.well-known/agent-card.json").unwrap();assert_eq!(public.status,200);
+        let card=mcp_call("get_agent_card","{}",token("valid"));assert_eq!(card.status,200);
+        let Value::Object(card)=json::parse(std::str::from_utf8(&card.body).unwrap()).unwrap() else{panic!()};
+        let Value::Object(result)=&card["result"] else{panic!()};let Value::Object(body)=&result["structuredContent"] else{panic!()};
+        assert_eq!(body["agent_card"],json::parse(std::str::from_utf8(&public.body).unwrap()).unwrap());
         let mcp_arguments=r#"{"project":"MCP","branch_name":"feature/mcp","codebase_id":"cron-space","user_stories":[{"title":"One","description":"Implement","acceptance_criteria":["Works"]}]}"#;
 
         let payload=br#"{"codebase_id":"cron-space","prd":{"project":"HTTP","branchName":"main","description":"Create","userStories":[{"id":"one","title":"One","description":"Implement"}]}}"#;

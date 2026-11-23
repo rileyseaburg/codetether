@@ -45,6 +45,7 @@ pub fn invoke<A>(
             | "list_task_runs"
             | "search_tools"
             | "get_tool_schema"
+            | "get_agent_card"
     ) {
         return None;
     }
@@ -87,6 +88,15 @@ pub fn invoke<A>(
             };
             catalog.extend(extensions);
             return crate::mcp::catalog::invoke(name, args, catalog);
+        }
+        if name == "get_agent_card" {
+            return crate::mcp::agent_card::invoke(
+                args,
+                runtime
+                    .mcp
+                    .as_ref()
+                    .and_then(|config| config.agent_card.as_ref()),
+            );
         }
         if name == "list_models" {
             return super::mcp_models::invoke(
@@ -350,6 +360,7 @@ fn definitions() -> Value {
         entries.extend(super::mcp_workspaces::definitions());
         entries.extend(super::mcp_queue::definitions());
         entries.extend(crate::mcp::catalog::definitions());
+        entries.push(crate::mcp::agent_card::definition());
     }
     tools
 }

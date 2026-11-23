@@ -163,6 +163,8 @@ fn category(name: &str) -> &'static str {
         "workspaces"
     } else if name.contains("task") || name.contains("queue") {
         "tasks"
+    } else if name == "get_agent_card" {
+        "agents"
     } else if name == "list_models" {
         "models"
     } else if matches!(name, "search_tools" | "get_tool_schema") {

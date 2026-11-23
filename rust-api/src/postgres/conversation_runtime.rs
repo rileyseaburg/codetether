@@ -31,6 +31,7 @@ impl<A: Authenticate> Authenticate for std::sync::Arc<A> {
 /// MCP discovery and cancellation delivery share the runtime's identity, OPA
 /// policy and database. Cancellation uses the shared execution publisher.
 pub struct McpConfig {
+    pub agent_card: Option<crate::protocol::v1::AgentCard>,
     pub discovery: crate::mcp::Discovery,
     pub allowed_origins: Vec<String>,
 }

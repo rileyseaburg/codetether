@@ -5635,7 +5635,7 @@ truncating. The two Python queue-read adapters are removed.
 MCP `search_tools` and `get_tool_schema` now use the same native definitions as
 `tools/list`, including the base execution tools and native extensions. Search
 matches names/descriptions case-insensitively or selects an available category
-(`tasks`, `workspaces`, `ralph`, `prd`, `models`, `discovery`). Only categories
+(`tasks`, `workspaces`, `ralph`, `prd`, `models`, `agents`, `discovery`). Only categories
 present in the catalog are returned. An explicit empty query lists everything;
 `name_only`, `summary` (default), and `full` control the returned detail. Summary
 descriptions truncate at 200 Unicode characters with an ellipsis.
@@ -5647,3 +5647,17 @@ bytes. Both operations use the existing authenticated MCP endpoint without a
 database read. The Python discovery methods, static categories, and outdated
 Python workflow examples are removed; the compatible `examples` response field
 is an empty array until maintained examples are available.
+
+MCP `get_agent_card` now uses the same immutable A2A card that the application
+listener publishes at `/.well-known/agent-card.json`. Startup copies the card
+into the MCP configuration after validating the bound address and `A2A_BASE_URL`.
+The response preserves `name`, `description`, `url`, `provider`, `capabilities`,
+and `skills`, and includes the complete native wire representation under
+`agent_card`. The legacy URL comes from the first advertised interface;
+`push_notifications` maps from the native `pushNotifications` capability.
+An unspecified provider is null, rather than an invented organization.
+
+The operation uses normal MCP authentication and rejects arguments. A runtime
+without a configured card fails unavailable instead of guessing a public URL.
+The native catalog includes the tool under `agents`; the Python card adapter
+and its tool registration are removed.

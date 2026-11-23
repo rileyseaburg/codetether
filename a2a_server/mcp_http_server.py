@@ -450,11 +450,6 @@ class MCPHTTPServer:
                 },
             },
             {
-                'name': 'get_agent_card',
-                'description': "Get this server's agent card containing its identity, capabilities, and skills. Returns: name, description, URL, provider info, capabilities, and list of skills. Useful for understanding what this agent can do.",
-                'inputSchema': {'type': 'object', 'properties': {}},
-            },
-            {
                 'name': 'refresh_agent_heartbeat',
                 'description': 'Refresh the last_seen timestamp for a registered agent. Call periodically (every 30-60s) to keep the agent visible in discovery. Agents not seen within 120s are filtered from discover_agents results.',
                 'inputSchema': {
@@ -981,8 +976,6 @@ class MCPHTTPServer:
             elif tool_name == 'register_agent':
                 return await self._register_agent(arguments)
 
-            elif tool_name == 'get_agent_card':
-                return await self._get_agent_card()
 
             elif tool_name == 'refresh_agent_heartbeat':
                 return await self._refresh_agent_heartbeat(arguments)
@@ -2291,39 +2284,6 @@ class MCPHTTPServer:
                 if hasattr(agent, 'capabilities')
                 else False,
             },
-        }
-
-    async def _get_agent_card(self) -> Dict[str, Any]:
-        """Get the agent card for this server."""
-        if not hasattr(self.a2a_server, 'agent_card'):
-            return {'error': 'Agent card not available'}
-
-        card = self.a2a_server.agent_card.card
-
-        return {
-            'name': card.name,
-            'description': card.description,
-            'url': card.url,
-            'provider': {
-                'organization': card.provider.organization,
-                'url': card.provider.url,
-            },
-            'capabilities': {
-                'streaming': card.capabilities.streaming
-                if hasattr(card, 'capabilities')
-                else False,
-                'push_notifications': card.capabilities.push_notifications
-                if hasattr(card, 'capabilities')
-                else False,
-            },
-            'skills': [
-                {
-                    'id': skill.id,
-                    'name': skill.name,
-                    'description': skill.description,
-                }
-                for skill in (card.skills if hasattr(card, 'skills') else [])
-            ],
         }
 
     async def _register_agent(self, args: Dict[str, Any]) -> Dict[str, Any]:
