@@ -646,3 +646,5 @@ pub mod tenant_billing_operations;
 pub mod tenant_portal;
 
 pub mod tenant_checkout;
+
+pub mod tenant_setup;

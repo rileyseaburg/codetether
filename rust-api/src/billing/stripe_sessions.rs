@@ -241,3 +241,91 @@ pub fn tenant_checkout(
     }
     session(&result, "checkout.session", "cs_")
 }
+
+/// None means explicitly deleted or missing; errors must never trigger replacement.
+/// The caller must obtain `customer` from its authorized tenant database record.
+pub fn tenant_customer(
+    client: &LocalClient,
+    customer: &str,
+    tenant: &str,
+) -> Result<Option<bool>, Error> {
+    if !id(customer, "cus_") || !text(tenant, 200) {
+        return Err(Error::Invalid);
+    }
+    let response = client
+        .get_json(&format!("/v1/customers/{customer}"))
+        .map_err(|_| Error::OutcomeUnknown)?;
+    let result = match std::str::from_utf8(&response.body)
+        .ok()
+        .and_then(|s| json::parse(s).ok())
+    {
+        Some(Value::Object(o)) => o,
+        _ => return Err(Error::OutcomeUnknown),
+    };
+    if response.status == 404 {
+        if let Some(Value::Object(error)) = result.get("error")
+            && field(error, "code")? == "resource_missing"
+        {
+            return Ok(None);
+        }
+        return Err(Error::Rejected(404));
+    }
+    if response.status != 200 {
+        return Err(Error::OutcomeUnknown);
+    }
+    if field(&result, "id")? != customer || field(&result, "object")? != "customer" {
+        return Err(Error::OutcomeUnknown);
+    }
+    match result.get("deleted") {
+        Some(Value::Bool(true)) => return Ok(None),
+        None | Some(Value::Bool(false)) => {}
+        _ => return Err(Error::OutcomeUnknown),
+    }
+    // Older customer records may lack metadata; their database link is authoritative.
+    // Explicitly conflicting tenant metadata is never accepted.
+    match result.get("metadata") {
+        Some(Value::Object(metadata)) => match metadata.get("tenant_id") {
+            None => {}
+            Some(Value::String(owner)) if owner == tenant => {}
+            _ => return Err(Error::OutcomeUnknown),
+        },
+        _ => return Err(Error::OutcomeUnknown),
+    }
+    match result.get("default_source") {
+        None | Some(Value::Null) => Ok(Some(false)),
+        Some(Value::String(source)) if text(source, 255) => Ok(Some(true)),
+        Some(Value::Object(source)) if text(field(source, "id")?, 255) => Ok(Some(true)),
+        _ => Err(Error::OutcomeUnknown),
+    }
+}
+
+pub fn create_tenant_customer(
+    client: &LocalClient,
+    key: &str,
+    tenant: &str,
+    email: &str,
+    name: Option<&str>,
+) -> Result<String, Error> {
+    if !text(tenant, 200) || !text(email, 512) || name.is_some_and(|n| !text(n, 256)) {
+        return Err(Error::Invalid);
+    }
+    let mut fields = vec![("email", email), ("metadata[tenant_id]", tenant)];
+    if let Some(name) = name {
+        fields.push(("name", name));
+    }
+    let result = post(client, "/v1/customers", key, &fields)?;
+    let customer = field(&result, "id")?;
+    let owner = match result.get("metadata") {
+        Some(Value::Object(metadata)) => field(metadata, "tenant_id")?,
+        _ => return Err(Error::OutcomeUnknown),
+    };
+    if field(&result, "object")? != "customer"
+        || !id(customer, "cus_")
+        || owner != tenant
+        || field(&result, "email")? != email
+        || !matches!(result.get("deleted"), None | Some(Value::Bool(false)))
+    {
+        return Err(Error::OutcomeUnknown);
+    }
+    Ok(customer.into())
+}

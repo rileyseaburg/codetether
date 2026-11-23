@@ -2329,6 +2329,7 @@ fn exercise_conversation_runtime(
     exercise_tenant_billing_operations(db, &runtime.database, now);
     exercise_tenant_portal(db, &runtime, now);
     exercise_tenant_checkout(db, &runtime, now);
+    exercise_tenant_setup(db, &runtime, now);
     exercise_billing_portal(db, &runtime, now);
     exercise_billing_checkout(db, &runtime, now);
     exercise_user_billing_status(db, &runtime);
@@ -10724,4 +10725,34 @@ fn exercise_tenant_checkout<A>(db:&Database,runtime:&codetether_api::postgres::c
     req.body=br#"{"plan":"enterprise","success_url":"https://app.example/success","cancel_url":"https://app.example/cancel"}"#.to_vec();assert_eq!(run(&req,"admin").status,409);
     req.body=br#"{"plan":"free","success_url":"https://app.example/success","cancel_url":"https://app.example/cancel"}"#.to_vec();assert_eq!(run(&req,"admin").status,400);
     c.batch("DELETE FROM tenant_billing_operations WHERE tenant_id='tenant-checkout'; DELETE FROM tenants WHERE id='tenant-checkout'").unwrap();
+}
+
+fn exercise_tenant_setup<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{self,Object,Value},http::{self,client::LocalClient},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{tenant_setup::{handle,PATH},loop_http::Services}};
+    use std::io::{BufReader,Write};
+    struct Identity(&'static str);
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{let Value::Object(mut o)=json::parse(r#"{"user_id":"tenant-setup-admin","tenant_id":"tenant-setup","email":"setup@example.invalid","name":"Setup Admin","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap() else{panic!()};o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)}}
+    let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name,display_name) VALUES ('tenant-setup','tenant-setup','Setup Tenant')").unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(5)).unwrap();
+    let req=http::Request{method:"POST".into(),target:PATH.into(),headers:vec![],trailers:vec![],body:vec![]};
+    let run=|role|handle(&req,&Identity(role),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},now,Some(&client));
+    assert_eq!(run("viewer").status,403);
+    let gateway=std::thread::spawn(move||{
+        for step in 0..5 {
+            let (mut socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();let request=http::read_request(&mut BufReader::new(&mut socket)).unwrap();
+            let body=match step {
+                0|3=>{assert_eq!(request.method,"POST");assert_eq!(request.target,"/v1/customers");let form=String::from_utf8(request.body.clone()).unwrap();assert!(form.contains("metadata%5Btenant_id%5D=tenant-setup"));assert!(form.contains("name=Setup%20Tenant"));assert_eq!(request.header_values("Idempotency-Key").count(),1);
+                    if step==0 {r#"{"id":"cus_setup","object":"customer","email":"setup@example.invalid","metadata":{"tenant_id":"tenant-setup"}}"#}else{r#"{"id":"cus_replaced","object":"customer","email":"setup@example.invalid","metadata":{"tenant_id":"tenant-setup"}}"#}}
+                1=>{assert_eq!(request.method,"GET");assert_eq!(request.target,"/v1/customers/cus_setup");r#"{"id":"cus_setup","object":"customer","metadata":{"tenant_id":"tenant-setup"},"default_source":"card_one"}"#}
+                2=>r#"{"id":"cus_setup","object":"customer","deleted":true}"#,
+                _=>r#"{"id":"cus_replaced","object":"customer","metadata":{"tenant_id":"wrong"}}"#,
+            };
+            write!(socket,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    for expected in [r#"{"customer_id":"cus_setup","has_payment_method":false}"#,r#"{"customer_id":"cus_setup","has_payment_method":true}"#,r#"{"customer_id":"cus_replaced","has_payment_method":false}"#] {
+        let response=run("admin");assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));assert_eq!(json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap(),json::parse(expected).unwrap());
+    }
+    assert_eq!(run("admin").status,503);gateway.join().unwrap();
+    c.batch("DO $$ BEGIN IF (SELECT stripe_customer_id FROM tenants WHERE id='tenant-setup') != 'cus_replaced' OR (SELECT count(*) FROM tenant_billing_operations WHERE tenant_id='tenant-setup' AND status='completed') != 2 THEN RAISE EXCEPTION 'customer setup not committed'; END IF; END $$; DELETE FROM tenant_billing_operations WHERE tenant_id='tenant-setup'; DELETE FROM tenants WHERE id='tenant-setup'").unwrap();
 }

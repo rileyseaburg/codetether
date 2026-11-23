@@ -2,7 +2,7 @@
 Billing REST API for A2A Server.
 
 Provides endpoints for subscription billing, customer management, and usage tracking:
-- Setup Stripe customers for tenants
+- Customer setup has moved to rust-api
 - Checkout and portal sessions have moved to rust-api
 - Manage subscriptions (view, cancel, change)
 - Usage and invoice reads have moved to rust-api
@@ -18,7 +18,6 @@ from pydantic import BaseModel, Field
 from .billing_service import (
     BillingService,
     BillingServiceError,
-    CustomerNotFoundError,
     PlanNotFoundError,
     SubscriptionNotFoundError,
     PLANS,
@@ -38,15 +37,6 @@ router = APIRouter(prefix='/v1/billing', tags=['billing'])
 # ========================================
 # Request/Response Models
 # ========================================
-
-
-class BillingSetupResponse(BaseModel):
-    """Response model for billing setup."""
-
-    customer_id: str = Field(..., description='Stripe customer ID')
-    has_payment_method: bool = Field(
-        ..., description='Whether customer has a default payment method'
-    )
 
 
 class SubscriptionResponse(BaseModel):
@@ -85,69 +75,6 @@ class ChangeSubscriptionRequest(BaseModel):
 # ========================================
 # Endpoints
 # ========================================
-
-
-@router.post('/setup', response_model=BillingSetupResponse)
-async def setup_billing(
-    user: UserSession = Depends(require_auth),
-    billing: BillingService = Depends(get_billing_service),
-):
-    """
-    Set up billing for the current tenant.
-
-    Creates a Stripe customer if one doesn't exist and links it to the tenant.
-    """
-    tenant_id = getattr(user, 'tenant_id', None)
-    if not tenant_id:
-        raise HTTPException(
-            status_code=400, detail='No tenant associated with this user'
-        )
-
-    # Get tenant details
-    tenant = await get_tenant_by_id(tenant_id)
-    if not tenant:
-        raise HTTPException(status_code=404, detail='Tenant not found')
-
-    # Check if customer already exists
-    customer_id = tenant.get('stripe_customer_id')
-    has_payment_method = False
-
-    if customer_id:
-        # Customer exists, check for payment method
-        try:
-            customer = await billing.get_customer(customer_id)
-            has_payment_method = bool(customer.get('default_source'))
-        except CustomerNotFoundError:
-            # Customer was deleted in Stripe, create new one
-            customer_id = None
-        except BillingServiceError as e:
-            logger.error(f'Failed to get customer: {e}')
-            raise HTTPException(status_code=500, detail=str(e))
-
-    if not customer_id:
-        # Create new customer
-        try:
-            customer_id = await billing.create_customer(
-                tenant_id=tenant_id,
-                email=user.email,
-                name=tenant.get('display_name') or user.name,
-            )
-            # Update tenant with customer ID
-            await update_tenant_stripe(
-                tenant_id=tenant_id,
-                customer_id=customer_id,
-                subscription_id=tenant.get('stripe_subscription_id') or '',
-            )
-        except BillingServiceError as e:
-            logger.error(f'Failed to create customer: {e}')
-            raise HTTPException(status_code=500, detail=str(e))
-
-    logger.info(f'Billing setup completed for tenant {tenant_id}')
-
-    return BillingSetupResponse(
-        customer_id=customer_id,
-        has_payment_method=has_payment_method,
-    )
 
 
 @router.post('/subscription/cancel', response_model=SubscriptionResponse)

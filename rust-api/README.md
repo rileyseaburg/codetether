@@ -2229,3 +2229,24 @@ tenant returns 409. Both redirect URLs must match configured origins. The HTTP
 integration fixture verifies the outgoing parameters and replay after the mock
 Stripe gateway has stopped. Tenant setup, cancellation, and plan changes remain
 in Python.
+
+`POST /v1/billing/setup` is implemented in Rust under
+`CODETETHER_TENANT_BILLING_ENABLED=true`, using the configured Stripe gateway.
+It returns the existing `customer_id` and `has_payment_method` fields, requires
+live `billing:write` authorization, and uses the verified user's email and the
+tenant display name (falling back to the user's name). Payment-method reporting
+preserves the legacy `default_source` behavior.
+
+Existing customers are retrieved before reuse. Only an explicit deleted customer
+or Stripe `resource_missing` response permits replacement; failed reads and
+conflicting tenant metadata fail closed. Creation includes `metadata[tenant_id]`
+and a stable key per tenant/customer state. The durable operation ledger prevents
+re-sending uncertain creations, and customer linkage commits atomically with the
+successful operation. Customer/subscription/profile changes during the request
+prevent linking a stale result. Unknown outcomes require reconciliation before
+another creation attempt. Cancellation and plan changes remain in Python.
+
+The superseded Python setup route and unused customer create/retrieve/update
+SDK wrappers have been removed. Gateway transport tests and PostgreSQL/OPA
+integration cover initial setup, customer reuse, deletion replacement, and
+foreign-tenant rejection. Live Stripe deployment has not been exercised.

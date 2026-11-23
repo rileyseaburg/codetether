@@ -194,3 +194,95 @@ fn refuses_cross_user_customers_and_checkout_sessions() {
         server.join().unwrap();
     }
 }
+
+#[test]
+fn tenant_customers_preserve_ownership_and_distinguish_missing_from_failure() {
+    let (client, server) = gateway(
+        200,
+        r#"{"id":"cus_tenant","object":"customer","email":"a@example.invalid","metadata":{"tenant_id":"tenant&one"}}"#,
+    );
+    assert_eq!(
+        stripe::create_tenant_customer(
+            &client,
+            "tenant-create",
+            "tenant&one",
+            "a@example.invalid",
+            Some("Tenant One")
+        )
+        .unwrap(),
+        "cus_tenant"
+    );
+    let req = server.join().unwrap();
+    assert_eq!(req.target, "/v1/customers");
+    assert_eq!(
+        String::from_utf8(req.body).unwrap(),
+        "email=a%40example.invalid&metadata%5Btenant_id%5D=tenant%26one&name=Tenant%20One"
+    );
+    for (status, body, expected) in [
+        (
+            200,
+            r#"{"id":"cus_tenant","object":"customer","metadata":{"tenant_id":"tenant&one"},"default_source":"card_one"}"#,
+            Ok(Some(true)),
+        ),
+        (
+            200,
+            r#"{"id":"cus_tenant","object":"customer","metadata":{},"default_source":null}"#,
+            Ok(Some(false)),
+        ),
+        (
+            200,
+            r#"{"id":"cus_tenant","object":"customer","deleted":true}"#,
+            Ok(None),
+        ),
+        (404, r#"{"error":{"code":"resource_missing"}}"#, Ok(None)),
+        (
+            200,
+            r#"{"id":"cus_other","object":"customer","deleted":true}"#,
+            Err(Error::OutcomeUnknown),
+        ),
+        (
+            200,
+            r#"{"id":"cus_tenant","object":"customer","metadata":{"tenant_id":"other"}}"#,
+            Err(Error::OutcomeUnknown),
+        ),
+        (
+            500,
+            r#"{"error":{"code":"resource_missing"}}"#,
+            Err(Error::OutcomeUnknown),
+        ),
+        (
+            404,
+            r#"{"error":{"code":"api_key_expired"}}"#,
+            Err(Error::Rejected(404)),
+        ),
+        (
+            200,
+            r#"{"id":"cus_tenant","object":"customer","deleted":"true"}"#,
+            Err(Error::OutcomeUnknown),
+        ),
+    ] {
+        let (client, server) = gateway(status, body);
+        assert_eq!(
+            stripe::tenant_customer(&client, "cus_tenant", "tenant&one"),
+            expected
+        );
+        let req = server.join().unwrap();
+        assert_eq!(req.method, "GET");
+        assert_eq!(req.target, "/v1/customers/cus_tenant");
+    }
+    let (client, server) = gateway(
+        200,
+        r#"{"id":"cus_tenant","object":"customer","email":"a@example.invalid","metadata":{"tenant_id":"other"}}"#,
+    );
+    assert_eq!(
+        stripe::create_tenant_customer(
+            &client,
+            "tenant-create",
+            "tenant&one",
+            "a@example.invalid",
+            None
+        ),
+        Err(Error::OutcomeUnknown)
+    );
+    server.join().unwrap();
+}
