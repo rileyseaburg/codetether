@@ -344,7 +344,6 @@ class TaskReaper:
         await self._clear_claim(task_id)
 
         # Send failure notification
-        await self._notify_task_failed(task, metadata)
 
         # Notify GitHub App workflows so a failure comment is posted on the issue
         try:
@@ -386,24 +385,6 @@ class TaskReaper:
                 await registry.broadcast_task_available(task_id)
         except Exception as e:
             logger.debug(f'Failed to notify task available: {e}')
-
-    async def _notify_task_failed(self, task: dict, metadata: dict) -> None:
-        """Send notification when a task permanently fails."""
-        try:
-            # Try to send email notification if configured
-            notify_email = metadata.get('notify_email')
-            if notify_email:
-                from .email_notifications import send_task_failed_email
-
-                await send_task_failed_email(
-                    to_email=notify_email,
-                    task_id=task['id'],
-                    task_title=task.get('title', 'Untitled Task'),
-                    error_message=f'Task failed after {self.max_attempts} attempts',
-                    attempts=metadata.get('attempts', self.max_attempts),
-                )
-        except Exception as e:
-            logger.debug(f'Failed to send failure notification: {e}')
 
     def get_stats(self) -> Optional[Dict[str, Any]]:
         """Get the last reaper run statistics."""

@@ -191,6 +191,21 @@ fn finish_committed(
         receipt.insert("requeued".into(), Value::Bool(true));
         receipt.insert("task_status".into(), Value::String("pending".into()));
     } else {
+        // Legacy task producers store this destination in metadata. Persist it
+        // with terminal completion so the durable notification worker can pick
+        // it up after a crash; never send mail while holding execution locks.
+        let email = task.get("metadata")
+            .and_then(|value| match value { Value::Object(meta) => meta.get("notify_email"), _ => None })
+            .and_then(|value| match value { Value::String(email) => Some(email.as_str()), _ => None })
+            .filter(|email| crate::notifications::email::address(email).is_ok());
+        if matches!(completion.status, "completed" | "failed")
+            && let Some(email) = email
+        {
+            one(&mut connection,
+                "WITH changed AS (UPDATE task_runs SET notify_email=COALESCE(NULLIF(notify_email,''),$4),notification_status=COALESCE(notification_status,'none') WHERE id=$1 AND task_id=$2 AND tenant_id=$3 RETURNING id) SELECT to_jsonb(changed) FROM changed",
+                &[Some(completion.run),Some(completion.task),Some(&worker.tenant),Some(email)])?
+                .ok_or(Error::Unavailable)?;
+        }
         let updated = connection.query("UPDATE tasks SET status=$3,result=$4,error=$5,completed_at=$6::timestamptz,updated_at=$6::timestamptz,metadata=COALESCE($7::jsonb,metadata) WHERE id=$1 AND tenant_id=$2", &[
         Some(completion.task), Some(&worker.tenant), Some(completion.status), completion.result, completion.error, Some(&now), session_metadata.as_deref(),
     ]).map_err(|_| Error::Unavailable)?;

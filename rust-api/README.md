@@ -39,6 +39,20 @@ alongside the lease and checkpoint fields. Null checkpoint and sequence values
 mean no checkpoint update; an actual checkpoint requires both fields.
 The Python heartbeat routes and helper have been removed.
 
+## Completion email handoff
+
+On a terminal `completed` or `failed` result, Rust completion copies a valid
+`metadata.notify_email` into the run if the run has no recipient. An existing
+run recipient takes precedence. The recipient and completion commit together;
+no provider call occurs in the completion transaction. The configured Rust
+notification worker handles delivery with its durable claim and retry state.
+Malformed metadata addresses do not prevent task completion. Cancelled tasks
+and transient failures that are requeued do not acquire a metadata recipient.
+The Python release handler's direct email sender and the unused
+`email_notifications.py` module have been removed. The Python reaper's stale
+call to a nonexistent failure-email helper is also removed; native stuck-task
+recovery already persists recipients for the same durable delivery worker.
+
 ## Durable worker discovery
 
 `GET /v1/worker/tasks/pending` also discovers eligible queued runs and expired

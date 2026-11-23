@@ -4752,6 +4752,7 @@ fn exercise_transient_release(db: &Database, now: &codetether_api::timestamp::Ti
     probe.batch("INSERT INTO autonomous_decisions(id,tenant_id,source,decision_type,task_id) VALUES ('release-audit','t1','perpetual_loop','dispatch_iteration','release-task');").unwrap();
     let claim = execution_claim::claim(&config, &worker, "release-task", 60, now).unwrap();
     let Value::String(run) = &claim["run_id"] else { panic!("run") };
+    probe.batch(r#"UPDATE tasks SET metadata=metadata || '{"notify_email":"release@example.test"}'::jsonb WHERE id='release-task';"#).unwrap();
     let completion = Completion { task: "release-task", run, status: "failed", result: None, error: Some("provider currently overloaded") };
     let calls = std::cell::Cell::new(0);
     let publish = |task: &AgentTask| {
@@ -4770,6 +4771,8 @@ fn exercise_transient_release(db: &Database, now: &codetether_api::timestamp::Ti
     let released=release_and_publish(&config,&worker,&completion,now,&Policy::from_setting(Some("1")),Some("release-new"),&publish).unwrap();
     assert!(released.publication.is_err());
     assert_eq!(released.receipt["requeued"],Value::Bool(true));
+    assert_eq!(probe.query("SELECT notify_email FROM task_runs WHERE id=$1",&[Some(run)]).unwrap().rows,vec![vec![None]]);
+
     assert_eq!(probe.query("SELECT outcome FROM autonomous_decisions WHERE id='release-audit'",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
     assert_eq!(calls.get(),1);
     assert_eq!(probe.query("SELECT metadata->>'session_id',metadata->>'worker_session_id',metadata->>'resume_session_id' FROM tasks WHERE id='release-task'", &[]).unwrap().rows,vec![vec![Some("release-original".into()),Some("release-new".into()),Some("release-new".into())]]);
@@ -4785,8 +4788,51 @@ fn exercise_transient_release(db: &Database, now: &codetether_api::timestamp::Ti
     let next=Completion { run:next_run, ..completion };
     let done=release_and_publish(&config,&worker,&next,&available,&Policy::from_setting(Some("1")),Some("release-new"),&publish).unwrap();
     assert_eq!(done.receipt["requeued"],Value::Bool(false));
+    assert_eq!(probe.query("SELECT notify_email,notification_status FROM task_runs WHERE id=$1",&[Some(next_run)]).unwrap().rows,vec![vec![Some("release@example.test".into()),Some("none".into())]]);
+    exercise_completion_email(db, &config, &worker, &available);
+
     assert_eq!(probe.query("SELECT outcome FROM autonomous_decisions WHERE id='release-audit'",&[]).unwrap().rows,vec![vec![Some("failed".into())]]);
     assert_eq!(probe.query("SELECT status,metadata->>'transient_retry_attempts' FROM tasks WHERE id='release-task'", &[]).unwrap().rows, vec![vec![Some("failed".into()),Some("1".into())]]);
+}
+
+fn exercise_completion_email(
+    db: &Database,
+    config: &codetether_api::postgres::usage::Config,
+    worker: &codetether_api::conversations::worker_sync::WorkerIdentity,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{json::Value, postgres::{execution_claim, execution_finish::{self, Completion}, notifications::{self, Channel, Outcome}}};
+    let mut probe = db.connect();
+    for (id, status, metadata, existing, expected) in [
+        ("email-complete", "completed", r#"{"notify_email":"metadata@example.test"}"#, None, Some("metadata@example.test")),
+        ("email-failed", "failed", r#"{"notify_email":"metadata@example.test"}"#, None, Some("metadata@example.test")),
+        ("email-existing", "completed", r#"{"notify_email":"metadata@example.test"}"#, Some("explicit@example.test"), Some("explicit@example.test")),
+        ("email-cancelled", "cancelled", r#"{"notify_email":"metadata@example.test"}"#, None, None),
+        ("email-invalid", "completed", r#"{"notify_email":"bad\naddress"}"#, None, None),
+        ("email-wrong-type", "completed", r#"{"notify_email":17}"#, None, None),
+    ] {
+        probe.query("INSERT INTO tasks(id,title,prompt,tenant_id,workspace_id,status,metadata) VALUES($1,'Email','Prompt','t1','release-own','pending',$2::jsonb)",&[Some(id),Some(metadata)]).unwrap();
+        let claim=execution_claim::claim(config,worker,id,60,now).unwrap();
+        let Value::String(run)=&claim["run_id"] else { panic!("run") };
+        probe.query("UPDATE task_runs SET notify_email=$2 WHERE id=$1",&[Some(run),existing]).unwrap();
+        let completion=Completion{task:id,run,status,result:Some("Finished"),error:None};
+        // A rejected commit must leave no notification eligible for delivery.
+        probe.batch("CREATE FUNCTION reject_email_completion() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id LIKE 'email-%' AND NEW.status <> 'running' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_email_completion AFTER UPDATE ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_email_completion();").unwrap();
+        assert!(matches!(execution_finish::finish(config,worker,&completion,now),Err(execution_claim::Error::OutcomeUnknown)));
+        assert!(notifications::claim(config,"t1",run,Channel::Email,now).unwrap().is_none());
+        assert_eq!(probe.query("SELECT notify_email FROM task_runs WHERE id=$1",&[Some(run)]).unwrap().rows,vec![vec![existing.map(str::to_owned)]]);
+        probe.batch("DROP TRIGGER reject_email_completion ON tasks; DROP FUNCTION reject_email_completion();").unwrap();
+        execution_finish::finish(config,worker,&completion,now).unwrap();
+        assert_eq!(probe.query("SELECT notify_email FROM task_runs WHERE id=$1",&[Some(run)]).unwrap().rows,vec![vec![expected.map(str::to_owned)]]);
+        assert!(matches!(notifications::claim(config,"t2",run,Channel::Email,now),Err(execution_claim::Error::Forbidden)));
+        let mail=notifications::claim(config,"t1",run,Channel::Email,now).unwrap();
+        if let Some(expected)=expected {
+            let mail=mail.expect("terminal email must be discoverable");
+            assert_eq!(mail.destination(),expected);
+            notifications::finish(config,&mail,Outcome::Sent,now).unwrap();
+            assert!(notifications::claim(config,"t1",run,Channel::Email,now).unwrap().is_none());
+        } else { assert!(mail.is_none()); }
+    }
 }
 
 fn exercise_loop_feedback(db: &Database, now: &codetether_api::timestamp::Timestamp) {
