@@ -861,3 +861,10 @@ the bootstrap. Hook installation follows the source script’s current ordering
 The harvester image contains the executable and the controller invokes it
 directly. This requires rebuilding/selecting that image before deployment.
 Git, GNU timeout/df, Bash, and repository hook tooling remain external tools.
+
+The transport-independent `job_supervisor` module defines task-outcome decisions
+for the pending native supervisor. Worker exit alone cannot establish success;
+termination and elapsed deadlines override a received completion, and shutdown
+must be confirmed. This module is not yet wired into a supervisor executable.
+The Python supervisor remains active until polling, process ownership, signal
+handling, and workspace auditing have native replacements.
