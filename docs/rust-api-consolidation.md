@@ -3024,3 +3024,15 @@ timeout outcomes. Its successful run at the session-access migration remains
 applicable: no Rust implementation has changed since that run. This removal
 does not assert that every remaining Python integration is migrated or that
 all autonomous actions are now universally audited.
+
+## Remove automatic Python workspace deletion
+
+Removed the legacy bridge startup deduplication task and both database
+helpers that deleted workspaces solely by matching filesystem path. Native
+workspace listing groups duplicate records for display; the retired deletion
+endpoint remains a 410 response. Startup must not erase unrelated workspace
+records, which can share paths across tenants or worker machines.
+
+No database rows or Redis keys are changed by this removal. Explicit authorized
+workspace deletion remains a separate operation. Existing database migration
+and configuration edits are preserved independently of this cleanup.

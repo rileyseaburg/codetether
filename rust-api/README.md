@@ -8257,7 +8257,8 @@ The duplicate database inspection endpoints for sessions, workspaces and
 workers return authenticated 410 responses pointing to the supported APIs.
 The old `/database/workspaces/deduplicate` endpoint is retired as well: it no
 longer deletes records. Use the regular workspace listing, which groups
-duplicates. The legacy Python startup cleanup remains until its own migration.
+duplicates. The legacy Python startup deletion and its database helpers are
+removed as well; starting the bridge no longer deletes duplicate-path rows.
 The Swift agent-status request now checks HTTP status before JSON decoding;
 Swift compilation is not available in this environment.
 

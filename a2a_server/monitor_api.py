@@ -39,35 +39,6 @@ def get_agent_bridge():
             _agent_bridge = AgentBridge()
             logger.info('Agent bridge initialized')
 
-            # Deduplicate workspaces on startup to clean up any stale entries
-            # This runs async in background to not block initialization
-            async def _deduplicate_on_startup():
-                try:
-                    results = await db.db_deduplicate_all_workspaces()
-                    if results:
-                        total = sum(results.values())
-                        logger.info(
-                            f'Startup deduplication: removed {total} duplicate workspace entries'
-                        )
-                except Exception as e:
-                    logger.warning(
-                        f'Failed to deduplicate workspaces on startup: {e}'
-                    )
-
-            import asyncio
-
-            try:
-                loop = asyncio.get_event_loop()
-                if loop.is_running():
-                    asyncio.create_task(_deduplicate_on_startup())
-                else:
-                    loop.run_until_complete(_deduplicate_on_startup())
-            except RuntimeError:
-                # No event loop, skip initialization
-                logger.debug(
-                    'No event loop available for startup initialization'
-                )
-
             # Set up SSE worker notification hook for task updates
             try:
                 from .worker_sse import notify_workers_of_new_task
