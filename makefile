@@ -493,6 +493,10 @@ ANNOTATION_AUTO_APPROVE ?= all
 ANNOTATION_BROWSERCTL_BASE ?= http://127.0.0.1:4478
 ANNOTATION_BROWSERCTL_TOKEN ?=
 
+.PHONY: dev-migrate
+dev-migrate: ## Apply pending database migrations with the native Rust runner
+	./scripts/migrate
+
 .PHONY: run
 run: ## Run the server locally
 	@if [ "$(RELOAD)" = "1" ]; then \

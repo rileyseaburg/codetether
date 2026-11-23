@@ -129,6 +129,17 @@ worker; repair credentials or policy and restart it. Shutdown interrupts the
 interval wait and drains any active bounded publication job. The publisher
 updates session links without taking ownership of workflow lifecycle status.
 
+## Standalone migration command
+
+`./scripts/migrate` (from the repository root) builds and runs the Rust
+`codetether-migrate` binary without Python. It supports `--dev`, `--prod`,
+`--create`, `--url URL`, and `--env-file PATH`. `make dev-migrate` uses this runner.
+The binary reads `.env` in its working directory; the wrapper sets that to the
+repository root. Shell variables take precedence, and an explicit URL overrides
+environment and database-name selectors. Database creation quotes identifiers
+and checks existence before applying the bundled migration plan. URLs are not
+printed. Connections have the same local-only transport limits as the API.
+
 ## Checks
 
 From the repository root:

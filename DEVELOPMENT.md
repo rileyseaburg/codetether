@@ -415,32 +415,34 @@ DATABASE_URL=postgresql://postgres:password@localhost:5432/a2a_server
 
 ```bash
 # Run migrations on dev database
-python scripts/migrate.py --dev
+./scripts/migrate --dev
 
 # Run migrations on prod database
-python scripts/migrate.py --prod
+./scripts/migrate --prod
 
 # Create database if it doesn't exist, then migrate
-python scripts/migrate.py --dev --create
+./scripts/migrate --dev --create
 
 # Use a specific database URL
-python scripts/migrate.py --url postgresql://user:pass@host:5432/dbname
+./scripts/migrate --url postgresql://user:pass@localhost:5432/dbname
 ```
 
 **Creating a New Database:**
 
 ```bash
 # Create dev database and run migrations
-python scripts/migrate.py --dev --create
+./scripts/migrate --dev --create
 
 # Or manually via psql
 psql -U postgres -c "CREATE DATABASE a2a_server_dev;"
-python scripts/migrate.py --dev
+./scripts/migrate --dev
 ```
 
 ### Migration Catalog
 
-All migrations live in `a2a_server/migrations/`. Apply them in order with `psql -f` or the migrate script.
+Migration SQL currently lives in `a2a_server/migrations/` and is bundled into the Rust executable at build time. Run `make dev-migrate` or `./scripts/migrate` to apply it under the migration lock; avoid applying numbered files individually. The runner requires a Rust toolchain and no Python packages. A copied `codetether-migrate` binary can run without the source tree.
+
+The runner supports Unix sockets and loopback PostgreSQL TCP connections, with optional SCRAM authentication; remote/TLS database connections are not implemented yet. It reads the root `.env` when invoked through the wrapper, with exported variables taking precedence. Quoted values and comments are supported, but `${...}` interpolation is rejected: export a resolved URL instead. `--env-file PATH` selects another file. An explicit `--url` takes precedence over both environment configuration and `--dev`/`--prod`.
 
 | Migration | Purpose |
 |-----------|---------|

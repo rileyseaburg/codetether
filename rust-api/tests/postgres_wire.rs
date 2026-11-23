@@ -6983,3 +6983,38 @@ fn exercise_forgejo_worker<A: codetether_api::postgres::conversation_runtime::Au
     setup.batch("DELETE FROM tasks WHERE id='forgejo-worker-task'; DELETE FROM sessions WHERE id='forgejo-worker-session';").unwrap();
     fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; standalone Rust migration CLI"]
+fn standalone_migration_cli_creates_and_selects_databases() {
+    use codetether_api::postgres::usage::Endpoint;
+    let db=Database::start_transport(true);
+    let Endpoint::Tcp(address)=db.endpoint() else {panic!()};
+    let folder=directory("migration-cli");let executable=folder.join("migrate");
+    fs::copy(env!("CARGO_BIN_EXE_codetether-migrate"),&executable).unwrap();
+    fs::write(folder.join(".env"),format!("A2A_DATABASE_URL='postgresql://postgres@{address}/a2a_server'\n")).unwrap();
+    let command=|| {let mut cmd=Command::new(&executable);cmd.current_dir(&folder).env_remove("DATABASE_URL").env_remove("A2A_DATABASE_URL");cmd};
+    let first=command().args(["--dev","--create"]).output().unwrap();
+    assert!(first.status.success(),"{}",String::from_utf8_lossy(&first.stderr));
+    assert!(String::from_utf8_lossy(&first.stdout).contains("Tables ("));
+    let repeat=command().args(["--dev","--create"]).output().unwrap();
+    assert!(repeat.status.success(),"{}",String::from_utf8_lossy(&repeat.stderr));
+    assert!(String::from_utf8_lossy(&repeat.stdout).contains("Migrations: 0 applied"));
+    // Explicit URLs take precedence over development/production name selection.
+    let explicit=command().args(["--url",&format!("postgresql://postgres@{address}/a2a_server_dev"),"--prod"]).output().unwrap();
+    assert!(explicit.status.success());
+    let mut admin=db.connect();
+    assert_eq!(admin.query("SELECT count(*)::text FROM pg_database WHERE datname='a2a_server'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    fs::write(folder.join(".env"),format!("A2A_DATABASE_URL=postgresql://postgres@{address}/a2a_server_dev\n")).unwrap();
+    let production=command().args(["--prod","--create"]).output().unwrap();
+    assert!(production.status.success(),"{}",String::from_utf8_lossy(&production.stderr));
+    assert_eq!(admin.query("SELECT count(*)::text FROM pg_database WHERE datname='a2a_server'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+    // An exported URL overrides the file; quoted identifiers cannot escape CREATE DATABASE.
+    let quoted=command().env("DATABASE_URL",format!("postgresql://postgres@{address}/quoted%22%3B--")).args(["--create"]).output().unwrap();
+    assert!(quoted.status.success(),"{}",String::from_utf8_lossy(&quoted.stderr));
+    assert_eq!(admin.query("SELECT datname FROM pg_database WHERE datname=$1",&[Some("quoted\";--")]).unwrap().rows[0][0].as_deref(),Some("quoted\";--"));
+    let invalid=command().args(["--url","postgresql://u:private-sentinel@192.0.2.1/db"]).output().unwrap();
+    assert!(!invalid.status.success());
+    assert!(!String::from_utf8_lossy(&invalid.stderr).contains("private-sentinel"));
+    fs::remove_dir_all(folder).unwrap();
+}

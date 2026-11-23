@@ -3,6 +3,7 @@ name = "codetether-api"
 version = "0.1.0"
 edition = "2024"
 publish = false
+default-run = "codetether-api"
 description = "CodeTether control-plane API migration, using the Rust standard library"
 
 [dependencies]

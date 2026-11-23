@@ -32,3 +32,5 @@ pub mod tasks;
 pub mod timestamp;
 pub mod workers;
 pub mod forgejo;
+#[cfg(unix)]
+pub mod migration_cli;
