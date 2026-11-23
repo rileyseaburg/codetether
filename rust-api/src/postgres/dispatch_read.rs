@@ -49,7 +49,7 @@ pub fn handle(
         )?;
         let row = one(
             &mut c,
-            "SELECT jsonb_build_object('task_id',id,'status',status,'title',title,'description',prompt,'result',result,'created_at',created_at) FROM tasks WHERE id=$1 AND tenant_id=$2",
+            "SELECT jsonb_build_object('task_id',t.id,'status',t.status,'title',t.title,'description',t.prompt,'result',t.result,'created_at',t.created_at,'event_id',CASE WHEN o.phase='accepted' THEN o.event_id END,'dispatched_via_knative',COALESCE(o.phase='accepted',false),'task_timeout_seconds',COALESCE(o.task_timeout_seconds,600),'dispatch_phase',o.phase) FROM tasks t LEFT JOIN dispatch_operations o ON o.task_id=t.id AND o.tenant_id=t.tenant_id WHERE t.id=$1 AND t.tenant_id=$2",
             &[Some(&id), Some(&tenant)],
         )?;
         command(&mut c, "ROLLBACK", Transaction::Idle)?;
@@ -64,14 +64,24 @@ pub fn handle(
                 return failure(503, "invalid_dispatch_record");
             };
             row.insert("created_at".into(), Value::String(date.isoformat()));
-            row.insert("event_id".into(), Value::Null);
-            row.insert("dispatched_via_knative".into(), Value::Bool(false));
-            row.insert("task_timeout_seconds".into(), Value::from(600_u64));
+            let phase = row.remove("dispatch_phase");
             let value = Value::Object(row);
             if crate::json::encode(&value).len() > 1024 * 1024 {
                 return failure(413, "dispatch_response_too_large");
             }
-            no_store(Response::json(200, &value))
+            let mut response = no_store(Response::json(200, &value));
+            if let Some(Value::String(phase)) = phase {
+                if !matches!(
+                    phase.as_str(),
+                    "prepared" | "sending" | "accepted" | "queued" | "unknown"
+                ) {
+                    return failure(503, "invalid_dispatch_record");
+                }
+                response
+                    .headers
+                    .push(("X-CodeTether-Dispatch-State".into(), phase));
+            }
+            response
         }
         Ok(None) => failure(404, "task_not_found"),
         Err(_) => failure(503, "dispatch_unavailable"),

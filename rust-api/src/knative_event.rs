@@ -128,7 +128,7 @@ impl Event {
         client: &LocalClient,
         path: &str,
         authorize: impl FnOnce() -> bool,
-    ) -> Result<(), Error> {
+    ) -> Result<u16, Error> {
         if !path.starts_with('/')
             || path.starts_with("//")
             || path.bytes().any(|b| b <= 32 || b >= 127 || b == b'#')
@@ -142,7 +142,7 @@ impl Event {
             .post_cloudevent(path, self.body.as_bytes())
             .map_err(|_| Error::OutcomeUnknown)?;
         if (200..300).contains(&response.status) {
-            Ok(())
+            Ok(response.status)
         } else {
             Err(Error::OutcomeUnknown)
         }
@@ -288,7 +288,7 @@ mod tests {
             assert_eq!(
                 event.publish(&client, "/tenant/task-broker", || true),
                 if status < 300 {
-                    Ok(())
+                    Ok(status)
                 } else {
                     Err(Error::OutcomeUnknown)
                 }

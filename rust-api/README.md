@@ -2932,7 +2932,31 @@ POST integration and durable publication state remain to be migrated; the
 Python publisher remains until that replacement is complete.
 
 `GET /v1/tasks/dispatch/{task_id}` is now native and requires `tasks:read` plus
-matching task tenancy. It retains the nine-field legacy response, including the
-legacy default timeout and unavailable publication metadata. Missing, foreign,
+matching task tenancy. It retains the nine-field response. Tasks without a native dispatch journal
+retain the legacy default timeout and unavailable publication metadata. Missing, foreign,
 and tenantless tasks return 404. Task metadata is not exposed. The replaced
 Python read handler is removed.
+
+Migration `070_dispatch_operations.sql` adds the native dispatch journal.
+Admission runs inside the task-creation transaction and binds the tenant/user/key
+scope to intent, backend, destination, task/event IDs, exact event bytes, and
+timeout. An autocommit admission is rejected before any write. Concurrent
+admissions return the original IDs; changed intent or destination conflicts.
+The caller must authorize the exact scope before journal access and commit task
+creation together with admission.
+
+Broker dispatch claims `prepared -> sending` durably before returning the stored
+body and destination to one sender. A pending task in the same tenant must exist.
+A 2xx acknowledgement with matching task/event IDs records `accepted` and its
+response; failures can record `unknown`. Neither `sending` nor `unknown` grants a
+new send claim. Queue completion requires a matching queued run and records its
+response in that same transaction. These records survive process restarts and
+provide the state needed by the remaining POST integration; there is no automatic
+resend or expiration of an uncertain operation.
+
+Dispatch-status reads now use the journal when present: confirmed broker event
+IDs, the recorded timeout, and `X-CodeTether-Dispatch-State` distinguish prepared,
+sending, accepted, queued, and unknown work. Legacy tasks keep their existing
+response defaults. `dispatched_via_knative` means acknowledged broker acceptance,
+not successful execution. The POST route and production sender still await
+integration with this journal.

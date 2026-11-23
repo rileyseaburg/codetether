@@ -2351,6 +2351,7 @@ fn exercise_conversation_runtime(
     exercise_automation_cancellation(db,&runtime,now);
     exercise_automation_creation(db,&runtime,now);
     exercise_dispatch_reads(db,&runtime,now);
+    exercise_dispatch_journal(db,&runtime,now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -12113,4 +12114,243 @@ fn exercise_dispatch_reads<A: codetether_api::postgres::conversation_runtime::Au
     assert_eq!(call("dispatch-read-native?tenant_id=t2", "t1").status, 422);
     c.batch("DELETE FROM tasks WHERE id IN ('dispatch-read-native','dispatch-read-global')")
         .unwrap();
+}
+
+fn exercise_dispatch_journal<A>(
+    db: &Database,
+    runtime: &codetether_api::postgres::conversation_runtime::Runtime<A>,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{
+        json::{self, Object, Value},
+        knative_event::{Event, Task},
+        postgres::{
+            dispatch_operation::{self as journal, Plan, Scope, State},
+            execution_claim::Error,
+        },
+    };
+    let config = &runtime.database;
+    fn scope(key: &str) -> Scope<'_> { Scope {
+        tenant: "t1",
+        user: "dispatch-journal-user",
+        key,
+    }}
+    let intent = Object::from([("title".into(), Value::String("Journal".into()))]);
+    let event = |id: &str| {
+        Event::task_created(
+            &format!("event-{id}"),
+            &Task {
+                id,
+                tenant: "t1",
+                user: "dispatch-journal-user",
+                title: "Journal",
+                description: "Durable dispatch test",
+                agent_type: "build",
+                model: None,
+                priority: 0,
+                timeout_seconds: 900,
+                webhook: None,
+                metadata: &Object::new(),
+            },
+            now,
+        )
+        .unwrap()
+    };
+    let mut c = db.connect();
+    c.batch("INSERT INTO users(id,email,password_hash,tenant_id) VALUES ('dispatch-journal-user','journal@example.invalid','unused','t1')").unwrap();
+    assert!(
+        journal::admit(
+            &mut c,
+            Plan {
+                scope: scope("auto"),
+                task_id: "journal-auto",
+                intent: &intent,
+                event: &event("journal-auto"),
+                broker_target: Some("gateway/broker")
+            }
+        )
+        .is_err()
+    );
+    assert_eq!(journal::inspect(config, scope("auto")).unwrap(), None);
+    let admit = |id: &str, key: &str, target: Option<&str>| {
+        let mut c = db.connect();
+        c.batch("BEGIN").unwrap();
+        let e = event(id);
+        let receipt = journal::admit(
+            &mut c,
+            Plan {
+                scope: scope(key),
+                task_id: id,
+                intent: &intent,
+                event: &e,
+                broker_target: target,
+            },
+        )
+        .unwrap();
+        if receipt.inserted {
+            c.query("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES($1,'t1','Journal','Durable dispatch test','pending')",&[Some(&receipt.task_id)]).unwrap();
+        }
+        c.batch("COMMIT").unwrap();
+        receipt
+    };
+    let admissions = std::thread::scope(|s| {
+        let a = s.spawn(|| admit("journal-a", "race", Some("gateway/broker")));
+        let b = s.spawn(|| admit("journal-b", "race", Some("gateway/broker")));
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    assert_eq!(admissions.iter().filter(|a| a.inserted).count(), 1);
+    assert_eq!(admissions[0].task_id, admissions[1].task_id);
+    let claims = std::thread::scope(|s| {
+        let a = s.spawn(|| journal::claim_send(config, scope("race")));
+        let b = s.spawn(|| journal::claim_send(config, scope("race")));
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    assert_eq!(claims.iter().filter(|r| r.is_ok()).count(), 1);
+    let delivery = claims.into_iter().find_map(Result::ok).unwrap();
+    assert_eq!(delivery.body, event(&delivery.task_id).body());
+    assert_eq!(delivery.target, "gateway/broker");
+    assert_eq!(
+        journal::inspect(config, scope("race")).unwrap(),
+        Some(State::Sending)
+    );
+    assert_eq!(
+        journal::inspect(
+            config,
+            Scope {
+                user: "other",
+                ..scope("race")
+            }
+        )
+        .unwrap(),
+        None
+    );
+    assert!(matches!(
+        journal::claim_send(
+            config,
+            Scope {
+                tenant: "t2",
+                ..scope("race")
+            }
+        ),
+        Err(Error::Conflict)
+    ));
+    let result = Object::from([
+        ("task_id".into(), Value::String(delivery.task_id.clone())),
+        ("event_id".into(), Value::String(delivery.event_id.clone())),
+    ]);
+    assert_eq!(
+        journal::accepted(config, scope("race"), 500, &result),
+        Err(Error::Invalid)
+    );
+    journal::accepted(config, scope("race"), 202, &result).unwrap();
+    assert_eq!(
+        journal::inspect(config, scope("race")).unwrap(),
+        Some(State::Accepted(result.clone()))
+    );
+    assert!(matches!(
+        journal::claim_send(config, scope("race")),
+        Err(Error::Conflict)
+    ));
+    let replay = admit("journal-unused", "race", Some("gateway/broker"));
+    assert!(!replay.inserted);
+    assert_eq!(replay.state, State::Accepted(result));
+    c.batch("BEGIN").unwrap();
+    let changed = Object::new();
+    assert!(matches!(
+        journal::admit(
+            &mut c,
+            Plan {
+                scope: scope("race"),
+                task_id: "journal-changed",
+                intent: &changed,
+                event: &event("journal-changed"),
+                broker_target: Some("gateway/broker")
+            }
+        ),
+        Err(Error::Conflict)
+    ));
+    c.batch("ROLLBACK").unwrap();
+    admit("journal-unknown", "unknown", Some("gateway/broker"));
+    journal::claim_send(config, scope("unknown")).unwrap();
+    journal::unknown(config, scope("unknown")).unwrap();
+    assert_eq!(
+        journal::inspect(config, scope("unknown")).unwrap(),
+        Some(State::Unknown)
+    );
+    assert!(journal::claim_send(config, scope("unknown")).is_err());
+    admit("journal-queue", "queue", None);
+    assert!(journal::claim_send(config, scope("queue")).is_err());
+    c.batch("BEGIN").unwrap();
+    let queued = Object::from([("task_id".into(), Value::String("journal-queue".into()))]);
+    assert_eq!(
+        journal::queued(&mut c, scope("queue"), &queued),
+        Err(Error::Conflict)
+    );
+    c.batch("INSERT INTO task_runs(id,task_id,tenant_id,user_id,status) VALUES ('journal-run','journal-queue','t1','dispatch-journal-user','queued')").unwrap();
+    journal::queued(&mut c, scope("queue"), &queued).unwrap();
+    c.batch("COMMIT").unwrap();
+    assert_eq!(
+        journal::inspect(config, scope("queue")).unwrap(),
+        Some(State::Queued(queued))
+    );
+    c.batch("BEGIN").unwrap();
+    journal::admit(
+        &mut c,
+        Plan {
+            scope: scope("rollback"),
+            task_id: "journal-rollback",
+            intent: &intent,
+            event: &event("journal-rollback"),
+            broker_target: None,
+        },
+    )
+    .unwrap();
+    c.batch("ROLLBACK").unwrap();
+    assert_eq!(journal::inspect(config, scope("rollback")).unwrap(), None);
+    struct Identity;
+    impl codetether_api::policy::access::IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, codetether_api::protocol::rpc::tasks::AccessError> {
+            Ok(Object::from([
+                (
+                    "user_id".into(),
+                    Value::String("dispatch-journal-user".into()),
+                ),
+                ("tenant_id".into(), Value::String("t1".into())),
+                (
+                    "roles".into(),
+                    Value::Array(vec![Value::String("viewer".into())]),
+                ),
+                ("auth_source".into(), Value::String("keycloak".into())),
+            ]))
+        }
+    }
+    let response = codetether_api::postgres::dispatch_read::handle(
+        &codetether_api::http::Request {
+            method: "GET".into(),
+            target: format!("/v1/tasks/dispatch/{}", delivery.task_id),
+            headers: vec![],
+            body: vec![],
+            trailers: vec![],
+        },
+        &Identity,
+        codetether_api::postgres::loop_http::Services {
+            database: config,
+            opa: &runtime.opa,
+            roles: &runtime.roles,
+        },
+    );
+    assert_eq!(response.status, 200);
+    assert!(
+        response
+            .headers
+            .contains(&("X-CodeTether-Dispatch-State".into(), "accepted".into()))
+    );
+    let Value::Object(body) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(body["dispatched_via_knative"], Value::Bool(true));
+    assert_eq!(body["event_id"], Value::String(delivery.event_id));
+    assert_eq!(body["task_timeout_seconds"], Value::from(900_u64));
+    c.batch("DELETE FROM dispatch_operations WHERE user_id='dispatch-journal-user'; DELETE FROM task_runs WHERE id='journal-run'; DELETE FROM tasks WHERE id LIKE 'journal-%'; DELETE FROM users WHERE id='dispatch-journal-user'").unwrap();
 }

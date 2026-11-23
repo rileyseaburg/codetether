@@ -701,3 +701,5 @@ mod automation_input;
 pub mod automation_create;
 
 pub mod dispatch_read;
+
+pub mod dispatch_operation;
