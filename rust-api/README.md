@@ -241,6 +241,23 @@ or invalid remote PRs do not permanently hold up newer candidates. Each result
 is reported independently. Startup wiring and fix completion handling remain
 unfinished.
 
+## GitHub merge evidence
+
+`github::merge_gates` evaluates review feedback and CI snapshots without making
+network calls or granting merge permission. Feedback must describe an open,
+non-draft PR with a complete thread scan and no unresolved current threads or
+changes-requested decision. Missing or malformed fields block the gate.
+
+CI inputs must be complete, latest-per-context/check snapshots for the admitted
+commit. Statuses must succeed; check runs must match that commit and complete
+with success, neutral, or skipped conclusions. An empty but complete CI snapshot
+retains the existing policy. Repository merge methods must be explicitly enabled;
+the configured method is honored, otherwise preference is squash, rebase, merge.
+Unlike the Python default, missing method settings do not imply permission.
+These checks still need remote fetching, provenance/authorization, exact-head
+merge execution, and durable outcome handling before the Python merge path can
+be removed. GitHub branch protection remains authoritative.
+
 ## Agent provenance verifier
 
 `provenance::verify` implements the local Agent Provenance Framework checks

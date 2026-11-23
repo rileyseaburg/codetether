@@ -19,3 +19,5 @@ pub mod review_result;
 pub mod review_verify;
 
 pub mod fix_plan;
+
+pub mod merge_gates;
