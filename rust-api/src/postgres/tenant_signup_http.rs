@@ -16,6 +16,7 @@ pub const PATH: &str = "/v1/tenants/signup";
 #[derive(Clone, Copy)]
 pub struct Config<'a> {
     pub realm: Realm<'a>,
+    pub dns: Option<super::tenant_signup_stored::Dns<'a>>,
     pub public_keycloak_origin: &'a str,
 }
 fn failure(status: u16, detail: &str) -> Response {
@@ -114,6 +115,7 @@ pub fn handle(
             services,
             &version,
             config.realm,
+            config.dns,
             |actual| {
                 reservation.matches(actual)
                     && actual.input.org_name == proposed.input.org_name
@@ -149,11 +151,16 @@ pub fn handle(
                         )),
                     ),
                     ("spa_client_id".into(), Value::String(format!("{slug}-spa"))),
-                    ("instance_url".into(), Value::Null),
+                    (
+                        "instance_url".into(),
+                        row.get("instance_url").cloned().unwrap_or(Value::Null),
+                    ),
                     ("instance_namespace".into(), Value::Null),
                     (
                         "provisioning_status".into(),
-                        Value::String("identity_ready".into()),
+                        row.get("provisioning_status")
+                            .cloned()
+                            .unwrap_or_else(|| Value::String("identity_ready".into())),
                     ),
                 ]),
             )

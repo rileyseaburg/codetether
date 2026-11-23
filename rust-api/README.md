@@ -6064,12 +6064,12 @@ confirmed DNS record ID. HTTP rejection is not proof that an upstream write had
 no effect. Nothing is retried automatically, including connection failures or
 malformed success receipts.
 
-**Not yet connected to tenant provisioning startup.** The calling workflow must
-journal attempts and serialize every writer to a shared tunnel: Cloudflare's
-configuration update replaces the configuration and this adapter provides no
-cross-process lock or compare-and-set guarantee. Unknown outcomes require
-reconciliation before another write. The existing Python provisioning caller
-and DNS module remain until that workflow is migrated. The native loopback
+The configured native signup route uses the journaled coordinator described
+below. Every writer must share its coordination convention: Cloudflare's update
+replaces the configuration, and the transport adapter alone provides no locking
+or compare-and-set guarantee. Unknown outcomes require reconciliation before
+another write. The Python provisioning caller and DNS module remain while their
+legacy workflow and deployment cutover are still in use. The native loopback
 integration tests cover setup, record reuse, removal, ownership conflicts,
 permission revocation, uncertain writes, and preservation of unrelated settings.
 
@@ -6291,8 +6291,8 @@ tenant. Enrollment and realm provisioning are separate durable stages; failure
 after enrollment retains the pending user for recovery.
 
 The configured native HTTP route uses this service through the retained-bundle
-workflow described below. The Python signup route remains while DNS/instance
-stages and deployment cutover are unfinished.
+workflow described below. The Python signup route remains while dedicated
+instance provisioning and deployment cutover are unfinished.
 The focused PostgreSQL provisioning test covers enrollment rollback, concurrent
 replay, account conflicts, and the complete Vault-backed signup service flow.
 
@@ -6407,9 +6407,10 @@ SPA client, and login URL fields. Unknown write/commit outcomes return 503 and
 instruct callers to retry with the same key.
 
 The runtime mounts this adapter with the configuration below. The handler's
-repeated policy callback is for authorization; admission counts a request once. DNS and
-instance stages remain separate; current success reports `identity_ready` with
-null instance fields, rather than claiming an instance was deployed. The focused
+repeated policy callback is for authorization; admission counts a request once.
+Dedicated instance deployment remains separate. Without DNS configuration, success reports
+`identity_ready` with null instance fields. Confirmed DNS setup returns the shared
+URL and `shared` status. The focused
 PostgreSQL test exercises the handler's complete flow, identical replay, password
 mismatch, and invalid HTTP headers using mock Vault/Keycloak transports.
 
@@ -6462,7 +6463,7 @@ assumptions about forwarded IP headers. Database failures deny admission.
 Validation covers configuration rejection, disabled routing through the real
 application host, configured signup with mock OPA/Vault/Keycloak, CORS preflight,
 policy denial, shared quota concurrency, expiry, and commit failure. This does
-not complete DNS/instance provisioning or the deployment switch from Python.
+not complete dedicated instance provisioning or the deployment switch from Python.
 
 ### Recoverable tenant DNS setup
 
@@ -6489,5 +6490,42 @@ conflicts. This is operation recovery, not continuous drift monitoring.
 Cloudflare transport tests cover read-only inspection, and the focused PostgreSQL
 provisioning test covers concurrent identical setup, failed reservation commits,
 unknown writes, partial recovery, shared-tunnel blocking, and eventual read-only
-confirmation. The signup route still needs optional DNS configuration and a call
-to this stage before it can advertise a tenant URL. No live DNS was changed.
+confirmation. The configured signup route invokes this stage before advertising its shared
+tenant URL. No live DNS was changed during validation.
+
+
+### Optional signup DNS configuration
+
+Add a `dns` object to the signup configuration to enable the journaled Cloudflare
+stage after identity provisioning. Omitting it or setting it to null leaves DNS
+disabled. Every configured field is required; no production identifiers or
+credentials are inferred:
+
+```json
+"dns": {
+  "address": "127.0.0.1:8090",
+  "token_file": "/run/secrets/cloudflare-gateway-token",
+  "zone": "configured-zone-id",
+  "account": "configured-account-id",
+  "tunnel": "configured-tunnel-id",
+  "domain": "example.test",
+  "service": "https://ingress.local:443",
+  "no_tls_verify": false
+}
+```
+
+The loopback gateway must authenticate and protect its Cloudflare upstream.
+The DNS domain may differ from the identity realm domain. OPA receives the
+configured DNS intent alongside the signup resource, and its decision is
+rechecked during DNS work. Secrets are not included in policy input.
+
+Only a confirmed DNS/tunnel operation produces `instance_url` with the tenant
+hostname and `provisioning_status: "shared"`. This URL targets the configured
+shared service; it does not mean a dedicated Kubernetes instance was created.
+An uncertain DNS write returns an error without advertising a URL. Retrying the
+same signup key reuses the existing identity and inspects the DNS operation;
+it does not recreate the realm or repeat uncertain DNS/tunnel writes.
+
+The PostgreSQL HTTP integration test runs with DNS disabled, enabled, and an
+injected lost tunnel-write response. It checks exactly one realm import, CNAME
+creation, and tunnel update, followed by read-only recovery of the lost receipt.

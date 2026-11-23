@@ -19,6 +19,11 @@ pub struct Realm<'a> {
     pub web_origins: &'a [&'a str],
     pub mobile_redirects: &'a [&'a str],
 }
+#[derive(Clone, Copy)]
+pub struct Dns<'a> {
+    pub config: &'a crate::cloudflare::Config,
+    pub client: &'a crate::http::client::LocalClient,
+}
 fn vault_error(error: vault::Error) -> Error {
     match error {
         vault::Error::Invalid => Error::Invalid,
@@ -34,6 +39,7 @@ pub fn run(
     services: Services<'_>,
     version: &Version,
     realm: Realm<'_>,
+    dns: Option<Dns<'_>>,
     mut authorize: impl FnMut(&Attempt) -> bool,
     mut authorize_secret: impl FnMut(&Version) -> bool,
 ) -> Result<Object, Error> {
@@ -90,7 +96,7 @@ pub fn run(
         api_secret_version: &reference,
     };
     tenant_signup::prepare(services.database, &import, request, &mut allowed)?;
-    tenant_provisioning::run_service_account(
+    let mut result = tenant_provisioning::run_service_account(
         services.database,
         &import,
         request,
@@ -100,6 +106,26 @@ pub fn run(
             client_id: services.service_client,
             secret,
         },
-        allowed,
-    )
+        &mut allowed,
+    )?;
+    if let Some(dns) = dns {
+        super::tenant_dns::setup(
+            services.database,
+            dns.config,
+            dns.client,
+            &attempt.slug,
+            &attempt.tenant_id,
+            &mut allowed,
+        )?;
+        let hostname = dns
+            .config
+            .hostname(&attempt.slug, &attempt.tenant_id)
+            .map_err(|_| Error::Invalid)?;
+        result.insert(
+            "instance_url".into(),
+            Value::String(format!("https://{hostname}")),
+        );
+        result.insert("provisioning_status".into(), Value::String("shared".into()));
+    }
+    Ok(result)
 }

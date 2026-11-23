@@ -11,7 +11,12 @@ use crate::{
     tenant_signup::Plan,
     vault::{Store, Version},
 };
+struct Dns {
+    config: crate::cloudflare::Config,
+    client: LocalClient,
+}
 pub struct Settings {
+    dns: Option<Dns>,
     vault: Store,
     keycloak: LocalClient,
     service_secret: Version,
@@ -140,6 +145,10 @@ fn handle_admitted(
         },
         tenant_signup_http::Config {
             public_keycloak_origin: &s.public_keycloak_origin,
+            dns: s.dns.as_ref().map(|d| super::tenant_signup_stored::Dns {
+                config: &d.config,
+                client: &d.client,
+            }),
             realm: Realm {
                 domain: &s.domain,
                 web_redirects: &redirects,
@@ -151,6 +160,13 @@ fn handle_admitted(
             if !s.plans.contains(&attempt.input.plan) {
                 return false;
             }
+            let dns = match &s.dns {
+                Some(d) => match d.config.intent(&attempt.slug, &attempt.tenant_id) {
+                    Ok(v) => Value::Object(v),
+                    Err(_) => return false,
+                },
+                None => Value::Null,
+            };
             let input = Object::from([
                 ("action".into(), Value::String("auth:register".into())),
                 (
@@ -173,6 +189,7 @@ fn handle_admitted(
                             Value::String(attempt.input.plan.as_str().into()),
                         ),
                         ("domain".into(), Value::String(s.domain.clone())),
+                        ("dns".into(), dns),
                     ])),
                 ),
             ]);

@@ -69,7 +69,7 @@ impl Config {
             no_tls_verify,
         })
     }
-    fn hostname(&self, subdomain: &str, tenant: &str) -> Result<String, Error> {
+    pub(crate) fn hostname(&self, subdomain: &str, tenant: &str) -> Result<String, Error> {
         if !label(subdomain)
             || tenant.is_empty()
             || tenant.len() > 255

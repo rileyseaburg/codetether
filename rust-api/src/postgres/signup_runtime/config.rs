@@ -34,7 +34,10 @@ impl Settings {
             "allowed_plans",
             "requests_per_minute",
         ];
-        if o.len() != fields.len() || o.keys().any(|k| !fields.contains(&k.as_str())) {
+        if fields.iter().any(|k| !o.contains_key(*k))
+            || o.keys()
+                .any(|k| !fields.contains(&k.as_str()) && k != "dns")
+        {
             return Err(());
         }
         let text = |k| match o.get(k) {
@@ -136,7 +139,58 @@ impl Settings {
         if !(1..=10000).contains(&limit) {
             return Err(());
         }
+        let dns = match o.get("dns") {
+            None | Some(Value::Null) => None,
+            Some(Value::Object(d)) => {
+                let names = [
+                    "address",
+                    "token_file",
+                    "zone",
+                    "account",
+                    "tunnel",
+                    "domain",
+                    "service",
+                    "no_tls_verify",
+                ];
+                if d.len() != names.len() || d.keys().any(|k| !names.contains(&k.as_str())) {
+                    return Err(());
+                }
+                let text = |k| match d.get(k) {
+                    Some(Value::String(s)) if !s.is_empty() => Ok(s.clone()),
+                    _ => Err(()),
+                };
+                let address: std::net::SocketAddr = text("address")?.parse().map_err(|_| ())?;
+                if address.port() == 0 {
+                    return Err(());
+                }
+                let path = text("token_file")?;
+                if !Path::new(&path).is_absolute() {
+                    return Err(());
+                }
+                let token = read(Path::new(&path))?;
+                let client = LocalClient::new(address, Duration::from_secs(15))
+                    .map_err(|_| ())?
+                    .with_bearer(token.trim_end_matches(['\r', '\n']))
+                    .map_err(|_| ())?;
+                let no_tls_verify = match d.get("no_tls_verify") {
+                    Some(Value::Bool(v)) => *v,
+                    _ => return Err(()),
+                };
+                let config = crate::cloudflare::Config::new(
+                    text("zone")?,
+                    text("account")?,
+                    text("tunnel")?,
+                    text("domain")?,
+                    text("service")?,
+                    no_tls_verify,
+                )
+                .map_err(|_| ())?;
+                Some(Dns { config, client })
+            }
+            _ => return Err(()),
+        };
         Ok(Self {
+            dns,
             vault,
             keycloak,
             service_secret,
@@ -184,5 +238,56 @@ mod tests {
             );
         }
         assert!(Settings::parse(&valid(), |_| Err(())).is_err());
+    }
+}
+
+#[cfg(test)]
+mod dns_tests {
+    use super::*;
+    #[test]
+    fn optional_dns_requires_explicit_valid_destinations_and_credentials() {
+        let raw = r#"{"vault_address":"127.0.0.1:8200","vault_token_file":"/fixture/token","vault_mount":"secret","keycloak_address":"127.0.0.1:8080","keycloak_gateway_token_file":"/fixture/gateway","service_secret_version":"/v1/secret/data/service/keycloak?version=1","service_realm":"master","service_client":"provisioner","domain":"example.test","public_keycloak_origin":"https://auth.example.test","web_redirects":["https://app.example.test/callback"],"web_origins":["https://app.example.test"],"mobile_redirects":["codetether://callback/app"],"allowed_plans":["free"],"requests_per_minute":10}"#;
+        let Value::Object(mut root) = json::parse(raw).unwrap() else {
+            panic!()
+        };
+        let Value::Object(dns)=json::parse(r#"{"address":"127.0.0.1:8090","token_file":"/fixture/cloudflare","zone":"zone","account":"account","tunnel":"tunnel","domain":"example.test","service":"https://ingress.local","no_tls_verify":false}"#).unwrap() else {panic!()};
+        root.insert("dns".into(), Value::Object(dns.clone()));
+        assert!(
+            Settings::parse(&json::encode(&Value::Object(root.clone())), |_| Ok(
+                "synthetic-token".into()
+            ))
+            .unwrap()
+            .dns
+            .is_some()
+        );
+        for (key, value) in [
+            ("address", "192.168.50.1:8090"),
+            ("address", "127.0.0.1:0"),
+            ("token_file", "relative"),
+            ("zone", "../wrong"),
+            ("domain", "wrong/path"),
+            ("service", "file:///tmp/private"),
+            ("no_tls_verify", "false"),
+        ] {
+            let mut bad = dns.clone();
+            bad.insert(key.into(), Value::String(value.into()));
+            root.insert("dns".into(), Value::Object(bad));
+            assert!(
+                Settings::parse(&json::encode(&Value::Object(root.clone())), |_| Ok(
+                    "synthetic-token".into()
+                ))
+                .is_err(),
+                "{key}"
+            );
+        }
+        root.insert("dns".into(), Value::Null);
+        assert!(
+            Settings::parse(&json::encode(&Value::Object(root)), |_| Ok(
+                "synthetic-token".into()
+            ))
+            .unwrap()
+            .dns
+            .is_none()
+        );
     }
 }
