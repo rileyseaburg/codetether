@@ -66,7 +66,6 @@ from .tenant_api import router as tenant_router
 from .billing_api import router as billing_router
 from .billing_webhooks import billing_webhook_router
 from .user_auth import router as user_auth_router
-from .token_billing_api import router as token_billing_router
 from .ralph_api import ralph_router
 from .okr_api import okr_router
 
@@ -675,10 +674,6 @@ class A2AServer:
 
         self.app.include_router(forgejo_webhook_router)
         logger.info('Forgejo webhook route mounted at /v1/webhooks/forgejo')
-
-        # Include token billing API routes for per-token usage tracking
-        self.app.include_router(token_billing_router)
-        logger.info('Token billing API router mounted at /v1/token-billing')
 
         # Include user authentication and billing routes (mid-market individual users)
         self.app.include_router(user_auth_router)

@@ -8270,6 +8270,30 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
     let row=connection.query("SELECT token_balance_micro_cents::text,tokens_as_of::text FROM tenants WHERE id='t1'",&[]).unwrap();
     assert_eq!(row.rows[0],vec![Some("9223372036854775807".into()),None]);
     connection.batch("UPDATE tenants SET token_balance_micro_cents=0 WHERE id='t1'").unwrap();
+    let budget = || {
+        let response=runtime.handle(&request("/v1/token-billing/budget"),now).unwrap();
+        assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+        let Value::Object(result)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else {panic!()}; result
+    };
+    connection.batch("UPDATE tenants SET billing_model='prepaid',token_balance_micro_cents=0,monthly_spend_limit_cents=NULL WHERE id='t1'").unwrap();
+    assert_eq!(budget()["allowed"],Value::Bool(false));
+    connection.batch("UPDATE tenants SET token_balance_micro_cents=1234500 WHERE id='t1'").unwrap();
+    let result=budget();
+    assert_eq!(result["allowed"],Value::Bool(true));
+    assert_eq!(json::encode(&result["balance_dollars"]).parse::<f64>().unwrap(),1.2345);
+    assert_eq!(result["monthly_limit_dollars"],Value::Null);
+    connection.batch("UPDATE tenants SET billing_model='subscription',monthly_spend_limit_cents=0 WHERE id='t1'; INSERT INTO token_usage(tenant_id,provider,model,cost_micro_cents,created_at) VALUES ('t1','budget-test','model',1000000,NOW())").unwrap();
+    let result=budget();
+    assert_eq!(result["allowed"],Value::Bool(false));
+    assert_eq!(json::encode(&result["monthly_limit_dollars"]).parse::<f64>().unwrap(),0.0);
+    assert_eq!(result["billing_model"],Value::String("subscription".into()));
+    let expected=connection.query("SELECT COALESCE(SUM(cost_micro_cents),0)::text FROM token_usage WHERE tenant_id='t1' AND created_at>=date_trunc('month',NOW() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'",&[]).unwrap();
+    assert_eq!(json::encode(&result["monthly_spend_dollars"]).parse::<f64>().unwrap(),expected.rows[0][0].as_ref().unwrap().parse::<f64>().unwrap()/1000000.0);
+    let mut invalid=request("/v1/token-billing/budget?tenant_id=t2");
+    assert_eq!(runtime.handle(&invalid,now).unwrap().status,422);
+    invalid.target="/v1/token-billing/budget".into();invalid.headers.clear();
+    assert_eq!(runtime.handle(&invalid,now).unwrap().status,401);
+    connection.batch("DELETE FROM token_usage WHERE provider='budget-test'; UPDATE tenants SET billing_model='subscription',token_balance_micro_cents=0,monthly_spend_limit_cents=NULL WHERE id='t1'").unwrap();
     let breakdown = read("/v1/finops/cost-breakdown");
     assert_eq!(breakdown.len(), 1);
     let Value::Object(row) = &breakdown[0] else {

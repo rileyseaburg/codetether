@@ -1204,3 +1204,12 @@ arithmetic. Invalid input returns 422; database errors, including balance
 overflow, return 503 without partially updating the account. Repeated successful
 requests grant credits again, as in the original API. The Python route, models,
 service method, and superseded mocked test are removed.
+
+`GET /v1/token-billing/budget` is native and requires `billing:read`. It calls
+`check_token_budget` with a UTC database session, preserving that function's
+prepaid and monthly-limit rules and returning exact decimal dollar fields.
+Zero limits remain zero, and null limits remain unlimited. This status lookup
+is not a balance reservation; task admission separately uses the FinOps guard.
+Dependency failures return 503. All token-billing API routes are now native;
+`a2a_server/token_billing_api.py` and its Python router registration are removed.
+Internal Python billing-service callers still remain to migrate.
