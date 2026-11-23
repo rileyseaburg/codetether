@@ -166,7 +166,16 @@ impl<I: IdentityVerifier, E: Executor> Executor for Durable<'_, '_, I, E> {
             let data = json::encode(&data);
             one(&mut c,"WITH updated AS (UPDATE marketing_automation_actions SET status=$3,result=$4::jsonb,completed_at=now() WHERE run_id=$1 AND action=$2 AND status='started' RETURNING run_id) SELECT to_jsonb(updated) FROM updated",&[Some(self.id),Some(step.action.name()),Some(status),Some(&data)])?.ok_or(Error::Conflict)?;
             let audit = format!("automation:{}:{}", self.id, step.action.name());
-            one(&mut c,"WITH added AS (INSERT INTO autonomous_decisions(id,tenant_id,user_id,source,decision_type,description,decision_data,outcome) VALUES($1,$2,$3,'marketing_automation',$4,'Marketing automation action',$5::jsonb,$6) RETURNING id) SELECT to_jsonb(added) FROM added",&[Some(&audit),Some(&self.owner.0),Some(&self.owner.1),Some(step.action.name()),Some(&data),Some(if status=="success"{"success"}else{"failed"})])?.ok_or(Error::Unavailable)?;
+            let decision_type = match (step.action, status == "success") {
+                (Action::FetchReport, true) => "report_fetched",
+                (Action::FetchReport, false) => "report_fetch_failed",
+                (Action::AdSync { .. }, true) => "ad_sync_complete",
+                (Action::AdSync { .. }, false) => "ad_sync_failed",
+                (Action::GenerateVideo { .. }, true) => "video_generated",
+                (Action::GenerateVideo { .. }, false) => "video_generation_failed",
+                _ => step.action.name(),
+            };
+            one(&mut c,"WITH added AS (INSERT INTO autonomous_decisions(id,tenant_id,user_id,source,decision_type,description,decision_data,outcome) VALUES($1,$2,$3,'marketing_automation',$4,'Marketing automation action',$5::jsonb,$6) RETURNING id) SELECT to_jsonb(added) FROM added",&[Some(&audit),Some(&self.owner.0),Some(&self.owner.1),Some(decision_type),Some(&data),Some(if status=="success"{"success"}else{"failed"})])?.ok_or(Error::Unavailable)?;
             commit(&mut c)
         })();
         if finish.is_err() {

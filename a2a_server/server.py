@@ -453,25 +453,6 @@ class A2AServer:
             except Exception:
                 pass
 
-        # Start marketing automation service
-        @self.app.on_event('startup')
-        async def start_marketing():
-            try:
-                from .marketing_automation import start_marketing_automation
-
-                await start_marketing_automation()
-            except Exception as e:
-                logger.warning(f'Failed to start marketing automation: {e}')
-
-        @self.app.on_event('shutdown')
-        async def stop_marketing():
-            try:
-                from .marketing_automation import stop_marketing_automation
-
-                await stop_marketing_automation()
-            except Exception:
-                pass
-
         # Start marketing loop
         @self.app.on_event('startup')
         async def start_marketing_loop():

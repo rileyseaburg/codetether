@@ -656,3 +656,5 @@ pub mod marketing_automation;
 pub mod marketing_worker;
 
 pub mod marketing_status;
+
+pub mod marketing_rules;

@@ -2365,3 +2365,19 @@ The final Python proactive API module and its router registration are removed.
 The marketing automation background service remains until native rule-event
 delivery is connected. PostgreSQL/OPA integration verifies persisted quota
 reporting, viewer denial, and the enabled-but-halted worker response.
+
+
+The autonomous marketing loop is now fully native: its Python service, startup/
+shutdown handlers, and superseded tests are removed. The worker dispatches
+persisted `marketing.roas_low` payloads before and after each cycle. Only rules
+owned by the recorded run tenant and targeting that tenant's workspaces qualify.
+Event receipts commit with the rule task, so replay does not create duplicate
+tasks. The global-admin service identity is rechecked during dispatch. Pending
+events remain in the database across restarts; a bounded cursor drains them over
+successive polls. Existing marketing audit event names are retained.
+
+PostgreSQL/OPA coverage verifies owning-rule delivery, cross-tenant and wrong-
+workspace exclusion, and replay suppression. Together with the cycle, quota,
+worker, HTTP-action and status tests, this replaces the Python automation tests.
+No live advertising campaigns were launched during validation. Native automation
+still requires its explicit enable flag and gateway/service credentials.

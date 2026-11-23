@@ -2327,6 +2327,7 @@ fn exercise_conversation_runtime(
     exercise_billing_worker(db, &mut runtime);
     exercise_conversion_forward(db, &runtime.database, now);
     exercise_conversion_rules(db, &runtime, now);
+    exercise_marketing_rules(db, &runtime, now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -10875,4 +10876,29 @@ fn exercise_marketing_worker<A>(db:&Database,runtime:&codetether_api::postgres::
     assert_eq!(local.loops.stop_marketing().unwrap().unwrap().halted,Some(Error::OutcomeUnknown));
     assert!(local.loops.marketing_status().unwrap().is_none());
     db.connect().batch("DELETE FROM marketing_automation_actions WHERE run_id IN (SELECT id FROM marketing_automation_runs WHERE actor_id='marketing-worker-admin'); DELETE FROM marketing_automation_runs WHERE actor_id='marketing-worker-admin'; DELETE FROM autonomous_decisions WHERE source='marketing_automation' AND user_id='marketing-worker-admin'; DELETE FROM marketing_automation_quota").unwrap();
+}
+
+fn exercise_marketing_rules<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{self,Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{marketing_rules::{batch,Cursor},execution_claim::Error}};
+    struct Identity(&'static str);
+    impl IdentityVerifier for Identity {
+        fn verify(&self)->Result<Object,AccessError>{
+            let Value::Object(mut value)=json::parse(r#"{"user_id":"marketing-service","roles":[],"tenant_id":"t2","auth_source":"keycloak","scopes":[]}"#).unwrap() else {panic!()};
+            value.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(value)
+        }
+    }
+    let mut conn=db.connect();
+    conn.batch(r#"INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action,cooldown_seconds) VALUES
+    ('marketing-owned','t1','Owned','event','{"event_type":"marketing.roas_low","filter":{"roas":1}}','{"codebase_id":"w1","prompt":"Inspect conversion"}',0),
+    ('marketing-foreign','t2','Foreign','event','{"event_type":"marketing.roas_low"}','{"codebase_id":"w2","prompt":"Must not run"}',0),
+    ('marketing-mismatch','t1','Wrong workspace','event','{"event_type":"marketing.roas_low"}','{"codebase_id":"w2","prompt":"Must not run"}',0);"#).unwrap();
+    conn.query("INSERT INTO marketing_automation_runs(id,tenant_id,actor_id,started_at,status,result) VALUES ('marketing-rule-event','t1','marketing-service',$1::timestamptz,'completed','{\"low_roas_event\":{\"roas\":1.00,\"conversions\":10,\"spend_dollars\":50,\"campaigns_synced\":2}}')",&[Some(&now.isoformat())]).unwrap();
+    let mut cursor=Cursor::default();
+    assert!(matches!(batch(runtime,&Identity("viewer"),now,&mut cursor),Err(Error::Forbidden)));
+    let report=batch(runtime,&Identity("admin"),now,&mut cursor).unwrap();
+    assert_eq!(report.evaluated,1);assert_eq!(report.created,1);assert_eq!(report.failed,0);
+    assert_eq!(batch(runtime,&Identity("admin"),now,&mut cursor).unwrap().created,0);
+    assert_eq!(batch(runtime,&Identity("admin"),now,&mut cursor).unwrap().created,0);
+    assert_eq!(conn.query("SELECT rule_id FROM rule_event_receipts WHERE event_id='marketing-rule-event'",&[]).unwrap().rows,vec![vec![Some("marketing-owned".into())]]);
+    conn.batch("DELETE FROM autonomous_decisions WHERE task_id IN (SELECT id FROM tasks WHERE metadata->>'rule_id'='marketing-owned'); DELETE FROM tasks WHERE metadata->>'rule_id'='marketing-owned'; DELETE FROM agent_rule_runs WHERE rule_id='marketing-owned'; DELETE FROM rule_event_receipts WHERE event_id='marketing-rule-event'; DELETE FROM agent_rules WHERE id IN ('marketing-owned','marketing-foreign','marketing-mismatch'); DELETE FROM marketing_automation_runs WHERE id='marketing-rule-event'").unwrap();
 }

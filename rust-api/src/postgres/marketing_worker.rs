@@ -35,6 +35,7 @@ impl Options {
 }
 #[derive(Clone, Debug, Default)]
 pub struct Status {
+    pub rules_created: u64,
     pub cycles: u64,
     pub last_run: Option<String>,
     pub last_result: Option<Value>,
@@ -73,13 +74,18 @@ impl Worker {
         let (stop, receiver) = mpsc::channel();
         let thread=thread::Builder::new().name("marketing-automation".into()).spawn(move||{
             if !options.initial_delay.is_zero()&&!matches!(receiver.recv_timeout(options.initial_delay),Err(mpsc::RecvTimeoutError::Timeout)){return;}
+            let mut event_cursor=super::marketing_rules::Cursor::default();
             loop{
                 if !matches!(receiver.try_recv(),Err(mpsc::TryRecvError::Empty)){return;}
                 let result=(||{
                     let id=Uuid::generate().map_err(|_|Error::Unavailable)?.hyphenated();
                     let now=Timestamp::now_naive_utc().map_err(|_|Error::Unavailable)?;
                     {let mut status=shared.lock().map_err(|_|Error::Unavailable)?;status.last_run=Some(id.clone());}
-                    marketing_automation::run(Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},identity.as_ref(),&id,options.max_videos,&now,&mut executor)
+                    let before=super::marketing_rules::batch(&runtime,identity.as_ref(),&now,&mut event_cursor)?;
+                    let value=marketing_automation::run(Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},identity.as_ref(),&id,options.max_videos,&now,&mut executor)?;
+                    let after=super::marketing_rules::batch(&runtime,identity.as_ref(),&Timestamp::now_naive_utc().map_err(|_|Error::Unavailable)?,&mut event_cursor)?;
+                    {let mut status=shared.lock().map_err(|_|Error::Unavailable)?;status.rules_created=status.rules_created.saturating_add(before.created).saturating_add(after.created);}
+                    Ok(value)
                 })();
                 let Ok(mut status)=shared.lock()else{return;};status.cycles=status.cycles.saturating_add(1);
                 match result{
