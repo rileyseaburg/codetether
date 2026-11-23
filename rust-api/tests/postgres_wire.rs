@@ -2134,8 +2134,9 @@ fn exercise_conversation_runtime(
     let calls = Arc::new(AtomicUsize::new(0));
     let published = Arc::new(std::sync::Mutex::new(Vec::new()));
     let events = published.clone();
-    let runtime = Runtime {
-        execution_publisher: Box::new(move |task: &codetether_api::execution::AgentTask| {
+    let mut runtime = Runtime {
+        loops: Default::default(),
+        execution_publisher: Arc::new(move |task: &codetether_api::execution::AgentTask| {
             events.lock().unwrap().push(task.clone());
             Err(())
         }),
@@ -2165,6 +2166,9 @@ fn exercise_conversation_runtime(
         local_bearer: None,
         local_runtime: None,
     };
+    let loop_identity=Identity(runtime.authentication.user.clone());
+    exercise_runtime_loops(db,&mut runtime,&loop_identity,now);
+    published.lock().unwrap().clear();
     let worker_connections = runtime.workers.clone();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -4234,4 +4238,60 @@ fn exercise_loop_worker(db: &Database, workspace: codetether_api::conversations:
     assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE id=$1",&[Some(&attempt.task_id)]).unwrap().rows,vec![vec![Some("0".into())]]);
     assert_eq!(probe.query("SELECT count(*)::text FROM perpetual_loop_iterations WHERE id=$1",&[Some(&attempt.iteration_id)]).unwrap().rows,vec![vec![Some("0".into())]]);
     probe.batch("DROP TRIGGER reject_poll_loop ON perpetual_loops; DROP FUNCTION reject_poll_loop();").unwrap();
+}
+
+fn exercise_runtime_loops<A>(db: &Database, runtime: &mut codetether_api::postgres::conversation_runtime::Runtime<A>, identity: &impl codetether_api::policy::access::IdentityVerifier, now: &codetether_api::timestamp::Timestamp) {
+    use codetether_api::{postgres::{loop_worker::Options, execution_claim::Error}, workers::Registration};
+    struct Denied;
+    impl codetether_api::policy::access::IdentityVerifier for Denied {
+        fn verify(&self)->Result<codetether_api::json::Object,codetether_api::protocol::rpc::tasks::AccessError> {
+            Err(codetether_api::protocol::rpc::tasks::AccessError::Unauthenticated)
+        }
+    }
+    let mut probe=db.connect();
+    probe.batch(r#"INSERT INTO workers(worker_id,name,tenant_id,status) VALUES ('runtime-loop-worker','runtime-loop-profile','t1','active'); INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('runtime-loop-workspace','Loop','/runtime-loop','t1','runtime-loop-worker'); INSERT INTO worker_profiles(slug,name,tenant_id,is_builtin,allowed_tools) VALUES ('runtime-loop-profile','Loop profile','t1',false,'["read"]'); INSERT INTO perpetual_loops(id,tenant_id,workspace_id,persona_slug,max_iterations_per_day) VALUES ('runtime-loop','t1','runtime-loop-workspace','runtime-loop-profile',1);"#).unwrap();
+    let (_,stream)=runtime.workers.connect(Registration {
+        tenant:"t1".into(),id:"runtime-loop-worker".into(),agent_name:"runtime-loop-profile".into(),
+        codebases:vec!["runtime-loop-workspace".into()],capabilities:vec![],
+    },now,None).unwrap();
+    let options=Options { interval:Duration::from_millis(20),limit:10,downgrade_threshold:0.8 };
+    assert!(matches!(runtime.start_loop_worker(&Denied,"runtime-loop-workspace",options),Err(Error::Forbidden)));
+    assert!(runtime.loops.status("runtime-loop-workspace").unwrap().is_none());
+    runtime.start_loop_worker(identity,"runtime-loop-workspace",options).unwrap();
+    assert!(matches!(runtime.start_loop_worker(identity,"runtime-loop-workspace",options),Err(Error::Conflict)));
+    let deadline=std::time::Instant::now()+Duration::from_secs(10);
+    loop {
+        let status=runtime.loops.status("runtime-loop-workspace").unwrap().unwrap();
+        if status.execution.dispatched==1 { break; }
+        assert!(std::time::Instant::now()<deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let status=runtime.loops.stop("runtime-loop-workspace").unwrap().unwrap();
+    assert_eq!(status.execution.dispatched,1);
+    assert_eq!(status.execution.publication_failed,1);
+    assert_eq!(status.delivery.workers_notified,1);
+    assert_eq!(status.delivery.notification_failed,0);
+    assert!(runtime.loops.stop("runtime-loop-workspace").unwrap().is_none());
+    let stream=stream.with_deadline(std::time::SystemTime::now()+Duration::from_millis(200)).unwrap();
+    let delivered=receive_submission_stream(stream);
+    assert!(delivered.contains("event: task_available"));
+    assert!(delivered.contains("persona_scoping"));
+    assert!(delivered.contains("read"));
+    // A profile moved out of the tenant must not leak its prompt or suppress
+    // the generic publisher when scoped notification refuses delivery.
+    probe.batch("UPDATE worker_profiles SET tenant_id='t2',system_prompt='PRIVATE-FOREIGN-PROMPT' WHERE slug='runtime-loop-profile'; UPDATE perpetual_loops SET max_iterations_per_day=2,last_iteration_at=NULL WHERE id='runtime-loop';").unwrap();
+    runtime.start_loop_worker(identity,"runtime-loop-workspace",options).unwrap();
+    let deadline=std::time::Instant::now()+Duration::from_secs(10);
+    loop {
+        if runtime.loops.status("runtime-loop-workspace").unwrap().unwrap().execution.dispatched==1 { break; }
+        assert!(std::time::Instant::now()<deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let status=runtime.loops.stop("runtime-loop-workspace").unwrap().unwrap();
+    assert_eq!(status.delivery.notification_failed,1);
+    assert_eq!(status.execution.publication_failed,1);
+    assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE workspace_id='runtime-loop-workspace' AND prompt LIKE '%PRIVATE-FOREIGN-PROMPT%'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    runtime.loops.shutdown().unwrap();
+    runtime.workers.remove("t1","runtime-loop-worker").unwrap();
+    probe.batch("DELETE FROM perpetual_loops WHERE id='runtime-loop'; DELETE FROM tasks WHERE workspace_id='runtime-loop-workspace'; DELETE FROM workspaces WHERE id='runtime-loop-workspace'; DELETE FROM workers WHERE worker_id='runtime-loop-worker'; DELETE FROM worker_profiles WHERE slug='runtime-loop-profile';").unwrap();
 }

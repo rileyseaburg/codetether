@@ -104,8 +104,8 @@ pub fn dispatch<P: Publisher>(
     let persona = text(&row, "persona_slug")?.ok_or(Error::Invalid)?;
     let profile = one(
         &mut connection,
-        "SELECT jsonb_build_object('prompt',system_prompt) FROM worker_profiles WHERE slug=$1",
-        &[Some(persona)],
+        "SELECT jsonb_build_object('prompt',system_prompt) FROM worker_profiles WHERE slug=$1 AND (tenant_id=$2 OR (tenant_id IS NULL AND is_builtin=true))",
+        &[Some(persona), Some(workspace.tenant_id())],
     )?;
     let fallback = format!("You are the {persona} agent.");
     let system = profile

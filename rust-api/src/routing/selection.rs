@@ -1,7 +1,7 @@
 use super::{Complexity, Scoring, Tier, ensure_runtime, resolve_tier, truthy, whitespace};
 use crate::json::{self, Object, Value};
 use std::collections::BTreeMap;
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Config {
     pub scoring: Scoring,
     pub auto_model: bool,

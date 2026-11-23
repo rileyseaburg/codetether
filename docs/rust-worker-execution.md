@@ -275,7 +275,16 @@ An uncertain commit stops the worker and preserves the loop, iteration, and
 task IDs in status for reconciliation. Shutdown interrupts interval waits and
 joins any in-flight poll.
 
-Application startup still needs to create workers from current authorization
-and run the tenant maintenance/recovery service before the Python loop manager
-can be retired. Billing lookup errors fail closed; a missing user is denied.
+The shared Rust runtime now owns these workers through its loop services.
+Its startup/control-plane method checks task-write and workspace permissions,
+rejects duplicate starts, and dispatches committed tasks through the same
+persona-scoped worker registry and generic publisher used by HTTP creation.
+Notification counts and failures remain separate from publication failures.
+Explicit stop/shutdown joins workers; dropping the runtime also stops them.
+The caller must revoke the persistent scheduling grant by stopping its worker
+when authorization is revoked.
+
+The standalone executable still needs authenticated startup and tenant
+maintenance/recovery service wiring before the Python loop manager can be
+retired. Billing lookup errors fail closed; a missing user is denied.
 Full audit-event publication remains unconnected.

@@ -29,7 +29,8 @@ pub struct McpConfig {
 }
 
 pub struct Runtime<A> {
-    pub execution_publisher: Box<dyn crate::execution::store::Publisher<Error = ()> + Send + Sync>,
+    pub execution_publisher: std::sync::Arc<dyn crate::execution::store::Publisher<Error = ()> + Send + Sync>,
+    pub loops: super::loop_runtime::Services,
     pub mcp: Option<McpConfig>,
     pub authentication: A,
     pub database: usage::Config,

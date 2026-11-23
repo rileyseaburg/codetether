@@ -108,6 +108,7 @@ impl sql::Connection for Connection {
 
 /// Explicit connection settings; each usage transaction owns a fresh session.
 /// A failed or uncertain charge is returned without automatic retry.
+#[derive(Clone)]
 pub struct Config {
     pub socket: std::path::PathBuf,
     pub user: String,
