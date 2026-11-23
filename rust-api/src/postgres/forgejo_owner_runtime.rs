@@ -234,6 +234,27 @@ impl<A: Authenticate> Runtime<A> {
             auth.check(owner, &auth.workspace()?)
         })
     }
+    pub fn consume_forgejo_review_events(
+        &self,
+        scope: &Scope<'_>,
+        client: &Client,
+        workspace: &str,
+        credential: &Request,
+    ) -> Result<usize, Error> {
+        let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?.to_owned();
+        let auth = Authorization {
+            runtime: self,
+            scope,
+            workspace,
+            request: credential,
+            subject,
+        };
+        auth.retry_head(client)?;
+        super::forgejo_review_consume::consume(&self.database, scope, |owner| {
+            auth.check(owner, &auth.workspace()?)
+        })
+    }
     pub fn publish_forgejo_pending(
         &self,
         scope: &Scope<'_>,

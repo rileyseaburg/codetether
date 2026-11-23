@@ -14518,7 +14518,7 @@ fn exercise_forgejo_owner_scheduler<A: codetether_api::postgres::conversation_ru
     let folder=directory("owner-scheduler");let service=folder.join("service");let token=folder.join("token");let configuration=folder.join("config.json");
     fs::write(&service,"synthetic-test-credential").unwrap();fs::write(&token,"synthetic").unwrap();
     let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();let address=listener.local_addr().unwrap();
-    fs::write(&configuration,format!(r#"{{"address":"{address}","forgejo_token_file":"{}","service_token_file":"{}","interval_seconds":1,"bindings":[],"review_owners":[{{"tenant_id":"t1","workspace_id":"w1","repository":"owner/repo","pr_number":9,"worker":"scheduler-worker","model":"provider:model"}}]}}"#,token.display(),service.display())).unwrap();
+    fs::write(&configuration,format!(r#"{{"address":"{address}","forgejo_token_file":"{}","service_token_file":"{}","interval_seconds":1,"bindings":[],"review_repositories":[{{"tenant_id":"t1","workspace_id":"w1","repository":"owner/repo","worker":"scheduler-worker","model":"provider:model"}}]}}"#,token.display(),service.display())).unwrap();
     let stop=Arc::new(AtomicBool::new(false));let stopped=stop.clone();
     let server=std::thread::spawn(move || {
         let mut posts=0;
@@ -14553,6 +14553,13 @@ fn exercise_forgejo_owner_scheduler<A: codetether_api::postgres::conversation_ru
         }
         posts
     });
+    let event=codetether_api::http::Request{method:"POST".into(),target:"/v1/webhooks/forgejo".into(),trailers:vec![],headers:vec![
+        codetether_api::http::Header{name:"X-Forgejo-Event".into(),value:"pull_request".into()},
+        codetether_api::http::Header{name:"X-Forgejo-Signature".into(),value:"0bf16c2b5912f7ba391a02c2d9d5eb67bd9ea45aacd9d534b72927defced23e1".into()},
+    ],body:br#"{"action":"opened","repository":{"full_name":"owner/repo"},"pull_request":{"number":9}}"#.to_vec()};
+    let credential=codetether_api::http::Request{method:"POST".into(),target:"/".into(),trailers:vec![],headers:vec![codetether_api::http::Header{name:"Authorization".into(),value:"Bearer synthetic-test-credential".into()}],body:vec![]};
+    let binding=codetether_api::postgres::forgejo_review_inbox::Binding{tenant:"t1",repository:"owner/repo",workspace:"w1",worker:"scheduler-worker",model:"provider:model"};
+    assert_eq!(runtime.accept_forgejo_review_event(&binding,&event,b"synthetic-webhook-secret",&credential).unwrap(),Some(true));
     let mut worker=Worker::start(Arc::downgrade(runtime),Config::load(&configuration).unwrap()).unwrap();
     let (owner,_)=identities("owner/repo",9,"1234567890123456789012345678901234567890").unwrap();
     let deadline=Instant::now()+Duration::from_secs(30);
@@ -14564,6 +14571,7 @@ fn exercise_forgejo_owner_scheduler<A: codetether_api::postgres::conversation_ru
         std::thread::sleep(Duration::from_millis(50));
     }
     assert_eq!(c.query("SELECT status FROM tasks WHERE id='obsolete-scheduled-owner'",&[]).unwrap().rows,vec![vec![Some("cancelled".into())]]);
+    assert_eq!(c.query("SELECT consumed_at IS NOT NULL FROM forgejo_review_inbox WHERE tenant_id='t1' AND repository='owner/repo'",&[]).unwrap().rows,vec![vec![Some("t".into())]]);
     fs::write(&service,"revoked").unwrap();
     let deadline=Instant::now()+Duration::from_secs(10);
     while !worker.is_finished() {assert!(Instant::now()<deadline,"scheduler did not stop on revocation");std::thread::sleep(Duration::from_millis(20));}
@@ -14576,6 +14584,7 @@ fn exercise_forgejo_owner_scheduler<A: codetether_api::postgres::conversation_ru
     c.query("DELETE FROM tasks WHERE id=$1 OR id='obsolete-scheduled-owner'",&[Some(&owner)]).unwrap();
     c.batch("DELETE FROM workers WHERE worker_id='scheduler-worker'").unwrap();
     if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
+    c.batch("DELETE FROM forgejo_review_inbox WHERE tenant_id='t1'; DELETE FROM forgejo_review_enrollments WHERE tenant_id='t1'").unwrap();
     fs::remove_dir_all(folder).unwrap();
 }
 
@@ -14709,4 +14718,34 @@ fn exercise_forgejo_review_intake<A:codetether_api::postgres::conversation_runti
     std::fs::remove_dir_all(directory).unwrap();
     c.batch("DELETE FROM forgejo_review_inbox WHERE tenant_id='t1'; DELETE FROM forgejo_review_enrollments WHERE tenant_id='t1'").unwrap();
     if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; atomic review event consumption"]
+fn forgejo_review_events_signal_retry_atomically() {
+    use codetether_api::postgres::{forgejo_review_consume::consume,forgejo_review_snapshot::Scope,usage,execution_claim::Error};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('consume-tenant','consume');
+        INSERT INTO workspaces(id,tenant_id,name,path) VALUES('w','consume-tenant','W','/w');
+        INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,completed_at,metadata) VALUES('consume-owner','consume-tenant','w','T','P','failed',NOW(),'{"source":"forgejo-review-owner","review_owner":true,"repo":"owner/repo","pr_number":9,"pr_head_sha":"1234567890123456789012345678901234567890","review_attempt":1,"review_verdict":"BLOCKED"}');
+        INSERT INTO forgejo_review_enrollments(tenant_id,repository,pr_number,workspace_id,worker,model) VALUES('consume-tenant','owner/repo',9,'w','safe','model');
+        INSERT INTO forgejo_review_inbox(tenant_id,repository,pr_number,payload_digest,action) VALUES('consume-tenant','owner/repo',9,repeat('a',64),'retry');"#).unwrap();
+    let scope=Scope{tenant:"consume-tenant",owner:"consume-owner",repository:"owner/repo",number:9,head:"1234567890123456789012345678901234567890"};
+    let mut calls=0;
+    assert!(matches!(consume(&config,&scope,|_|{calls+=1;if calls==2 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT consumed_at IS NULL FROM forgejo_review_inbox",&[]).unwrap().rows,vec![vec![Some("t".into())]]);
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_owner_retries",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(consume(&config,&scope,|_|Ok(())).unwrap(),1);
+    assert_eq!(consume(&config,&scope,|_|Ok(())).unwrap(),0);
+    assert_eq!(c.query("SELECT requested_epoch::text FROM forgejo_owner_retries",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+    for approved in [true,false] {
+        c.batch("DELETE FROM forgejo_owner_retries; UPDATE forgejo_review_inbox SET consumed_at=NULL").unwrap();
+        if approved {c.batch(r#"UPDATE tasks SET metadata=metadata || '{"review_verdict":"APPROVED"}'::jsonb"#).unwrap();}
+        else {c.batch(r#"UPDATE tasks SET metadata=metadata || '{"review_verdict":"BLOCKED"}'::jsonb,completed_at=NOW()-INTERVAL '8 days'"#).unwrap();}
+        assert_eq!(consume(&config,&scope,|_|Ok(())).unwrap(),1);
+        assert_eq!(c.query("SELECT count(*)::text FROM forgejo_owner_retries",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    }
 }

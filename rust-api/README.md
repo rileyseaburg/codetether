@@ -3993,9 +3993,9 @@ and revocation stops the worker. A deferred PR does not prevent other enrolled
 PRs from receiving ticks. Shutdown uses the existing worker wakeup and join.
 The existing application startup loads this configuration after migrations.
 
-This supplies background scheduling for explicitly enrolled PRs. Webhook-driven
-enrollment and recovery coding workflows still require migration before
-removing the Python review-owner integration.
+This supplies background scheduling for explicitly enrolled PRs. Recovery
+coding workflows still require migration before removing the Python
+review-owner integration.
 
 Scheduled owner reviews now use the existing
 `FORGEJO_AUTO_MERGE_REQUIRED_CHECKS` repository mapping to trigger CI-based
@@ -4011,7 +4011,7 @@ together, preventing a crash between deduplication and enqueueing from losing
 the retry. A previously signaled result is not signaled again. Live PR binding
 and authorization are rechecked around the complete status scan.
 
-Webhook enrollment and recovery coding workflows remain to be migrated.
+Recovery coding workflows remain to be migrated.
 
 Review retry eligibility now expires seven days after the owner's recorded
 completion time. Finalization records that time atomically with the result;
@@ -4050,8 +4050,8 @@ for an enrolled PR requires explicit reconciliation instead of silently moving
 its work.
 
 The Rust HTTP runtime exposes this intake at `POST /v1/webhooks/forgejo`.
-Consumption of these receipts by the review scheduler remains necessary;
-the Python webhook handler remains in place until that cutover is complete.
+The review scheduler consumes these receipts when the repository is configured
+as described below. Other Python webhook workflows still require migration.
 
 Set `CODETETHER_FORGEJO_WEBHOOK_FILE` to an absolute path containing:
 
@@ -4081,3 +4081,40 @@ queued, not that review execution finished. Exact replays return
 `duplicate: true`. Other signed event types are acknowledged as ignored; issue
 mentions, status events, and agent-control routing are not migrated by this
 review-intake endpoint.
+
+To schedule webhook-enrolled PRs, add `review_repositories` to the file selected
+by `CODETETHER_FORGEJO_PUBLICATION_FILE`:
+
+```json
+{
+  "address": "127.0.0.1:3000",
+  "forgejo_token_file": "/run/secrets/forgejo-api",
+  "service_token_file": "/run/secrets/codetether-service",
+  "interval_seconds": 15,
+  "bindings": [],
+  "review_repositories": [
+    {
+      "tenant_id": "tenant-id",
+      "workspace_id": "workspace-id",
+      "repository": "owner/repo",
+      "worker": "safe-reviewer",
+      "model": "provider:model"
+    }
+  ]
+}
+```
+
+These bindings must match the inbound webhook configuration. The scheduler scans
+persisted enrollments in pages of 50, advances through PR numbers, and wraps to
+the beginning after the final page. It checks the current Forgejo PR before
+creating an owner or cancelling an older head. An enrollment remains scheduled
+after its triggering receipt is consumed, including across process restarts.
+
+Each open-head tick consumes at most 100 receipts. Receipt completion and any
+explicit retry signal commit together. Duplicate receipts cannot request another
+attempt. A retry request only queues a new attempt for a terminal, non-approved
+owner within its seven-day retry window; active owners continue their current
+attempt. Closed PRs cancel live owners and drain receipts without starting
+another review. Per-PR failures are deferred independently. Static
+`review_owners` and repository enrollment scheduling cannot overlap for the same
+repository in one configuration.

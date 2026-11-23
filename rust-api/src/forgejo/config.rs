@@ -38,6 +38,10 @@ pub(crate) struct OwnerReview {
     pub(crate) worker: String,
     pub(crate) model: String,
 }
+pub(crate) struct ReviewRepository {
+    pub(crate) tenant:String, pub(crate) workspace:String, pub(crate) repository:String,
+    pub(crate) worker:String, pub(crate) model:String,
+}
 pub struct Config {
     pub(crate) address: SocketAddr,
     pub(crate) forgejo_token: PathBuf,
@@ -45,6 +49,7 @@ pub struct Config {
     pub(crate) interval: Duration,
     pub(crate) bindings: Vec<Binding>,
     pub(crate) owners: Vec<OwnerReview>,
+    pub(crate) repositories: Vec<ReviewRepository>,
 }
 impl Config {
     pub fn from_environment() -> Result<Option<Self>, String> {
@@ -62,6 +67,11 @@ impl Config {
     fn parse(source: &str) -> Result<Self, ()> {
         let Value::Object(mut root) = json::parse(source).map_err(|_| ())? else {
             return Err(());
+        };
+        let repository_rows = match root.remove("review_repositories") {
+            None => Vec::new(),
+            Some(Value::Array(rows)) if rows.len() <= 128 => rows,
+            _ => return Err(()),
         };
         let owner_rows = match root.remove("review_owners") {
             None => Vec::new(),
@@ -94,7 +104,7 @@ impl Config {
         let Some(Value::Array(rows)) = root.get("bindings") else {
             return Err(());
         };
-        if (rows.is_empty() && owner_rows.is_empty()) || rows.len()+owner_rows.len() > 128 {
+        if (rows.is_empty() && owner_rows.is_empty() && repository_rows.is_empty()) || rows.len()+owner_rows.len()+repository_rows.len() > 128 {
             return Err(());
         }
         let mut bindings = Vec::new();
@@ -222,6 +232,23 @@ impl Config {
                 || bindings.iter().any(|b| b.repository==repository && b.review.as_ref().is_some_and(|r|r.number==number)) {return Err(())}
             owners.push(OwnerReview{tenant,workspace,repository,number,worker,model});
         }
+        let mut repositories=Vec::new();
+        let mut repository_keys=std::collections::BTreeSet::new();
+        for row in repository_rows {
+            let Value::Object(row)=row else {return Err(())};
+            fields(&row,&["tenant_id","workspace_id","repository","worker","model"])?;
+            let tenant=string(&row,"tenant_id")?.to_owned();
+            let workspace=string(&row,"workspace_id")?.to_owned();
+            let repository=string(&row,"repository")?.to_owned();
+            let worker=string(&row,"worker")?.to_owned();
+            let model=string(&row,"model")?.to_owned();
+            super::client::Client::new(address,"validation-only",&repository,1).map_err(|_|())?;
+            if worker.len()>255 || model.len()>255
+                || !repository_keys.insert(repository.to_ascii_lowercase())
+                || owners.iter().any(|o|o.repository.eq_ignore_ascii_case(&repository))
+                || bindings.iter().any(|b|b.repository.eq_ignore_ascii_case(&repository) && b.review.is_some()) { return Err(()) }
+            repositories.push(ReviewRepository{tenant,workspace,repository,worker,model});
+        }
         Ok(Self {
             address,
             forgejo_token,
@@ -229,6 +256,7 @@ impl Config {
             interval: Duration::from_secs(interval),
             bindings,
             owners,
+            repositories,
         })
     }
 }
@@ -340,5 +368,24 @@ mod tests {
         }
         let duplicate=VALID.replace("}]}","},{\"tenant_id\":\"t\",\"task_id\":\"other\",\"repository\":\"owner/repo\",\"remote_task_id\":1}]}");
         assert!(Config::parse(&duplicate).is_err());
+    }
+}
+
+#[cfg(test)]
+mod enrollment_tests {
+    use super::*;
+    const VALID:&str=r#"{"address":"127.0.0.1:3000","forgejo_token_file":"/run/f","service_token_file":"/run/s","interval_seconds":1,"bindings":[],"review_repositories":[{"tenant_id":"t","workspace_id":"w","repository":"owner/repo","worker":"safe","model":"provider:model"}]}"#;
+    #[test]
+    fn repository_jobs_are_explicit_and_cannot_overlap() {
+        assert_eq!(Config::parse(VALID).unwrap().repositories.len(),1);
+        for invalid in [
+            VALID.replace("owner/repo","../repo"),
+            VALID.replace("\"worker\":\"safe\"","\"worker\":\"\""),
+            VALID.replace("\"bindings\":[]","\"bindings\":[],\"review_owners\":[{\"tenant_id\":\"t\",\"workspace_id\":\"w\",\"repository\":\"owner/repo\",\"pr_number\":9,\"worker\":\"safe\",\"model\":\"provider:model\"}]"),
+        ] {assert!(Config::parse(&invalid).is_err());}
+        let Value::Object(mut root)=json::parse(VALID).unwrap() else {panic!()};
+        let Some(Value::Array(mut rows))=root.remove("review_repositories") else {panic!()};
+        rows.push(rows[0].clone());root.insert("review_repositories".into(),Value::Array(rows));
+        assert!(Config::parse(&json::encode(&Value::Object(root))).is_err());
     }
 }

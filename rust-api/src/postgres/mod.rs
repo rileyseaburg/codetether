@@ -797,3 +797,5 @@ pub mod forgejo_owner_ci;
 
 pub mod forgejo_review_inbox;
 pub mod forgejo_webhook;
+pub mod forgejo_enrollments;
+pub mod forgejo_review_consume;

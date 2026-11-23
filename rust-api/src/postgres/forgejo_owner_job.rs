@@ -98,6 +98,13 @@ impl<A: Authenticate> Runtime<A> {
             self.cancel_forgejo_owner(&scope, &job.workspace, attempt, false, credential)?;
         }
         if !pr.open {
+            check()?;
+            let mut c = self.database.connect().map_err(|_| Error::Unavailable)?;
+            command(&mut c, "BEGIN", Transaction::InTransaction)?;
+            c.query("UPDATE forgejo_review_inbox SET consumed_at=NOW() WHERE (tenant_id,repository,payload_digest) IN (SELECT tenant_id,repository,payload_digest FROM forgejo_review_inbox r WHERE tenant_id=$1 AND repository=$2 AND pr_number=$3::bigint AND EXISTS(SELECT 1 FROM forgejo_review_enrollments e WHERE e.tenant_id=r.tenant_id AND e.repository=r.repository AND e.pr_number=r.pr_number AND e.workspace_id=$4) AND consumed_at IS NULL ORDER BY created_at,payload_digest LIMIT 100 FOR UPDATE)",
+                &[Some(&job.tenant),Some(&job.repository),Some(&job.number.to_string()),Some(&job.workspace)]).map_err(|_|Error::Unavailable)?;
+            check()?;
+            command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
             return Ok(Step::Cancelled);
         }
         let created = self.ensure_forgejo_owner(
@@ -122,6 +129,7 @@ impl<A: Authenticate> Runtime<A> {
             &job.repository,
         );
         self.queue_forgejo_ci_retry(&scope, client, &job.workspace, &required, credential)?;
+        self.consume_forgejo_review_events(&scope, client, &job.workspace, credential)?;
         self.activate_forgejo_retry(&scope, client, &job.workspace, credential)?;
         check()?;
         let mut c = self.database.connect().map_err(|_| Error::Unavailable)?;
