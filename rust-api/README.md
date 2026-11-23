@@ -456,7 +456,15 @@ reason is durably recorded; generic 403 responses, uncertain writes, malformed
 receipts, and denied updates do not enable fallback. The fallback uses the
 recorded repository/commit binding and the normal status ledger, so restarts
 and later lifecycle phases do not retry a confirmed status write. The service
-host still needs to configure and schedule workflow cycles.
+host still needs to configure workflow cycles.
+`postgres::github_worker::Worker` provides an owned periodic runner around
+`tick_github_session`, retaining the scoped installation-token session across
+cycles. The host supplies a fresh service-credential callback and an explicit
+signing callback. Configuration is validated before spawning; a cycle-level
+failure halts the worker with its phase and error, while the latest completed
+report remains available. Shutdown wakes interval waits and joins an in-flight
+cycle. The binary startup path does not yet instantiate this worker because
+the production private-key signing backend remains unresolved.
 
 ## Agent provenance verifier
 
