@@ -14,6 +14,7 @@ pub struct Report {
     pub expired: usize,
     pub publication_failed: usize,
     pub loop_feedback_failed: usize,
+    pub uncertain_feedback: bool,
 }
 
 /// Caller supplies an authoritative tenant and server time, not HTTP input.
@@ -55,12 +56,23 @@ pub fn sweep<P: Publisher>(
     }
     command(&mut connection, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     drop(connection);
+    let mut loop_feedback_failed = 0;
+    let mut uncertain_feedback = false;
+    for task in &tasks {
+        match super::loop_completion::record(config, tenant, task, now) {
+            Err(Error::OutcomeUnknown) => {
+                loop_feedback_failed += 1;
+                uncertain_feedback = true;
+                break;
+            }
+            Err(_) => loop_feedback_failed += 1,
+            Ok(_) => (),
+        }
+    }
     Ok(Report {
         expired: tasks.len(),
-        loop_feedback_failed: tasks
-            .iter()
-            .filter(|task| super::loop_completion::record(config, tenant, task, now).is_err())
-            .count(),
+        loop_feedback_failed,
+        uncertain_feedback,
         publication_failed: tasks
             .iter()
             .filter(|task| publisher.publish(task).is_err())

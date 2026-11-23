@@ -2341,3 +2341,26 @@ a newly due loop remained undispatched. The broader SCRAM-authenticated runtime
 regression passed in 99.95 seconds, covering the updated loop API and existing
 scoped worker delivery. Seven startup/host tests, strict all-target Clippy, and
 scoped whitespace checks passed as well.
+
+## Stop recovery after uncertain commits (2026-11-23)
+
+Recovery previously halted only when the execution-expiry batch itself returned
+an uncertain commit. A daily-reset or orphan-recovery commit failure could still
+be followed by more writes, and loop-feedback reconciliation discarded the
+uncertainty while continuing through its page.
+
+The worker now stops at the first uncertain daily reset, orphan recovery,
+completion reconciliation, execution expiry, or timeout-feedback commit and
+records `uncertain_phase` with `halted_unknown_commit`. Reconciliation reports
+uncertainty and stops before later candidates. Timeout feedback stops before
+later feedback transactions, but preserves the confirmed task-expiry count and
+publication of already committed tasks. Known successful earlier phases remain
+counted; no rollback of those phases is implied. Operators must reconcile durable
+state before restarting a halted worker.
+
+Validation: an isolated PostgreSQL fault-injection test passed for all five
+phases, checking halt status, preserved earlier commits, untouched later work,
+and completion-page short-circuiting. The broader SCRAM-authenticated runtime
+regression passed in 85.30 seconds, including normal recovery and the updated
+post-commit feedback assertions. Strict all-target Clippy and scoped whitespace
+checks also passed.

@@ -100,7 +100,11 @@ authorization or identity-verification failure halts the poller before that
 sweep mutates the database. Correct the cause and restart the API to resume.
 The setting accepts only `true` or `false`; recovery is disabled by default and
 can be enabled independently of cron and health monitoring. Extra execution
-lifecycle callbacks remain unconfigured.
+lifecycle callbacks remain unconfigured. An uncertain commit in
+any recovery stage halts that poller and records its phase. Reconcile the
+durable database state before restarting it; completed task expirations remain
+committed even when subsequent loop-feedback persistence is uncertain.
+
 
 For perpetual-loop dispatch, set `CODETETHER_LOOP_WORKSPACES` to at most 64
 unique comma-separated workspace IDs and configure the same service token file.

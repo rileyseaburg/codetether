@@ -22,6 +22,7 @@ pub struct Status {
     pub loop_recovery_failed: u64,
     pub halted_unknown_commit: bool,
     pub halted_authorization: bool,
+    pub uncertain_phase: Option<&'static str>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -95,18 +96,31 @@ impl Worker {
                     let mut recovery = None;
                     let mut orphans = None;
                     let mut maintenance = None;
+                    let mut uncertain_phase = None;
                     let result = Timestamp::now_naive_utc()
                         .map_err(|_| execution_claim::Error::Unavailable)
                         .and_then(|now| {
                             maintenance = Some(super::loop_maintenance::reset_daily(
                                 &config, &tenant, &now, limit,
                             ));
+                            if matches!(&maintenance, Some(Err(execution_claim::Error::OutcomeUnknown))) {
+                                uncertain_phase = Some("daily_reset");
+                                return Err(execution_claim::Error::OutcomeUnknown);
+                            }
                             orphans = Some(super::loop_maintenance::recover_orphans(
                                 &config, &tenant, &now, limit,
                             ));
+                            if matches!(&orphans, Some(Err(execution_claim::Error::OutcomeUnknown))) {
+                                uncertain_phase = Some("orphan_recovery");
+                                return Err(execution_claim::Error::OutcomeUnknown);
+                            }
                             recovery = Some(super::loop_completion::reconcile(
                                 &config, &tenant, &now, limit,
                             ));
+                            if matches!(&recovery, Some(Ok(report)) if report.uncertain) {
+                                uncertain_phase = Some("completion_reconciliation");
+                                return Err(execution_claim::Error::OutcomeUnknown);
+                            }
                             execution_timeout::sweep(&config, &tenant, &now, limit, &publisher)
                         });
                     let Ok(mut status) = shared.lock() else {
@@ -159,11 +173,19 @@ impl Worker {
                             status.publication_failed = status
                                 .publication_failed
                                 .saturating_add(report.publication_failed as u64);
+                            if report.uncertain_feedback {
+                                status.halted_unknown_commit = true;
+                                status.uncertain_phase = Some("timeout_feedback");
+                                eprintln!("Recovery background worker halted: uncertain timeout feedback commit");
+                                return;
+                            }
                         }
                         Err(error) => {
                             status.failures = status.failures.saturating_add(1);
                             if error == execution_claim::Error::OutcomeUnknown {
                                 status.halted_unknown_commit = true;
+                                status.uncertain_phase = Some(uncertain_phase.unwrap_or("execution_timeout"));
+                                eprintln!("Recovery background worker halted: uncertain {} commit", status.uncertain_phase.unwrap());
                                 return;
                             }
                         }

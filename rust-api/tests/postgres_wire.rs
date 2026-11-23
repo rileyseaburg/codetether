@@ -3873,7 +3873,7 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
     // Locked tasks are skipped; the scheduler can inspect them on a later pass.
     probe.query("BEGIN", &[]).unwrap();
     probe.query("SELECT id FROM tasks WHERE id='deadline-short' FOR UPDATE", &[]).unwrap();
-    assert_eq!(sweep(&config, "t1", &boundary, 10, &publish).unwrap(), Report { expired: 0, publication_failed: 0, loop_feedback_failed: 0 });
+    assert_eq!(sweep(&config, "t1", &boundary, 10, &publish).unwrap(), Report { expired: 0, publication_failed: 0, loop_feedback_failed: 0, uncertain_feedback: false });
     probe.query("ROLLBACK", &[]).unwrap();
     probe.batch("CREATE FUNCTION reject_timeout() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='deadline-short' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_timeout AFTER UPDATE ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_timeout();").unwrap();
     assert_eq!(sweep(&config, "t1", &boundary, 10, &publish), Err(Error::OutcomeUnknown));
@@ -3882,16 +3882,16 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
 
     assert_eq!(probe.query("SELECT t.status,r.status FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='deadline-short'", &[]).unwrap().rows, vec![vec![Some("running".into()),Some("running".into())]]);
     probe.batch("DROP TRIGGER reject_timeout ON tasks; DROP FUNCTION reject_timeout();").unwrap();
-    assert_eq!(sweep(&config, "t1", &boundary, 1, &publish).unwrap(), Report { expired: 1, publication_failed: 1, loop_feedback_failed: 0 });
+    assert_eq!(sweep(&config, "t1", &boundary, 1, &publish).unwrap(), Report { expired: 1, publication_failed: 1, loop_feedback_failed: 0, uncertain_feedback: false });
     assert_eq!(publications.get(), 1);
     assert_eq!(probe.query("SELECT state->>'_failed' FROM perpetual_loops WHERE id='timeout-loop'", &[]).unwrap().rows,vec![vec![Some("true".into())]]);
     assert_eq!(probe.query("SELECT outcome FROM autonomous_decisions WHERE id='timeout-audit'",&[]).unwrap().rows,vec![vec![Some("failed".into())]]);
 
-    assert_eq!(sweep(&config, "t1", &boundary, 10, &publish).unwrap(), Report { expired: 0, publication_failed: 0, loop_feedback_failed: 0 });
+    assert_eq!(sweep(&config, "t1", &boundary, 10, &publish).unwrap(), Report { expired: 0, publication_failed: 0, loop_feedback_failed: 0, uncertain_feedback: false });
     assert_eq!(probe.query("SELECT status,last_error,lease_expires_at::text FROM task_runs WHERE id='run-short'", &[]).unwrap().rows, vec![vec![Some("failed".into()),Some("Execution deadline exceeded".into()),None]]);
     assert_eq!(probe.query("SELECT status FROM tasks WHERE id IN ('timeout-foreign','timeout-ambiguous') ORDER BY id", &[]).unwrap().rows, vec![vec![Some("running".into())],vec![Some("running".into())]]);
     probe.batch(r#"INSERT INTO perpetual_loops(id,tenant_id,persona_slug) VALUES ('timeout-feedback-fail','t1','test'); INSERT INTO tasks(id,title,prompt,tenant_id,status,metadata) VALUES ('timeout-feedback-task','Timeout','Prompt','t1','running','{"perpetual_loop_id":"timeout-feedback-fail"}'); INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('timeout-feedback-run','timeout-feedback-task','t1','running','2020-01-01',60); INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,task_id) VALUES ('timeout-feedback-iteration','timeout-feedback-fail',1,'timeout-feedback-task'); CREATE FUNCTION reject_timeout_feedback() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='timeout-feedback-fail' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_timeout_feedback AFTER UPDATE ON perpetual_loops DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_timeout_feedback();"#).unwrap();
-    assert_eq!(sweep(&config,"t1",&boundary,10,&publish).unwrap(),Report { expired:1, publication_failed:1, loop_feedback_failed:1 });
+    assert_eq!(sweep(&config,"t1",&boundary,10,&publish).unwrap(),Report { expired:1, publication_failed:1, loop_feedback_failed:1, uncertain_feedback:true });
     assert_eq!(publications.get(),2);
     assert_eq!(probe.query("SELECT status FROM tasks WHERE id='timeout-feedback-task'", &[]).unwrap().rows,vec![vec![Some("failed".into())]]);
     assert_eq!(probe.query("SELECT completed_at::text FROM perpetual_loop_iterations WHERE id='timeout-feedback-iteration'", &[]).unwrap().rows,vec![vec![None]]);
@@ -6506,5 +6506,57 @@ fn exercise_executable_service(mode: &str) {
         assert!(error.contains("health event Redis connection failed"));
         assert!(!error.contains("Rust API listening"));
         assert!(!error.contains("synthetic-health-secret"));
+    }
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; deferred commit failures"]
+fn recovery_stops_after_each_uncertain_commit() {
+    use codetether_api::postgres::{timeout_worker::Worker, usage};
+    let db=Database::start();
+    let config=usage::Config { endpoint:db.endpoint(), password:None, user:"postgres".into(), database:"postgres".into(), timeout:Duration::from_secs(5) };
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut setup=db.connect();
+    for (phase, table, condition) in [
+        ("daily_reset", "perpetual_loops", "NEW.iterations_today_reset_at IS DISTINCT FROM OLD.iterations_today_reset_at"),
+        ("orphan_recovery", "perpetual_loop_iterations", "NEW.id='orphan'"),
+        ("completion_reconciliation", "perpetual_loop_iterations", "NEW.id='feedback'"),
+        ("execution_timeout", "tasks", "NEW.id='overdue' AND NEW.status='failed'"),
+        ("timeout_feedback", "perpetual_loop_iterations", "NEW.id='feedback'"),
+    ] {
+        setup.batch(r#"INSERT INTO tenants(id,realm_name) VALUES ('uncertain','uncertain');
+            INSERT INTO perpetual_loops(id,tenant_id,persona_slug,iterations_today_reset_at,cost_today_reset_at) VALUES ('loop','uncertain','test','2000-01-01','2000-01-01');
+            INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES
+              ('feedback-task','uncertain','Feedback','Feedback','completed','{"perpetual_loop_id":"loop"}'),
+              ('zz-next-feedback','uncertain','Next','Next','completed','{"perpetual_loop_id":"loop"}'),
+              ('overdue','uncertain','Overdue','Overdue','running','{}');
+            INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('overdue-run','overdue','uncertain','running','2000-01-01',60);
+            INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,started_at,task_id) VALUES
+              ('orphan','loop',1,'2000-01-01',NULL), ('feedback','loop',2,'2000-01-01','feedback-task'),
+              ('next-feedback','loop',3,'2000-01-01','zz-next-feedback');"#).unwrap();
+        if phase=="timeout_feedback" {
+            setup.batch("UPDATE tasks SET status='running' WHERE id='feedback-task'; INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('feedback-run','feedback-task','uncertain','running','2000-01-01',60);").unwrap();
+        }
+        setup.batch(&format!("CREATE FUNCTION reject_phase() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF {condition} THEN RAISE EXCEPTION 'synthetic commit failure'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_phase AFTER UPDATE ON {table} DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_phase();")).unwrap();
+        let mut worker=Worker::start(config.clone(),"uncertain".into(),Duration::from_millis(20),100,|_: &codetether_api::execution::AgentTask|Ok::<(),()>(())).unwrap();
+        let deadline=Instant::now()+Duration::from_secs(10);
+        while !worker.is_finished() {
+            assert!(Instant::now()<deadline,"phase {phase}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        worker.shutdown().unwrap();
+        let status=worker.status().unwrap();
+        assert!(status.halted_unknown_commit,"phase {phase}: {status:?}");
+        assert_eq!(status.uncertain_phase,Some(phase));
+        assert_eq!(status.sweeps,1);
+        let overdue=setup.query("SELECT status FROM tasks WHERE id='overdue'",&[]).unwrap();
+        assert_eq!(overdue.rows[0][0].as_deref(),Some(if phase=="timeout_feedback" {"failed"} else {"running"}));
+        let feedback=setup.query("SELECT (completed_at IS NULL)::text FROM perpetual_loop_iterations WHERE id='feedback'",&[]).unwrap();
+        assert_eq!(feedback.rows[0][0].as_deref(),Some(if phase=="execution_timeout" {"false"} else {"true"}));
+        let next=setup.query("SELECT (completed_at IS NULL)::text FROM perpetual_loop_iterations WHERE id='next-feedback'",&[]).unwrap();
+        assert_eq!(next.rows[0][0].as_deref(),Some(if matches!(phase,"execution_timeout"|"timeout_feedback") {"false"} else {"true"}));
+        let orphan=setup.query("SELECT (completed_at IS NULL)::text FROM perpetual_loop_iterations WHERE id='orphan'",&[]).unwrap();
+        assert_eq!(orphan.rows[0][0].as_deref(),Some(if matches!(phase,"daily_reset"|"orphan_recovery") {"true"} else {"false"}));
+        setup.batch(&format!("DROP TRIGGER reject_phase ON {table}; DROP FUNCTION reject_phase(); DELETE FROM perpetual_loop_iterations; DELETE FROM task_runs; DELETE FROM tasks; DELETE FROM perpetual_loops; DELETE FROM tenants;")).unwrap();
     }
 }

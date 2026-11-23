@@ -138,6 +138,8 @@ pub fn record(
 pub struct Recovery {
     pub recorded: usize,
     pub failed: usize,
+    /// Stop this page and reconcile durable state before scheduling more work.
+    pub uncertain: bool,
 }
 /// Recover missed feedback from durable terminal tasks, never replay execution.
 pub fn reconcile(
@@ -171,6 +173,11 @@ pub fn reconcile(
         match recorded {
             Ok(true) => result.recorded += 1,
             Ok(false) => (),
+            Err(Error::OutcomeUnknown) => {
+                result.failed += 1;
+                result.uncertain = true;
+                break;
+            }
             Err(_) => result.failed += 1,
         }
     }
