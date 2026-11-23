@@ -7412,6 +7412,22 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
     let client=LocalClient::new(address,Duration::from_secs(5)).unwrap();
     assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,401);
     assert_eq!(client.clone().with_bearer(token("expired")).unwrap().get_json("/v1/tenants/me").unwrap().status,401);
+    let status=client.get_json("/v1/auth/status").unwrap();
+    assert_eq!(status.status,200);
+    let Value::Object(info)=json::parse(std::str::from_utf8(&status.body).unwrap()).unwrap()else{panic!()};
+    assert_eq!(info["available"],Value::Bool(true));
+    assert_eq!(info["keycloak_url"],Value::String("https://keycloak.example".into()));
+    assert_eq!(info["realm"],Value::String("test".into()));
+    assert!(!info.contains_key("active_sessions"));
+    assert!(!info.contains_key("jwks"));
+    assert_eq!(client.get_json("/v1/auth/status?user=other").unwrap().status,422);
+    assert_eq!(client.post_json("/v1/auth/status",b"{}").unwrap().status,405);
+    for path in ["/api/auth/csrf","/api/auth/signin/keycloak","/api/auth/session","/api/auth/callback/keycloak?code=secret-must-not-echo&state=ignored"] {
+        let retired=client.get_json(path).unwrap();
+        assert_eq!(retired.status,410);
+        assert!(!String::from_utf8_lossy(&retired.body).contains("secret-must-not-echo"));
+        assert!(String::from_utf8_lossy(&retired.body).contains("python_nextauth_shim_retired"));
+    }
     let retired=client.post_json("/v1/auth/login",br#"{"username":"someone","password":"must-not-echo"}"#).unwrap();
     assert_eq!(retired.status,410);assert!(!String::from_utf8_lossy(&retired.body).contains("must-not-echo"));
     for path in ["/v1/auth/oidc/start", "/v1/auth/oidc/callback"] {

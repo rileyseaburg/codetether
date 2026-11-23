@@ -7779,3 +7779,29 @@ exchange, saved session creation, wrong origins, missing binding, wrong issuer,
 replay and admission exhaustion. Its saved transaction uses a fixed test nonce
 to match independently signed fixtures; random state generation is tested
 separately against Redis.
+
+## Authentication status and retired Python test shims
+
+`GET /v1/auth/status` is now served by the Rust runtime before bearer
+authentication. It returns the configured Keycloak provider's public base URL,
+realm, `available`, and a message. The values come from the runtime's trusted
+issuer configuration. `available` means a Keycloak verifier is configured; it
+is not a live Keycloak health probe or proof that the caller is logged in.
+Authenticators without a configured Keycloak provider report unavailable.
+Responses disable caching. The process-local `active_sessions` count is removed;
+authenticated native session reads provide owner-scoped session information.
+
+The Python monitoring router's status endpoint, lazy authentication singleton,
+and NextAuth testing shims have been removed, along with their server mounts.
+The unmounted duplicate `a2a_server/auth_api.py` is also removed; it had no code,
+UI or test consumers. This does not remove the web application's Auth.js routes.
+Requests to the native API's former `/api/auth/csrf`, `/api/auth/signin/keycloak`,
+`/api/auth/session`, or `/api/auth/callback/keycloak` receive 410 with a pointer to
+`/v1/auth/oidc/start`. These shims previously fabricated CSRF/session responses or
+redirected a callback without verifying a code; they are not retained as login
+implementations. Use the web Auth.js endpoints or the verified native OIDC flow.
+
+The real HTTP authentication integration test covers public provider status,
+method/query rejection, retired shim responses and absence of reflected codes.
+Remaining Python server and monitoring modules pass syntax validation after
+removing the mounts and exports.

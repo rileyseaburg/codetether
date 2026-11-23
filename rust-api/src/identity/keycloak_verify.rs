@@ -52,6 +52,10 @@ pub struct TrustedIssuer {
     source: Option<PathBuf>,
 }
 impl TrustedIssuer {
+    pub(crate) fn configuration(&self) -> (&str, &str) {
+        (&self.issuer, &self.policy.default_realm)
+    }
+
     /// The caller vouches for the provenance of this JWKS and its binding to
     /// this exact issuer. Expiry bounds how long this key snapshot can be used.
     pub fn new(

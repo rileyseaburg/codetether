@@ -51,8 +51,6 @@ from .monitor_api import (
     monitor_router,
     agent_router,
     voice_router,
-    auth_router,
-    nextauth_router,
     monitoring_service,
     log_agent_message,
 )
@@ -452,12 +450,6 @@ class A2AServer:
 
         # Include OKR management routes
         self.app.include_router(okr_router)
-
-        # Include authentication routes
-        self.app.include_router(auth_router)
-
-        # Include NextAuth compatibility routes for Cypress
-        self.app.include_router(nextauth_router)
 
         # Include voice session routes
         self.app.include_router(voice_router)

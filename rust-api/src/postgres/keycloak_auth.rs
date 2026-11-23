@@ -75,6 +75,17 @@ impl KeycloakAuthentication {
 }
 impl Authenticate for KeycloakAuthentication {
     type Identity = AuthenticatedUser;
+    fn authentication_status(&self) -> Object {
+        let (issuer, realm) = self.issuer.configuration();
+        let suffix = format!("/realms/{realm}");
+        Object::from([
+            ("available".into(), Value::Bool(true)),
+            ("message".into(), Value::String("Keycloak authentication configured".into())),
+            ("keycloak_url".into(), Value::String(issuer.strip_suffix(&suffix).unwrap_or(issuer).into())),
+            ("realm".into(), Value::String(realm.into())),
+        ])
+    }
+
     fn authenticate_login(&self, response: &crate::identity::keycloak_code::Response, client: &str, nonce: &str) -> Result<Self::Identity, AccessError> {
         KeycloakAuthentication::authenticate_login(self, response, client, nonce)
     }

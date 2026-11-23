@@ -27,6 +27,8 @@ pub enum Identity {
 }
 impl Authenticate for Authentication {
     type Identity = Identity;
+    fn authentication_status(&self) -> Object { self.users.authentication_status() }
+
     fn authenticate_login(&self, response: &crate::identity::keycloak_code::Response, client: &str, nonce: &str) -> Result<Self::Identity, AccessError> {
         self.users.authenticate_login(response, client, nonce).map(Identity::User)
     }

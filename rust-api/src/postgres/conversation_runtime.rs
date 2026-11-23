@@ -18,6 +18,8 @@ use crate::{
 /// Request JSON and unsigned claims must never establish this identity.
 pub trait Authenticate {
     type Identity: IdentityVerifier + worker_sync::IdentityVerifier;
+    fn authentication_status(&self) -> Object { super::auth_status::unavailable() }
+
     fn authenticate(&self, request: &Request) -> Result<Self::Identity, AccessError>;
     /// Code-login verification is unavailable unless explicitly implemented.
     fn authenticate_login(&self, _response: &crate::identity::keycloak_code::Response, _client: &str, _nonce: &str) -> Result<Self::Identity, AccessError> {
@@ -27,6 +29,8 @@ pub trait Authenticate {
 
 impl<A: Authenticate> Authenticate for std::sync::Arc<A> {
     type Identity = A::Identity;
+    fn authentication_status(&self) -> Object { self.as_ref().authentication_status() }
+
     fn authenticate(&self, request: &Request) -> Result<Self::Identity, AccessError> {
         self.as_ref().authenticate(request)
     }
@@ -80,6 +84,8 @@ impl<A: Authenticate> Runtime<A> {
     /// Known routes fail closed on identity or dependency failures.
     pub fn handle(&self, request: &Request, now: &Timestamp) -> Option<Response> {
         let path = request.path();
+        if path == super::auth_status::PATH { return Some(super::auth_status::handle(request, &self.authentication)); }
+        if super::auth_status::retired(path) { return Some(super::auth_status::retired_response()); }
         if super::auth_oidc::recognizes(path) {
             return Some(super::auth_oidc::from_env(request,&self.authentication,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));
         }

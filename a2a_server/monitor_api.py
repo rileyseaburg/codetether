@@ -5865,134 +5865,7 @@ async def cancel_task_streaming_route(task_id: str):
 # Authentication & User Session Management
 # ========================================
 
-# Import Keycloak auth service
-_keycloak_auth = None
-
-
-def get_keycloak_auth():
-    """Get or create the Keycloak auth service instance."""
-    global _keycloak_auth
-    if _keycloak_auth is None:
-        try:
-            from .keycloak_auth import keycloak_auth
-
-            _keycloak_auth = keycloak_auth
-            logger.info('Keycloak auth service initialized')
-        except Exception as e:
-            logger.warning(f'Failed to initialize Keycloak auth: {e}')
-            _keycloak_auth = None
-    return _keycloak_auth
-
-
-# Auth router
-auth_router = APIRouter(prefix='/v1/auth', tags=['authentication'])
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-# Workspace associations and agent-session tracking are served by the native API.
-
-
-@auth_router.get('/status')
-async def auth_status():
-    """Check authentication service status."""
-    auth = get_keycloak_auth()
-
-    if auth is None:
-        return {
-            'available': False,
-            'message': 'Keycloak authentication not configured',
-            'keycloak_url': None,
-        }
-
-    return {
-        'available': True,
-        'message': 'Keycloak authentication ready',
-        'keycloak_url': auth.keycloak_url,
-        'realm': auth.realm,
-        'active_sessions': len(auth._sessions),
-    }
-
-
-# NextAuth Compatibility Router (for Cypress tests)
-nextauth_router = APIRouter(prefix='/api/auth', tags=['nextauth'])
-
-
-@nextauth_router.get('/csrf')
-async def get_csrf():
-    """NextAuth compatibility: Get CSRF token."""
-    return {'csrfToken': 'csrf-' + str(uuid.uuid4())}
-
-
-@nextauth_router.post('/signin/keycloak')
-async def signin_keycloak(request: Request):
-    """NextAuth compatibility: Initiate Keycloak signin."""
-    auth = get_keycloak_auth()
-    if not auth:
-        raise HTTPException(status_code=503, detail='Auth service unavailable')
-
-    # Construct Keycloak auth URL
-    # The Cypress command expects a redirect or a location header.
-    try:
-        # Try to get callbackUrl from form data
-        form_data = await request.form()
-        callback_url = form_data.get('callbackUrl')
-    except Exception:
-        callback_url = None
-
-    if not callback_url:
-        callback_url = 'http://localhost:3001/api/auth/callback/keycloak'
-
-    from urllib.parse import urlencode
-
-    params = {
-        'client_id': auth.client_id,
-        'redirect_uri': callback_url,
-        'response_type': 'code',
-        'scope': 'openid profile email',
-        'state': str(uuid.uuid4()),
-    }
-
-    auth_url = f'{auth.auth_url}?{urlencode(params)}'
-
-    # Return 200 with the URL in the body and Location header
-    # Cypress cy.request() will follow redirects if followRedirect is true (default)
-    # or we can just return the URL for the test to use.
-    return JSONResponse(
-        status_code=200,
-        content={'url': auth_url},
-        headers={'Location': auth_url},
-    )
-
-
-@nextauth_router.get('/session')
-async def get_nextauth_session(request: Request):
-    """NextAuth compatibility: Get current session."""
-    # Return empty to indicate no active session
-    return {}
-
-
-@nextauth_router.get('/callback/keycloak')
-async def nextauth_callback(code: str, state: str):
-    """NextAuth compatibility: Handle Keycloak callback."""
-    # This would normally exchange the code for a token and set a cookie.
-    # For Cypress, we can just redirect back to the app.
-    return JSONResponse(
-        status_code=302,
-        headers={'Location': 'http://localhost:3001/dashboard'},
-    )
+# Authentication status and OIDC login are served by the native Rust API.
 
 
 # =============================================================================
@@ -6913,10 +6786,7 @@ __all__ = [
     'agent_router',
     'agent_router_alias',  # backward-compat alias for agent_router
     'voice_router',
-    'auth_router',
-    'nextauth_router',
     'monitoring_service',
     'log_agent_message',
     'get_agent_bridge',
-    'get_keycloak_auth',
 ]
