@@ -25,7 +25,7 @@ pub struct Persistence {
 fn env(name: &str, default: &str) -> String {
     std::env::var(name).unwrap_or_else(|_| default.into())
 }
-fn client(address: &str, token: &str) -> Result<LocalClient, Error> {
+pub(super) fn client(address: &str, token: &str) -> Result<LocalClient, Error> {
     let addr = std::env::var(address)
         .map_err(|_| Error::Unavailable)?
         .parse()

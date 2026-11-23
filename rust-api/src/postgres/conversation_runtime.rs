@@ -157,6 +157,7 @@ impl<A: Authenticate> Runtime<A> {
         let workspace_message = super::workspace_message::route(path).is_some();
         let agent_stop = super::agent_stop::route(path).is_some();
         let workspace_watch = super::workspace_watch::route(path).is_some();
+        let session_worker_status = super::session_worker_status::route(path).is_some();
         let workspace_status = super::workspace_agent_status::route(path).is_some();
         let workspaces = super::workspace_http::recognizes(path);
         let workers = super::worker_http::route(path).is_some();
@@ -245,6 +246,7 @@ impl<A: Authenticate> Runtime<A> {
             && !workspace_message
             && !agent_stop
             && !workspace_watch
+            && !session_worker_status
             && !workspace_status
             && !workspaces
             && !workers
@@ -590,6 +592,7 @@ impl<A: Authenticate> Runtime<A> {
         }
         if agent_stop {return Some(super::agent_stop::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},self.local_runtime.as_ref()));}
         if workspace_watch {return Some(super::workspace_watch::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},now));}
+        if session_worker_status {return Some(super::session_worker_status::from_environment(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));}
         if workspace_status {return Some(super::workspace_agent_status::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));}
         if agent_trigger {return Some(super::agent_trigger_http::from_environment(self,request,&identity,now));}
         if dispatch_create {return Some(super::dispatch_create::from_environment(self,request,&identity,now));}

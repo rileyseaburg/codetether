@@ -12719,6 +12719,7 @@ fn exercise_agent_trigger_admission<A>(db:&Database,runtime:&codetether_api::pos
     exercise_agent_trigger_http(runtime, now, &Identity, &request);
     exercise_agent_trigger_queue(db,runtime,now,&Identity);
     exercise_workspace_agent_status(db,runtime,&Identity);
+    exercise_session_worker_status(db,runtime,&Identity);
     assert_eq!(c.query("SELECT tenant_id,workspace_id FROM sessions WHERE id='trigger-session'",&[]).unwrap().rows,vec![vec![Some("t1".into()),Some("trigger-admit-workspace".into())]]);
     c.batch("DELETE FROM agent_trigger_operations WHERE user_id='trigger-admit-user'; DELETE FROM task_runs WHERE user_id='trigger-admit-user'; DELETE FROM tasks WHERE workspace_id='trigger-admit-workspace'; DELETE FROM workspaces WHERE id='trigger-admit-workspace'; DELETE FROM users WHERE id='trigger-admit-user'").unwrap();
 }
@@ -12859,4 +12860,29 @@ fn exercise_workspace_agent_status<A>(db:&Database,runtime:&codetether_api::post
     request.target="/v1/agent/workspaces/trigger-admit-workspace/status?unexpected=1".into();assert_eq!(read(&request).status,422);
     request.method="POST".into();assert_eq!(read(&request).status,405);
     c.batch("DELETE FROM workspaces WHERE id='foreign-status-workspace'").unwrap();
+}
+
+fn exercise_session_worker_status<A>(db: &Database, runtime: &codetether_api::postgres::conversation_runtime::Runtime<A>, identity: &impl codetether_api::policy::access::IdentityVerifier) {
+    use codetether_api::{http::{self, Request, client::LocalClient}, json::{self,Value}, postgres::{session_worker_status::{self as status, Gateway}, loop_http::Services}};
+    use std::{io::{BufReader, Write}, net::TcpListener};
+    let mut request=Request{method:"GET".into(),target:"/v1/agent/sessions/trigger-session/worker-status".into(),headers:vec![],body:vec![],trailers:vec![]};
+    let call=|r:&Request,g:Result<Option<&Gateway>,()>|status::handle(r,identity,Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},g);
+    let response=call(&request,Ok(None));assert_eq!(response.status,200);
+    let Value::Object(v)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else {panic!()};assert_eq!(v["status"],Value::String("disabled".into()));assert_eq!(v["workspace_id"],Value::String("trigger-admit-workspace".into()));
+    request.method="POST".into();assert_eq!(call(&request,Ok(None)).status,405);request.method="GET".into();
+    request.target.push_str("?tenant_id=t2");assert_eq!(call(&request,Ok(None)).status,422);request.target="/v1/agent/sessions/trigger-session/worker-status".into();
+    let mut c=db.connect();c.batch("UPDATE sessions SET tenant_id='t2' WHERE id='trigger-session'").unwrap();assert_eq!(call(&request,Ok(None)).status,404);c.batch("UPDATE sessions SET tenant_id='t1' WHERE id='trigger-session'").unwrap();
+    assert_eq!(call(&request,Err(())).status,503);
+    for (code,tenant,expected,expected_state) in [(200,"t1",200,"ready"),(200,"t2",403,""),(404,"t1",200,"not_found"),(500,"t1",503,"")] {
+        let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+        let gateway=Gateway{client:LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap(),namespace:"workers".into()};
+        let server=std::thread::spawn(move || {
+            let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let r=http::read_request(&mut BufReader::new(&stream)).unwrap();assert_eq!(r.method,"GET");assert_eq!(r.target,"/apis/serving.knative.dev/v1/namespaces/workers/services/codetether-session-trigger-session");
+            let body=format!(r#"{{"apiVersion":"serving.knative.dev/v1","kind":"Service","metadata":{{"name":"codetether-session-trigger-session","namespace":"workers","uid":"uid-1","resourceVersion":"1","generation":1,"labels":{{"codetether.run/session":"trigger-session","codetether.run/tenant":"{tenant}","codetether.run/codebase":"trigger-admit-workspace"}}}},"status":{{"observedGeneration":1,"conditions":[{{"type":"Ready","status":"True"}}],"url":"https://worker.example.invalid"}}}}"#);
+            write!(stream,"HTTP/1.1 {code} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        });
+        let response=call(&request,Ok(Some(&gateway)));server.join().unwrap();assert_eq!(response.status,expected,"{}",String::from_utf8_lossy(&response.body));
+        if expected==200 {let Value::Object(v)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else{panic!()};assert_eq!(v["status"],Value::String(expected_state.into()));}
+    }
 }

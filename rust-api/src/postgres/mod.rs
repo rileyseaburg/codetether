@@ -727,3 +727,5 @@ pub mod agent_runtime_config;
 pub mod agent_stop;
 
 pub mod workspace_message;
+
+pub mod session_worker_status;

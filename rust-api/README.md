@@ -2982,13 +2982,11 @@ request metadata, timestamps are UTC RFC3339, and payload sizes are bounded.
 Absent model/agent values remain null in task data and omitted from extensions.
 The source is supplied explicitly (the legacy default is `a2a-server`).
 
-These are payload builders for the remaining agent-bridge migration, not yet
-wired to native session-trigger or termination handlers. The unused Python
-`end_session` method (which had no API route or callers), generic session/status
-publishers, and broker-health helper have been removed. Python
-`knative_events.py` retains its live task-created publisher until the
-agent-trigger caller and its durable delivery lifecycle are replaced. No new
-protocol or third-party dependency was added.
+The task-created builder is wired to native session-trigger admission and its
+durable delivery journal. Session termination/status builders remain available
+for subsequent lifecycle wiring. The unused Python `end_session` method,
+generic publishers, broker-health helper, and remaining `knative_events.py`
+module have been removed. No new protocol or third-party dependency was added.
 
 `knative_worker::lookup` provides the native session-worker status lookup used
 for the next agent-trigger migration stage. It reads the existing
@@ -3309,3 +3307,22 @@ The agent also exposes `/api/realtime/session/{id}` over WebSocket. Its existing
 A new connection must begin with a prompt, so this is not a cross-connection
 interrupt endpoint and cannot cancel a turn submitted through the HTTP prompt
 route. The API supervisor still uses owned process termination for that case.
+
+`GET /v1/agent/sessions/{session_id}/worker-status` is now served by Rust.
+It requires `sessions:read` and a session whose recorded workspace belongs to
+that tenant. An explicit conflicting session tenant is rejected; legacy null
+session tenants inherit the recorded workspace owner. Missing or foreign
+sessions return 404 without contacting Kubernetes. Query parameters and request
+bodies are rejected. The response is uncached.
+
+With `KNATIVE_ENABLED=true`, the endpoint uses
+`CODETETHER_KNATIVE_KUBE_GATEWAY_ADDR`, optional
+`CODETETHER_KNATIVE_KUBE_GATEWAY_TOKEN`, and `KUBERNETES_NAMESPACE` (default
+`a2a-server`). No broker configuration is required for this read. It verifies
+Service identity and labels, checks observed generation before reporting ready,
+and rechecks session ownership and authorization before returning the result.
+Kubernetes 404 reports `not_found`; transport errors and invalid observations
+return 503 rather than appearing as absence. The Service URL is display data
+only. With Knative disabled it reports `disabled` for an authorized session.
+Created/activity timestamps come from the persisted session. The former Python
+worker-status route and response model have been removed.

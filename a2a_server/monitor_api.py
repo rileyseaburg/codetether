@@ -6815,16 +6815,6 @@ class WorkspaceSyncRequest(BaseModel):
     worker_id: Optional[str] = None
 
 
-class WorkerStatusResponse(BaseModel):
-    """Response model for worker status."""
-
-    status: str  # pending, creating, ready, failed, not_found
-    url: Optional[str] = None
-    created_at: Optional[str] = None
-    last_activity: Optional[str] = None
-    tenant_id: Optional[str] = None
-    workspace_id: Optional[str] = None
-    error_message: Optional[str] = None
 
 
 @agent_router_alias.post('/workspaces/{workspace_id}/upload')
@@ -7094,91 +7084,6 @@ async def sync_workspace_from_worker(
         raise HTTPException(status_code=500, detail=f'Sync failed: {str(e)}')
 
 
-@agent_router_alias.get('/sessions/{session_id}/worker-status')
-async def get_session_worker_status(
-    session_id: str,
-    user: Optional[ApiKeyUser] = Depends(get_current_api_key_user),
-):
-    """Get Knative worker status for a session.
-
-    Returns the status of the Knative service worker associated with
-    this session, including URL, creation time, and last activity.
-
-    Args:
-        session_id: The session ID to check
-
-    Returns:
-        WorkerStatusResponse with status details
-    """
-    # First check the sessions table for knative metadata
-    session = await db.db_get_session(session_id)
-
-    if session:
-        # Check if we have Knative service info stored
-        knative_service_name = session.get('knative_service_name')
-        last_activity = session.get('last_activity_at')
-
-        if not knative_service_name:
-            # Session exists but no Knative worker
-            return WorkerStatusResponse(
-                status='pending',
-                workspace_id=session.get('workspace_id'),
-                created_at=session.get('created_at'),
-                last_activity=last_activity,
-            )
-
-    # Try to get status from Knative spawner
-    try:
-        from .knative_spawner import get_worker_status, KNATIVE_ENABLED
-
-        if not KNATIVE_ENABLED:
-            return WorkerStatusResponse(
-                status='disabled',
-                error_message='Knative spawning is not enabled',
-            )
-
-        worker_info = await get_worker_status(session_id)
-
-        return WorkerStatusResponse(
-            status=worker_info.status.value,
-            url=worker_info.url,
-            created_at=worker_info.created_at.isoformat()
-            if worker_info.created_at
-            else None,
-            last_activity=worker_info.last_activity_at.isoformat()
-            if hasattr(worker_info, 'last_activity_at')
-            and worker_info.last_activity_at
-            else None,
-            tenant_id=worker_info.tenant_id,
-            workspace_id=worker_info.workspace_id,
-            error_message=worker_info.error_message,
-        )
-
-    except ImportError:
-        # Knative spawner not available
-        logger.debug('Knative spawner not available')
-
-        # Return status from session if available
-        if session:
-            return WorkerStatusResponse(
-                status=session.get('worker_status', 'unknown'),
-                workspace_id=session.get('workspace_id'),
-                created_at=session.get('created_at'),
-                last_activity=session.get('last_activity_at'),
-                error_message='Knative spawner module not available',
-            )
-
-        raise HTTPException(
-            status_code=404, detail=f'Session {session_id} not found'
-        )
-
-    except Exception as e:
-        logger.error(
-            f'Failed to get worker status for session {session_id}: {e}'
-        )
-        raise HTTPException(
-            status_code=500, detail=f'Failed to get worker status: {str(e)}'
-        )
 
 
 AVAILABLE_VOICES = [
