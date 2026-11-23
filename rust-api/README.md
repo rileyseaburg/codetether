@@ -2,7 +2,7 @@
 
 This is CodeTether's standard-library-only Rust control plane. It has no third-party crate dependencies. The separate `codetether-agent/` repository remains the worker runtime.
 
-**The application has not cut over.** Normal executable startup applies migrations and serves the implemented APIs on loopback using issuer-bound Keycloak verification. Workload authentication and background-service startup remain incomplete. Root `make dev` now starts the Rust API and web UI; missing APIs still return migration errors. `run-all` and `dev-with-worker` also launch the native API, but end-to-end worker authentication and execution still need verification.
+**The application has not cut over.** Normal executable startup applies migrations and serves the implemented APIs on loopback using issuer-bound Keycloak verification. Configured SPIFFE JWT-SVID authentication and native background services are wired into startup; full deployment verification remains incomplete. Root `make dev` now starts the Rust API and web UI; missing APIs still return migration errors. `run-all` and `dev-with-worker` also launch the native API, but end-to-end worker authentication and execution still need verification.
 
 ## MCP ownership
 

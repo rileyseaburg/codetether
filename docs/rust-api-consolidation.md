@@ -3064,3 +3064,18 @@ routing columns remain part of the database contract. No stored rows, leases
 or schemas are deleted. Native deployment verification and explicit worker
 isolation remain necessary; this retirement does not claim end-to-end parity
 for the old standalone pool or automatically move its in-flight jobs.
+
+## Verify native authenticated discovery through completion
+
+Extended the executable SPIFFE/PostgreSQL integration test to connect to the
+worker SSE route using a signed fixture JWT-SVID, receive its durable queued
+task and continue through claim, output, checkpoint heartbeat and completion.
+The same test rejects anonymous and foreign-worker subscriptions and refuses
+a new subscription after the worker is deactivated. Trusted-bundle rotation
+and durable tenant binding checks remain covered.
+
+The test passed against the actual Rust API executable and disposable
+PostgreSQL; strict Clippy for the integration target also passed. Updated
+worker documentation that incorrectly described these routes as inactive in
+the executable. This is API-side evidence with a stubbed OPA response, not a
+live SPIRE deployment or execution test of the separate worker binary.

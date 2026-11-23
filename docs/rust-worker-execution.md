@@ -1,10 +1,11 @@
 # Native worker execution contract
 
-The standard-library-only API in `rust-api/` implements this contract in its
-shared HTTP runtime. The production executable does not yet activate these
-routes: credential verification, real worker integration, and end-to-end UI
-validation remain cutover requirements. This document describes implemented
-behavior, not a deployed endpoint or a replacement for A2A/MCP.
+The standard-library-only API in `rust-api/` serves these routes through its
+production executable. It verifies SPIFFE JWT-SVID signatures against the
+configured trusted bundle and resolves tenant and active worker authority from
+PostgreSQL. This is the worker claim/lease contract used alongside A2A/MCP.
+Full deployment validation with the separate `codetether-agent` executable
+remains a cutover requirement.
 
 ## Identity and storage
 
@@ -12,7 +13,8 @@ Every request requires a verified worker identity and tenant. Body fields do
 not establish either. An optional `worker_id` must match the verified identity.
 A task must belong to that tenant, and its worker registration must be active.
 State changes use native PostgreSQL transactions over an explicitly configured
-Unix socket. They never reconnect and replay a failed write automatically.
+Unix socket or PostgreSQL TCP endpoint. They never reconnect and replay a
+failed write automatically.
 
 ## Claim, checkpoint, complete
 
@@ -95,7 +97,23 @@ tasks, or replace notification delivery and retry services.
 `./rust-api/check.sh postgres` exercises disposable PostgreSQL databases, including
 native HTTP requests with synthetic test-only credentials, competing claims,
 checkpoint recovery, stale leases, tenant isolation and deferred commit failures.
-Real Keycloak/SPIFFE verification and a real worker execution are separate gates.
+The `executable_spiffe_resolves_durable_authority_and_worker_ownership` test
+launches the actual API binary against disposable PostgreSQL, using signed
+fixture JWT-SVIDs and a local OPA response stub. It covers trusted-bundle
+rotation, durable identity resolution, SSE task discovery, claim, output,
+checkpoint heartbeat, completion, and rejection of foreign or inactive workers.
+Run it directly with:
+
+```bash
+cargo test --manifest-path rust-api/Cargo.toml --locked --offline \
+  --test postgres_wire \
+  executable_spiffe_resolves_durable_authority_and_worker_ownership \
+  -- --ignored --exact
+```
+
+This verifies API-side cryptographic authentication and task lifecycle, not a
+live SPIRE installation, real OPA policy evaluation, or execution by the separate
+worker binary. Those remain deployment gates.
 
 ### Task submission notifications
 

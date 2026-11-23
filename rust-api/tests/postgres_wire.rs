@@ -8579,6 +8579,36 @@ fn executable_spiffe_resolves_durable_authority_and_worker_ownership() {
     assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,503);
     rotate(&json::encode(&fixture["bundle"]));
     assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,200);
+    // Exercise discovery through the production executable with a signed SVID,
+    // rather than injecting a test Identity into the shared runtime.
+    setup.query("UPDATE workers SET capabilities='[\"persistent\"]'::jsonb WHERE worker_id='bound-worker'", &[]).unwrap();
+    let event_path = "/v1/worker/tasks/stream";
+    let anonymous = LocalClient::new(address, Duration::from_secs(5)).unwrap();
+    assert_eq!(anonymous.get_json(event_path).unwrap().status, 401);
+    assert_eq!(client.get_json(&format!("{event_path}?worker_id=foreign-worker")).unwrap().status, 403);
+    let mut socket = std::net::TcpStream::connect(address).unwrap();
+    socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    write!(socket, "GET {event_path}?worker_id=bound-worker&agent_name=build HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\n\r\n", token("valid")).unwrap();
+    let mut events = std::io::BufReader::new(socket);
+    let event_deadline = Instant::now() + Duration::from_secs(10);
+    let mut received = String::new();
+    loop {
+        assert!(Instant::now() < event_deadline, "worker notification timed out");
+        let mut line = String::new();
+        assert!(events.read_line(&mut line).unwrap() > 0, "worker stream closed");
+        received.push_str(&line);
+        assert!(received.len() <= 64 * 1024, "unexpected worker stream size");
+        if received.contains("event: task_available") && line == "\n" { break; }
+    }
+    assert!(received.starts_with("HTTP/1.1 200 OK"));
+    assert!(received.contains("event: connected"));
+    assert!(received.contains("bound-worker"));
+    let notification = received.split("event: task_available").nth(1).unwrap();
+    let data = notification.lines().find_map(|line| line.strip_prefix("data: ")).unwrap();
+    let Value::Object(task) = json::parse(data).unwrap() else { panic!("task notification") };
+    assert_eq!(task["id"], Value::String("bound-task".into()));
+    assert!(!received.contains("foreign-task"));
+    drop(events);
     assert_eq!(client.post_json("/v1/worker/tasks/claim",br#"{"task_id":"bound-task","worker_id":"foreign-worker"}"#).unwrap().status,403);
     assert_eq!(client.post_json("/v1/worker/tasks/claim",br#"{"task_id":"foreign-task"}"#).unwrap().status,403);
     let claimed=client.post_json("/v1/worker/tasks/claim",br#"{"task_id":"bound-task"}"#).unwrap();
@@ -8602,6 +8632,7 @@ fn executable_spiffe_resolves_durable_authority_and_worker_ownership() {
     assert_eq!(client.post_json("/v1/agent/tasks/bound-task/output",output.as_bytes()).unwrap().status,409);
 
     setup.query("UPDATE workers SET status='inactive' WHERE worker_id='bound-worker'",&[]).unwrap();
+    assert_eq!(client.get_json(event_path).unwrap().status,403);
     assert_eq!(client.post_json("/v1/worker/tasks/claim",br#"{"task_id":"bound-task"}"#).unwrap().status,403);
     setup.query("UPDATE tenants SET realm_name='moved' WHERE id='bound-tenant'",&[]).unwrap();
     assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,403);
