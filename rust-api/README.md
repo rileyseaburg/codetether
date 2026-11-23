@@ -75,6 +75,16 @@ Confirmed reports disappear from pending discovery; uncertain sends remain
 fenced for reconciliation. Successful-task proof/review reporting and the
 background startup loop are still pending.
 
+`github::Client::verify_completion` checks remote proof for a completed build.
+The caller supplies the issue/PR number, branch, base branch, and original commit
+from the admitted plan. PR fixes must retain their branch and base and move off
+the original commit. Issue work must use its deterministic issue branch and
+have a matching open PR. In both cases the branch ref must resolve to a commit
+matching the PR head. Missing PRs, unchanged commits, foreign/retargeted PRs,
+inconsistent snapshots, and revoked authorization produce no proof. The result
+contains the verified PR number, canonical URL, and commit. Connecting this proof
+to durable successful-task reporting and review admission is still pending.
+
 ## Worker release contract
 
 The Rust API accepts `POST /v1/worker/tasks/release` with `task_id`,

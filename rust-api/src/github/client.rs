@@ -48,7 +48,7 @@ impl Client {
         json::parse(std::str::from_utf8(&response.body).map_err(|_| Error::Unavailable)?)
             .map_err(|_| Error::Unavailable)
     }
-    fn read(
+    pub(super) fn read(
         &self,
         path: &str,
         authorize: &mut impl FnMut() -> Result<(), Error>,
@@ -152,7 +152,7 @@ fn valid_number(number: u64) -> Result<(), Error> {
         Ok(())
     }
 }
-fn segment(value: &str) -> String {
+pub(super) fn segment(value: &str) -> String {
     let mut encoded = String::new();
     for b in value.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {

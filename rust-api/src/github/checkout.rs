@@ -92,7 +92,7 @@ pub(super) fn branch(name: &str) -> Result<String, Error> {
     }
     Ok(name.to_owned())
 }
-fn sha(value: &str) -> Result<String, Error> {
+pub(super) fn sha(value: &str) -> Result<String, Error> {
     if !matches!(value.len(), 40 | 64) || !value.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Error::Invalid);
     }
