@@ -255,4 +255,133 @@ pub fn exercise(store: &Store) {
         .0,
         403
     );
+    exercise_import(store);
+}
+
+fn exercise_import(store: &Store) {
+    use codetether_api::postgres::provider_keys::import::{self, Import, Outcome};
+    let data = Object::from([
+        ("provider_id".into(), Value::String("deepseek".into())),
+        ("user_id".into(), Value::String("legacy-user".into())),
+        ("api_key".into(), Value::String("legacy-secret-key".into())),
+        (
+            "provider_name".into(),
+            Value::String("Legacy DeepSeek".into()),
+        ),
+        (
+            "updated_at".into(),
+            Value::String("2026-01-01T00:00:00Z".into()),
+        ),
+    ]);
+    let source = store
+        .write("a2a/users/legacy-user/api-keys/deepseek", &data, 0, || true)
+        .unwrap();
+    let source_ref = source.reference();
+    let request = |apply| Import {
+        legacy_prefix: "a2a/users",
+        source_version: &source_ref,
+        tenant: "import-tenant",
+        user: "legacy-user",
+        provider: "deepseek",
+        apply,
+    };
+    let preview = import::run(store, request(false), || true).unwrap();
+    assert_eq!(preview.outcome, Outcome::Preview);
+    let destination = store.resolve(&preview.destination).unwrap();
+    assert!(store.read(&destination, || true).unwrap().is_none());
+    assert!(matches!(
+        import::run(store, request(true), || false),
+        Err(codetether_api::vault::Error::Forbidden)
+    ));
+    let result = import::run(store, request(true), || true).unwrap();
+    assert_eq!(result.outcome, Outcome::Imported);
+    assert_eq!(result.destination, preview.destination);
+    assert_eq!(store.read(&source, || true).unwrap().unwrap().data(), &data);
+    let saved = store.read(&destination, || true).unwrap().unwrap();
+    assert_eq!(
+        saved.data()["tenant_id"],
+        Value::String("import-tenant".into())
+    );
+    assert_eq!(
+        saved.data()["api_key"],
+        Value::String("legacy-secret-key".into())
+    );
+    assert_eq!(
+        import::run(store, request(true), || true).unwrap().outcome,
+        Outcome::AlreadyPresent
+    );
+    let mut checks = 0;
+    let uncertain = import::run(
+        store,
+        Import {
+            tenant: "import-uncertain",
+            ..request(true)
+        },
+        || {
+            checks += 1;
+            checks < 7
+        },
+    );
+    assert!(matches!(
+        uncertain,
+        Err(codetether_api::vault::Error::Unknown)
+    ));
+    assert_eq!(
+        import::run(
+            store,
+            Import {
+                tenant: "import-uncertain",
+                ..request(true)
+            },
+            || true
+        )
+        .unwrap()
+        .outcome,
+        Outcome::AlreadyPresent
+    );
+    let mut newer = data.clone();
+    newer.insert("api_key".into(), Value::String("rotated-legacy-key".into()));
+    let next = store
+        .write("a2a/users/legacy-user/api-keys/deepseek", &newer, 1, || {
+            true
+        })
+        .unwrap();
+    assert_eq!(
+        import::run(store, request(false), || true).unwrap().outcome,
+        Outcome::AlreadyPresent
+    );
+    let next_ref = next.reference();
+    assert!(matches!(
+        import::run(
+            store,
+            Import {
+                source_version: &next_ref,
+                ..request(true)
+            },
+            || true
+        ),
+        Err(codetether_api::vault::Error::Rejected(409))
+    ));
+    store.delete(&destination, || true).unwrap();
+    assert!(matches!(
+        import::run(store, request(true), || true),
+        Err(codetether_api::vault::Error::Rejected(409))
+    ));
+    assert!(store.read(&source, || true).unwrap().is_some());
+    let collision = store
+        .write("a2a/users/legacy_user/api-keys/deepseek", &data, 0, || true)
+        .unwrap();
+    let collision_ref = collision.reference();
+    assert!(matches!(
+        import::run(
+            store,
+            Import {
+                source_version: &collision_ref,
+                user: "legacy/user",
+                ..request(false)
+            },
+            || true
+        ),
+        Err(codetether_api::vault::Error::Forbidden)
+    ));
 }

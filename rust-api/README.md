@@ -8345,3 +8345,38 @@ refresh state before deciding how to proceed. Conflict responses are 409.
 The three Python handlers have been removed. `/api-keys/test` and `/api-keys/sync`
 remain separate migration work; this change does not claim to replace worker secret
 delivery or import legacy stored data.
+
+### Import an existing provider key
+
+`codetether-import-provider-key` imports one **pinned** Python-era Vault record
+into the native tenant/user namespace. Use the same `CODETETHER_PROVIDER_VAULT_FILE`
+configuration as the native provider-key API. This is an operator utility using
+the configured Vault service permissions; it does not authenticate an end user
+or infer which tenant owns a legacy user. The operator supplies that assignment.
+
+Preview (reads only):
+
+```sh
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline \
+  --bin codetether-import-provider-key -- \
+  --source '/v1/secret/data/a2a/users/USER/api-keys/openai?version=1' \
+  --tenant TENANT --user USER --provider openai
+```
+
+Add `--apply` to copy and read back the destination. If the old installation used
+a different `VAULT_API_KEYS_PATH`, supply it as `--legacy-prefix PREFIX`.
+The source path must match that prefix, the legacy sanitized user component,
+and the provider. The stored `user_id` and `provider_id` must also match exactly;
+the sanitized path alone is never accepted as proof of ownership.
+
+Import validates the key, display name, URL, and timestamp using native rules.
+It copies those fields, adds explicit tenant/user ownership and the pinned source
+reference, and does not copy arbitrary legacy metadata. No key bytes are printed
+or passed as command-line arguments. Output includes only the outcome and the
+destination's version reference.
+
+The destination is created with CAS zero and is never overwritten. An identical
+prior import is reported as already present, making an uncertain run safe to
+inspect/repeat. A changed, independently created, or soft-deleted destination
+causes a conflict. The source is never modified or deleted. Keep legacy records
+until worker credential delivery and the full application cutover are verified.
