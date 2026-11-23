@@ -9105,7 +9105,7 @@ The `workspace_events` integration test checks 30 frozen payloads produced by
 Python's `transform_agent_event` and `_parse_agent_output_line`, plus frame bounds
 and header injection. The fixture is data only; the Rust tests do not run Python.
 The native durable workspace stream uses this formatter. The Python workspace
-SSE routes remain while the local-agent proxy path is still being migrated.
+SSE routes remain pending final parity review and retirement.
 
 ### Workspace-scoped output replay
 
@@ -9140,7 +9140,7 @@ outages and authorization changes after a payload read fail the whole page.
 The returned task data includes status, title, worker/session IDs, result, and
 latest durable output cursor. Payloads over 2 MiB individually or in aggregate
 fail explicitly. The native durable workspace SSE handler uses this reader
-and the scoped replay primitive; local-agent proxy migration remains incomplete.
+and the scoped replay primitive; the compatibility local proxy is described below.
 
 ### Native workspace SSE handler
 
@@ -9160,8 +9160,8 @@ discovery page retains its existing 100-candidate/2-MiB limits.
 
 Reconnect starts a fresh replay. No global output cursor is inferred across
 tasks; `Last-Event-ID`, query parameters, and request bodies are rejected. The
-handler currently covers durable worker/task events. Live local-agent `/event`
-proxying and the remaining Python stream retirement are still outstanding;
+handler covers durable worker/task events. The compatibility local-agent `/event`
+proxy is described below; the remaining Python stream retirement is outstanding;
 the Python routes have not yet been deleted. This does not complete the overall
 application cutover.
 
@@ -9181,7 +9181,7 @@ Exceeding a bound closes the decoder with an error. Retry values outside `u64`
 are ignored. These explicit resource limits supplement the event grammar.
 The decoder does not open connections, follow redirects, reconnect, authorize
 messages, or generate outbound `Last-Event-ID` headers. HTTP body framing and
-local-agent stream connection wiring are the next layer still to implement.
+local-agent stream connection wiring are implemented in the layers below.
 
 ### Pollable local-agent SSE transport
 
@@ -9203,4 +9203,25 @@ the socket. The transport does not retry or choose a new destination.
 Loopback TCP tests cover explicit headers, all three body-framing modes,
 chunk metadata split across idle polls, malformed framing, MIME/status checks,
 and idle/deadline behavior. Binding this connection to a verified local-agent
-workspace and forwarding its messages remains the next migration step.
+workspace and forwarding its messages is implemented by the local proxy below.
+
+### Local-workspace event forwarding
+
+The workspace SSE handler now detects a tenant-owned workspace with no remote
+worker and a nonzero local agent port. With an explicit `local_bearer`, it opens
+the existing `/event?directory=...` contract on loopback, decodes the stream
+incrementally, and projects each JSON agent event into the dashboard format.
+The directory comes from the database and is URL-encoded; callers cannot supply
+an upstream URL or headers. Workspace and session read permissions are required.
+
+Before opening, after the handshake, before each poll, and immediately before
+sending an event, the handler reauthenticates and rechecks the workspace path,
+port, tenant, and agent generation. A changed binding or shared port closes or
+rejects the stream. Malformed upstream events and transport failures close it;
+there is no automatic reconnect to a different process. An explicit native
+process runtime is not assumed to implement this compatibility endpoint and
+currently returns `native_local_events_not_configured` for this path.
+
+The Python workspace stream remains pending final parity review and retirement;
+this completes the native proxy for the existing local compatibility endpoint,
+not native-process event publication or the full application cutover.

@@ -2543,6 +2543,7 @@ fn exercise_conversation_runtime(
     let runtime = Arc::new(runtime);
     exercise_ralph_stream(db,&runtime,now);
     exercise_workspace_stream(db,&runtime,now);
+    exercise_local_workspace_stream(db,&runtime,now);
     {
         let mut database=db.connect();
         database.batch("INSERT INTO workers(worker_id,name,tenant_id,status) VALUES ('a2a-stream-worker','A2A','t1','active'); INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('a2a-stream-workspace','A2A','/a2a','t1','a2a-stream-worker');").unwrap();
@@ -21063,4 +21064,45 @@ fn exercise_workspace_stream<A:codetether_api::postgres::conversation_runtime::A
     c.batch("UPDATE tasks SET workspace_id='stream-foreign',tenant_id='t2' WHERE id='workspace-stream-task'").unwrap();
     let body=receive_native_resume_stream(stream);assert!(!body.contains("first-workspace-output"));assert!(!body.contains("completed-result"));
     c.batch("DELETE FROM tasks WHERE id='workspace-stream-task'; DELETE FROM workspaces WHERE id IN ('stream-workspace','stream-foreign')").unwrap();
+}
+
+fn exercise_local_workspace_stream<A:codetether_api::postgres::conversation_runtime::Authenticate+Send+Sync+'static>(db:&Database,runtime:&std::sync::Arc<codetether_api::postgres::conversation_runtime::Runtime<A>>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{http::{self,Request,Header,Outgoing},postgres::conversation_runtime::{Authenticate,Runtime},protocol::rpc::tasks::AccessError};
+    use std::{net::TcpListener,sync::Arc,io::BufReader};
+    struct Forward<A>(Arc<Runtime<A>>);
+    impl<A:Authenticate> Authenticate for Forward<A>{type Identity=A::Identity;fn authenticate(&self,r:&Request)->Result<Self::Identity,AccessError>{self.0.authentication.authenticate(r)}}
+    let local=Arc::new(Runtime{signup:None,tenant_billing:None,billing_portal:None,execution_publisher:runtime.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:Forward(runtime.clone()),database:runtime.database.clone(),opa:runtime.opa.clone(),roles:runtime.roles.clone(),workers:runtime.workers.clone(),routing:runtime.routing.clone(),local_bearer:Some("synthetic-local-events".into()),local_runtime:None});
+    let request=||Request{method:"GET".into(),target:"/v1/agent/workspaces/local-event-workspace/events".into(),headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}],body:vec![],trailers:vec![]};
+    let mut c=db.connect();
+    c.batch("INSERT INTO workspaces(id,name,path,tenant_id,status) VALUES ('local-event-workspace','Local','/local space','t1','running')").unwrap();
+    for mode in ["success","changed-handshake","changed-generation","shared"] {
+        let listener=TcpListener::bind("127.0.0.1:0").unwrap();let port=listener.local_addr().unwrap().port().to_string();
+        c.query("UPDATE workspaces SET tenant_id='t1',path='/local space',agent_port=$1::integer,agent_generation='00000000-0000-4000-8000-000000000001' WHERE id='local-event-workspace'",&[Some(&port)]).unwrap();
+        let Outgoing::Buffered(missing)=runtime.respond_shared(request(),now)else{panic!()};assert_eq!(missing.status,503);
+        if mode=="shared" {
+            c.query("INSERT INTO workspaces(id,name,path,tenant_id,agent_port) VALUES ('local-event-shared','Shared','/other','t2',$1::integer)",&[Some(&port)]).unwrap();
+            let Outgoing::Buffered(denied)=local.respond_shared(request(),now)else{panic!()};assert_eq!(denied.status,409);
+            listener.set_nonblocking(true).unwrap();assert_eq!(listener.accept().err().unwrap().kind(),std::io::ErrorKind::WouldBlock);
+            c.batch("DELETE FROM workspaces WHERE id='local-event-shared'").unwrap();continue;
+        }
+        let mut change=db.connect();
+        let server=std::thread::spawn(move||{
+            let(mut socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let r=http::read_request(&mut BufReader::new(&mut socket)).unwrap();assert_eq!(r.target,"/event?directory=%2Flocal%20space");assert_eq!(r.header_values("authorization").collect::<Vec<_>>(),vec![b"Bearer synthetic-local-events".as_slice()]);
+            if mode=="changed-handshake"{change.batch("UPDATE workspaces SET path='/moved' WHERE id='local-event-workspace'").unwrap();}
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\ndata: {\"type\":\"message.part.updated\",\"properties\":{\"part\":{\"type\":\"text\",\"id\":\"part\",\"text\":\"local-live-output\"}}}\n\n").unwrap();
+        });
+        let outgoing=local.respond_shared(request(),now);
+        if mode=="changed-handshake" {
+            let Outgoing::Buffered(denied)=outgoing else{panic!()};assert_eq!(denied.status,403);
+        }else{
+            let Outgoing::Events(stream)=outgoing else{panic!("local stream did not open")};
+            if mode=="changed-generation"{c.batch("UPDATE workspaces SET agent_generation='00000000-0000-4000-8000-000000000002' WHERE id='local-event-workspace'").unwrap();}
+            let body=receive_native_resume_stream(stream);
+            if mode=="success"{assert!(body.contains("event: part.text"),"{body}");assert!(body.contains("local-live-output"));assert!(body.contains("local-event-workspace"));}
+            else{assert!(!body.contains("local-live-output"));assert!(!body.contains("event: connected"));}
+        }
+        server.join().unwrap();
+    }
+    c.batch("DELETE FROM workspaces WHERE id='local-event-workspace'").unwrap();
 }

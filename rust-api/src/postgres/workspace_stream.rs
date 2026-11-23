@@ -27,7 +27,7 @@ pub fn route(path: &str) -> Option<String> {
         .or_else(|| path.strip_prefix("/v1/agent/codebases/"))?;
     crate::conversations::worker_sync_http::segment(tail.strip_suffix("/events")?)
 }
-fn authorize<A: Authenticate>(
+pub(super) fn authorize<A: Authenticate>(
     runtime: &Runtime<A>,
     user: &Object,
     resource: &Object,
@@ -45,7 +45,10 @@ fn authorize<A: Authenticate>(
         Err(_) => Err(Error::Unavailable),
     }
 }
-fn user<A: Authenticate>(runtime: &Runtime<A>, request: &Request) -> Result<Object, Response> {
+pub(super) fn user<A: Authenticate>(
+    runtime: &Runtime<A>,
+    request: &Request,
+) -> Result<Object, Response> {
     runtime
         .authentication
         .authenticate(request)
@@ -110,6 +113,14 @@ pub fn handle<A: Authenticate + Send + Sync + 'static>(
         return failure(422, "invalid_workspace_stream_query").into();
     }
     let global = workspace == "global";
+    if !global {
+        match super::local_workspace_stream::handle(runtime, &request, &initial_user, &workspace) {
+            Ok(Some(outgoing)) => return outgoing,
+            Ok(None) => (),
+            Err(response) => return response.into(),
+        }
+    }
+
     let global_resource = Object::from([
         ("id".into(), Value::String("global".into())),
         ("tenant_id".into(), Value::String(binding.1.clone())),
