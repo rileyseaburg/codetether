@@ -7073,3 +7073,32 @@ This adapter does not yet drain the reset queue. The worker must durably mark
 an attempt before calling it and verify current token digest, recipient and
 expiry under live authorization. Worker integration, receipt handling, reset
 UI and public token-issuance wiring remain unfinished.
+
+## Durable reset-email delivery executor
+
+`postgres::password_reset_delivery::deliver_one` connects the reset queue to the
+mail adapter. It authorizes scanning, claims one queued row with `SKIP LOCKED`,
+and commits its `sending` state before any provider request. Concurrent workers
+cannot claim the same queued delivery. The owner and tenant are included in
+subsequent authorization checks; tokens and message contents are not.
+
+Before sending, the executor locks the user and delivery in that order and
+compares the queued recipient, digest and expiry with the current user record.
+Consumed, replaced, expired or mismatched deliveries become `superseded` without
+network access. The shared user lock stays held across the bounded gateway call
+so token issuance or consumption cannot race this validation. This deliberately
+means a concurrent reset or token rotation can wait for that gateway call. The
+HTTP deadline is 15 seconds and the delivery transaction has a 30-second idle
+limit. Expiry and authorization are checked immediately around the call.
+
+A provider-accepted attempt becomes `sent` (provider acceptance, not confirmed
+inbox delivery). Rejected or invalid messages become `rejected`, added by
+migration 136. Lost replies, authorization loss after sending, and receipt-commit
+failures retain `sending`. These ambiguous attempts are never automatically
+resent. They require provider reconciliation or a new reset request rather than
+blind retry.
+
+Integration tests cover exclusive claims, superseded tokens, rejection, lost
+replies, receipt-commit failure and a separate connection verifying that the
+user row remains locked during sending. A startup polling worker, reset UI and
+public issuance remain to be integrated.

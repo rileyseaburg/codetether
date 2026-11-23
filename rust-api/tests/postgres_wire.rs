@@ -20201,6 +20201,7 @@ fn native_user_profile_checks_owner_tenant_and_live_authority() {
     exercise_atomic_password_reset(&db,&config);
     exercise_password_reset_http(&db,&config,&opa);
     exercise_password_reset_issuance(&db,&config);
+    exercise_password_reset_delivery(&db,&config);
 }
 
 fn exercise_atomic_password_reset(db:&Database,config:&codetether_api::postgres::usage::Config) {
@@ -20291,4 +20292,53 @@ fn exercise_password_reset_issuance(db:&Database,config:&codetether_api::postgre
     assert_ne!(current,first);
     password_reset::confirm(config,&current,"a new password",||true).unwrap();
     assert_eq!(c.query("SELECT count(*) FROM password_reset_deliveries d JOIN users u ON u.id=d.user_id WHERE d.phase='queued' AND d.token_sha256=encode(digest(u.password_reset_token,'sha256'),'hex')",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+}
+
+fn exercise_password_reset_delivery(db:&Database,config:&codetether_api::postgres::usage::Config) {
+    use codetether_api::{http,json::{self,Value},notifications::password_reset::Sender,postgres::{password_reset_delivery::{deliver_one,Outcome},password_reset_issue::issue,execution_claim::Error}};
+    use std::{net::TcpListener,io::BufReader};
+    fn gateway(status:u16,config:codetether_api::postgres::usage::Config)->(Sender,std::thread::JoinHandle<()>) {
+        let listener=TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
+        let sender=Sender::new(listener.local_addr().unwrap(),"synthetic-key","from@example.test","https://app.test/reset").unwrap();
+        let server=std::thread::spawn(move||{
+            let deadline=Instant::now()+Duration::from_secs(15);
+            let mut stream=loop{match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let request=http::read_request(&mut BufReader::new(&mut stream)).unwrap();assert_eq!(request.target,"/v3/mail/send");
+            let Value::Object(body)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
+            assert!(json::encode(&body["content"]).contains("https://app.test/reset?token="));
+            let mut lock_check=config.connect().unwrap();
+            lock_check.batch("BEGIN").unwrap();
+            assert!(matches!(lock_check.query("SELECT id FROM users WHERE id='reset-user' FOR UPDATE NOWAIT",&[]),Err(codetether_api::postgres::Error::Server(code)) if code==*b"55P03"),"reset token must stay locked during send");
+            drop(lock_check);
+            if status!=0 {write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();}
+        });
+        (sender,server)
+    }
+    let dead=Sender::new("127.0.0.1:1".parse().unwrap(),"key","from@example.test","https://app.test/reset").unwrap();
+    let mut c=db.connect();
+    assert_eq!(deliver_one(config,&dead,|_|false),Err(Error::Forbidden));
+    assert_eq!(deliver_one(config,&dead,|_|true),Ok(Outcome::Superseded));
+    issue(config,"reset@example.test",||true).unwrap();
+    assert_eq!(deliver_one(config,&dead,|scope|scope.is_none()),Err(Error::Forbidden));
+    let (sender,server)=gateway(202,config.clone());
+    let outcomes=std::thread::scope(|threads|{
+        let a=threads.spawn(||deliver_one(config,&sender,|scope|scope.is_none_or(|s|s.user=="reset-user"&&s.tenant.is_none())));
+        let b=threads.spawn(||deliver_one(config,&sender,|_|true));
+        [a.join().unwrap(),b.join().unwrap()]
+    });
+    server.join().unwrap();
+    assert_eq!(outcomes.iter().filter(|v|**v==Ok(Outcome::Accepted)).count(),1);assert_eq!(outcomes.iter().filter(|v|**v==Ok(Outcome::Idle)).count(),1);
+    assert_eq!(c.query("SELECT count(*) FROM password_reset_deliveries WHERE phase='sent'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+    issue(config,"reset@example.test",||true).unwrap();let (sender,server)=gateway(0,config.clone());
+    assert_eq!(deliver_one(config,&sender,|_|true),Err(Error::OutcomeUnknown));server.join().unwrap();
+    assert_eq!(deliver_one(config,&dead,|_|true),Ok(Outcome::Idle));
+    issue(config,"reset@example.test",||true).unwrap();let (sender,server)=gateway(400,config.clone());
+    assert_eq!(deliver_one(config,&sender,|_|true),Ok(Outcome::Rejected));server.join().unwrap();
+    issue(config,"reset@example.test",||true).unwrap();
+    c.batch("CREATE FUNCTION reject_reset_receipt() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected receipt failure'; END $$; CREATE CONSTRAINT TRIGGER reject_reset_receipt AFTER UPDATE ON password_reset_deliveries DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.phase='sent') EXECUTE FUNCTION reject_reset_receipt()").unwrap();
+    let (sender,server)=gateway(202,config.clone());assert_eq!(deliver_one(config,&sender,|_|true),Err(Error::OutcomeUnknown));server.join().unwrap();
+    c.batch("DROP TRIGGER reject_reset_receipt ON password_reset_deliveries; DROP FUNCTION reject_reset_receipt()").unwrap();
+    assert_eq!(deliver_one(config,&dead,|_|true),Ok(Outcome::Idle));
+    assert_eq!(c.query("SELECT count(*) FROM password_reset_deliveries WHERE phase='sending'",&[]).unwrap().rows[0][0].as_deref(),Some("2"));
 }
