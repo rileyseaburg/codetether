@@ -365,16 +365,20 @@ the head and external task ID; updates first GET the check and verify its
 repository, head, name, external ID, and App slug. Authorization runs immediately
 before each write. Success requires a matching receipt including output and
 state; malformed responses and lost connections remain uncertain, with no retry
-or status fallback. This transport accepts prepared output; rich-check runtime
-and workflow hooks, plus automatic commit-status fallback, still need to be
-connected before removing the Python check publisher.
+or status fallback. This transport accepts prepared output; rich-check workflow hooks and automatic commit-status fallback still need to
+be connected before removing the Python check publisher.
 `postgres::github_checks` now reserves exact check payloads in PostgreSQL.
 Creation is unique per external task ID; updates require a confirmed creation
 receipt with the same repository, workspace, worker/model, app, commit, and
 check name. A partial unique index prevents overlapping reserved or uncertain
 writes for the same task. Only the committed reservation capability can record
-a result, and update receipts must retain the known check ID. Runtime and
-lifecycle wiring for rich Checks remain pending.
+a result, and update receipts must retain the known check ID.
+`Runtime::publish_github_check_checked` connects this ledger to the transport.
+It pins tenant and subject, requires a live workflow-state callback, and checks
+token validity and workspace policy before sending. Update preflight verifies
+the remote check before PATCHing. Known rejections, uncertain responses, and
+failed result commits remain distinct. Task-lifecycle wiring for rich Checks
+remains pending.
 `github::check_redaction` supplies bounded text and recursive metadata filters
 for that renderer. It removes URL user information and sensitive query values,
 common GitHub tokens, credential assignments, private-key blocks, and sensitive

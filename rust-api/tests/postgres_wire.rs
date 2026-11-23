@@ -16385,6 +16385,7 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
     exercise_github_comment_reconcile(db,runtime,&binding,&token,&lost_message,&credential);
     exercise_github_review_publish(runtime,&binding,&token,&credential);
     exercise_github_status_publish(runtime,&binding,&token,&credential);
+    exercise_github_check_publish(runtime,&binding,&token,&credential);
     exercise_github_merge_execute(runtime,&binding,&token,&credential);
     assert_eq!(runtime.process_github_task(&binding,address,&token,&credential).unwrap(),codetether_api::postgres::github_process::Outcome::Idle);
 
@@ -17555,4 +17556,72 @@ fn github_check_publications_bind_creation_and_updates() {
     assert!(matches!(reserve(&config,&binding,"create-other",&other,None,|_|Ok(())).unwrap(),Admission::Existing(s) if s=="rejected"));
     let foreign=Binding{tenant:"foreign",..binding};
     assert!(matches!(reserve(&config,&foreign,"create",&publication,None,|_|Ok(())),Err(Error::Forbidden)));
+}
+
+fn exercise_github_check_publish<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>, binding:&codetether_api::postgres::github_inbox::Binding<'_>,
+    token:&codetether_api::github::installation_token::Token, credential:&codetether_api::http::Request,
+) {
+    use codetether_api::{json::{self,Value},github::check_run::{Check,State,Conclusion},postgres::{github_check_publish::{Message,Outcome},github_publish::Gateway,execution_claim::Error}};
+    use std::io::BufRead;
+    fn check(id:&str,state:State)->Check<'_> { Check{name:"CodeTether / review",external_id:id,head:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",app_slug:"codetether",state,title:"Review",summary:"Result",text:"Evidence",details_url:None,started_at:None,completed_at:None} }
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();let monitor=listener.try_clone().unwrap();
+    let steps=[("POST",201,901,"check-task","queued"),("GET",200,901,"check-task","queued"),("PATCH",200,901,"check-task","in_progress"),("GET",200,901,"check-task","in_progress"),("PATCH",0,901,"check-task","completed"),("POST",403,902,"check-rejected","queued"),("POST",201,903,"check-mismatch","queued"),("POST",201,904,"check-dbfail","queued")];
+    let server=std::thread::spawn(move|| {
+        listener.set_nonblocking(true).unwrap();
+        for (method,status,id,external,state) in steps {
+            let deadline=std::time::Instant::now()+Duration::from_secs(15);
+            let mut stream=loop {match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock && std::time::Instant::now()<deadline=>std::thread::sleep(Duration::from_millis(5)),Err(e)=>panic!("missing check request: {e}")}};
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();
+            let suffix=if method=="POST" {String::new()} else {format!("/{id}")};
+            assert_eq!(line,format!("{method} /repos/owner/repo/check-runs{suffix} HTTP/1.1\r\n"));
+            let mut length=0;loop {line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}
+                if let Some(n)=line.strip_prefix("Content-Length: "){length=n.trim().parse::<usize>().unwrap();}}
+            let mut bytes=vec![0;length];reader.read_exact(&mut bytes).unwrap();
+            if method!="GET" {
+                let Value::Object(payload)=json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap() else{panic!()};
+                assert_eq!(payload["external_id"],Value::String(external.into()));
+                assert_eq!(payload["status"],Value::String(state.into()));
+            }
+            if status!=0 {
+                let head=if external=="check-mismatch" {"b".repeat(40)}else{"a".repeat(40)};
+                let body=format!(r#"{{"id":{id},"url":"https://api.github.com/repos/owner/repo/check-runs/{id}","name":"CodeTether / review","external_id":"{external}","head_sha":"{head}","app":{{"slug":"codetether"}},"status":"{state}","conclusion":null,"output":{{"title":"Review","summary":"Result","text":"Evidence"}}}}"#);
+                write!(stream,"HTTP/1.1 {status} Response\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            }
+        }
+    });
+    let gateway=Gateway{address,token};
+    let create=Message{operation:"check:create",publication:check("check-task",State::Queued),existing:None};
+    let foreign=codetether_api::postgres::github_inbox::Binding{tenant:"foreign",..*binding};
+    assert!(matches!(runtime.publish_github_check_checked(&foreign,&gateway,&create,credential,||Ok(())),Err(Error::Forbidden)));
+    assert!(matches!(runtime.publish_github_check_checked(binding,&gateway,&create,credential,||Ok(())).unwrap(),Outcome::Sent(r) if r.id==901));
+    assert_eq!(runtime.publish_github_check_checked(binding,&gateway,&create,credential,||Ok(())).unwrap(),Outcome::Existing("sent".into()));
+    let update=Message{operation:"check:running",publication:check("check-task",State::InProgress),existing:Some(901)};
+    let mut gates=0;
+    assert!(matches!(runtime.publish_github_check_checked(binding,&gateway,&update,credential,||{gates+=1;Ok(())}).unwrap(),Outcome::Sent(r) if r.id==901));
+    assert_eq!(gates,3);
+    let lost=Message{operation:"check:completed",publication:check("check-task",State::Completed(Conclusion::Success)),existing:Some(901)};
+    assert!(matches!(runtime.publish_github_check_checked(binding,&gateway,&lost,credential,||Ok(())),Err(Error::OutcomeUnknown)));
+    assert_eq!(runtime.publish_github_check_checked(binding,&gateway,&lost,credential,||Ok(())).unwrap(),Outcome::Existing("unknown".into()));
+    let rejected=Message{operation:"check:rejected",publication:check("check-rejected",State::Queued),existing:None};
+    assert_eq!(runtime.publish_github_check_checked(binding,&gateway,&rejected,credential,||Ok(())).unwrap(),Outcome::Rejected(403));
+    let mismatch=Message{operation:"check:mismatch",publication:check("check-mismatch",State::Queued),existing:None};
+    assert!(matches!(runtime.publish_github_check_checked(binding,&gateway,&mismatch,credential,||Ok(())),Err(Error::OutcomeUnknown)));
+    let mut c=runtime.database.connect().unwrap();
+    c.batch("CREATE FUNCTION fail_check_record() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.operation='check:dbfail' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER fail_check_record AFTER UPDATE ON github_check_publications DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_check_record()").unwrap();
+    let dbfail=Message{operation:"check:dbfail",publication:check("check-dbfail",State::Queued),existing:None};
+    assert!(matches!(runtime.publish_github_check_checked(binding,&gateway,&dbfail,credential,||Ok(())),Err(Error::OutcomeUnknown)));
+    c.batch("DROP TRIGGER fail_check_record ON github_check_publications; DROP FUNCTION fail_check_record()").unwrap();
+    assert_eq!(runtime.publish_github_check_checked(binding,&gateway,&dbfail,credential,||Ok(())).unwrap(),Outcome::Existing("reserved".into()));
+    server.join().unwrap();
+    let denied=Message{operation:"check:denied",publication:check("check-denied",State::Queued),existing:None};
+    assert!(matches!(runtime.publish_github_check_checked(binding,&gateway,&denied,credential,||Err(Error::Conflict)),Err(Error::Conflict)));
+    assert_eq!(c.query("SELECT count(*)::text FROM github_check_publications WHERE operation='check:denied'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    let mut calls=0;
+    assert!(matches!(runtime.publish_github_check_checked(binding,&gateway,&denied,credential,||{calls+=1;if calls==2{Err(Error::Conflict)}else{Ok(())}}),Err(Error::Conflict)));
+    assert_eq!(runtime.publish_github_check_checked(binding,&gateway,&denied,credential,||Ok(())).unwrap(),Outcome::Existing("reserved".into()));
+    let revoked=codetether_api::http::Request{method:"POST".into(),target:"/".into(),headers:vec![codetether_api::http::Header{name:"Authorization".into(),value:b"Bearer revoked".to_vec()}],trailers:vec![],body:vec![]};
+    assert!(matches!(runtime.publish_github_check_checked(binding,&gateway,&create,&revoked,||Ok(())),Err(Error::Forbidden)));
+    monitor.set_nonblocking(true).unwrap();assert!(monitor.accept().is_err());
 }
