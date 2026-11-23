@@ -213,7 +213,7 @@ mod tests {
             let (address,server)=server(vec![
             ("/repos/owner/repo",200,r#"{"full_name":"owner/repo","default_branch":"release/v1"}"#.into()),
             ("/repos/owner/repo/git/ref/heads/release%2Fv1",200,r#"{"ref":"refs/heads/release/v1","object":{"type":"commit","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#.into()),
-            ("/repos/owner/repo/issues/42",200,r#"{"number":42,"state":"open"}"#.into()),
+            ("/repos/owner/repo/issues/42",200,r#"{"number":42,"title":"Fix parser","state":"open"}"#.into()),
             ("/repos/owner/repo/pulls?head=owner%3Acodetether%2Fissue-42&state=open&per_page=1",200,response.into()),
         ]);
             let client =
@@ -282,7 +282,7 @@ mod tests {
     }
     #[test]
     fn pr_snapshot_is_not_returned_after_revocation() {
-        let body = r#"{"number":42,"state":"open","merged":false,"head":{"ref":"fix/one","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","repo":{"full_name":"owner/repo"}},"base":{"ref":"main","repo":{"full_name":"owner/repo"}}}"#;
+        let body = r#"{"number":42,"title":"Fix parser","state":"open","merged":false,"head":{"ref":"fix/one","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","repo":{"full_name":"owner/repo"}},"base":{"ref":"main","repo":{"full_name":"owner/repo"}}}"#;
         for revoke in [false, true] {
             let (address, server) = server(vec![("/repos/owner/repo/pulls/42", 200, body.into())]);
             let client =

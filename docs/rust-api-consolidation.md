@@ -2615,8 +2615,9 @@ the workspace, worker, model, GitHub installation, repository, and commit contex
 PR plans target the existing branch and carry inline review context; issue plans
 use their deterministic branch and provenance metadata. Plans retain the existing
 100 priority and seven-day execution timeout. They contain no bearer credentials.
-The issue prompt asks the worker to read the issue before editing; API issue-title
-and description snapshots are not yet included in the plan.
+Issue and PR prompts retain the API title and description snapshots, including
+Unicode and line breaks. Empty/null descriptions are accepted; missing titles,
+NUL characters, and oversized text fail validation instead of being truncated.
 
 This is planning only: transactional task admission and GitHub clone-completion
 handling are still missing. The existing post-clone handler still excludes

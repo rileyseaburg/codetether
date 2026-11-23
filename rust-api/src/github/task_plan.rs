@@ -27,6 +27,14 @@ fn string(s: impl Into<String>) -> Value {
     Value::String(s.into())
 }
 pub fn build(context: &Context, checkout: &Checkout, routing: &Routing<'_>) -> Result<Plan, Error> {
+    if checkout.title.is_empty()
+        || checkout.title.len() > 4096
+        || checkout.title.contains('\0')
+        || checkout.description.len() > 256 * 1024
+        || checkout.description.contains('\0')
+    {
+        return Err(Error::Invalid);
+    }
     if !context.fix_requested {
         return Err(Error::NotActionable);
     };
@@ -156,8 +164,8 @@ pub fn build(context: &Context, checkout: &Checkout, routing: &Routing<'_>) -> R
         )
     };
     let prompt = format!(
-        "{instruction}\n\nUse at most 5 discovery reads or searches before the first code edit. Prefer files closest to the requested area. Continue from progress after transient failures.\n\nTriggering comment:\n{}\n\nCommented file: {}\nRelevant diff hunk:\n{}",
-        context.body, context.path, context.diff_hunk
+        "{instruction}\n\nUse at most 5 discovery reads or searches before the first code edit. Prefer files closest to the requested area. Continue from progress after transient failures.\n\n{kind} title:\n{}\n\n{kind} description:\n{}\n\nTriggering comment:\n{}\n\nCommented file: {}\nRelevant diff hunk:\n{}",
+        checkout.title, checkout.description, context.body, context.path, context.diff_hunk
     );
     if prompt.len() > 512 * 1024 {
         return Err(Error::Invalid);
@@ -209,6 +217,8 @@ mod tests {
             },
             Checkout {
                 repository: "owner/repo".into(),
+                title: "Fix parser".into(),
+                description: "Preserve unicode: café\nHandle errors.".into(),
                 clone_url: "https://github.com/owner/repo.git".into(),
                 checkout_branch: if pr { "feature" } else { "main" }.into(),
                 work_branch: if pr { "feature" } else { "codetether/issue-42" }.into(),
@@ -234,6 +244,11 @@ mod tests {
             let Value::Object(child) = &plan.metadata["post_clone_task"] else {
                 panic!()
             };
+            let Value::String(prompt) = &child["prompt"] else {
+                panic!()
+            };
+            assert!(prompt.contains("title:\nFix parser"));
+            assert!(prompt.contains("description:\nPreserve unicode: café\nHandle errors."));
             let Value::Object(meta) = &child["metadata"] else {
                 panic!()
             };
