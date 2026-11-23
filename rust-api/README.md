@@ -1256,3 +1256,10 @@ The Python session-detail and session-message GET handlers are removed. Native
 that externally ingested transcripts can be read through both aliases and
 that another tenant's workspace cannot expose them. The legacy Python history
 helper remains temporarily because the signed transcript page still calls it.
+
+The Python workspace session-listing route and its unused merge, sorting,
+timestamp, and local-session-list helpers are removed. Native listing reads the
+authorized workspace's PostgreSQL sessions and retains `q`, `limit`, `offset`,
+`total`, and `hasMore`. Integration tests read an imported session through both
+URL aliases, filter it by title, paginate beyond the result, and reject a foreign
+workspace. Superseded Python ingestion/listing tests are removed.

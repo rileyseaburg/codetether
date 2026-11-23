@@ -8875,6 +8875,19 @@ fn exercise_external_ingest<A: codetether_api::postgres::conversation_runtime::A
         read.target=read.target.replace("/w1/","/w2/");
         assert_eq!(runtime.handle(&read,now).unwrap().status,403);
     }
+    for prefix in ["workspaces","codebases"] {
+        let mut listing=request(&format!("/v1/agent/{prefix}/w1/sessions?q=Imported+chat&limit=1"),"");listing.method="GET".into();
+        let response=runtime.handle(&listing,now).unwrap();assert_eq!(response.status,200);
+        let Value::Object(page)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};
+        assert_eq!(page["total"],Value::from(1_u64));assert_eq!(page["hasMore"],Value::Bool(false));assert_eq!(page["source"],Value::String("database".into()));
+        let Value::Array(sessions)=&page["sessions"]else{panic!()};assert_eq!(sessions.len(),1);
+        let Value::Object(session)=&sessions[0]else{panic!()};assert_eq!(session["id"],Value::String("external-ingest-test".into()));
+        listing.target.push_str("&offset=1");
+        let response=runtime.handle(&listing,now).unwrap();assert_eq!(response.status,200);
+        let Value::Object(page)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};
+        assert_eq!(page["total"],Value::from(1_u64));assert_eq!(page["sessions"],Value::Array(vec![]));
+        listing.target=listing.target.replace("/w1/","/w2/");assert_eq!(runtime.handle(&listing,now).unwrap().status,403);
+    }
     let generated=runtime.handle(&request(path,r#"{"messages":[{"role":"user","content":"New id"}]}"#),now).unwrap();
     assert_eq!(generated.status,200);
     assert_eq!(connection.query("SELECT count(*)::text FROM session_messages WHERE session_id='external-ingest-test'",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
