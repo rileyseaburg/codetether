@@ -3046,3 +3046,23 @@ caller's journal. No retries, replacement, or rollback deletion occur here.
 The result contains verified Service and Trigger UIDs. This adapter still needs
 PVC provisioning, durable trigger-operation orchestration, and API integration;
 it does not yet replace the Python spawner.
+
+`knative_worker::volume` provides persistent workspace claim creation and reuse
+through the same verified Kubernetes read/create/read-back path. The trusted
+configuration supplies the existing claim name, canonical storage quantity
+(such as `20Gi`), access modes, and optional storage class. A missing class uses
+the cluster default; an explicitly empty class disables default class selection,
+as described by [Kubernetes persistent volume documentation](https://kubernetes.io/docs/concepts/storage/persistent-volumes/).
+Claims require exact tenant/workspace and managed-by labels plus matching
+requested spec fields. They are shared across sessions of that workspace and
+are not tied to an individual session's provisioning ID. Names are never
+silently sanitized or changed, so a conflicting existing claim is rejected
+rather than replaced with an empty volume. The caller must retain the returned
+name/UID in its durable operation record.
+
+This adapter accepts filesystem claims and does not resize, delete, or wait for
+binding. Successful creation is not proof that a storage provider has bound the
+claim. Use canonical quantity strings: server normalization to a different
+spelling currently requires reconciliation rather than relaxed size matching.
+The PVC adapter is not yet connected to the agent-trigger endpoint; the Python
+spawner remains until the orchestration and lifecycle cutover is complete.

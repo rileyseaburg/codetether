@@ -107,7 +107,7 @@ fn check(auth: &mut impl FnMut() -> bool) -> Result<(), Error> {
         Err(Error::Forbidden)
     }
 }
-fn ensure_one(
+pub(super) fn ensure_one(
     client: &LocalClient,
     collection: &str,
     desired: &Value,

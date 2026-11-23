@@ -210,3 +210,5 @@ mod tests;
 pub mod template;
 
 pub mod provision;
+
+pub mod volume;
