@@ -132,7 +132,7 @@ pub fn advance(
     }
     let receipt = encoded(receipt)?;
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
-    let result=c.query("UPDATE agent_trigger_operations SET phase=$6,receipts=receipts||jsonb_build_object($6::text,$7::jsonb),updated_at=NOW() WHERE tenant_id=$1 AND user_id=$2 AND workspace_id=$3 AND operation_key=$4 AND status='running' AND phase=$5 AND EXISTS(SELECT 1 FROM tasks t WHERE t.id=agent_trigger_operations.task_id AND t.tenant_id=agent_trigger_operations.tenant_id AND t.workspace_id=agent_trigger_operations.workspace_id)",&[Some(s.tenant),Some(s.user),Some(s.workspace),Some(s.key),Some(from.name()),Some(to.name()),Some(&receipt)]).map_err(|_|Error::OutcomeUnknown)?;
+    let result=c.query("UPDATE agent_trigger_operations SET phase=$6,receipts=receipts||jsonb_build_object($6::text,$7::jsonb),updated_at=NOW() WHERE tenant_id=$1 AND user_id=$2 AND workspace_id=$3 AND operation_key=$4 AND status='running' AND phase=$5 AND EXISTS(SELECT 1 FROM tasks t WHERE t.id=agent_trigger_operations.task_id AND t.tenant_id=agent_trigger_operations.tenant_id AND t.workspace_id=agent_trigger_operations.workspace_id AND ($6::text<>'publishing' OR t.status IN ('pending','queued')))",&[Some(s.tenant),Some(s.user),Some(s.workspace),Some(s.key),Some(from.name()),Some(to.name()),Some(&receipt)]).map_err(|_|Error::OutcomeUnknown)?;
     updated(result)
 }
 pub fn mark_unknown(config: &Config, s: Scope<'_>) -> Result<(), Error> {

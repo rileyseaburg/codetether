@@ -220,3 +220,27 @@ fn authorization_and_payload_ownership_are_checked_before_write() {
         Err(Error::Conflict)
     );
 }
+
+#[test]
+fn session_ownership_is_stable_and_tenant_scoped() {
+    assert_eq!(
+        session_operation(&scope()).unwrap(),
+        session_operation(&scope()).unwrap()
+    );
+    let other = Scope {
+        tenant: "other",
+        ..scope()
+    };
+    assert_ne!(
+        session_operation(&scope()).unwrap(),
+        session_operation(&other).unwrap()
+    );
+    let other = Scope {
+        workspace: "other",
+        ..scope()
+    };
+    assert_ne!(
+        session_operation(&scope()).unwrap(),
+        session_operation(&other).unwrap()
+    );
+}

@@ -23,6 +23,29 @@ pub struct Receipt {
 }
 const OPERATION: &str = "codetether.run/provisioning-id";
 
+/// Stable worker ownership across multiple task operations in the same session.
+pub fn session_operation(scope: &Scope<'_>) -> Result<String, Error> {
+    scope.service_name().map_err(|_| Error::Invalid)?;
+    let identity = Value::Array(
+        [
+            scope.namespace,
+            scope.tenant,
+            scope.workspace,
+            scope.session,
+        ]
+        .into_iter()
+        .map(|v| Value::String(v.into()))
+        .collect(),
+    );
+    let digest = crate::hash::sha256(json::encode(&identity).as_bytes());
+    let mut result = String::from("session-");
+    for byte in digest {
+        use std::fmt::Write;
+        write!(&mut result, "{byte:02x}").expect("write to string");
+    }
+    Ok(result)
+}
+
 /// No rollback deletion, retries, or replacement of a failed Service. A partial
 /// success stays available for reconciliation using the same operation ID.
 pub fn ensure(

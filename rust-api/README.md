@@ -3097,3 +3097,25 @@ from published state, including recovery after a failed final database write,
 but must match the stored task/session IDs. This journal is tested against
 PostgreSQL; connecting it to the provisioning adapters and public trigger
 endpoint is still pending.
+
+`postgres::agent_trigger_execute` connects the stored trigger plan to native
+PVC/Service/Trigger provisioning and broker delivery. It reads the admitted plan,
+checks gateway addresses against trusted runtime clients, verifies event owner
+and session fields, and rejects PVC references that differ from the planned
+claim. It persists the provisioning stage before any cluster operation and the
+publishing stage before sending the exact stored CloudEvent bytes. Failures
+after a claimed stage mark the operation unknown; a concurrent request cannot
+claim the same stage or replay an uncertain send. Publication also requires the
+durable task to remain pending or queued. Completed requests return their stored
+result without contacting either gateway. A recorded published acknowledgement
+can finalize the response without sending again.
+
+The executor is a native orchestration component, not yet mounted as the public
+workspace-trigger endpoint. That endpoint still needs request validation,
+transactional task admission and plan creation, and runtime configuration wiring.
+
+The executor uses a stable, hashed ownership marker derived from namespace,
+tenant, workspace, and session for the worker resources. Later task operations
+can therefore reuse the same session worker; per-task journal keys remain
+separate. A different tenant or workspace produces a different marker and
+cannot adopt that worker merely by sharing its Kubernetes name.

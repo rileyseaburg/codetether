@@ -46,7 +46,7 @@ pub fn render(
     validate_rendered(&rendered, scope)?;
     Ok(rendered)
 }
-pub(super) fn validate_rendered(rendered: &Rendered, scope: &Scope<'_>) -> Result<(), Error> {
+pub(crate) fn validate_rendered(rendered: &Rendered, scope: &Scope<'_>) -> Result<(), Error> {
     let name = scope.service_name()?;
     validate(
         &rendered.service,

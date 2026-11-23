@@ -12608,5 +12608,55 @@ fn exercise_agent_trigger_journal<A>(db: &Database, runtime: &codetether_api::po
     journal::advance(config,scope("unknown"),Phase::Admitted,Phase::Provisioning,&Object::new()).unwrap();
     journal::mark_unknown(config,scope("unknown")).unwrap();
     assert_eq!(journal::advance(config,scope("unknown"),Phase::Provisioning,Phase::Provisioned,&receipts),Err(Error::Conflict));
+    exercise_agent_trigger_executor(db,config);
     c.batch("DELETE FROM agent_trigger_operations WHERE user_id='trigger-journal-user'; DELETE FROM tasks WHERE id IN ('trigger-journal-task','trigger-unknown'); DELETE FROM users WHERE id='trigger-journal-user'").unwrap();
+}
+
+fn exercise_agent_trigger_executor(db:&Database,config:&codetether_api::postgres::usage::Config) {
+    use codetether_api::{json::{self,Object,Value},http::client::LocalClient,knative_event::{Event,SessionTask},timestamp::Timestamp,postgres::{agent_trigger_operation::{self as journal,Scope,Plan},agent_trigger_execute,execution_claim::Error}};
+    use std::{net::TcpListener,io::{BufReader,Write}};
+    for lost in [false,true] {
+        let task=format!("trigger-executor-{lost}");let session="executor-session";
+        let scope=Scope{tenant:"t1",user:"trigger-journal-user",workspace:"w1",key:&task};
+        let gateway=TcpListener::bind("127.0.0.1:0").unwrap();
+        let address=gateway.local_addr().unwrap();let client=LocalClient::new(address,Duration::from_secs(2)).unwrap();
+        let service=json::parse(r#"{"apiVersion":"serving.knative.dev/v1","kind":"Service","metadata":{"name":"codetether-session-executor-session","namespace":"ns","labels":{"codetether.run/session":"executor-session","codetether.run/tenant":"t1","codetether.run/codebase":"w1"}},"spec":{"template":{"spec":{"containers":[{"image":"worker:test"}]}}}}"#).unwrap();
+        let trigger=json::parse(r#"{"apiVersion":"eventing.knative.dev/v1","kind":"Trigger","metadata":{"name":"trigger-session-executor-session","namespace":"ns","labels":{"codetether.run/session":"executor-session","codetether.run/tenant":"t1"}},"spec":{"broker":"tasks","filter":{"attributes":{"type":"codetether.task.created","session":"executor-session","tenant":"t1"}},"subscriber":{"ref":{"apiVersion":"serving.knative.dev/v1","kind":"Service","name":"codetether-session-executor-session"},"uri":"/task"}}}"#).unwrap();
+        let event=Event::session_task_created(&format!("event-{lost}"),"a2a-server",&SessionTask{session,task:&task,tenant:"t1",prompt:"Review",agent:Some("build"),model:None,metadata:&Object::new(),notify_email:None},&Timestamp::now_naive_utc().unwrap()).unwrap();
+        let response=Object::from([("task_id".into(),Value::String(task.clone())),("session_id".into(),Value::String(session.into())),("success".into(),Value::Bool(true))]);
+        let plan=Object::from([("namespace".into(),Value::String("ns".into())),("kube_address".into(),Value::String(address.to_string())),("broker_address".into(),Value::String(address.to_string())),("broker_path".into(),Value::String("/broker".into())),("service".into(),service.clone()),("trigger".into(),trigger.clone()),("event_body".into(),Value::String(event.body().into())),("response".into(),Value::Object(response.clone()))]);
+        let mut c=db.connect();c.batch("BEGIN").unwrap();
+        journal::admit(&mut c,Plan{scope,task:&task,session,intent:&Object::new(),plan:&plan}).unwrap();
+        c.query("INSERT INTO tasks(id,title,prompt,workspace_id,tenant_id,status) VALUES($1,'Executor','Review','w1','t1','pending')",&[Some(&task)]).unwrap();c.batch("COMMIT").unwrap();
+        std::thread::scope(|threads| {
+            let server=threads.spawn(||{
+                for (index,(kind,value)) in [("services",service),("triggers",trigger)].into_iter().enumerate() {
+                    let Value::Object(mut owned)=value else{panic!()};let Value::Object(mut metadata)=owned["metadata"].clone() else{panic!()};
+                    let Value::String(name)=metadata["name"].clone() else{panic!()};
+                    metadata.insert("uid".into(),Value::String(format!("uid-{index}")));metadata.insert("resourceVersion".into(),Value::String("1".into()));
+                    metadata.insert("annotations".into(),Value::Object(Object::from([("codetether.run/provisioning-id".into(),Value::String(codetether_api::knative_worker::provision::session_operation(&codetether_api::knative_worker::Scope{namespace:"ns",tenant:"t1",workspace:"w1",session}).unwrap()))])));owned.insert("metadata".into(),Value::Object(metadata));
+                    for step in 0..3 {
+                        let (stream,_)=gateway.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                        let request=codetether_api::http::read_request(&mut BufReader::new(&stream)).unwrap();
+                        assert_eq!(request.method,if step==1{"POST"}else{"GET"});assert!(request.target.contains(kind));
+                        assert_eq!(journal::inspect(config,scope).unwrap().unwrap()["phase"],Value::String("provisioning".into()));
+                        let (status,body)=match step {0=>(404,format!(r#"{{"kind":"Status","reason":"NotFound","details":{{"name":"{name}","kind":"{kind}"}}}}"#)),1=>(201,"{}".into()),_=>(200,json::encode(&Value::Object(owned.clone())))};
+                        write!(&stream,"HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+                    }
+                }
+                let (stream,_)=gateway.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                let request=codetether_api::http::read_request(&mut BufReader::new(&stream)).unwrap();
+                assert_eq!(request.target,"/broker");assert_eq!(request.body,event.body().as_bytes());
+                assert_eq!(journal::inspect(config,scope).unwrap().unwrap()["phase"],Value::String("publishing".into()));
+                if !lost {write!(&stream,"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();}
+            });
+            let result=agent_trigger_execute::execute(config,scope,&client,&client,||true);
+            if lost {assert_eq!(result,Err(Error::OutcomeUnknown));}else{assert_eq!(result,Ok(response.clone()));}
+            server.join().unwrap();
+        });
+        let replay=agent_trigger_execute::execute(config,scope,&client,&client,||true);
+        if lost {assert_eq!(replay,Err(Error::OutcomeUnknown));}else{assert_eq!(replay,Ok(response));}
+        gateway.set_nonblocking(true).unwrap();assert!(gateway.accept().is_err());
+        c.query("DELETE FROM agent_trigger_operations WHERE task_id=$1",&[Some(&task)]).unwrap();c.query("DELETE FROM tasks WHERE id=$1",&[Some(&task)]).unwrap();
+    }
 }
