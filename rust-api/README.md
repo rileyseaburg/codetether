@@ -547,6 +547,17 @@ key. The selected plan is rechecked before reservation and immediately before
 sending. The authenticated HTTP route and service-host token integration remain
 to be connected.
 
+
+The internal `github_incident_http::handle` adapter accepts
+`POST /v1/integrations/rudder/log-incidents` with JSON and exactly one
+`Idempotency-Key` header (1–255 characters). It passes the incoming credential
+to the runtime, which checks tenant and workspace authorization. Confirmed
+responses retain `drafted`, `created_issue` and `updated_existing_issue` actions;
+duplicate publications return HTTP 202 with `already_recorded` and their stored
+publication state, without another write. All responses disable caching.
+The adapter is not yet registered by the production listener: its host still
+needs to provide the trusted repository binding and refreshed installation token.
+
 ## Agent provenance verifier
 
 `provenance::verify` implements the local Agent Provenance Framework checks

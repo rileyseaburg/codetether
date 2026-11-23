@@ -18086,5 +18086,14 @@ fn exercise_github_incident_runtime<A:codetether_api::postgres::conversation_run
     assert!(matches!(runtime.reconcile_github_incident(binding,&gateway,"draft-fixture",&changed,credential),Err(Error::Conflict)));
     let revoked=codetether_api::http::Request{method:"POST".into(),target:"/".into(),headers:vec![codetether_api::http::Header{name:"Authorization".into(),value:b"Bearer revoked".to_vec()}],trailers:vec![],body:vec![]};
     assert!(matches!(runtime.reconcile_github_incident(binding,&gateway,"draft-fixture",&request,&revoked),Err(Error::Forbidden)));
+    let mut http_request=codetether_api::http::Request{method:"POST".into(),target:codetether_api::postgres::github_incident_http::PATH.into(),headers:credential.headers.clone(),trailers:vec![],body:json::encode(&Value::Object(request.clone())).into_bytes()};
+    http_request.headers.push(codetether_api::http::Header{name:"Content-Type".into(),value:b"application/json".to_vec()});
+    http_request.headers.push(codetether_api::http::Header{name:"Idempotency-Key".into(),value:b"draft-fixture".to_vec()});
+    let response=codetether_api::postgres::github_incident_http::handle(runtime,binding,&gateway,&http_request);assert_eq!(response.status,200);
+    let Value::Object(body)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else{panic!()};assert_eq!(body["action"],Value::String("drafted".into()));assert_eq!(body["report_id"],Value::String(draft.report_id));
+    http_request.body=json::encode(&Value::Object(changed)).into_bytes();
+    assert_eq!(codetether_api::postgres::github_incident_http::handle(runtime,binding,&gateway,&http_request).status,409);
+    for header in &mut http_request.headers {if header.name.eq_ignore_ascii_case("authorization"){header.value=b"Bearer revoked".to_vec();}}
+    assert_eq!(codetether_api::postgres::github_incident_http::handle(runtime,binding,&gateway,&http_request).status,403);
     server.join().unwrap();monitor.set_nonblocking(true).unwrap();assert!(monitor.accept().is_err());
 }
