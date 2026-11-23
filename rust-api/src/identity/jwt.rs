@@ -208,7 +208,7 @@ fn object(bytes: &[u8]) -> Result<Object, Error> {
     Ok(value)
 }
 /// Canonical unpadded base64url, including zero unused-bit validation.
-fn decode(input: &str, limit: usize) -> Result<Vec<u8>, Error> {
+pub(super) fn decode(input: &str, limit: usize) -> Result<Vec<u8>, Error> {
     if input.len() > limit.div_ceil(3) * 4 {
         return Err(Error::Limit);
     }

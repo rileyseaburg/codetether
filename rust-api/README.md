@@ -7222,5 +7222,37 @@ Python bcrypt fixtures for ASCII, Unicode and a 72-byte password, plus failure,
 authorization rollback and commit-failure cases. Stored password hashes remain
 unchanged. No Rust dependency or Python runtime call is introduced.
 
-Public login wiring and self-issued token handling remain to be migrated; this
-repository operation alone does not enable local-password login in the server.
+The public login endpoint and self-issued access-token verifier use this
+operation, as described below.
+
+
+## Native local-account login
+
+`POST /v1/users/login` accepts exactly `email` and `password`, verifies the local
+account, and returns `access_token`, `token_type`, `expires_at` and the existing
+six-field public user object. It shares signup's configured origin allowlist,
+preflight handling and public request quota, and requires OPA `auth:login`.
+Configure that boundary as well as `JWT_SECRET` before exposing local login.
+The Python local login endpoint and its models are removed; Keycloak login
+remains a separate flow.
+
+`JWT_SECRET` must be an explicitly configured random secret of at least 32 bytes
+(maximum 4096); there is no generated fallback. `JWT_EXPIRATION_HOURS` defaults
+to 24 and accepts 1–168. Missing configuration disables local login; malformed
+configuration fails application startup. Restart after rotating the secret.
+
+Local tokens use HS256 with `typ=codetether-access+jwt`, issuer
+`urn:codetether:local`, audience `urn:codetether:api`, and integer issue/expiry
+times. Their verifier is distinct from the RS256 Keycloak/SPIFFE verifiers,
+following [JWT BCP](https://www.rfc-editor.org/rfc/rfc8725.html) guidance on
+algorithm, audience and token-type separation. Previous Python-issued tokens
+without this profile must sign in again. No new wire protocol or Rust dependency
+is required.
+
+The production credential selector accepts these tokens and rechecks the
+account's active status and current database identity on every authorization
+check. Request identity pins its tenant, and local tokens cannot authenticate
+worker-only operations. Tokens expire normally; a password change alone does
+not revoke already-issued tokens. Tests cover an independent Python-standard-
+library signature fixture, expiry, tampering, login-to-profile access, suspended
+accounts, and preservation of Keycloak authentication.

@@ -16,10 +16,12 @@ use std::sync::Arc;
 
 pub struct Authentication {
     pub users: Arc<KeycloakAuthentication>,
+    pub local: Option<Arc<crate::identity::local_tokens::Tokens>>,
     pub workloads: Option<SpiffeAuthentication>,
 }
 pub enum Identity {
     User(AuthenticatedUser),
+    Local(super::local_login::AuthenticatedLocal),
     ApiKey(super::api_key_auth::AuthenticatedKey),
     Workload(AuthenticatedWorkload),
 }
@@ -33,6 +35,15 @@ impl Authenticate for Authentication {
                 raw,
             )
             .map(Identity::ApiKey);
+        }
+        if crate::identity::local_tokens::recognizes(raw) {
+            let tokens = self.local.as_ref().ok_or(AccessError::Unauthenticated)?;
+            return super::local_login::AuthenticatedLocal::authenticate(
+                self.users.database.clone(),
+                raw,
+                tokens,
+            )
+            .map(Identity::Local);
         }
         // This only routes a credential; it does not authenticate its claims.
         let parsed = UnverifiedToken::parse(raw)
@@ -54,6 +65,7 @@ impl IdentityVerifier for Identity {
     fn verify(&self) -> Result<Object, AccessError> {
         match self {
             Self::User(user) => user.verify(),
+            Self::Local(user) => user.verify(),
             Self::ApiKey(key) => key.verify(),
             Self::Workload(workload) => workload.verify(),
         }
@@ -63,14 +75,14 @@ impl worker_sync::IdentityVerifier for Identity {
     fn verify_worker(&self) -> Result<worker_sync::WorkerIdentity, worker_sync::Error> {
         match self {
             Self::User(user) => user.verify_worker(),
-            Self::ApiKey(_) => Err(worker_sync::Error::Forbidden),
+            Self::ApiKey(_) | Self::Local(_) => Err(worker_sync::Error::Forbidden),
             Self::Workload(workload) => workload.verify_worker(),
         }
     }
     fn verify_worker_stream(&self) -> Result<worker_sync::StreamIdentity, worker_sync::Error> {
         match self {
             Self::User(user) => user.verify_worker_stream(),
-            Self::ApiKey(_) => Err(worker_sync::Error::Forbidden),
+            Self::ApiKey(_) | Self::Local(_) => Err(worker_sync::Error::Forbidden),
             Self::Workload(workload) => workload.verify_worker_stream(),
         }
     }

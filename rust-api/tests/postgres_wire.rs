@@ -20208,6 +20208,7 @@ fn native_user_profile_checks_owner_tenant_and_live_authority() {
     assert_eq!(call("GET",user_profile::PATH,&identity("profile-tenant",false)).status,404);
     exercise_user_api_keys(&db,&config,&opa);
     exercise_local_password(&db,&config);
+    exercise_local_login(&db,&config,&opa);
     exercise_atomic_password_reset(&db,&config);
     exercise_password_reset_http(&db,&config,&opa);
     exercise_password_reset_issuance(&db,&config);
@@ -20429,7 +20430,7 @@ fn exercise_api_key_authentication(db:&Database,config:&codetether_api::postgres
     use std::sync::Arc;
     let Value::Object(fixture)=json::parse(include_str!("fixtures/keycloak-http.json")).unwrap()else{panic!()};
     let issuer=TrustedIssuer::new("https://keycloak.example/realms/test".into(),"test".into(),["test-api".into()].into(),json::encode(&fixture["jwks"]),4102444800).unwrap();
-    let auth=Authentication{users:Arc::new(KeycloakAuthentication::new(issuer,config.clone())),workloads:None};
+    let auth=Authentication{users:Arc::new(KeycloakAuthentication::new(issuer,config.clone())),workloads:None,local:None};
     let request=|token:&str|Request{method:"GET".into(),target:"/v1/users/me".into(),headers:vec![Header{name:"authorization".into(),value:format!("Bearer {token}").into_bytes()},Header{name:"x-tenant-id".into(),value:b"foreign".to_vec()}],trailers:vec![],body:vec![]};
     let identity=auth.authenticate(&request(raw)).unwrap();
     let context=identity.verify().unwrap();assert_eq!(context["user_id"],Value::String("profile-user".into()));assert_eq!(context["tenant_id"],Value::String("profile-tenant".into()));assert_eq!(context["auth_source"],Value::String("api_key".into()));assert!(!json::encode(&Value::Object(context)).contains(raw));
@@ -20479,4 +20480,26 @@ fn exercise_local_password(db:&Database,config:&codetether_api::postgres::usage:
     c.batch("CREATE FUNCTION reject_login() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected login commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_login AFTER UPDATE ON users DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_login()").unwrap();
     assert_eq!(verify(config,"password@example.test",password,||true),Err(Error::OutcomeUnknown));
     c.batch("DROP TRIGGER reject_login ON users; DROP FUNCTION reject_login()").unwrap();
+}
+
+
+fn exercise_local_login(db:&Database,config:&codetether_api::postgres::usage::Config,opa:&codetether_api::policy::Opa){
+    use codetether_api::{http::{Request,Header},json::{self,Value},identity::{local_tokens::Tokens,keycloak_verify::TrustedIssuer},postgres::{local_login,user_profile,loop_http::Services,authentication::Authentication,keycloak_auth::KeycloakAuthentication,conversation_runtime::Authenticate},policy::{access::IdentityVerifier,input::RoleConfig},protocol::rpc::tasks::AccessError,conversations::worker_sync};
+    use std::sync::Arc;
+    let tokens=Arc::new(Tokens::new(&[42;32],1).unwrap());
+    let mut request=Request{method:"POST".into(),target:local_login::PATH.into(),headers:vec![Header{name:"content-type".into(),value:b"application/json".to_vec()}],trailers:vec![],body:br#"{"email":"password@example.test","password":"wrong password"}"#.to_vec()};
+    assert_eq!(local_login::handle(&request,config,opa,&tokens).status,401);
+    request.body=br#"{"email":"password@example.test","password":"correct horse battery staple"}"#.to_vec();
+    let response=local_login::handle(&request,config,opa,&tokens);assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));assert!(response.headers.iter().any(|(k,v)|k=="Cache-Control"&&v=="no-store"));
+    let Value::Object(body)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};
+    let Value::String(token)=&body["access_token"]else{panic!()};assert_eq!(body["token_type"],Value::String("bearer".into()));
+    let Value::Object(fixture)=json::parse(include_str!("fixtures/keycloak-http.json")).unwrap()else{panic!()};
+    let issuer=TrustedIssuer::new("https://keycloak.example/realms/test".into(),"test".into(),["test-api".into()].into(),json::encode(&fixture["jwks"]),4102444800).unwrap();
+    let auth=Authentication{users:Arc::new(KeycloakAuthentication::new(issuer,config.clone())),workloads:None,local:Some(tokens)};
+    let profile=Request{method:"GET".into(),target:user_profile::PATH.into(),headers:vec![Header{name:"authorization".into(),value:format!("Bearer {token}").into_bytes()}],trailers:vec![],body:vec![]};
+    let identity=auth.authenticate(&profile).unwrap();assert_eq!(identity.verify().unwrap()["user_id"],Value::String("password-user".into()));
+    let result=user_profile::handle(&profile,&identity,Services{database:config,opa,roles:&RoleConfig::default()});assert_eq!(result.status,200);
+    assert!(matches!(worker_sync::IdentityVerifier::verify_worker(&identity),Err(worker_sync::Error::Forbidden)));
+    let mut c=db.connect();c.batch("UPDATE users SET status='suspended' WHERE id='password-user'").unwrap();assert!(matches!(identity.verify(),Err(AccessError::Unauthenticated)));assert!(matches!(auth.authenticate(&profile),Err(AccessError::Unauthenticated)));
+    c.batch("UPDATE users SET status='active' WHERE id='password-user'").unwrap();
 }

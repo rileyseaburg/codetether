@@ -128,6 +128,7 @@ fn handle_admitted(
     if matches!(request.path(), super::password_reset_http::PATH | super::password_reset_http::REQUEST_PATH) {
         return super::password_reset_http::handle(request, database, opa);
     }
+    if request.path() == super::local_login::PATH {return super::local_login::from_env(request,database,opa);}
     let redirects = s
         .web_redirects
         .iter()

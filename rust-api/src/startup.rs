@@ -420,6 +420,7 @@ impl Application {
             tenant_billing:self.tenant_billing,
             billing_portal: self.billing_portal,
             authentication: codetether_api::postgres::authentication::Authentication {
+                local: codetether_api::identity::local_tokens::Tokens::from_env().map_err(|_|"invalid local JWT configuration")?.map(Arc::new),
                 users: Arc::new(KeycloakAuthentication::new(self.issuer, database.clone())),
                 workloads: self.spiffe.map(|bundle| {
                     codetether_api::postgres::spiffe_auth::SpiffeAuthentication::from_file(

@@ -84,22 +84,6 @@ class RegisterResponse(BaseModel):
     provisioning_status: str = 'pending'
 
 
-class LoginRequest(BaseModel):
-    """Login request."""
-
-    email: EmailStr
-    password: str
-
-
-class LoginResponse(BaseModel):
-    """Login response with JWT tokens."""
-
-    access_token: str
-    token_type: str = 'bearer'
-    expires_at: str
-    user: Dict[str, Any]
-
-
 # ========================================
 # Password Hashing
 # ========================================
@@ -109,13 +93,6 @@ def hash_password(password: str) -> str:
     """Hash a password using bcrypt."""
     return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode(
         'utf-8'
-    )
-
-
-def verify_password(password: str, password_hash: str) -> bool:
-    """Verify a password against its hash."""
-    return bcrypt.checkpw(
-        password.encode('utf-8'), password_hash.encode('utf-8')
     )
 
 
@@ -711,18 +688,6 @@ async def create_user(
         }
 
 
-async def update_user_login(user_id: str) -> None:
-    """Update user's last login timestamp."""
-    pool = await get_pool()
-    if not pool:
-        return
-
-    async with pool.acquire() as conn:
-        await conn.execute(
-            'UPDATE users SET last_login_at = NOW() WHERE id = $1', user_id
-        )
-
-
 async def increment_task_usage(user_id: str) -> bool:
     """Increment user's task usage. Returns True if within limit."""
     pool = await get_pool()
@@ -827,50 +792,6 @@ async def register(request: RegisterRequest, background_tasks: BackgroundTasks):
     except Exception as e:
         logger.error(f'Registration error: {e}')
         raise HTTPException(status_code=500, detail='Registration failed')
-
-
-@router.post('/login', response_model=LoginResponse)
-async def login(request: LoginRequest):
-    """
-    Login with email and password.
-
-    Returns a JWT access token for subsequent API calls.
-    """
-    user = await get_user_by_email(request.email)
-
-    if not user:
-        raise HTTPException(status_code=401, detail='Invalid email or password')
-
-    if not verify_password(request.password, user['password_hash']):
-        raise HTTPException(status_code=401, detail='Invalid email or password')
-
-    if user['status'] != 'active':
-        if user['status'] == 'pending_verification':
-            raise HTTPException(
-                status_code=401, detail='Please verify your email first'
-            )
-        raise HTTPException(status_code=401, detail='Account is not active')
-
-    # Create access token
-    access_token, expires_at = create_access_token(user['id'], user['email'])
-
-    # Update last login
-    await update_user_login(user['id'])
-
-    logger.info(f'User logged in: {user["email"]}')
-
-    return LoginResponse(
-        access_token=access_token,
-        expires_at=expires_at.isoformat(),
-        user={
-            'id': user['id'],
-            'email': user['email'],
-            'first_name': user['first_name'],
-            'last_name': user['last_name'],
-            'tasks_used_this_month': user['tasks_used_this_month'],
-            'tasks_limit': user['tasks_limit'],
-        },
-    )
 
 
 # ========================================
