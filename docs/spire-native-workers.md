@@ -51,5 +51,17 @@ real SVID would have been rejected. `deploy/argocd/application.yaml` now uses
 
 ## Verification
 
-`scripts/spire_svid_check.py` validates a real SPIRE-minted SVID against the
-live bundle using the server code. Result: `artifacts/ui-audit/spire-svid-check.txt`.
+`scripts/spire-svid-check` validates a SPIRE-minted SVID with the native Rust
+runtime verifier and no third-party libraries. Supply `SVID` through the
+environment, plus `SPIFFE_BUNDLE_FILE` (absolute trusted bundle path),
+`SPIFFE_BUNDLE_VALID_UNTIL` (UTC epoch seconds), `SPIFFE_TRUST_DOMAIN`,
+`SPIFFE_AUDIENCE`, and `SPIFFE_EXPECTED_ID`. Set `SPIFFE_ISSUER` if issuer binding
+is required. Run `scripts/spire-svid-check --help` for the contract.
+
+The command prints the verified SPIFFE ID, never the token, and exits nonzero
+for invalid signatures, claims, expired bundles, or an unexpected identity.
+Success verifies identity only: the Rust API also requires durable tenant and
+worker bindings for worker operations. It does not mint a token or fetch a
+bundle. The earlier Python diagnostic result in
+`artifacts/ui-audit/spire-svid-check.txt` is historical evidence, not proof of
+the current Rust deployment.
