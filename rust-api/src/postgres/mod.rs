@@ -29,6 +29,7 @@ pub mod execution_timeout;
 pub mod timeout_worker;
 pub mod tenant_http;
 pub mod tenant_admin;
+pub mod user_profile;
 pub mod workspace_http;
 pub mod worker_http;
 pub mod worker_heartbeat;

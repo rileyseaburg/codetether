@@ -61,6 +61,7 @@ reasons contains "no matching role permission" if {
     not input.action in role_permissions
     not input.action in data.public_endpoints
     not self_billing
+    not self_profile
 }
 
 reasons contains "tenant mismatch" if {
@@ -87,5 +88,20 @@ self_billing if {
 
 allow if {
     self_billing
+    provenance.allow
+}
+
+# A verified user may inspect their own durable profile. API-key callers must
+# additionally hold users:profile (or users:*) through the combined access gate.
+self_profile if {
+    input.action == "users:profile"
+    input.resource.type == "user_profile"
+    input.resource.owner_id == input.user.user_id
+    input.user.user_id != ""
+    input.user.auth_source in {"keycloak", "self-service", "api_key"}
+}
+
+allow if {
+    self_profile
     provenance.allow
 }

@@ -6957,3 +6957,24 @@ or workload scaling. The row stays locked through the update and final live
 identity/OPA check; revocation rolls back the transaction. An uncertain commit
 returns an explicit unavailable result rather than claiming the update failed
 without side effects.
+
+## Current user profile
+
+`GET /v1/users/me` now runs in Rust; its duplicate Python handler and response
+model have been removed. The response preserves the nine profile fields: ID,
+email, first and last name, status, email verification flag, monthly tasks used,
+task limit, and creation timestamp. No password hashes, reset tokens, or other
+user-table columns are selected.
+
+The handler requires a verified human identity and OPA `users:profile`
+authorization for its own user ID. API keys also need the corresponding scope
+(or `users:*`). Workload identities are not eligible for this self-profile rule.
+The durable row must be active and match both user ID and tenant; an unassigned
+user must match a null tenant in storage. Identity and policy are rechecked
+before releasing the profile, with a shared row lock protecting the snapshot.
+Responses prohibit caching.
+
+This route reads existing durable users, including those created by native
+signup. It does not adopt a row by email or fabricate a profile from claims.
+The old password login, password reset and user-registration endpoints remain
+separate migration work; removing this profile handler does not retire them.

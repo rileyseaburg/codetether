@@ -100,20 +100,6 @@ class LoginResponse(BaseModel):
     user: Dict[str, Any]
 
 
-class UserResponse(BaseModel):
-    """User profile response."""
-
-    id: str
-    email: str
-    first_name: Optional[str]
-    last_name: Optional[str]
-    status: str
-    email_verified: bool
-    tasks_used_this_month: int
-    tasks_limit: int
-    created_at: str
-
-
 class PasswordResetRequest(BaseModel):
     """Request password reset."""
 
@@ -917,24 +903,6 @@ async def login(request: LoginRequest):
             'tasks_used_this_month': user['tasks_used_this_month'],
             'tasks_limit': user['tasks_limit'],
         },
-    )
-
-
-@router.get('/me', response_model=UserResponse)
-async def get_me(user: Dict[str, Any] = Depends(require_user)):
-    """Get current user profile."""
-    return UserResponse(
-        id=user['id'],
-        email=user['email'],
-        first_name=user.get('first_name'),
-        last_name=user.get('last_name'),
-        status=user['status'],
-        email_verified=user.get('email_verified', False),
-        tasks_used_this_month=user['tasks_used_this_month'],
-        tasks_limit=user['tasks_limit'],
-        created_at=user['created_at'].isoformat()
-        if user.get('created_at')
-        else '',
     )
 
 

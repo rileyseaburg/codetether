@@ -20153,3 +20153,49 @@ fn exercise_tenant_secret_journal(db:&Database,database:&codetether_api::postgre
     for row in saved.rows {let intent=row[0].as_ref().unwrap();assert!(!intent.contains(secret));assert!(!intent.contains("password"));assert!(intent.contains("source-1"));}
     c.batch("DELETE FROM tenant_instance_resources WHERE tenant_id LIKE 'ks-%'; DELETE FROM tenants WHERE id LIKE 'ks-%'").unwrap();
 }
+
+#[test]
+#[ignore = "requires Docker, postgres:16-alpine and OPA"]
+fn native_user_profile_checks_owner_tenant_and_live_authority() {
+    use codetether_api::{http::Request,json::{self,Object,Value},policy::{Opa,Rule,access::IdentityVerifier,input::RoleConfig},postgres::{user_profile,loop_http::Services},protocol::rpc::tasks::AccessError};
+    use std::{net::TcpListener,process::Child,cell::Cell};
+    struct Process(Child);
+    impl Drop for Process {fn drop(&mut self){let _=self.0.kill();let _=self.0.wait();}}
+    let listener=TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();drop(listener);
+    let mut policy=Process(Command::new("opa").args(["run","--server","--addr",&address.to_string(),"--log-level","error"]).arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../policies")).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+    let opa=Opa::new(address).unwrap();let deadline=Instant::now()+Duration::from_secs(5);
+    while opa.evaluate(Rule::Access,&Object::new()).is_err(){assert!(policy.0.try_wait().unwrap().is_none());assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(20));}
+    let db=Database::start();
+    let plan=codetether_api::migrations::discover(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations")).unwrap();
+    let migrator=codetether_api::postgres::migrations::Database::connect(&db.dir.join(".s.PGSQL.5432"),"postgres","postgres",Duration::from_secs(30)).unwrap();
+    codetether_api::migrations::run(migrator,&plan).unwrap();
+    let config=codetether_api::postgres::usage::Config{password:db.password(),endpoint:db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    let roles=RoleConfig::default();
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('profile-tenant','profile-realm'),('foreign-tenant','foreign-realm'); INSERT INTO users(id,email,password_hash,tenant_id,status,first_name,last_name,email_verified,tasks_used_this_month,tasks_limit,created_at) VALUES('profile-user','profile@example.test','PRIVATE_HASH','profile-tenant','active','Example','Person',true,4,100,'2026-01-02T03:04:05Z')").unwrap();
+    struct Identity {context:Object,calls:Cell<u32>,revoke:bool}
+    impl IdentityVerifier for Identity {fn verify(&self)->Result<Object,AccessError>{let calls=self.calls.get();self.calls.set(calls+1);if self.revoke&&calls>0 {Err(AccessError::Forbidden)}else{Ok(self.context.clone())}}}
+    let identity=|tenant:&str,revoke|{let Value::Object(mut context)=json::parse(r#"{"user_id":"profile-user","roles":["viewer"],"auth_source":"keycloak","scopes":[]}"#).unwrap()else{panic!()};context.insert("tenant_id".into(),Value::String(tenant.into()));Identity{context,calls:Cell::new(0),revoke}};
+    let call=|method:&str,path:&str,identity:&Identity|user_profile::handle(&Request{method:method.into(),target:path.into(),headers:vec![],trailers:vec![],body:vec![]},identity,Services{database:&config,opa:&opa,roles:&roles});
+    let response=call("GET",user_profile::PATH,&identity("profile-tenant",false));
+    assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+    assert!(response.headers.iter().any(|(k,v)|k=="Cache-Control"&&v=="no-store"));
+    let Value::Object(profile)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else {panic!()};
+    assert_eq!(profile.len(),9);assert_eq!(profile["id"],Value::String("profile-user".into()));assert_eq!(profile["tasks_used_this_month"],Value::from(4_u64));assert_eq!(profile["email_verified"],Value::Bool(true));assert!(!profile.contains_key("password_hash"));assert!(!profile.contains_key("tenant_id"));
+    assert_eq!(call("GET",user_profile::PATH,&identity("foreign-tenant",false)).status,404);
+    assert_eq!(call("GET",user_profile::PATH,&identity("profile-tenant",true)).status,403);
+    assert_eq!(call("GET","/v1/users/me?user_id=other",&identity("profile-tenant",false)).status,422);
+    assert_eq!(call("PATCH",user_profile::PATH,&identity("profile-tenant",false)).status,405);
+    let mut key=identity("profile-tenant",false);
+    key.context.insert("auth_source".into(),Value::String("api_key".into()));
+    assert_eq!(call("GET",user_profile::PATH,&key).status,403);
+    key.context.insert("scopes".into(),Value::Array(vec![Value::String("users:profile".into())]));
+    assert_eq!(call("GET",user_profile::PATH,&key).status,200);
+    c.batch("UPDATE users SET tenant_id=NULL WHERE id='profile-user'").unwrap();
+    let mut unassigned=identity("profile-tenant",false);
+    unassigned.context.remove("tenant_id");
+    assert_eq!(call("GET",user_profile::PATH,&unassigned).status,200);
+    c.batch("UPDATE users SET tenant_id='profile-tenant' WHERE id='profile-user'").unwrap();
+    c.batch("UPDATE users SET status='suspended' WHERE id='profile-user'").unwrap();
+    assert_eq!(call("GET",user_profile::PATH,&identity("profile-tenant",false)).status,404);
+}
