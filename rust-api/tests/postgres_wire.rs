@@ -16673,6 +16673,7 @@ fn exercise_github_success<A:codetether_api::postgres::conversation_runtime::Aut
     assert!(matches!(github_review_completed::next(&runtime.database,&changed,|_|Ok(())),Err(Error::Conflict)));
     assert!(matches!(github_review_completed::next(&runtime.database,binding,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
     exercise_github_completed_review(runtime,binding,token,credential,&completed);
+    exercise_github_merge_review(runtime,binding,&completed);
     exercise_github_fix_admission(runtime,binding,&completed);
     exercise_github_fix_runtime(runtime,binding,token,credential,&completed);
     assert!(github_review_completed::next(&runtime.database,binding,|_|Ok(())).unwrap().is_none());
@@ -17113,4 +17114,43 @@ fn exercise_github_merge_execute<A:codetether_api::postgres::conversation_runtim
     assert!(matches!(runtime.execute_github_merge_checked(binding,&gateway,&message(201),&revoked,||Ok(())),Err(Error::Forbidden)));
     monitor.set_nonblocking(true).unwrap();
     assert!(matches!(monitor.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+}
+
+fn exercise_github_merge_review<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,
+    binding:&codetether_api::postgres::github_inbox::Binding<'_>,
+    completed:&codetether_api::postgres::github_review_completed::Completed,
+) {
+    use codetether_api::{github::completion::Proof,postgres::{github_merge_review::prepare,execution_claim::Error},json::Value};
+    let proof=Proof{number:completed.number,url:format!("https://github.com/{}/pull/{}",binding.repository,completed.number),head:completed.head.clone(),base_head:"c".repeat(40),branch:completed.branch.clone(),base_branch:"main".into()};
+    let checked=prepare(&runtime.database,binding,&completed.task,&proof,|_|Ok(())).unwrap();
+    assert_eq!(checked.review_task,completed.task);assert_eq!(checked.review_run,completed.run);assert_eq!(checked.review_id,919);
+    assert_eq!(checked.plan.metadata["workflow_stage"],Value::String("merge".into()));
+    assert_eq!(checked.plan.metadata["repo"],Value::String(binding.repository.into()));
+    let mut calls=0;
+    assert!(matches!(prepare(&runtime.database,binding,&completed.task,&proof,|_|{calls+=1;if calls==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    let stale=Proof{head:"d".repeat(40),..proof};
+    assert!(matches!(prepare(&runtime.database,binding,&completed.task,&stale,|_|Ok(())),Err(Error::Conflict)));
+    let proof=Proof{head:completed.head.clone(),..stale};
+    let mut c=runtime.database.connect().unwrap();
+    c.query("UPDATE task_runs SET status='running' WHERE id=$1",&[Some(&completed.run)]).unwrap();
+    assert!(matches!(prepare(&runtime.database,binding,&completed.task,&proof,|_|Ok(())),Err(Error::Conflict)));
+    c.query("UPDATE task_runs SET status='completed' WHERE id=$1",&[Some(&completed.run)]).unwrap();
+    let operation=format!("review:{}",completed.task);
+    for (sql,restore) in [
+        ("UPDATE github_review_publications SET worker='wrong' WHERE operation=$1","UPDATE github_review_publications SET worker=$2 WHERE operation=$1"),
+        ("UPDATE github_review_publications SET event='COMMENT' WHERE operation=$1","UPDATE github_review_publications SET event='APPROVE' WHERE operation=$1"),
+        ("UPDATE github_review_publications SET body='changed' WHERE operation=$1","UPDATE github_review_publications SET body=$2 WHERE operation=$1"),
+    ] {
+        c.query(sql,&[Some(&operation)]).unwrap();
+        assert!(matches!(prepare(&runtime.database,binding,&completed.task,&proof,|_|Ok(())),Err(Error::Conflict)));
+        if restore.contains("worker=$2") { c.query(restore,&[Some(&operation),Some(binding.worker)]).unwrap(); }
+        else if restore.contains("body=$2") { c.query(restore,&[Some(&operation),Some(&completed.publication.body)]).unwrap(); }
+        else { c.query(restore,&[Some(&operation)]).unwrap(); }
+    }
+    c.query("UPDATE github_review_publications SET state='unknown',review_id=NULL WHERE operation=$1",&[Some(&operation)]).unwrap();
+    assert!(matches!(prepare(&runtime.database,binding,&completed.task,&proof,|_|Ok(())),Err(Error::Conflict)));
+    c.query("UPDATE github_review_publications SET state='sent',review_id=919 WHERE operation=$1",&[Some(&operation)]).unwrap();
+    let final_check=prepare(&runtime.database,binding,&completed.task,&proof,|_|Ok(())).unwrap();
+    assert_eq!(final_check.plan.metadata,checked.plan.metadata);
 }

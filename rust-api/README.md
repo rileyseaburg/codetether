@@ -292,6 +292,15 @@ The merge-steward plan carries the review task and exact head and cannot authori
 review or fix actions. Constructing it does not verify the stored task/run or
 remote approval: those checks, current CI/review evidence, and workspace policy
 remain mandatory at workflow admission and execution.
+`postgres::github_merge_review::prepare` verifies those local records under
+shared locks: both the admitted task and its recorded run must be completed,
+the immutable admission must match the workspace/worker/model binding, and a
+confirmed `APPROVE` publication must match the exact rendered review, PR, and
+commit. It builds the merge plan using admission metadata, not mutable task
+metadata, and rechecks workspace authorization before returning. Unknown or
+changed publication receipts and stale PR proof are refused. The returned plan
+is a snapshot; execution must revalidate it and fetch current GitHub feedback
+and CI evidence before submitting the merge.
 GitHub branch protection remains authoritative.
 
 ## Agent provenance verifier
