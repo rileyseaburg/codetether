@@ -3573,17 +3573,6 @@ def _is_github_app_worker_post_clone_followup(
     return title.startswith(('Apply PR fix #', 'Work issue #'))
 
 
-@agent_router_alias.get('/workspaces/{workspace_id}/tasks')
-async def list_workspace_tasks(workspace_id: str, status: Optional[str] = None):
-    """List all tasks for a specific workspace."""
-    # Use database as primary source of truth for tasks
-    tasks = await db.db_list_tasks(
-        workspace_id=workspace_id,
-        status=status,
-    )
-    return tasks
-
-
 # ========================================
 # Session Management Endpoints
 # ========================================

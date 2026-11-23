@@ -8693,6 +8693,22 @@ selectors. Client-supplied identities no longer authorize polling.
 The removed Python polling tests exercised the old replica-local registry.
 Existing Rust integration coverage exercises workload-authenticated polling,
 identity mismatch, tenant isolation, durable claims, task reads, cancellation,
-and rollback on commit failure. The workspace-specific task route, task creation,
-and output/status Python routes remain until their remaining integrations are
-migrated.
+and rollback on commit failure. Task creation and output/status Python routes remain until their remaining
+integrations are migrated. Workspace task reads are described below.
+
+### Workspace task listing
+
+`GET /v1/agent/workspaces/{workspace_id}/tasks` uses the native execution store.
+The workspace must belong to the authenticated tenant and not be pending
+registration. Missing or foreign workspaces return 404. Tasks must also pass
+`tasks:read` authorization and match the workspace in the path.
+
+The response is the same task array as the global listing, with optional
+`status`, `worker_id`, `limit` (1–200, default 100), and `offset` (0–4096).
+`workspace_id` and `codebase_id` query parameters are rejected on this route,
+including encoded aliases; they cannot override the path. An empty authorized
+workspace returns `[]`. Listing request bodies are rejected. The existing
+execution repository's 4096-row catalog bound still applies before filtering.
+
+The Python workspace task-read handler has been removed. Workspace task creation
+is a separate operation and is not introduced by this GET route.

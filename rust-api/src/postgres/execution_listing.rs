@@ -70,9 +70,26 @@ pub(super) fn handle(
     repository: &impl Repository,
     access: &impl TaskAccess,
 ) -> Response {
-    let Some(query) = Query::parse(&request.target) else {
+    handle_scoped(request, repository, access, None)
+}
+pub(super) fn handle_scoped(
+    request: &Request,
+    repository: &impl Repository,
+    access: &impl TaskAccess,
+    workspace: Option<&str>,
+) -> Response {
+    if !request.body.is_empty() {
+        return failure(422, "invalid_task_query");
+    }
+    let Some(mut query) = Query::parse(&request.target) else {
         return failure(422, "invalid_task_query");
     };
+    if let Some(workspace) = workspace {
+        if query.filters.iter().any(|(key, _)| key == "codebase_id") {
+            return failure(422, "workspace_filter_is_fixed_by_path");
+        }
+        query.filters.push(("codebase_id".into(), workspace.into()));
+    }
     let tasks = match repository.list() {
         Ok(tasks) if tasks.len() <= 4096 => tasks,
         Ok(_) => return failure(503, "task_listing_limit_exceeded"),

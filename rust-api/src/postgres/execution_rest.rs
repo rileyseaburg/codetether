@@ -17,9 +17,18 @@ use crate::{
 };
 pub enum Route {
     List,
+    WorkspaceList(String),
     Task { id: String, cancel: bool },
 }
 pub fn route(path: &str) -> Option<Route> {
+    if let Some(raw) = path
+        .strip_prefix("/v1/agent/workspaces/")
+        .and_then(|p| p.strip_suffix("/tasks"))
+    {
+        return Some(Route::WorkspaceList(
+            crate::conversations::worker_sync_http::segment(raw)?,
+        ));
+    }
     if matches!(path, "/v1/agent/tasks" | "/mcp/v1/tasks") {
         return Some(Route::List);
     }
@@ -98,6 +107,13 @@ pub fn handle<P: Publisher>(
         return Some(response);
     }
     let config = services.database;
+    if let Route::WorkspaceList(id) = &route {
+        match workspace_exists(config, tenant, id) {
+            Ok(true) => (),
+            Ok(false) => return Some(failure(404, "workspace_not_found")),
+            Err(()) => return Some(failure(503, "workspace_unavailable")),
+        }
+    }
     let database = match Database::from_config(config) {
         Ok(database) => database,
         Err(_) => return Some(failure(503, "execution_unavailable")),
@@ -113,8 +129,17 @@ pub fn handle<P: Publisher>(
         resources: &store,
         roles: services.roles,
     };
-    let Route::Task { id, .. } = route else {
-        return Some(super::execution_listing::handle(request, &store, &access));
+    let id = match route {
+        Route::WorkspaceList(id) => {
+            return Some(super::execution_listing::handle_scoped(
+                request,
+                &store,
+                &access,
+                Some(&id),
+            ));
+        }
+        Route::List => return Some(super::execution_listing::handle(request, &store, &access)),
+        Route::Task { id, .. } => id,
     };
     if let Err(error) = access.check(permission, &id) {
         return Some(access_failure(error));
@@ -154,6 +179,26 @@ pub fn handle<P: Publisher>(
     }
     Some(response)
 }
+fn workspace_exists(config: &Config, tenant: &str, id: &str) -> Result<bool, ()> {
+    use super::{
+        Transaction,
+        execution_claim::{command, one},
+    };
+    let mut c = config.connect().map_err(|_| ())?;
+    command(&mut c, "BEGIN", Transaction::InTransaction).map_err(|_| ())?;
+    c.batch("SET LOCAL statement_timeout='5s'")
+        .map_err(|_| ())?;
+    one(
+        &mut c,
+        "SELECT jsonb_build_object('tenant',set_config('app.current_tenant_id',$1,true))",
+        &[Some(tenant)],
+    )
+    .map_err(|_| ())?;
+    let found = one(&mut c,"SELECT jsonb_build_object('id',id) FROM workspaces WHERE id=$1 AND tenant_id=$2 AND status IS DISTINCT FROM 'pending_registration'",&[Some(id),Some(tenant)]).map_err(|_| ())?.is_some();
+    command(&mut c, "ROLLBACK", Transaction::Idle).map_err(|_| ())?;
+    Ok(found)
+}
+
 pub(super) fn access_failure(error: AccessError) -> Response {
     match error {
         AccessError::Unauthenticated => failure(401, "unauthenticated"),
@@ -240,6 +285,14 @@ fn retired_status_update() -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn workspace_task_route_decodes_exactly_one_segment() {
+        assert!(
+            matches!(route("/v1/agent/workspaces/a%20b/tasks"),Some(Route::WorkspaceList(id)) if id=="a b")
+        );
+        assert!(route("/v1/agent/workspaces/a/b/tasks").is_none());
+        assert!(route("/v1/agent/workspaces//tasks").is_none());
+    }
     #[test]
     fn legacy_reads_match_exact_routes_and_project_durable_update_time() {
         assert!(matches!(route("/mcp/v1/tasks"), Some(Route::List)));

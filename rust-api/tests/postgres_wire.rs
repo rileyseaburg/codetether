@@ -3940,6 +3940,24 @@ fn exercise_conversation_runtime(
     );
     let mut rest_probe = db.connect();
     rest_probe.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('rest-pending','t1','REST pending','REST execution content','pending'),('rest-running','t1','REST running','Running execution','running'),('rest-deferred','t1','REST commit failure','Deferred failure','pending');").unwrap();
+    rest_probe.batch("INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('rest-list-own','Own','/own','t1'),('rest-list-other','Other','/other','t2'),('rest-list-empty','Empty','/empty','t1'); UPDATE tasks SET workspace_id='rest-list-own' WHERE id='rest-pending'; UPDATE tasks SET workspace_id='rest-list-other' WHERE id='rest-running';").unwrap();
+    let scoped=client.get_json("/v1/agent/workspaces/rest-list-own/tasks").unwrap();
+    assert_eq!(scoped.status,200);
+    let text=String::from_utf8(scoped.body).unwrap();
+    assert!(text.contains("rest-pending"));
+    assert!(!text.contains("rest-running"));
+    assert!(!text.contains("rest-deferred"));
+    assert_eq!(client.get_json("/v1/agent/workspaces/rest-list-empty/tasks").unwrap().body,b"[]");
+    assert_eq!(client.get_json("/v1/agent/workspaces/rest-list-other/tasks").unwrap().status,404);
+    assert_eq!(client.get_json("/v1/agent/workspaces/rest-list-missing/tasks").unwrap().status,404);
+    assert_eq!(anonymous.get_json("/v1/agent/workspaces/rest-list-own/tasks").unwrap().status,401);
+    assert_eq!(client.post_json("/v1/agent/workspaces/rest-list-own/tasks",b"{}").unwrap().status,405);
+    for query in ["workspace_id=rest-list-other","codebase_id=rest-list-other","%77orkspace_id=rest-list-other","status=invalid","limit=201"] {
+        assert_eq!(client.get_json(&format!("/v1/agent/workspaces/rest-list-own/tasks?{query}")).unwrap().status,422);
+    }
+    let scoped=client.get_json("/v1/agent/workspaces/rest-list-own/tasks?status=pending&limit=1&offset=0").unwrap();
+    assert_eq!(scoped.status,200);assert!(String::from_utf8(scoped.body).unwrap().contains("rest-pending"));
+    assert_eq!(client.get_json("/v1/agent/workspaces/rest-list-own/tasks?status=completed").unwrap().body,b"[]");
     let task = client.get_json("/v1/agent/tasks/rest%2Dpending").unwrap();
     assert_eq!(task.status, 200);
     assert!(
