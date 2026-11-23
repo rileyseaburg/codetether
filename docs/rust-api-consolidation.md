@@ -15,6 +15,30 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
+## Measured health metrics (2026-11-23)
+
+The native health sweep now executes metric checks as well as task_queue
+checks, using one tenant-scoped task-count query per bounded batch. Supported
+metric_name values are pending_tasks, stuck_tasks (running for more than five
+minutes), and error_rate. The rate is failed/(completed+failed) over the tenant's
+stored tasks, excluding cancelled and in-progress tasks; it is not a rolling
+window or an HTTP error rate.
+
+Optional numeric threshold_min and threshold_max are inclusive healthy bounds.
+Absent/null bounds are unbounded. Non-numeric/non-finite or inverted bounds,
+unknown keys, unknown metrics, and an error rate with no terminal samples
+produce a failed check. This replaces the Python metric placeholder's
+unconditional healthy result with actual measurements.
+
+Results, next-check times, and consecutive-failure counters commit before
+publication. Existing owned health workers and health-to-rule pipelines use
+the expanded sweep without a separate unscoped execution path. PostgreSQL
+coverage checks scope, exact bounds, rate exclusions, invalid configuration,
+missing samples, commit rollback, and post-commit delivery.
+
+HTTP and arbitrary database-query probes remain unimplemented in Rust.
+The standalone API and monitor startup have not cut over from Python.
+
 ## Rule creation and complete CRUD path (2026-11-23)
 
 The shared Rust runtime now supports POST /v1/proactive/rules alongside its

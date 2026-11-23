@@ -4125,6 +4125,7 @@ fn exercise_transient_release(db: &Database, now: &codetether_api::timestamp::Ti
 fn exercise_loop_feedback(db: &Database, now: &codetether_api::timestamp::Timestamp) {
     exercise_loop_daily_reset(db);
     exercise_health_queue(db);
+    exercise_health_metrics(db);
     exercise_loop_orphans(db);
     use codetether_api::{conversations::worker_sync::WorkerIdentity, execution::AgentTask, json::Value, postgres::{usage, execution_claim, execution_finish::{finish_and_publish, Completion}, loop_completion}};
     let config=usage::Config { socket:db.dir.join(".s.PGSQL.5432"),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5) };
@@ -5460,4 +5461,57 @@ fn exercise_rule_creation(db:&Database,address:std::net::SocketAddr) {
     let Value::String(failed_id)=&failed["rule_id"] else {panic!("id");};
     assert_eq!(probe.query("SELECT count(*)::text FROM agent_rules WHERE id=$1",&[Some(failed_id)]).unwrap().rows,vec![vec![Some("0".into())]]);
     probe.batch("DROP TRIGGER reject_rule_creation ON agent_rules; DROP FUNCTION reject_rule_creation(); DELETE FROM agent_rules WHERE name IN ('Created event','Created cron','Created threshold') AND tenant_id='t1';").unwrap();
+}
+
+fn exercise_health_metrics(db:&Database) {
+    use codetether_api::{json::Value,postgres::{usage::Config,health_queue::{sweep,Event,Report},execution_claim::Error},timestamp::Timestamp};
+    let config=Config{socket:db.dir.join(".s.PGSQL.5432"),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    let now=Timestamp::from_value(&Value::String("2026-01-03T00:00:00Z".into())).unwrap();
+    let mut probe=db.connect();
+    probe.batch(r#"INSERT INTO tenants(id,realm_name) VALUES ('health-metric','health-metric'),('health-no-samples','health-no-samples');
+        INSERT INTO tasks(id,tenant_id,title,prompt,status,started_at) VALUES
+        ('hm-pending','health-metric','Pending','test','pending',NULL),
+        ('hm-stuck','health-metric','Stuck','test','running','2026-01-02T23:54:59Z'),
+        ('hm-boundary','health-metric','Running','test','running','2026-01-02T23:55:00Z'),
+        ('hm-done','health-metric','Done','test','completed',NULL),
+        ('hm-error','health-metric','Error','test','failed',NULL),
+        ('hm-cancelled','health-metric','Cancelled','test','cancelled',NULL),
+        ('hm-foreign','t2','Foreign error','test','failed',NULL);
+        INSERT INTO health_checks(id,tenant_id,name,check_type,check_config,consecutive_failures) VALUES
+        ('hm-a','health-metric','Pending','metric','{"metric_name":"pending_tasks","threshold_max":1}',2),
+        ('hm-b','health-metric','Stuck','metric','{"metric_name":"stuck_tasks","threshold_max":0}',2),
+        ('hm-c','health-metric','Rate','metric','{"metric_name":"error_rate","threshold_max":0.5}',2),
+        ('hm-d','health-metric','Rate min','metric','{"metric_name":"error_rate","threshold_min":0.6}',2),
+        ('hm-e','health-metric','Unknown','metric','{"metric_name":"made_up"}',2),
+        ('hm-f','health-metric','Bad bound','metric','{"metric_name":"pending_tasks","threshold_max":"0"}',2),
+        ('hm-g','health-metric','Inverted','metric','{"metric_name":"pending_tasks","threshold_min":2,"threshold_max":1}',2),
+        ('hm-no-samples','health-no-samples','No samples','metric','{"metric_name":"error_rate","threshold_max":1}',2),
+        ('hm-foreign-check','t2','Foreign','metric','{"metric_name":"pending_tasks"}',2);"#).unwrap();
+    let events=std::cell::Cell::new(0);
+    let publish=|event:&Event| {
+        let Value::Object(data)=&event.data else {panic!("event");};
+        let Value::String(id)=&data["health_check_id"] else {panic!("id");};
+        let mut conn=db.connect();
+        assert_eq!(conn.query("SELECT (last_checked_at IS NOT NULL)::text FROM health_checks WHERE id=$1",&[Some(id)]).unwrap().rows,vec![vec![Some("true".into())]]);
+        events.set(events.get()+1);
+        Ok::<(),()>(())
+    };
+    probe.batch("CREATE FUNCTION reject_metric() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='hm-a' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_metric AFTER UPDATE ON health_checks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_metric();").unwrap();
+    assert_eq!(sweep(&config,"health-metric",&now,100,publish),Err(Error::OutcomeUnknown));
+    assert_eq!(events.get(),0);
+    assert_eq!(probe.query("SELECT count(*)::text FROM health_checks WHERE tenant_id='health-metric' AND last_checked_at IS NOT NULL",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    probe.batch("DROP TRIGGER reject_metric ON health_checks; DROP FUNCTION reject_metric();").unwrap();
+    assert_eq!(sweep(&config,"health-metric",&now,100,publish).unwrap(),Report{healthy:2,degraded:2,failed:3,publication_failed:0});
+    assert_eq!(events.get(),7);
+    assert_eq!(probe.query("SELECT id,last_status,last_result->>'value',consecutive_failures::text FROM health_checks WHERE id IN ('hm-a','hm-b','hm-c','hm-d') ORDER BY id",&[]).unwrap().rows,vec![
+        vec![Some("hm-a".into()),Some("healthy".into()),Some("1".into()),Some("0".into())],
+        vec![Some("hm-b".into()),Some("degraded".into()),Some("1".into()),Some("3".into())],
+        vec![Some("hm-c".into()),Some("healthy".into()),Some("0.5".into()),Some("0".into())],
+        vec![Some("hm-d".into()),Some("degraded".into()),Some("0.5".into()),Some("3".into())],
+    ]);
+    assert_eq!(sweep(&config,"health-metric",&now,100,publish).unwrap(),Report::default());
+    assert_eq!(sweep(&config,"health-no-samples",&now,100,publish).unwrap().failed,1);
+    assert_eq!(probe.query("SELECT last_result->>'error' FROM health_checks WHERE id='hm-no-samples'",&[]).unwrap().rows,vec![vec![Some("No terminal task samples".into())]]);
+    assert_eq!(probe.query("SELECT (last_checked_at IS NULL)::text FROM health_checks WHERE id='hm-foreign-check'",&[]).unwrap().rows,vec![vec![Some("true".into())]]);
+    probe.batch("DELETE FROM health_checks WHERE id LIKE 'hm-%'; DELETE FROM tasks WHERE id LIKE 'hm-%'; DELETE FROM tenants WHERE id IN ('health-metric','health-no-samples');").unwrap();
 }

@@ -1,4 +1,4 @@
-//! Atomic tenant-scoped task-queue probes. Notifications follow confirmed commit.
+//! Atomic tenant-scoped task-queue and task-metric probes. Notifications follow confirmed commit.
 use super::{
     Session, Transaction,
     execution_claim::{Error, command, one, rows, text},
@@ -102,7 +102,7 @@ pub fn sweep<E>(
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     let due = rows(
         &mut connection,
-        "SELECT jsonb_build_object('id',id,'name',name,'check_config',check_config) FROM health_checks WHERE tenant_id=$1 AND enabled AND check_type='task_queue' AND (next_check_at IS NULL OR next_check_at<=$2::timestamptz) ORDER BY next_check_at ASC NULLS FIRST,id LIMIT $3::integer FOR UPDATE SKIP LOCKED",
+        "SELECT jsonb_build_object('id',id,'name',name,'check_type',check_type,'check_config',check_config) FROM health_checks WHERE tenant_id=$1 AND enabled AND check_type IN ('task_queue','metric') AND (next_check_at IS NULL OR next_check_at<=$2::timestamptz) ORDER BY next_check_at ASC NULLS FIRST,id LIMIT $3::integer FOR UPDATE SKIP LOCKED",
         &[
             Some(tenant),
             Some(&now.isoformat()),
@@ -114,7 +114,7 @@ pub fn sweep<E>(
         return Ok(Report::default());
     }
     let counts=one(&mut connection,
-        "SELECT jsonb_build_object('pending',count(*) FILTER (WHERE status='pending'),'stuck',count(*) FILTER (WHERE status='running' AND started_at<$2::timestamptz-interval '300 seconds')) FROM tasks WHERE tenant_id=$1",
+        "SELECT jsonb_build_object('pending',count(*) FILTER (WHERE status='pending'),'stuck',count(*) FILTER (WHERE status='running' AND started_at<$2::timestamptz-interval '300 seconds'),'completed',count(*) FILTER (WHERE status='completed'),'failed',count(*) FILTER (WHERE status='failed')) FROM tasks WHERE tenant_id=$1",
         &[Some(tenant),Some(&now.isoformat())])?.ok_or(Error::Unavailable)?;
     let count = |key: &str| -> Result<u64, Error> {
         let Some(Value::Number(n)) = counts.get(key) else {
@@ -123,12 +123,15 @@ pub fn sweep<E>(
         n.as_str().parse().map_err(|_| Error::Unavailable)
     };
     let (pending, stuck) = (count("pending")?, count("stuck")?);
+    let (completed, failed) = (count("completed")?, count("failed")?);
     let mut report = Report::default();
     let mut events = Vec::new();
     for row in due {
         let id = text(&row, "id")?.ok_or(Error::Unavailable)?;
         let name = text(&row, "name")?.ok_or(Error::Unavailable)?;
-        let (status, result) = evaluate(row.get("check_config"), pending, stuck);
+        let (status, result) = if text(&row, "check_type")? == Some("metric") {
+            super::health_metric::evaluate(row.get("check_config"), pending, stuck, completed, failed)
+        } else { evaluate(row.get("check_config"), pending, stuck) };
         one(&mut connection,
             "WITH updated AS (UPDATE health_checks SET last_checked_at=$3::timestamptz,next_check_at=$3::timestamptz+make_interval(secs=>GREATEST(COALESCE(interval_seconds,300),10)),last_status=$4,last_result=$5::jsonb,consecutive_failures=CASE WHEN $4='healthy' THEN 0 ELSE LEAST(GREATEST(COALESCE(consecutive_failures,0),0)::bigint+1,2147483647)::integer END,updated_at=$3::timestamptz WHERE id=$1 AND tenant_id=$2 RETURNING id) SELECT to_jsonb(updated) FROM updated",
             &[Some(id),Some(tenant),Some(&now.isoformat()),Some(status),Some(&json::encode(&result))])?.ok_or(Error::Unavailable)?;
