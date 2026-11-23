@@ -258,7 +258,6 @@ async def _ensure_workspace(
     from a2a_server import database as db
     from a2a_server.forgejo_automation_policy import pr_is_paused
     from a2a_server.git_service import store_git_credential_record
-    from a2a_server.monitor_api import _redis_upsert_workspace_meta
 
     if pr_is_paused(ctx['repo'], ctx['number']):
         raise HTTPException(
@@ -280,7 +279,6 @@ async def _ensure_workspace(
         },
     }
     await db.db_upsert_workspace(workspace)
-    await _redis_upsert_workspace_meta(workspace)
     if not await store_git_credential_record(
         wid,
         {

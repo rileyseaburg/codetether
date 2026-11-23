@@ -26,7 +26,6 @@ def checkout_branch(context: MentionContext, pr: dict[str, Any]) -> str:
 async def ensure_workspace(context: MentionContext, pr: dict[str, Any]) -> str:
     """Persist a GitHub App workspace so the existing agent APIs can rehydrate it."""
     from .. import database as db
-    from ..monitor_api import _redis_upsert_workspace_meta
 
     git_url = pr['head']['repo']['clone_url']
     branch_name = pr['head']['ref']
@@ -66,7 +65,6 @@ async def ensure_workspace(context: MentionContext, pr: dict[str, Any]) -> str:
         },
     }
     await db.db_upsert_workspace(workspace)
-    await _redis_upsert_workspace_meta(workspace)
     return wid
 
 

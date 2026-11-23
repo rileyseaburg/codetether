@@ -2956,3 +2956,16 @@ Native registry and broker integration tests exercise real Redis, including
 registration, model metadata, expiry, tenant separation and event delivery.
 Python webhook and worker routes remain mounted. Stopping that remaining app
 now requests Uvicorn shutdown instead of only closing an obsolete broker.
+
+## Remove the duplicate Python workspace cache
+
+Removed the global `a2a:agent:workspaces:*` Redis cache from the remaining Python
+monitoring adapter. GitHub and Forgejo workspace creation already persist their
+records to PostgreSQL and no longer mirror them into a second store. Bridge
+rehydration loads from PostgreSQL when its process-local entry is absent; a
+missing record or database error does not revive an old Redis entry.
+
+Native workspace access continues through its authorized PostgreSQL path.
+This removes a duplicate Python persistence path without deleting existing
+Redis keys or database records. The remaining Python bridge and webhook
+implementations are still pending migration.

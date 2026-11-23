@@ -4,18 +4,11 @@ Monitoring persistence, reads, exports and event delivery live in the Rust API.
 Legacy archive extraction is documented in rust-api/README.md.
 """
 
-import asyncio
-import json
 import logging
 import os
 from functools import lru_cache
-from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import (
-    JSONResponse,
-    StreamingResponse,
-)
 
 
 # Import PostgreSQL persistence layer
@@ -34,104 +27,6 @@ logger = logging.getLogger(__name__)
 
 # Import agent bridge (lazy load to avoid circular imports)
 _agent_bridge = None
-
-
-# Legacy workspace metadata cache. Session reads and transcript publication
-# are owned by the Rust API and use tenant-scoped PostgreSQL data.
-try:
-    import redis.asyncio as aioredis  # type: ignore
-
-    _REDIS_AVAILABLE = True
-except Exception:  # pragma: no cover
-    aioredis = None
-    _REDIS_AVAILABLE = False
-
-_redis_lock = asyncio.Lock()
-_redis_client = None
-_redis_checked = False
-
-
-async def _get_redis_client():
-    """Return a shared async Redis client if configured and reachable."""
-    global _redis_client, _redis_checked
-
-    if not _REDIS_AVAILABLE:
-        return None
-
-    redis_url = os.environ.get('A2A_REDIS_URL')
-    if not redis_url:
-        return None
-
-    if _redis_client is not None:
-        return _redis_client
-
-    async with _redis_lock:
-        if _redis_client is not None:
-            return _redis_client
-        if _redis_checked:
-            return None
-        _redis_checked = True
-
-        try:
-            client = aioredis.from_url(
-                redis_url,
-                encoding='utf-8',
-                decode_responses=True,
-            )
-            await client.ping()
-            _redis_client = client
-            logger.info('✓ Agent worker sync store using Redis')
-            return _redis_client
-        except Exception as e:
-            logger.warning(
-                f'Agent worker sync store: Redis unavailable ({e}); falling back to in-memory'
-            )
-            _redis_client = None
-            return None
-
-
-def _redis_key_workspaces_index() -> str:
-    return 'a2a:agent:workspaces:index'
-
-
-def _redis_key_workspace_meta(workspace_id: str) -> str:
-    return f'a2a:agent:workspaces:{workspace_id}:meta'
-
-
-async def _redis_upsert_workspace_meta(workspace: Dict[str, Any]) -> None:
-    """Best-effort: mirror workspace registry to Redis for multi-replica setups."""
-    client = await _get_redis_client()
-    if not client:
-        return
-
-    workspace_id = workspace.get('id')
-    if not workspace_id:
-        return
-
-    try:
-        await client.sadd(_redis_key_workspaces_index(), workspace_id)
-        await client.set(
-            _redis_key_workspace_meta(workspace_id), json.dumps(workspace)
-        )
-    except Exception as e:
-        logger.debug(f'Failed to persist workspace meta to Redis: {e}')
-
-
-async def _redis_get_workspace_meta(
-    workspace_id: str,
-) -> Optional[Dict[str, Any]]:
-    client = await _get_redis_client()
-    if not client:
-        return None
-
-    try:
-        raw = await client.get(_redis_key_workspace_meta(workspace_id))
-        if not raw:
-            return None
-        return json.loads(raw)
-    except Exception as e:
-        logger.debug(f'Failed to get workspace meta from Redis: {e}')
-        return None
 
 
 def get_agent_bridge():
@@ -240,7 +135,7 @@ def get_agent_bridge():
 
 
 async def _rehydrate_workspace_into_bridge(workspace_id: str):
-    """Best-effort: load a workspace from Redis/PostgreSQL into this instance's bridge.
+    """Best-effort: load a workspace from PostgreSQL into this instance's bridge.
 
     Some endpoints historically required the workspace to exist in the in-memory
     Agent bridge registry. In multi-replica setups or after restarts, the
@@ -256,17 +151,10 @@ async def _rehydrate_workspace_into_bridge(workspace_id: str):
     if existing is not None:
         return existing
 
-    meta: Optional[Dict[str, Any]] = None
     try:
-        meta = await _redis_get_workspace_meta(workspace_id)
+        meta = await db.db_get_workspace(workspace_id)
     except Exception:
-        meta = None
-
-    if not meta:
-        try:
-            meta = await db.db_get_workspace(workspace_id)
-        except Exception:
-            meta = None
+        return None
 
     if not meta:
         return None
