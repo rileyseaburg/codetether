@@ -334,41 +334,6 @@ class TestFunnelStatePersistence:
         assert 'funnel_state_snapshots' in insert_call[0][0]
 
 
-class TestConversionStats:
-    """Test conversion analytics."""
-
-    @pytest.mark.asyncio
-    async def test_get_conversion_stats(self):
-        tracker = ConversionTracker()
-        mock_pool, mock_conn = _make_mock_pool()
-
-        mock_conn.fetch.return_value = [
-            {
-                'event_type': 'signup',
-                'count': 10,
-                'total_value': 50.0,
-                'avg_value': 5.0,
-                'funnel_tracked': 8,
-                'google_tracked': 9,
-            },
-            {
-                'event_type': 'subscription',
-                'count': 3,
-                'total_value': 87.0,
-                'avg_value': 29.0,
-                'funnel_tracked': 3,
-                'google_tracked': 3,
-            },
-        ]
-
-        with patch('a2a_server.database.get_pool', new_callable=AsyncMock, return_value=mock_pool):
-            stats = await tracker.get_conversion_stats(days=30)
-
-        assert stats['total_conversions'] == 13
-        assert stats['total_value'] == 137.0
-        assert len(stats['by_type']) == 2
-
-
 class TestConversionRetry:
     """Test retry of failed conversions."""
 

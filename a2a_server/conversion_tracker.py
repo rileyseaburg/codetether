@@ -443,54 +443,6 @@ class ConversionTracker:
             logger.warning('FunnelBrain snapshot fetch error: %s', e)
 
     # ------------------------------------------------------------------
-    # Conversion analytics
-    # ------------------------------------------------------------------
-
-    async def get_conversion_stats(
-        self, days: int = 30
-    ) -> Dict[str, Any]:
-        """Get conversion statistics for the last N days."""
-        try:
-            from . import database as db
-            pool = await db.get_pool()
-            if not pool:
-                return {}
-
-            async with pool.acquire() as conn:
-                rows = await conn.fetch("""
-                    SELECT event_type,
-                           COUNT(*) as count,
-                           SUM(value_dollars) as total_value,
-                           AVG(value_dollars) as avg_value,
-                           COUNT(*) FILTER (WHERE funnel_forwarded) as funnel_tracked,
-                           COUNT(*) FILTER (WHERE google_forwarded) as google_tracked
-                    FROM conversion_events
-                    WHERE created_at >= NOW() - ($1 || ' days')::interval
-                    GROUP BY event_type
-                    ORDER BY count DESC
-                """, str(days))
-
-                return {
-                    'period_days': days,
-                    'by_type': [
-                        {
-                            'event_type': r['event_type'],
-                            'count': r['count'],
-                            'total_value': float(r['total_value'] or 0),
-                            'avg_value': float(r['avg_value'] or 0),
-                            'funnel_tracked': r['funnel_tracked'],
-                            'google_tracked': r['google_tracked'],
-                        }
-                        for r in rows
-                    ],
-                    'total_conversions': sum(r['count'] for r in rows),
-                    'total_value': sum(float(r['total_value'] or 0) for r in rows),
-                }
-        except Exception as e:
-            logger.error('Conversion stats query failed: %s', e)
-            return {}
-
-    # ------------------------------------------------------------------
     # Retry failed forwards
     # ------------------------------------------------------------------
 

@@ -126,6 +126,7 @@ impl<A: Authenticate> Runtime<A> {
         let cronjob_mutation = super::cronjob_mutation::route(path).is_some_and(|(_,toggle)| toggle || matches!(request.method.as_str(),"PUT"|"DELETE"));
         let cronjob_read = super::cronjob_read::route(path).is_some();
         let cronjob_history = super::cronjob_history::route(path).is_some();
+        let conversion_stats = path == super::conversion_stats::PATH;
         let funnel_state = path == super::funnel_state::PATH;
         let proactive_status = path == super::proactive_status::PATH;
         let decisions = path == super::decision_http::PATH || path == super::decision_http::MARKETING_PATH;
@@ -184,6 +185,7 @@ impl<A: Authenticate> Runtime<A> {
             && !cronjob_mutation
             && !cronjob_read
             && !cronjob_history
+            && !conversion_stats
             && !funnel_state
             && !proactive_status
             && !decisions
@@ -416,6 +418,11 @@ impl<A: Authenticate> Runtime<A> {
             return Some(super::cronjob_history::handle(request,&identity,super::loop_http::Services {
                 database:&self.database,opa:&self.opa,roles:&self.roles,
             }));
+        }
+        if conversion_stats {
+            return Some(super::conversion_stats::handle(request,&identity,super::loop_http::Services {
+                database:&self.database,opa:&self.opa,roles:&self.roles,
+            },now));
         }
         if funnel_state {
             return Some(super::funnel_state::handle(request,&identity,super::loop_http::Services {

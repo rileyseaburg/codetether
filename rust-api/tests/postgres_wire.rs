@@ -2306,6 +2306,7 @@ fn exercise_conversation_runtime(
     exercise_stripe_meter(db, &runtime.database, now);
     exercise_billing_usage(db, &runtime, now);
     exercise_funnel_state(db, &runtime, now);
+    exercise_conversion_stats(db, &runtime, now);
     exercise_cronjob_history(db, &runtime, now);
     exercise_cronjob_create(db, &runtime, now);
     exercise_cronjob_reconcile(db, &mut runtime, now);
@@ -9641,4 +9642,26 @@ fn exercise_cronjob_reconcile<A>(db:&Database,runtime:&mut codetether_api::postg
     assert_eq!(run(&mut fake).unwrap().action,cron::Action::Deleted);
     assert_eq!(conn.query("SELECT count(*)::text FROM cronjob_runs WHERE id='delete-reconcile-history'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
 
+}
+
+fn exercise_conversion_stats<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{http::{Header,Request},json::{self,Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError};
+    let request=|suffix:&str|Request{method:"GET".into(),target:format!("/v1/proactive/conversions/stats{suffix}"),body:vec![],trailers:vec![],headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}]};
+    let read=|suffix|{let r=runtime.handle(&request(suffix),now).unwrap();assert_eq!(r.status,200,"{}",String::from_utf8_lossy(&r.body));let Value::Object(row)=json::parse(std::str::from_utf8(&r.body).unwrap()).unwrap()else{panic!()};let Value::Object(stats)=row["stats"].clone()else{panic!()};assert_eq!(row["running"],Value::Bool(false));stats};
+    assert_eq!(read("")["total_conversions"],Value::from(0_u64));
+    let mut conn=db.connect();
+    conn.query("INSERT INTO conversion_events(id,event_type,value_dollars,funnel_forwarded,google_forwarded,created_at) VALUES ('stats-a','signup',1.25,true,false,$1::timestamptz),('stats-b','signup',2.75,false,true,$1::timestamptz),('stats-old','subscription',99,false,false,$1::timestamptz-interval '40 days')",&[Some(&now.isoformat())]).unwrap();
+    let stats=read("");assert_eq!(stats["total_conversions"],Value::from(2_u64));
+    assert_eq!(json::encode(&stats["total_value"]).parse::<f64>().unwrap(),4.0);
+    let Value::Array(groups)=&stats["by_type"]else{panic!()};let Value::Object(group)=&groups[0]else{panic!()};
+    assert_eq!(group["event_type"],Value::String("signup".into()));assert_eq!(group["funnel_tracked"],Value::from(1_u64));assert_eq!(group["google_tracked"],Value::from(1_u64));
+    assert_eq!(read("?days=365")["total_conversions"],Value::from(3_u64));
+    for suffix in ["?days=0","?days=366","?days=2&days=3","?tenant_id=t1"]{assert_eq!(runtime.handle(&request(suffix),now).unwrap().status,422);}
+    let mut anonymous=request("");anonymous.headers.clear();assert_eq!(runtime.handle(&anonymous,now).unwrap().status,401);
+    struct Viewer;
+    impl IdentityVerifier for Viewer {fn verify(&self)->Result<Object,AccessError>{let Value::Object(v)=json::parse(r#"{"user_id":"test","roles":["viewer"],"tenant_id":"t1","auth_source":"keycloak","scopes":[]}"#).unwrap()else{panic!()};Ok(v)}}
+    assert_eq!(codetether_api::postgres::conversion_stats::handle(&request(""),&Viewer,codetether_api::postgres::loop_http::Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},now).status,403);
+    conn.query("INSERT INTO conversion_events(id,event_type,created_at) SELECT 'stats-large-'||n,repeat('x',1800)||n,$1::timestamptz FROM generate_series(1,600) n",&[Some(&now.isoformat())]).unwrap();
+    assert_eq!(runtime.handle(&request(""),now).unwrap().status,413);
+    conn.batch("DELETE FROM conversion_events WHERE id IN ('stats-a','stats-b','stats-old') OR id LIKE 'stats-large-%';").unwrap();
 }

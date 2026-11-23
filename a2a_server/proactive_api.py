@@ -7,7 +7,7 @@ Provides marketing integration endpoints during the migration.
 
 import logging
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException
 
 
 logger = logging.getLogger(__name__)
@@ -40,26 +40,6 @@ async def get_marketing_status():
 # ============================================================================
 # Conversion Tracking Status
 # ============================================================================
-
-
-@router.get('/conversions/stats')
-async def get_conversion_stats(
-    days: int = Query(30, ge=1, le=365),
-):
-    """Get conversion tracking statistics."""
-    try:
-        from .conversion_tracker import get_conversion_tracker
-        tracker = get_conversion_tracker()
-        if not tracker:
-            return {'enabled': False, 'stats': {}}
-        stats = await tracker.get_conversion_stats(days=days)
-        return {
-            'enabled': True,
-            **tracker.get_health(),
-            'stats': stats,
-        }
-    except Exception:
-        return {'enabled': False, 'stats': {}}
 
 
 @router.post('/conversions/retry')

@@ -1647,3 +1647,14 @@ worker owns task-queue and task-metric checks and their threshold-rule pipeline.
 Use `CODETETHER_HEALTH_WORKSPACES` with the service-token file and configured
 Redis event transport to start that native pipeline. HTTP and arbitrary-query
 health checks still require migration before the Python monitor can be deleted.
+
+`GET /v1/proactive/conversions/stats` now reads stored conversion analytics in
+Rust. Because `conversion_events` has no tenant column, this global report
+requires OPA `admin:access`. It accepts one `days` parameter (1–365, default 30),
+returns stable per-type counts/value/forwarding totals, and bounds serialized
+group data to 900,000 bytes before transfer. Database failures return 503 rather
+than empty statistics. `stats_available=true` identifies the working read path;
+`running=false` and `enabled=false` do not claim a native conversion tracker is
+running. Event recording, forwarding, and retries still require migration.
+
+The Python conversion-statistics endpoint and query method are removed.
