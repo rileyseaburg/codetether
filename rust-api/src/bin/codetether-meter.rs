@@ -1,4 +1,4 @@
-//! Explicit operator inspection and acknowledgement recovery; no Stripe network I/O.
+//! Explicit operator reporting, inspection and acknowledgement recovery.
 use codetether_api::{
     billing::meter::Response,
     json,
@@ -9,11 +9,16 @@ use std::{fs::File, io::Read, process::ExitCode, time::Duration};
 fn run(args: &[String]) -> Result<(), &'static str> {
     if args == ["--help"] || args == ["-h"] {
         println!(
-            "Usage: codetether-meter pending TENANT\n       codetether-meter reconcile-accepted TENANT EVENT ACK.json\n\nReads DATABASE_URL (or A2A_DATABASE_URL). Native PostgreSQL supports Unix sockets and loopback TCP. Run migrations first.\n\nPending prints at most 100 unaccepted events, oldest first, as JSON lines. Reconciliation requires the original successful Stripe meter-event response body, obtained from the configured Stripe account by a trusted operator. It validates the full frozen payload and prior send attempt, and atomically records acceptance. It never submits or retries a Stripe event. This is a privileged database operator tool; the acknowledgement file is trusted evidence, not an authenticated network response. No credentials or acknowledgement bodies are printed."
+            "Usage: codetether-meter report TENANT EVENT_NAME\n       codetether-meter pending TENANT\n       codetether-meter reconcile-accepted TENANT EVENT ACK.json\n\nReads DATABASE_URL (or A2A_DATABASE_URL). Native PostgreSQL supports Unix sockets and loopback TCP. Run migrations first.\n\nPending prints at most 100 unaccepted events, oldest first, as JSON lines. Reconciliation requires the original successful Stripe meter-event response body, obtained from the configured Stripe account by a trusted operator. It validates the full frozen payload and prior send attempt, and atomically records acceptance. Reconciliation never submits or retries a Stripe event. Reporting prepares and sends at most 100 events through CODETETHER_STRIPE_GATEWAY_ADDR and CODETETHER_STRIPE_GATEWAY_TOKEN. The gateway must verify upstream TLS and preserve Stripe-Version. EVENT_NAME must identify a configured cents-valued billing meter priced at $0.01 per unit. This is a privileged database operator tool; the acknowledgement file is trusted evidence, not an authenticated network response. No credentials or acknowledgement bodies are printed."
         );
         return Ok(());
     }
+    let report = match args {
+        [mode, _, event] if mode == "report" => Some(event.as_str()),
+        _ => None,
+    };
     let (tenant, recovery) = match args {
+        [mode, tenant, _] if mode == "report" => (tenant, None),
         [mode, tenant] if mode == "pending" => (tenant, None),
         [mode, tenant, id, path] if mode == "reconcile-accepted" && !id.is_empty() => {
             (tenant, Some((id, path)))
@@ -37,6 +42,38 @@ fn run(args: &[String]) -> Result<(), &'static str> {
         stripe_meter::reconcile_accepted(&config, tenant, id, Response { status: 200, body })
             .map_err(|_| "reconciliation failed; verify tenant, prior attempt, acknowledgement, and database availability")?;
         println!("{{\"status\":\"accepted\"}}");
+        return Ok(());
+    }
+    if let Some(name) = report {
+        use codetether_api::{billing::meter, http::client::LocalClient, timestamp::Timestamp};
+        let address = std::env::var("CODETETHER_STRIPE_GATEWAY_ADDR")
+            .map_err(|_| "Stripe gateway address is required")?
+            .parse()
+            .map_err(|_| "invalid Stripe gateway address")?;
+        let token = std::env::var("CODETETHER_STRIPE_GATEWAY_TOKEN")
+            .map_err(|_| "Stripe gateway token is required")?;
+        let client = LocalClient::new(address, Duration::from_secs(15))
+            .map_err(|_| "Stripe gateway must be loopback")?
+            .with_bearer(&token)
+            .map_err(|_| "invalid Stripe gateway token")?;
+        let mut gateway = meter::Gateway(client);
+        let now = Timestamp::now_naive_utc().map_err(|_| "clock unavailable")?;
+        let prepared = stripe_meter::prepare(&config, tenant, name, &now, 100)
+            .map_err(|_| "meter preparation failed")?;
+        let mut accepted = 0;
+        for _ in 0..100 {
+            let now = Timestamp::now_naive_utc().map_err(|_| "clock unavailable")?;
+            match stripe_meter::dispatch(&config, tenant, &now, &mut gateway)
+                .map_err(|_| "meter dispatch failed; inspect pending events before retrying")?
+            {
+                stripe_meter::Dispatch::Accepted => accepted += 1,
+                stripe_meter::Dispatch::Idle => break,
+                stripe_meter::Dispatch::Blocked | stripe_meter::Dispatch::Reconcile => {
+                    return Err("meter reporting stopped; pending events require reconciliation");
+                }
+            }
+        }
+        println!("{{\"prepared\":{prepared},\"accepted\":{accepted}}}");
         return Ok(());
     }
     let mut conn = config.connect().map_err(|_| "database connection failed")?;

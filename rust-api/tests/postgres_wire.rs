@@ -2304,6 +2304,7 @@ fn exercise_conversation_runtime(
     exercise_finops_costs(db, &runtime, now);
     exercise_external_ingest(db, &runtime, now);
     exercise_stripe_meter(db, &runtime.database, now);
+    exercise_meter_report_command(db);
     exercise_billing_usage(db, &runtime, now);
     {
         use codetether_api::{http::{Request,Header},json};
@@ -10785,4 +10786,34 @@ fn exercise_tenant_subscription_write<A>(db:&Database,runtime:&codetether_api::p
     assert_eq!(run(CANCEL,"{}","unknown","admin").status,409);
     assert_eq!(run(CANCEL,"{}","another","admin").status,409);
     c.batch("DELETE FROM tenant_billing_operations WHERE tenant_id='tenant-sub-write'; DELETE FROM tenants WHERE id='tenant-sub-write'").unwrap();
+}
+
+fn exercise_meter_report_command(db:&Database){
+    use codetether_api::{billing::meter,http};
+    use std::io::{BufReader,Write};
+    let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name,billing_model,stripe_customer_id) VALUES ('meter-cli','meter-cli','metered','cus_cli'); INSERT INTO token_usage(tenant_id,provider,model,cost_micro_cents,created_at,stripe_reported) VALUES ('meter-cli','meter-cli','fractional',12345,now(),false)").unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    let url=format!("postgresql://postgres@{}/postgres",db.dir.to_str().unwrap().replace('/',"%2F"));
+    let run=||Command::new(env!("CARGO_BIN_EXE_codetether-meter")).env_clear().env("DATABASE_URL",&url).env("CODETETHER_STRIPE_GATEWAY_ADDR",address.to_string()).env("CODETETHER_STRIPE_GATEWAY_TOKEN","gateway-test").args(["report","meter-cli","token_cents"]).output().unwrap();
+    std::thread::scope(|scope|{
+        let server=scope.spawn(||{
+            for step in 0..2 {
+                let (mut socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();let request=http::read_request(&mut BufReader::new(&mut socket)).unwrap();assert_eq!(request.method,"POST");assert_eq!(request.target,meter::PATH);assert_eq!(request.header_values("Stripe-Version").collect::<Vec<_>>(),vec![meter::API_VERSION.as_bytes()]);assert_eq!(request.header_values("Authorization").collect::<Vec<_>>(),vec![b"Bearer gateway-test".as_slice()]);
+                let form=std::str::from_utf8(&request.body).unwrap();let field=|key:&str|form.split('&').find_map(|s|s.strip_prefix(key)).unwrap();assert_eq!(field("event_name="),"token_cents");assert_eq!(field("payload%5Bstripe_customer_id%5D="),"cus_cli");assert_eq!(request.header_values("Idempotency-Key").collect::<Vec<_>>(),vec![field("identifier=").as_bytes()]);
+                let body=if step==0 {
+                    assert_eq!(field("payload%5Bvalue%5D="),"1.2345");
+                    db.connect().batch("INSERT INTO token_usage(tenant_id,provider,model,cost_micro_cents,created_at,stripe_reported) VALUES ('meter-cli','meter-cli','concurrent',1,now(),false)").unwrap();
+                    format!(r#"{{"object":"billing.meter_event","event_name":"token_cents","identifier":"{}","timestamp":{},"payload":{{"stripe_customer_id":"cus_cli","value":"1.2345"}}}}"#,field("identifier="),field("timestamp="))
+                }else{assert_eq!(field("payload%5Bvalue%5D="),"0.0001");"{}".into()};
+                let status=if step==0{200}else{500};write!(socket,"HTTP/1.1 {status} Result\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        let first=run();assert!(first.status.success(),"{}",String::from_utf8_lossy(&first.stderr));assert_eq!(String::from_utf8(first.stdout).unwrap().trim(),r#"{"prepared":1,"accepted":1}"#);
+        assert_eq!(c.query("SELECT count(*)::text FROM token_usage WHERE tenant_id='meter-cli' AND stripe_reported",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+        let second=run();assert!(!second.status.success());server.join().unwrap();
+    });
+    drop(listener);
+    let retry=run();assert!(!retry.status.success());assert!(String::from_utf8_lossy(&retry.stderr).contains("reconciliation"));
+    assert_eq!(c.query("SELECT attempt_count::text FROM stripe_meter_outbox WHERE tenant_id='meter-cli' AND state='reconcile'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    c.batch("DELETE FROM stripe_meter_outbox WHERE tenant_id='meter-cli'; DELETE FROM token_usage WHERE tenant_id='meter-cli'; DELETE FROM tenants WHERE id='meter-cli'").unwrap();
 }

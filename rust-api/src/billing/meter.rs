@@ -32,6 +32,32 @@ pub trait Transport {
     /// Do not follow redirects or retry internally. Failure may follow remote acceptance.
     fn post(&mut self, request: Request<'_>) -> Result<Response, Error>;
 }
+/// Sends only meter-event requests to the explicitly configured loopback TLS gateway.
+/// The gateway authenticates to Stripe and must preserve the pinned API version.
+pub struct Gateway(pub crate::http::client::LocalClient);
+impl Transport for Gateway {
+    fn post(&mut self, request: Request<'_>) -> Result<Response, Error> {
+        if request.path != PATH
+            || request.api_version != API_VERSION
+            || request.content_type != "application/x-www-form-urlencoded"
+        {
+            return Err(Error::Invalid);
+        }
+        let response = self
+            .0
+            .post_versioned_form(
+                request.path,
+                request.body.as_bytes(),
+                request.idempotency_key,
+                request.api_version,
+            )
+            .map_err(|_| Error::OutcomeUnknown)?;
+        Ok(Response {
+            status: response.status,
+            body: response.body,
+        })
+    }
+}
 /// Acknowledges ingestion only; Stripe processes meter events asynchronously.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Accepted {

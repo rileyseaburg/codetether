@@ -1297,10 +1297,10 @@ validated. Successful responses must echo the event, identifier, timestamp,
 customer, and value. Acceptance acknowledges ingestion, not final invoicing.
 There are no internal retries; uncertain results require caller reconciliation.
 
-This module is not yet a live reporter. Customer/meter
-configuration, operator reconciliation, scheduling, and verified
-TLS transport remain to wire. The legacy Python Stripe reporter remains until
-that replacement is complete. Do not assume indefinite deduplication: Stripe
+The `codetether-meter report` command sends through an explicitly configured
+local TLS gateway; see the command configuration below. Meter/price setup and
+periodic scheduling are deployment responsibilities. Do not assume indefinite
+deduplication: Stripe
 only guarantees identifier uniqueness for a rolling period of at least 24 hours.
 
 Verified against Stripe's official documentation on 2026-11-23:
@@ -1319,7 +1319,7 @@ transport, committing a sending marker before network I/O. A matching Stripe
 acknowledgement atomically marks that event accepted and only its usage record
 reported. Rejected or uncertain sends require reconciliation and block further
 sends for that tenant; a crash leaves the sending marker with the same effect.
-There is no automatic replay. The live TLS transport remains to implement.
+There is no automatic replay. The live command uses the configured TLS gateway.
 
 `reconcile_accepted` provides the internal recovery operation for an interrupted
 send. A trusted caller must supply the acknowledgement obtained from the
@@ -2277,3 +2277,32 @@ along with the unused subscription SDK wrappers. The PostgreSQL/OPA integration
 fixture verifies both cancellation modes, prorated changes, completed replay,
 and suppression of retries after uncertain responses. Legacy metered-usage
 reporting remains in Python; real Stripe mutations have not been tested.
+
+Metered usage can now be reported with the native operator command:
+
+```sh
+cargo run --manifest-path rust-api/Cargo.toml --bin codetether-meter -- report TENANT EVENT_NAME
+```
+
+It reads the database settings plus `CODETETHER_STRIPE_GATEWAY_ADDR` (loopback)
+and `CODETETHER_STRIPE_GATEWAY_TOKEN`. The gateway must verify upstream TLS,
+provide the Stripe account credential, and preserve the explicit `Stripe-Version`
+header. Configure `EVENT_NAME` in Stripe as a sum meter, with a price of $0.01
+per unit and a matching customer subscription. The event values are cents with
+four decimal places. This command does not create Stripe prices or subscriptions.
+
+Each invocation prepares at most 100 usage records and dispatches at most 100
+prepared events. It prints prepared/accepted counts, or exits unsuccessfully when
+an event requires reconciliation. It does not retry uncertain sends. Usage that
+arrives during a send stays unreported until separately prepared and acknowledged.
+The existing `pending` and `reconcile-accepted` commands inspect and recover
+interrupted sends. Invoke `report` again to process another bounded batch; there
+is no implicit periodic billing schedule.
+
+The legacy Python `billing_service.py` and `token_billing.py` modules, their
+constant-only test file, and the Python Stripe SDK dependency are removed.
+The native meter tests cover exact fractional quantities, time-window validation,
+and acknowledgement matching. The database-backed CLI test covers real HTTP
+headers/forms, concurrent usage insertion, atomic acceptance, and blocked
+replay after an uncertain response. This has not been run against a live Stripe
+account; gateway and meter/price configuration remain deployment requirements.
