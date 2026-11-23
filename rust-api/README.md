@@ -66,8 +66,11 @@ Normal durable worker discovery delivers the queued child; no external call is
 made under the transaction. Invalid drafts or unavailable authorization leave
 the parent completion uncommitted. Failed/cancelled clones do not queue children.
 
-GitHub App clone workflows remain excluded because they use their own preparation
-and review pipeline. GitHub terminal follow-ups remain an integration gap. The
+Native GitHub App clones now admit their build continuation through this same
+transaction after verifying it against the immutable inbox admission snapshot.
+Modified plans are rejected, including attempts to change the source marker.
+Legacy GitHub clones without native intake receipts remain excluded. GitHub
+terminal result publishing remains an integration gap. The
 unused Python `post_clone_followup.py` helper is removed.
 
 Post-clone Job routing uses the `task_jobs` entries from the configured Forgejo

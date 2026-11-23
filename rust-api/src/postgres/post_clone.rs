@@ -23,7 +23,8 @@ pub(super) fn enqueue(
     let Some(Value::Object(parent)) = task.get("metadata") else {
         return Ok(None);
     };
-    if text(parent, "source")? == Some("github-app") {
+    let github = super::github_clone::admitted(c, worker, task, parent)?;
+    if text(parent, "source")? == Some("github-app") && !github {
         return Ok(None);
     }
     let draft = match parent.get("post_clone_task") {

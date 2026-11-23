@@ -4849,6 +4849,26 @@ fn exercise_post_clone(
         let receipt=execution_finish::finish(config,worker,&done,now).unwrap();
         assert!(receipt.get("post_clone_followup_task_id").is_none());
     }
+
+    // Native GitHub clones use the admitted plan, even if editable source
+    // metadata is changed to try to bypass GitHub validation.
+    let native=r#"{"source":"github-app","repo":"owner/repo","github_installation_id":7,"issue_number":42,"git_branch":"main","post_clone_task":{"title":"Fix issue","prompt":"Apply the fix","agent_type":"build","metadata":{"source":"github-app","repo":"owner/repo"}}}"#;
+    c.query("INSERT INTO tasks(id,title,prompt,agent_type,tenant_id,workspace_id,status,metadata) VALUES('clone-native-github','Clone','Prepare','clone_repo','t1','release-own','pending',$1::jsonb)",&[Some(native)]).unwrap();
+    let claimed=execution_claim::claim(config,worker,"clone-native-github",60,now).unwrap();
+    let Value::String(run)=&claimed["run_id"] else {panic!("run")};
+    c.query("INSERT INTO github_mention_inbox(tenant_id,installation_id,repository,payload_digest,event_name,workspace_id,worker,model,context,consumed_at,task_id,run_id,admission_metadata) VALUES('t1',7,'owner/repo',repeat('a',64),'issue_comment','release-own','Release','test/model','{}',NOW(),'clone-native-github',$1,$2::jsonb)",&[Some(run),Some(native)]).unwrap();
+    let done=Completion{task:"clone-native-github",run,status:"completed",result:Some("Cloned"),error:None};
+    for path in ["{source}","{git_branch}","{post_clone_task,prompt}"] {
+        c.query("UPDATE tasks SET metadata=jsonb_set($1::jsonb,$2::text[],to_jsonb('tampered'::text)) WHERE id='clone-native-github'",&[Some(native),Some(path)]).unwrap();
+        assert!(matches!(execution_finish::finish(config,worker,&done,now),Err(execution_claim::Error::Conflict)));
+        assert_eq!(c.query("SELECT count(*)::text FROM post_clone_admissions WHERE parent_task_id='clone-native-github'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    }
+    c.query("UPDATE tasks SET metadata=$1::jsonb WHERE id='clone-native-github'",&[Some(native)]).unwrap();
+    let receipt=execution_finish::finish(config,worker,&done,now).unwrap();
+    let Value::String(child)=&receipt["post_clone_followup_task_id"] else {panic!("child")};
+    assert_eq!(c.query("SELECT tenant_id,workspace_id,agent_type,metadata->>'source' FROM tasks WHERE id=$1",&[Some(child)]).unwrap().rows,vec![vec![Some("t1".into()),Some("release-own".into()),Some("build".into()),Some("github-app".into())]]);
+    assert!(matches!(execution_finish::finish(config,worker,&done,now),Err(execution_claim::Error::Conflict)));
+
 }
 
 fn exercise_post_clone_job_routing(
@@ -16230,6 +16250,7 @@ fn github_mention_intake_is_atomic_and_deduplicated() {
     assert_eq!(c.query("SELECT count(*)::text FROM github_mention_inbox WHERE consumed_at IS NOT NULL",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     let admitted=github_admission::admit(&config,&binding,&digest,&checkout,&now,|_|Ok(())).unwrap();
     assert!(admitted.created);
+    assert_eq!(c.query("SELECT (i.admission_metadata=t.metadata)::text FROM github_mention_inbox i JOIN tasks t ON t.id=i.task_id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some("true".into())]]);
     let replay=github_admission::admit(&config,&binding,&digest,&checkout,&now,|_|Ok(())).unwrap();
     assert!(!replay.created);assert_eq!(admitted.task,replay.task);assert_eq!(admitted.run,replay.run);
     assert_eq!(c.query("SELECT t.agent_type,t.status,r.status,r.target_agent_name,r.task_timeout_seconds::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some("clone_repo".into()),Some("pending".into()),Some("queued".into()),Some("safe-worker".into()),Some("604800".into())]]);
