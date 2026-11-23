@@ -15,6 +15,28 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
+## Native UTC cron evaluation (2026-11-23)
+
+The dependency-free cron::schedule module parses five-field deterministic
+schedules and calculates the first UTC minute strictly after a timestamp.
+Supported syntax includes numeric/name lists, inclusive ranges, range/star
+steps, Sunday 0/7, and hourly/daily/weekly/monthly/yearly aliases. Restricted
+day-of-month and day-of-week fields use OR semantics; a wildcard day field
+retains the other field's restriction. These rules were checked against
+[Cronie's upstream crontab(5)](https://github.com/cronie-crond/cronie/blob/master/man/crontab.5).
+
+The search skips nonmatching days and is bounded by one complete Gregorian
+400-year cycle or the supported year-9999 boundary. Invalid expressions and
+impossible calendars return explicit errors. Random ranges, command fields,
+@reboot, seconds/year fields, and croniter-specific L/#/? extensions are not
+silently reinterpreted.
+
+Five focused tests pass, covering ranges/steps/names, day-field semantics,
+minute/year/offset boundaries, pre-epoch timestamps, leap days across 2100,
+impossible dates, and invalid syntax. Strict all-target Clippy also passes.
+This is the UTC scheduling primitive; named timezones, DST, API creation/edit
+integration, and scheduled dispatch still remain to be implemented.
+
 ## Rule editing and deletion (2026-11-23)
 
 The shared runtime supports PUT and DELETE /v1/proactive/rules/{id}.

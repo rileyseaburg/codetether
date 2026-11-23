@@ -162,3 +162,5 @@ fn object<const N: usize>(values: [(&str, Value); N]) -> Value {
     Value::Object(values.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
 }
 const TRIGGER_COMMAND: &str = "set -euo pipefail; curl -fsS --max-time 30 -X POST \"${CRON_TRIGGER_BASE_URL}/v1/cronjobs/internal/${CRONJOB_ID}/trigger\" -H \"X-Cron-Signature: ${CRON_INTERNAL_TOKEN}\" -H \"Content-Type: application/json\"";
+
+pub mod schedule;

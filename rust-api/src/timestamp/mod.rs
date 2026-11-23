@@ -23,6 +23,12 @@ pub struct Timestamp {
 pub struct TimestampError;
 
 impl Timestamp {
+    /// Local civil components for internal scheduling. Callers normalize to UTC
+    /// before using them for UTC schedules.
+    pub(crate) fn calendar_parts(&self) -> [u32; 6] {
+        [self.year, self.month, self.day, self.hour, self.minute, self.second]
+    }
+
     /// Explicit seconds, without the model decoder's millisecond heuristic.
     /// Uses microsecond ties-to-even rounding like datetime.fromtimestamp.
     pub fn from_epoch_seconds(seconds: f64) -> Result<Self, TimestampError> {
