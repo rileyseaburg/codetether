@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
-A2A Server Runner
+Legacy Python application runner.
 
-Main entry point for running A2A server instances.
+Use scripts/run-api for the native A2A/MCP API. This runner only hosts
+remaining Python application routes during migration.
 """
 
 import asyncio
@@ -10,34 +11,13 @@ import logging
 import sys
 import argparse
 import os
-from typing import Optional
 
 from a2a_server.config import load_config, create_agent_config
 from a2a_server.agent_card import create_agent_card
 from a2a_server.task_manager import PersistentTaskManager
 from a2a_server.redis_task_manager import RedisTaskManager
 from a2a_server.message_broker import MessageBroker, InMemoryMessageBroker
-from a2a_server.server import A2AServer, CustomA2AAgent
-from a2a_server.models import Message, Part
-
-
-class SimpleEchoAgent(CustomA2AAgent):
-    """Simple echo agent implementation."""
-
-    async def _process_message(
-        self, message: Message, skill_id: Optional[str] = None
-    ) -> Message:
-        """Echo messages back with a prefix."""
-        response_parts = []
-        for part in message.parts:
-            if part.type == 'text':
-                response_parts.append(
-                    Part(type='text', content=f'Echo: {part.content}')
-                )
-            else:
-                response_parts.append(part)
-
-        return Message(parts=response_parts)
+from a2a_server.server import A2AServer
 
 
 def setup_logging(level: str = 'INFO'):
@@ -58,7 +38,7 @@ async def create_server(
     port: int,
     use_redis: bool = False,
 ) -> A2AServer:
-    """Create an A2A server instance."""
+    """Create the remaining Python application."""
     # Create agent configuration
     agent_config = create_agent_config(
         name=agent_name, description=agent_description, port=port
@@ -105,36 +85,15 @@ async def create_server(
         def auth_callback(token: str) -> bool:
             return token in config.auth_tokens.values()
 
-    # Create basic agent card
-    base_url = agent_config.base_url or f'http://localhost:{port}'
-    agent_card = (
-        create_agent_card(
-            name=agent_config.name,
-            description=agent_config.description,
-            url=base_url,
-            organization=agent_config.organization,
-            organization_url=agent_config.organization_url,
-        )
-        .with_streaming()
-        .with_push_notifications()
-        .with_skill(
-            skill_id='echo',
-            name='Echo Messages',
-            description='Echoes back messages with a prefix',
-            input_modes=['text'],
-            output_modes=['text'],
-            examples=[
-                {
-                    'input': {'type': 'text', 'content': 'Hello!'},
-                    'output': {'type': 'text', 'content': 'Echo: Hello!'},
-                }
-            ],
-        )
-        .build()
-    )
-
-    # Create and return basic server
-    return SimpleEchoAgent(
+    # The remaining Python app mounts webhook and worker routes only.
+    agent_card = create_agent_card(
+        name=agent_config.name,
+        description=agent_config.description,
+        url=agent_config.base_url or f'http://localhost:{port}',
+        organization=agent_config.organization,
+        organization_url=agent_config.organization_url,
+    ).build()
+    return A2AServer(
         agent_card=agent_card,
         task_manager=task_manager,
         message_broker=message_broker,
@@ -183,13 +142,10 @@ async def run_server(args):
         use_redis=args.redis,
     )
 
-    print(f"Starting A2A server '{args.name}' on port {args.port}")
-    print(
-        f'Agent card: http://localhost:{args.port}/.well-known/agent-card.json'
-    )
-    print(f'Monitor UI: http://localhost:{args.port}/v1/monitor/')
+    print(f"Starting legacy Python application '{args.name}' on port {args.port}")
+    print('A2A and MCP requests must use the native Rust API.')
 
-    # Start the remaining Python A2A server.
+    # Start the remaining Python application.
     a2a_task = asyncio.create_task(server.start(host=args.host, port=args.port))
 
     print('Press Ctrl+C to stop')
@@ -202,60 +158,14 @@ async def run_server(args):
         a2a_task.cancel()
 
 
-async def run_multiple_servers():
-    """Run multiple example servers concurrently."""
-    setup_logging('INFO')
-
-    servers = [
-        await create_server(
-            'Echo Agent 1',
-            'First legacy echo agent',
-            8001,
-            False,
-        ),
-        await create_server(
-            'Echo Agent 2',
-            'Second legacy echo agent',
-            8002,
-            False,
-        ),
-        await create_server(
-            'Basic Echo Agent', 'Basic echo agent', 8003, False
-        ),
-    ]
-
-    print('Starting multiple A2A servers:')
-    for i, server in enumerate(servers, 1):
-        port = 8000 + i
-        print(
-            f'  Agent {i}: http://localhost:{port}/.well-known/agent-card.json'
-        )
-
-    print('Press Ctrl+C to stop all servers')
-
-    try:
-        # Start all servers concurrently
-        tasks = []
-        for i, server in enumerate(servers, 1):
-            port = 8000 + i
-            task = asyncio.create_task(server.start(host='0.0.0.0', port=port))
-            tasks.append(task)
-
-        await asyncio.gather(*tasks)
-    except KeyboardInterrupt:
-        print('\nShutting down all servers...')
-        for server in servers:
-            await server.stop()
-
-
 def main():
-    parser = argparse.ArgumentParser(description='A2A Server Runner')
+    parser = argparse.ArgumentParser(description='Legacy Python application routes (no A2A/MCP transport)')
     subparsers = parser.add_subparsers(
         dest='command', help='Available commands'
     )
 
     # Single server command
-    single_parser = subparsers.add_parser('run', help='Run a single A2A server')
+    single_parser = subparsers.add_parser('run', help='Run remaining Python routes')
     single_parser.add_argument(
         '--name', default='A2A Coordination Hub', help='Agent name'
     )
@@ -293,11 +203,6 @@ def main():
         help='Run database migrations on startup',
     )
 
-    # Multiple servers command
-    multi_parser = subparsers.add_parser(
-        'multi', help='Run multiple example servers'
-    )
-
     # Example configurations
     examples_parser = subparsers.add_parser(
         'examples', help='Show example configurations'
@@ -307,27 +212,22 @@ def main():
 
     if args.command == 'run':
         asyncio.run(run_server(args))
-    elif args.command == 'multi':
-        asyncio.run(run_multiple_servers())
     elif args.command == 'examples':
         print('Example configurations:')
         print()
-        print('1. Run a simple echo agent:')
+        print('1. Run remaining Python application routes:')
         print("   python run_server.py run --name 'My Agent' --port 8000")
         print()
         print('2. Run with Redis message broker:')
         print('   python run_server.py run --redis')
         print()
-        print('3. Run multiple agents for testing:')
-        print('   python run_server.py multi')
-        print()
-        print('4. Run with Row-Level Security enabled:')
+        print('3. Run with Row-Level Security enabled:')
         print('   python run_server.py run --enable-rls')
         print()
-        print('5. Run database migrations:')
+        print('4. Run database migrations:')
         print('   python run_server.py run --run-migrations')
         print()
-        print('6. Environment variables:')
+        print('5. Environment variables:')
         print('   A2A_HOST=0.0.0.0')
         print('   A2A_PORT=8000')
         print('   A2A_REDIS_URL=redis://localhost:6379')

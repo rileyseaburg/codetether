@@ -1,46 +1,19 @@
 """
-A2A Protocol Server Implementation
+Remaining Python application routes during native API migration.
 
-Main server implementation providing JSON-RPC 2.0 over HTTP(S) with support for
-streaming, task management, and agent discovery.
+A2A JSON-RPC and execution are served exclusively by the Rust API.
 """
 
-import asyncio
-import json
 import logging
 import os
-from typing import Dict, Any, Optional, Callable, List
+from typing import Optional, Callable, List
 from datetime import datetime
-import uuid
 
-from fastapi import FastAPI, Request, Response, HTTPException, Depends
-from fastapi.responses import StreamingResponse, JSONResponse
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 
-from .models import (
-    JSONRPCRequest,
-    JSONRPCResponse,
-    JSONRPCError,
-    SendMessageRequest,
-    SendMessageResponse,
-    GetTaskRequest,
-    GetTaskResponse,
-    CancelTaskRequest,
-    CancelTaskResponse,
-    StreamMessageRequest,
-    TaskStatusUpdateEvent,
-    Task,
-    TaskStatus,
-    Message,
-    Part,
-    SetPushNotificationConfigRequest,
-    GetPushNotificationConfigRequest,
-    ListPushNotificationConfigsRequest,
-    DeletePushNotificationConfigRequest,
-)
 from .task_manager import TaskManager, PersistentTaskManager
 from .database import DATABASE_URL
 from .message_broker import MessageBroker, InMemoryMessageBroker
@@ -119,11 +92,8 @@ def _cors_allowed_origins() -> List[str]:
     return list(dict.fromkeys([*defaults, *origins]))
 
 
-security = HTTPBearer(auto_error=False)
-
-
 class A2AServer:
-    """Main A2A Protocol Server implementation."""
+    """Remaining Python webhook and worker application; no A2A transport."""
 
     def __init__(
         self,
@@ -165,23 +135,6 @@ class A2AServer:
             allow_headers=['*'],
         )
 
-        # Method handlers
-        self._method_handlers: Dict[str, Callable] = {
-            'message/send': self._handle_send_message,
-            'message/stream': self._handle_stream_message,
-            'tasks/get': self._handle_get_task,
-            'tasks/cancel': self._handle_cancel_task,
-            'tasks/resubscribe': self._handle_resubscribe_task,
-            'tasks/pushNotificationConfig/set': self._handle_set_push_notification_config,
-            'tasks/pushNotificationConfig/get': self._handle_get_push_notification_config,
-            'tasks/pushNotificationConfig/list': self._handle_list_push_notification_configs,
-            'tasks/pushNotificationConfig/delete': self._handle_delete_push_notification_config,
-        }
-
-        # Active streaming connections
-        self._streaming_connections: Dict[str, List[asyncio.Queue]] = {}
-
-
         self._setup_routes()
 
 
@@ -199,28 +152,6 @@ class A2AServer:
 
     def _setup_routes(self) -> None:
         """Setup FastAPI routes."""
-
-        @self.app.post('/')
-        async def handle_jsonrpc(
-            request: Request,
-            credentials: Optional[HTTPAuthorizationCredentials] = Depends(
-                security
-            ),
-        ):
-            """Handle JSON-RPC 2.0 requests."""
-            return await self._handle_jsonrpc_request(request, credentials)
-
-        # Backwards/Docs compatibility: accept JSON-RPC at a versioned path.
-        # Historically, docs and clients used /v1/a2a.
-        @self.app.post('/v1/a2a')
-        async def handle_jsonrpc_v1(
-            request: Request,
-            credentials: Optional[HTTPAuthorizationCredentials] = Depends(
-                security
-            ),
-        ):
-            """Handle JSON-RPC 2.0 requests (alias for `/`)."""
-            return await self._handle_jsonrpc_request(request, credentials)
 
         @self.app.get('/health')
         async def health_check():
@@ -277,395 +208,6 @@ class A2AServer:
             )
             logger.info(f'Static files mounted at /static from {static_dir}')
 
-    async def _handle_jsonrpc_request(
-        self,
-        request: Request,
-        credentials: Optional[HTTPAuthorizationCredentials],
-    ) -> Response:
-        """Handle incoming JSON-RPC request."""
-        try:
-            # Parse request body
-            body = await request.body()
-            try:
-                request_data = json.loads(body)
-            except json.JSONDecodeError:
-                return self._create_error_response(None, -32700, 'Parse error')
-
-            # Validate JSON-RPC structure
-            try:
-                rpc_request = JSONRPCRequest.model_validate(request_data)
-            except Exception:
-                return self._create_error_response(
-                    request_data.get('id'), -32600, 'Invalid Request'
-                )
-
-            # Check authentication if required
-            if self.agent_card.card.authentication and self.auth_callback:
-                if not credentials or not self.auth_callback(
-                    credentials.credentials
-                ):
-                    return self._create_error_response(
-                        rpc_request.id, -32001, 'Authentication failed'
-                    )
-
-            # Handle method
-            method_handler = self._method_handlers.get(rpc_request.method)
-            if not method_handler:
-                return self._create_error_response(
-                    rpc_request.id, -32601, 'Method not found'
-                )
-
-            try:
-                result = await method_handler(rpc_request.params or {})
-
-                # Check if this is a streaming response
-                if isinstance(result, StreamingResponse):
-                    return result
-
-                return self._create_success_response(rpc_request.id, result)
-
-            except Exception as e:
-                logger.error(f'Error handling method {rpc_request.method}: {e}')
-                return self._create_error_response(
-                    rpc_request.id, -32603, f'Internal error: {str(e)}'
-                )
-
-        except Exception as e:
-            logger.error(f'Error processing JSON-RPC request: {e}')
-            return self._create_error_response(None, -32603, 'Internal error')
-
-    def _create_success_response(
-        self, request_id: Any, result: Any
-    ) -> JSONResponse:
-        """Create a successful JSON-RPC response."""
-        response = JSONRPCResponse(id=request_id, result=result)
-        return JSONResponse(content=response.model_dump(exclude_none=True))
-
-    def _create_error_response(
-        self, request_id: Any, code: int, message: str
-    ) -> JSONResponse:
-        """Create an error JSON-RPC response."""
-        error = JSONRPCError(code=code, message=message)
-        response = JSONRPCResponse(id=request_id, error=error.model_dump())
-        return JSONResponse(
-            content=response.model_dump(exclude_none=True),
-            status_code=400 if code != -32603 else 500,
-        )
-
-    async def _handle_send_message(
-        self, params: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """Handle message/send method."""
-
-        try:
-            request = SendMessageRequest.model_validate(params)
-        except Exception as e:
-            raise ValueError(f'Invalid parameters: {e}')
-
-
-        # Create or get task
-        if request.task_id:
-            task = await self.task_manager.get_task(request.task_id)
-            if not task:
-                raise ValueError(f'Task not found: {request.task_id}')
-        else:
-            task = await self.task_manager.create_task(
-                title='Message processing',
-                description='Processing incoming message',
-            )
-
-        # Update task status
-        await self.task_manager.update_task_status(
-            task.id, TaskStatus.WORKING, request.message
-        )
-
-        # Process the message (this would be implemented by specific agents)
-        response_message = await self._process_message(
-            request.message, request.skill_id
-        )
-
-
-
-        # Update task as completed
-        await self.task_manager.update_task_status(
-            task.id, TaskStatus.COMPLETED, response_message, final=True
-        )
-
-        # Publish message event
-        await self.message_broker.publish_message(
-            'external', self.agent_card.card.name, request.message
-        )
-
-        response = SendMessageResponse(task=task, message=response_message)
-        return response.model_dump(mode='json')
-
-    async def _handle_stream_message(
-        self, params: Dict[str, Any]
-    ) -> StreamingResponse:
-        """Handle message/stream method."""
-        try:
-            request = StreamMessageRequest.model_validate(params)
-        except Exception as e:
-            raise ValueError(f'Invalid parameters: {e}')
-
-        # Check if streaming is supported
-        if not (
-            self.agent_card.card.capabilities
-            and self.agent_card.card.capabilities.streaming
-        ):
-            raise ValueError('Streaming not supported')
-
-        # Create task
-        task = await self.task_manager.create_task(
-            title='Streaming message processing',
-            description='Processing streaming message',
-        )
-
-        # Create event queue for this connection
-        event_queue = asyncio.Queue()
-        task_id = task.id
-        if task_id not in self._streaming_connections:
-            self._streaming_connections[task_id] = []
-        self._streaming_connections[task_id].append(event_queue)
-
-        # Register task update handler
-        async def task_update_handler(event: TaskStatusUpdateEvent):
-            await event_queue.put(event)
-
-        await self.task_manager.register_update_handler(
-            task_id, task_update_handler
-        )
-
-        # Start processing in background
-        asyncio.create_task(self._process_streaming_message(request, task))
-
-        # Return streaming response
-        async def generate_events():
-            try:
-                while True:
-                    try:
-                        # Wait for next event with timeout
-                        event = await asyncio.wait_for(
-                            event_queue.get(), timeout=30.0
-                        )
-
-                        # Format as Server-Sent Event
-                        event_data = {
-                            'jsonrpc': '2.0',
-                            'id': task_id,
-                            'result': {'event': event.model_dump(mode='json')},
-                        }
-
-                        yield f'data: {json.dumps(event_data)}\n\n'
-
-                        # Break if this is the final event
-                        if event.final:
-                            break
-
-                    except asyncio.TimeoutError:
-                        # Send keepalive
-                        yield 'data: {}\n\n'
-
-            finally:
-                # Cleanup
-                if task_id in self._streaming_connections:
-                    try:
-                        self._streaming_connections[task_id].remove(event_queue)
-                        if not self._streaming_connections[task_id]:
-                            del self._streaming_connections[task_id]
-                    except ValueError:
-                        pass
-
-                await self.task_manager.unregister_update_handler(
-                    task_id, task_update_handler
-                )
-
-        return StreamingResponse(
-            generate_events(),
-            media_type='text/event-stream',
-            headers={
-                'Cache-Control': 'no-cache',
-                'Connection': 'keep-alive',
-            },
-        )
-
-    async def _handle_get_task(self, params: Dict[str, Any]) -> Dict[str, Any]:
-        """Handle tasks/get method."""
-        try:
-            request = GetTaskRequest.model_validate(params)
-        except Exception as e:
-            raise ValueError(f'Invalid parameters: {e}')
-
-        task = await self.task_manager.get_task(request.task_id)
-        if not task:
-            raise ValueError(f'Task not found: {request.task_id}')
-
-        response = GetTaskResponse(task=task)
-        return response.model_dump(mode='json')
-
-    async def _handle_cancel_task(
-        self, params: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """Handle tasks/cancel method."""
-        try:
-            request = CancelTaskRequest.model_validate(params)
-        except Exception as e:
-            raise ValueError(f'Invalid parameters: {e}')
-
-        task = await self.task_manager.cancel_task(request.task_id)
-        if not task:
-            raise ValueError(f'Task not found: {request.task_id}')
-
-        response = CancelTaskResponse(task=task)
-        return response.model_dump(mode='json')
-
-    async def _handle_resubscribe_task(
-        self, params: Dict[str, Any]
-    ) -> StreamingResponse:
-        """Handle tasks/resubscribe method."""
-        task_id = params.get('task_id')
-        if not task_id:
-            raise ValueError('task_id is required')
-
-        task = await self.task_manager.get_task(task_id)
-        if not task:
-            raise ValueError(f'Task not found: {task_id}')
-
-        # This is a simplified implementation - in a real system you'd
-        # need to handle reconnection to existing streams
-        return await self._handle_stream_message(params)
-
-    # ─── Push Notification Config CRUD handlers ──────────────────────────
-
-    async def _handle_set_push_notification_config(
-        self, params: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """Handle tasks/pushNotificationConfig/set method."""
-        request = SetPushNotificationConfigRequest.model_validate(params)
-        if not hasattr(self.task_manager, 'set_push_notification_config'):
-            raise ValueError(
-                'Push notifications not supported by this task manager'
-            )
-
-        task = await self.task_manager.get_task(request.task_id)
-        if not task:
-            raise ValueError(f'Task not found: {request.task_id}')
-
-        result = await self.task_manager.set_push_notification_config(
-            request.task_id, request.push_notification_config
-        )
-        return result.model_dump(by_alias=True, exclude_none=True)
-
-    async def _handle_get_push_notification_config(
-        self, params: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """Handle tasks/pushNotificationConfig/get method."""
-        request = GetPushNotificationConfigRequest.model_validate(params)
-        if not hasattr(self.task_manager, 'get_push_notification_config'):
-            raise ValueError(
-                'Push notifications not supported by this task manager'
-            )
-
-        result = await self.task_manager.get_push_notification_config(
-            request.task_id, request.config_id
-        )
-        if not result:
-            raise ValueError(
-                f'Push notification config not found for task: {request.task_id}'
-            )
-        return result.model_dump(by_alias=True, exclude_none=True)
-
-    async def _handle_list_push_notification_configs(
-        self, params: Dict[str, Any]
-    ) -> List[Dict[str, Any]]:
-        """Handle tasks/pushNotificationConfig/list method."""
-        request = ListPushNotificationConfigsRequest.model_validate(params)
-        if not hasattr(self.task_manager, 'list_push_notification_configs'):
-            raise ValueError(
-                'Push notifications not supported by this task manager'
-            )
-
-        results = await self.task_manager.list_push_notification_configs(
-            request.task_id
-        )
-        return [r.model_dump(by_alias=True, exclude_none=True) for r in results]
-
-    async def _handle_delete_push_notification_config(
-        self, params: Dict[str, Any]
-    ) -> Dict[str, Any]:
-        """Handle tasks/pushNotificationConfig/delete method."""
-        request = DeletePushNotificationConfigRequest.model_validate(params)
-        if not hasattr(self.task_manager, 'delete_push_notification_config'):
-            raise ValueError(
-                'Push notifications not supported by this task manager'
-            )
-
-        deleted = await self.task_manager.delete_push_notification_config(
-            request.task_id, request.config_id
-        )
-        return {'success': deleted}
-
-    async def _process_message(
-        self, message: Message, skill_id: Optional[str] = None
-    ) -> Message:
-        """Process an incoming message. Override this in subclasses."""
-        # Default implementation - echo the message back
-        response_parts = []
-        for part in message.parts:
-            if part.kind == 'text':
-                response_parts.append(
-                    Part(kind='text', text=f'Received: {part.text}')
-                )
-            else:
-                response_parts.append(part)
-
-        return Message(parts=response_parts)
-
-    async def _process_streaming_message(
-        self, request: StreamMessageRequest, task: Task
-    ) -> None:
-        """Process a streaming message with periodic updates."""
-        try:
-            # Update task status to working
-            await self.task_manager.update_task_status(
-                task.id, TaskStatus.WORKING, request.message
-            )
-
-            # Simulate processing with progress updates
-            for i in range(5):
-                await asyncio.sleep(1)  # Simulate work
-                progress = (i + 1) / 5
-                await self.task_manager.update_task_status(
-                    task.id, TaskStatus.WORKING, progress=progress
-                )
-
-            # Generate final response
-            response_message = await self._process_message(
-                request.message, request.skill_id
-            )
-
-            # Complete the task
-            await self.task_manager.update_task_status(
-                task.id, TaskStatus.COMPLETED, response_message, final=True
-            )
-
-        except Exception as e:
-            logger.error(f'Error processing streaming message: {e}')
-            await self.task_manager.update_task_status(
-                task.id, TaskStatus.FAILED, final=True
-            )
-
-    def _validate_auth(
-        self, credentials: Optional[HTTPAuthorizationCredentials]
-    ) -> bool:
-        """Validate authentication credentials."""
-        if self.agent_card.card.authentication and self.auth_callback:
-            if not credentials or not self.auth_callback(
-                credentials.credentials
-            ):
-                return False
-        return True
-
     async def start(self, host: str = '0.0.0.0', port: int = 8000) -> None:
         """Start the A2A server."""
         # Start message broker
@@ -675,9 +217,6 @@ class A2AServer:
         await self.message_broker.register_agent(self.agent_card.card)
 
         logger.info(f'Starting A2A server for {self.agent_card.card.name}')
-        logger.info(
-            f'Agent card available at: http://{host}:{port}/.well-known/agent-card.json'
-        )
 
         # Start the server
         config = uvicorn.Config(
@@ -700,14 +239,3 @@ class A2AServer:
         await self.message_broker.stop()
 
         logger.info(f'Stopped A2A server for {self.agent_card.card.name}')
-
-
-# Custom agent implementations would inherit from this
-class CustomA2AAgent(A2AServer):
-    """Base class for custom A2A agent implementations."""
-
-    async def _process_message(
-        self, message: Message, skill_id: Optional[str] = None
-    ) -> Message:
-        """Override this method to implement custom message processing logic."""
-        raise NotImplementedError('Subclasses must implement _process_message')

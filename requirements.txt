@@ -2,9 +2,6 @@
 fastapi>=0.104.0
 uvicorn[standard]>=0.24.0
 
-# JSON-RPC implementation
-jsonrpcserver>=5.0.0
-
 # Message broker support
 redis>=5.0.0
 async-timeout>=4.0.3

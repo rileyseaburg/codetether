@@ -2910,3 +2910,18 @@ Corrected the retained installer's source and built-binary paths to resolve
 uses the native setup. Installed services and old data are not altered by
 this change. The installer retains its explicit enabled-service migration
 step; old Python JSON configuration and caches are not automatically imported.
+
+## Retire the Python root JSON-RPC transport
+
+Removed the old root and `/v1/a2a` JSON-RPC dispatcher, direct echo execution,
+process-local task streaming and push-configuration handlers from the Python
+server. The native `/v1/a2a` and `/a2a/jsonrpc` routes are now the only A2A
+transport implementation. The obsolete `jsonrpcserver` requirement, subclass
+demos, Python Cypress launcher and multi-echo-server command are removed.
+
+The Python app still mounts remaining worker, webhook and incident routes;
+its runner no longer advertises an A2A agent card or monitor UI. Existing
+schema-startup changes remain intact. Native same-task continuation, blocking
+submission and some other protocol modes remain explicit gaps, not silently
+handled through the old Python fallback. Existing legacy task data is not
+converted or deleted by this removal.
