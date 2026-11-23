@@ -2274,6 +2274,7 @@ fn exercise_conversation_runtime(
         local_bearer: None,
         local_runtime: None,
     };
+    exercise_workflow_monitor(db, &runtime, now);
     let loop_identity=Identity(runtime.authentication.user.clone());
     exercise_runtime_loops(db,&mut runtime,&loop_identity,now);
     exercise_runtime_maintenance(db,&mut runtime,&loop_identity);
@@ -7608,4 +7609,136 @@ fn native_registry_diagnostic_reports_only_aggregates_with_read_only_role() {
     connection.batch("REVOKE SELECT ON workers FROM diagnostic_reader").unwrap();
     let denied=run(); assert!(!denied.status.success()); assert!(denied.stdout.is_empty());
     assert!(!String::from_utf8_lossy(&denied.stderr).contains(&url));
+}
+
+fn exercise_workflow_monitor<A: codetether_api::postgres::conversation_runtime::Authenticate>(
+    db: &Database,
+    runtime: &codetether_api::postgres::conversation_runtime::Runtime<A>,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{
+        http::Request,
+        json::{self, Value},
+    };
+    let mut probe = db.connect();
+    probe.query("INSERT INTO workers(worker_id,name,tenant_id,status,last_seen) VALUES ('wfmon-active','active','t1','active',$1::timestamptz),('wfmon-foreign-worker','foreign-secret-worker','t2','active',$1::timestamptz)", &[Some(&now.isoformat())]).unwrap();
+    probe.batch(r#"
+        INSERT INTO tasks(id,title,prompt,agent_type,status,tenant_id,workspace_id,metadata,error) VALUES
+        ('wfmon-a','pending','work','build','pending','t1','w1','{"source":"github-app","repo":"owner/repo","pr_number":1,"target_worker_id":"wfmon-foreign-worker"}',NULL),
+        ('wfmon-b','failed','work','build','failed','t1','w1','{"source":"github-app","repo":"owner/repo","pr_number":1,"target_worker_id":"wfmon-active"}','z.ai unavailable'),
+        ('wfmon-foreign','foreign-secret-task','work','build','failed','t2','w2','{"source":"github-app","repo":"owner/repo","pr_number":1}',NULL);
+        INSERT INTO task_runs(id,task_id,tenant_id,status,last_error) VALUES
+        ('wfmon-run','wfmon-b','t1','failed','Vault unavailable'),
+        ('wfmon-foreign-run','wfmon-b','t2','failed','foreign-secret-run');
+    "#).unwrap();
+    let request = |target: &str, authenticated: bool| Request {
+        method: "GET".into(),
+        target: target.into(),
+        body: vec![],
+        trailers: vec![],
+        headers: if authenticated {
+            vec![
+                codetether_api::http::Header {
+                    name: "authorization".into(),
+                    value: b"Bearer synthetic-test-credential".to_vec(),
+                },
+                codetether_api::http::Header {
+                    name: "x-tenant-id".into(),
+                    value: b"t2".to_vec(),
+                },
+            ]
+        } else {
+            vec![]
+        },
+    };
+    let path = "/v1/agent/workflows/github-app?repos=owner%2Frepo";
+    assert_eq!(
+        runtime.handle(&request(path, false), now).unwrap().status,
+        401
+    );
+    assert_eq!(
+        runtime
+            .handle(
+                &request("/v1/agent/workflows/github-app?tenant_id=t2", true),
+                now
+            )
+            .unwrap()
+            .status,
+        422
+    );
+    let response = runtime.handle(&request(path, true), now).unwrap();
+    assert_eq!(
+        response.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&response.body)
+    );
+    let text = String::from_utf8(response.body).unwrap();
+    assert!(!text.contains("foreign-secret"));
+    let Value::Object(body) = json::parse(&text).unwrap() else {
+        panic!()
+    };
+    let Value::Array(tasks) = &body["tasks"] else {
+        panic!()
+    };
+    assert_eq!(tasks.len(), 2);
+    let Value::Array(runs) = &body["runs"] else {
+        panic!()
+    };
+    assert_eq!(runs.len(), 1);
+    let Value::Object(run) = &runs[0] else {
+        panic!()
+    };
+    assert_eq!(
+        run["error_class"],
+        Value::String("provider_unavailable".into())
+    );
+    let Value::Object(routes) = &body["route_states"] else {
+        panic!()
+    };
+    assert_eq!(routes["missing_worker"], Value::from(1_u64));
+    assert_eq!(routes["active_worker"], Value::from(1_u64));
+    let Value::Object(totals) = &body["totals"] else {
+        panic!()
+    };
+    assert_eq!(totals["pending"], Value::from(1_u64));
+    assert_eq!(totals["failed"], Value::from(1_u64));
+    let Value::Object(failures) = &body["failure_classes"] else {
+        panic!()
+    };
+    assert_eq!(failures["provider_zai"], Value::from(1_u64));
+    let response = runtime
+        .handle(&request(&format!("{path}&limit=1"), true), now)
+        .unwrap();
+    assert_eq!(response.status, 200);
+    let Value::Object(limited) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    let Value::Array(tasks) = &limited["tasks"] else {
+        panic!()
+    };
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(limited["totals"], body["totals"]);
+    let response = runtime
+        .handle(
+            &request("/v1/agent/workflows/github-app?repos=absent/repo", true),
+            now,
+        )
+        .unwrap();
+    assert_eq!(response.status, 200);
+    let Value::Object(empty) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(empty["tasks"], Value::Array(vec![]));
+    probe.batch("UPDATE tasks SET metadata=metadata || jsonb_build_object('large',repeat('x',1048576)) WHERE id='wfmon-a'").unwrap();
+    let oversized = runtime.handle(&request(path, true), now).unwrap();
+    assert_eq!(oversized.status, 503);
+    assert!(
+        !String::from_utf8(oversized.body)
+            .unwrap()
+            .contains("foreign-secret")
+    );
+    probe.batch("DELETE FROM task_runs WHERE id LIKE 'wfmon-%'; DELETE FROM tasks WHERE id LIKE 'wfmon-%'; DELETE FROM workers WHERE worker_id LIKE 'wfmon-%';").unwrap();
 }

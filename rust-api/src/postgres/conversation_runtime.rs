@@ -131,6 +131,7 @@ impl<A: Authenticate> Runtime<A> {
         let queue_runs = super::queue_runs::recognizes(path);
         let queue_summary = path == super::queue_summary::PATH;
         let queue_admin = path == super::queue_admin::PATH;
+        let workflow_monitor = path == super::workflow_monitor::PATH;
         if !sync
             && !resume
             && !read
@@ -160,6 +161,7 @@ impl<A: Authenticate> Runtime<A> {
             && !queue_admin
             && !queue_summary
             && !queue_runs
+            && !workflow_monitor
         {
             return None;
         }
@@ -167,6 +169,11 @@ impl<A: Authenticate> Runtime<A> {
             Ok(identity) => identity,
             Err(error) => return Some(failure(error)),
         };
+        if workflow_monitor {
+            return Some(super::workflow_monitor::handle(request, &identity, super::loop_http::Services {
+                database: &self.database, opa: &self.opa, roles: &self.roles,
+            }, now));
+        }
         if profile_assignment {
             return super::profile_assignment::handle(request, &identity, super::loop_http::Services {
                 database: &self.database, opa: &self.opa, roles: &self.roles,

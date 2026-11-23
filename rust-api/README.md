@@ -946,3 +946,19 @@ setups may override `JOB_WORKER_EXECUTABLE`, `JOB_WORKING_DIRECTORY`, and
 `JOB_WORKSPACE_ROOT` with absolute paths. `JOB_MIN_FREE_BYTES` enables the
 free-space check. It ships in the harvester image but is not yet selected by
 the controller: unsupported remote/HTTPS URLs fail before worker startup.
+
+`GET /v1/agent/workflows/github-app` supplies the workflow dashboard from one
+read-only database snapshot. It returns repository/status totals, grouped
+workflows, task rows, active run rows, routing states, and failure categories.
+`repos` accepts up to 100 comma-separated filters (8 KiB total); `limit` defaults
+to 250 and clamps to 1–1,000 rows per detail pane. Counts cover all matching
+tasks rather than just the displayed rows. Responses use the native 1 MiB JSON
+budget and reject oversized data rather than returning a partial dashboard.
+The route requires verified tenant identity and OPA `tasks:read`. Administrator
+roles do not bypass tenant scope, and a request header cannot select another
+tenant. Worker joins and run rows must match the task's tenant; legacy runs
+without tenant ownership are excluded. Database queries have a 15-second
+statement timeout in addition to the connection's configured timeout.
+The superseded Python route and four workflow-monitor helper modules have
+been removed. PostgreSQL/OPA integration tests cover tenant isolation, counts,
+classification, limits, and oversized stored data.
