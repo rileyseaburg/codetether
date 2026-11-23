@@ -7140,4 +7140,29 @@ fn exercise_notification_dispatch(db: &Database, config: &codetether_api::postgr
     assert_eq!(runtime.deliver_notification("nt","delivery-failed",Channel::Email,&request,|_|panic!("must not send after revocation")),Err(Error::Forbidden));
     assert_eq!(setup.query("SELECT id,notification_status FROM task_runs WHERE id LIKE 'delivery-%' ORDER BY id",&[]).unwrap().rows,
         vec![vec![Some("delivery-failed".into()),Some("failed".into())],vec![Some("delivery-ok".into()),Some("sent".into())],vec![Some("delivery-revoked".into()),Some("pending".into())]]);
+    // Real HTTP statuses must determine the persisted webhook outcome.
+    allowed.store(true,Ordering::SeqCst);
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let destination=format!("http://{}/hook",listener.local_addr().unwrap());
+    let receiver=std::thread::spawn(move || {
+        for status in [500,204] {
+            let (mut stream,_)=listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let received=codetether_api::http::read_request(&mut std::io::BufReader::new(&mut stream)).unwrap();
+            assert_eq!(received.target,"/hook");
+            assert_eq!(received.header_values("X-CodeTether-Signature").count(),1);
+            use std::io::Write;
+            write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        }
+    });
+    for id in ["webhook-fail","webhook-ok"] {
+        setup.query("INSERT INTO task_runs(id,task_id,tenant_id,status,notify_webhook_url) VALUES($1,'notification-task','nt','completed',$2)",&[Some(id),Some(&destination)]).unwrap();
+    }
+    let sender=codetether_api::postgres::notification_webhook::Webhook::new(&destination,b"synthetic-secret").unwrap();
+    assert_eq!(runtime.deliver_webhook("nt","webhook-fail",&request,&sender).unwrap(),Delivery::Failed);
+    assert_eq!(runtime.deliver_webhook("nt","webhook-ok",&request,&sender).unwrap(),Delivery::Sent);
+    receiver.join().unwrap();
+    assert_eq!(setup.query("SELECT id,webhook_status FROM task_runs WHERE id LIKE 'webhook-%' ORDER BY id",&[]).unwrap().rows,
+        vec![vec![Some("webhook-fail".into()),Some("failed".into())],vec![Some("webhook-ok".into()),Some("sent".into())]]);
+
 }

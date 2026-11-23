@@ -12,7 +12,7 @@ use crate::{
     timestamp::Timestamp,
 };
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Channel {
     Email,
     Webhook,
@@ -39,6 +39,9 @@ pub struct Claim {
     payload: Object,
 }
 impl Claim {
+    pub fn channel(&self) -> Channel {
+        self.channel
+    }
     pub fn run_id(&self) -> &str {
         &self.run
     }

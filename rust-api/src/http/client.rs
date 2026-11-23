@@ -52,17 +52,53 @@ impl LocalClient {
     }
     /// No proxy, DNS, redirects, TLS downgrade, or automatic retries.
     pub fn post_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
-        self.request("POST", path, body)
+        self.request("POST", path, body, &[])
     }
     /// Apply a JSON update without retries or redirect following.
     pub fn patch_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
-        self.request("PATCH", path, body)
+        self.request("PATCH", path, body, &[])
     }
     /// Read a JSON resource using the same bounded transport and no redirects.
     pub fn get_json(&self, path: &str) -> Result<ClientResponse, Error> {
-        self.request("GET", path, &[])
+        self.request("GET", path, &[], &[])
     }
-    fn request(&self, method: &str, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
+    /// Sign the exact outgoing body; header names and values cannot be supplied
+    /// by untrusted request metadata. Uses the existing CodeTether webhook format.
+    pub fn post_signed_json(
+        &self,
+        path: &str,
+        body: &[u8],
+        secret: &[u8],
+        timestamp: u64,
+    ) -> Result<ClientResponse, Error> {
+        if secret.is_empty() || secret.len() > 4096 || body.len() > MAX_BODY {
+            return Err(Error::BadRequest);
+        }
+        let digest = crate::hash::hmac(secret, body);
+        let signature = format!(
+            "sha256={}",
+            digest
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        );
+        self.request(
+            "POST",
+            path,
+            body,
+            &[
+                ("X-CodeTether-Signature", signature),
+                ("X-CodeTether-Timestamp", timestamp.to_string()),
+            ],
+        )
+    }
+    fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        headers: &[(&str, String)],
+    ) -> Result<ClientResponse, Error> {
         if !path.starts_with('/')
             || path.starts_with("//")
             || path.bytes().any(|b| b <= 32 || b >= 127 || b == b'#')
@@ -85,6 +121,9 @@ impl LocalClient {
         )?;
         if let Some(token) = &self.bearer {
             write!(stream, "Authorization: {} {token}\r\n", self.scheme)?;
+        }
+        for (name, value) in headers {
+            write!(stream, "{name}: {value}\r\n")?;
         }
         stream.write_all(b"\r\n")?;
         stream.write_all(body)?;

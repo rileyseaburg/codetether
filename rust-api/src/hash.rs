@@ -64,7 +64,6 @@ pub(crate) fn sha256(input: &[u8]) -> [u8; 32] {
     }
     result
 }
-#[cfg(any(unix, test))]
 pub(crate) fn hmac(key: &[u8], input: &[u8]) -> [u8; 32] {
     let mut block = [0; 64];
     if key.len() > 64 {

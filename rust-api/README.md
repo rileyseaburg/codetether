@@ -443,7 +443,22 @@ Unrelated task-run updates do not extend native claim leases.
 This is retryable, at-least-once delivery, not exactly-once delivery: a provider
 may accept a request before its response or the database receipt is lost. A
 revoked credential cannot record a receipt even if delivery already occurred.
-The provider transport and scheduling integration remain to be connected;
-Python notification code is still present. Do not run legacy Python and native
+The email transport, external HTTPS support, and scheduling integration remain
+to be connected; Python notification code is still present. Do not run legacy Python and native
 notification senders against the same runs: legacy receipts have no claim-token
 fencing. No email or webhook is emitted merely by enabling the Rust API today.
+
+The native `notification_webhook::Webhook` sender and
+`Runtime::deliver_webhook` support an explicitly configured literal loopback HTTP
+URL and nonempty signing secret. The persisted destination must match exactly.
+They do not resolve DNS, follow redirects, choose a destination from task data,
+or downgrade HTTPS. External HTTPS endpoints remain unsupported.
+
+Webhook payloads retain `event`, `run_id`, `task_id`, `status`, `result`,
+`error`, and `timestamp`. The body is serialized once and those exact bytes are
+signed with HMAC-SHA256 in `X-CodeTether-Signature: sha256=...`. The timestamp
+header and signed body use the same instant. Receivers must validate the signed
+body timestamp (and its agreement with the header) for replay protection; the
+header alone is not covered by the legacy body-signature format. Only 2xx
+responses count as accepted delivery. HTTP errors, redirects, transport errors,
+and malformed responses feed the existing failed-attempt/retry path.

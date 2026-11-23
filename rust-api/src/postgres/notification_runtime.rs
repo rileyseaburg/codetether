@@ -95,3 +95,19 @@ impl<A: Authenticate> Runtime<A> {
         Ok(user)
     }
 }
+
+impl<A: Authenticate> Runtime<A> {
+    /// Apply the standard credential, policy, claim and receipt handling to a
+    /// configured signed webhook sender. No task URL is used to choose a host.
+    pub fn deliver_webhook(
+        &self,
+        tenant: &str,
+        run: &str,
+        credential: &Request,
+        webhook: &super::notification_webhook::Webhook,
+    ) -> Result<Delivery, Error> {
+        self.deliver_notification(tenant, run, Channel::Webhook, credential, |claim| {
+            webhook.send(claim).map_err(|_| ())
+        })
+    }
+}

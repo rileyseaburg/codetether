@@ -493,3 +493,5 @@ pub mod queue_admin;
 pub mod notifications;
 
 pub mod notification_runtime;
+
+pub mod notification_webhook;
