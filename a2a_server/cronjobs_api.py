@@ -817,30 +817,3 @@ async def get_cronjob_runs(
             page=page,
             page_size=page_size,
         )
-
-
-@router.post('/validate-cron')
-async def validate_cron_expression(
-    expression: str,
-    timezone: str = 'UTC',
-):
-    """Validate a cron expression and return next 5 execution times."""
-    try:
-        from croniter import croniter
-        import pytz
-
-        tz = pytz.timezone(timezone)
-        now = datetime.now(tz)
-
-        itr = croniter(expression, now)
-        next_runs = [itr.get_next(datetime) for _ in range(5)]
-
-        return {
-            'valid': True,
-            'next_runs': [run.isoformat() for run in next_runs],
-        }
-    except Exception as e:
-        return {
-            'valid': False,
-            'error': str(e),
-        }

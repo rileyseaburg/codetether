@@ -1391,3 +1391,15 @@ and puts null timestamps last. Oversized state is rejected in SQL before loading
 the JSON (1,000,000 combined state bytes), with a 1 MiB response ceiling. Storage
 failure returns 503 rather than an empty snapshot. The Python restore method and
 route are removed; snapshot creation/forwarding remain to migrate.
+
+`POST /v1/cronjobs/validate-cron` is now native and accepts either the editor's
+JSON `{ "expression": "*/5 * * * *", "timezone": "UTC" }` or the legacy query
+parameters. Mixing both formats or supplying unknown/duplicate query keys is
+rejected. This fixes the former JSON-editor/query-only-handler mismatch. The
+stateless endpoint remains public and does not access PostgreSQL or dispatch
+jobs. It previews five occurrences using the native five-field cron parser and
+system TZif data; common aliases such as `@daily` are supported, and returned
+ISO timestamps are UTC. Invalid schedules or zones return `valid: false`.
+Six/seven-field extensions are not supported. Input is bounded to 4 KiB, with
+100-byte expressions and 50-byte zone names. The Python preview route is removed;
+cronjob CRUD and triggering still require migration.

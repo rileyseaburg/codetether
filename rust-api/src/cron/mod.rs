@@ -170,3 +170,5 @@ pub mod timezone;
 mod timezone_posix;
 
 pub mod configuration;
+
+pub mod http;

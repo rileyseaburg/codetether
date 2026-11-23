@@ -2297,6 +2297,10 @@ fn exercise_conversation_runtime(
         local_bearer: None,
         local_runtime: None,
     };
+    let preview=codetether_api::http::Request{method:"POST".into(),target:"/v1/cronjobs/validate-cron".into(),headers:vec![],trailers:vec![],body:br#"{"expression":"*/5 * * * *","timezone":"UTC"}"#.to_vec()};
+    let preview_response=runtime.handle(&preview,now).unwrap();
+    assert_eq!(preview_response.status,200);
+    assert!(String::from_utf8(preview_response.body).unwrap().contains("\"valid\":true"));
     exercise_finops_costs(db, &runtime, now);
     exercise_external_ingest(db, &runtime, now);
     exercise_stripe_meter(db, &runtime.database, now);
