@@ -13424,3 +13424,51 @@ fn forgejo_terminal_delivery_recovers_without_reposting() {
     setup.batch("UPDATE tasks SET metadata=metadata || '{\"temporal_orchestrated\":true}'::jsonb WHERE id='terminal-task'").unwrap();
     assert!(matches!(forgejo_terminal::deliver(&config,&d,"synthetic",&comment,|_|Ok(())),Err(Error::Forbidden)));
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; durable Temporal signals"]
+fn temporal_signal_retry_preserves_identity_payload_and_execution() {
+    use codetether_api::{temporal::TerminalSignal,postgres::{temporal_signals::{self,Destination},usage,execution_claim::Error},json::{self,Value}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut setup=db.connect();
+    setup.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('signal-tenant','signals');
+        INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES('signal-task','signal-tenant','T','P','failed','{"source":"forgejo-webhook","repo":"owner/repo","forgejo_agent_task_id":7,"workflow_stage":"review","temporal_orchestrated":true,"session_id":"session","pr_head_sha":"abc","pr_number":9}');"#).unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address=listener.local_addr().unwrap();
+    let d=Destination{tenant:"signal-tenant",repository:"owner/repo",remote_task:7,address,namespace:"default",run_id:"11111111-1111-4111-8111-111111111111"};
+    let mut signal=TerminalSignal{task_id:"signal-task",stage:"review",status:"failed",session_id:"session",verdict:"",head_sha:"abc",pull_request_number:9,review_owner:false};
+    let server=std::thread::spawn(move || {
+        let mut first=None;
+        for status in [503,200] {
+            let (socket,_)=listener.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();
+            assert_eq!(request.target,"/api/v1/namespaces/default/workflows/forgejo-agent-task-7/signal/task_terminal");
+            let Value::Object(body)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
+            let Value::Object(execution)=&body["workflow_execution"] else {panic!()};
+            assert_eq!(execution["run_id"],Value::String("11111111-1111-4111-8111-111111111111".into()));
+            if let Some(first)=&first {assert_eq!(&request.body,first);} else {first=Some(request.body);}
+            write!(reader.get_mut(),"HTTP/1.1 {status} Response\r\nContent-Length: 2\r\n\r\n{{}}").unwrap();
+        }
+    });
+    assert!(matches!(temporal_signals::deliver(&config,&d,"synthetic",&signal,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    assert_eq!(setup.query("SELECT count(*)::text FROM temporal_terminal_signals",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert!(matches!(temporal_signals::deliver(&config,&d,"synthetic",&signal,|_|Ok(())),Err(Error::OutcomeUnknown)));
+    let before=setup.query("SELECT request_id,state FROM temporal_terminal_signals",&[]).unwrap().rows;
+    assert_eq!(before[0][1].as_deref(),Some("pending"));
+    signal.verdict="BLOCKED";
+    assert!(matches!(temporal_signals::deliver(&config,&d,"synthetic",&signal,|_|Ok(())),Err(Error::Conflict)));
+    signal.verdict="";
+    temporal_signals::deliver(&config,&d,"synthetic",&signal,|_|Ok(())).unwrap();
+    server.join().unwrap();
+    // Accepted receipts replay locally but still require current authorization.
+    temporal_signals::deliver(&config,&d,"synthetic",&signal,|_|Ok(())).unwrap();
+    assert!(matches!(temporal_signals::deliver(&config,&d,"synthetic",&signal,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    let after=setup.query("SELECT request_id,state FROM temporal_terminal_signals",&[]).unwrap().rows;
+    assert_eq!(after.len(),1);assert_eq!(after[0][0],before[0][0]);assert_eq!(after[0][1].as_deref(),Some("accepted"));
+    setup.batch("UPDATE tasks SET status='running' WHERE id='signal-task'").unwrap();
+    assert!(matches!(temporal_signals::deliver(&config,&d,"synthetic",&signal,|_|Ok(())),Err(Error::Conflict)));
+}

@@ -752,3 +752,5 @@ pub mod reaper_worker;
 pub mod reaper_health;
 
 pub mod forgejo_terminal;
+
+pub mod temporal_signals;

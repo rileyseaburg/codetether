@@ -3603,5 +3603,20 @@ Temporal gRPC port is not an HTTP endpoint.
 Callers must persist the request ID and exact payload before sending and reuse
 both on retries. The transport makes one attempt; ambiguous responses remain
 `OutcomeUnknown`. A successful response means server acceptance, not workflow
-processing. Runtime wiring, durable signal tracking, and replacement of the
-Python Temporal workflow/activity workers remain unfinished.
+processing. Runtime wiring and replacement of the Python Temporal workflow/activity
+workers remain unfinished.
+
+`postgres::temporal_signals::deliver` adds durable terminal-signal tracking in
+migration 082. It requires a trusted namespace/gateway, a pinned execution run
+ID, and a task projection supplied by the trusted caller. It checks the current
+tenant, Forgejo repository/task binding, Temporal ownership, stage, status,
+session, head SHA, and PR number. The caller remains responsible for deriving
+review verdict/ownership from task evidence and authorizing `tasks:write`.
+
+The request ID, payload, and destination commit before network I/O. An uncertain
+response leaves the signal pending; retry uses the same request ID, payload, and
+execution run. Changed projections or destinations conflict instead of silently
+changing the event. Accepted receipts replay locally with fresh authorization.
+Authorization and task state are rechecked immediately before sending and before
+recording acceptance. Runtime configuration and automatic signal projection are
+still required before this replaces the Python completion hook.

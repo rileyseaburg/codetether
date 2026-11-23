@@ -23,7 +23,7 @@ pub struct TerminalSignal<'a> {
     pub review_owner: bool,
 }
 impl TerminalSignal<'_> {
-    fn payload(&self) -> Result<Value, Error> {
+    pub(crate) fn payload(&self) -> Result<Value, Error> {
         if self.task_id.is_empty()
             || !matches!(
                 self.stage,
@@ -84,8 +84,22 @@ impl Client {
         remote_task: u64,
         request_id: &str,
         signal: &TerminalSignal<'_>,
+        authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.signal_terminal_run(remote_task, "", request_id, signal, authorize)
+    }
+    /// Pin a durable retry to the same execution, even if a workflow ID is reused.
+    pub fn signal_terminal_run(
+        &self,
+        remote_task: u64,
+        run_id: &str,
+        request_id: &str,
+        signal: &TerminalSignal<'_>,
         mut authorize: impl FnMut() -> Result<(), Error>,
     ) -> Result<(), Error> {
+        if !run_id.is_empty() && !identifier(run_id) {
+            return Err(Error::Invalid);
+        }
         if remote_task == 0 || remote_task > i64::MAX as u64 || !identifier(request_id) {
             return Err(Error::Invalid);
         }
@@ -108,10 +122,10 @@ impl Client {
             ("namespace".into(), Value::String(self.namespace.clone())),
             (
                 "workflow_execution".into(),
-                Value::Object(Object::from([(
-                    "workflow_id".into(),
-                    Value::String(workflow.clone()),
-                )])),
+                Value::Object(Object::from([
+                    ("workflow_id".into(), Value::String(workflow.clone())),
+                    ("run_id".into(), Value::String(run_id.into())),
+                ])),
             ),
             ("signal_name".into(), Value::String("task_terminal".into())),
             (
