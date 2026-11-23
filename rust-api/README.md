@@ -7047,9 +7047,9 @@ queue insertion failure rolls back both token rotation and queue changes.
 Commit uncertainty is reported without retry. Issuance does not change account
 status or activate suspended users.
 
-The queue is not yet drained by a reset-email worker, and this issuance operation
-is not yet exposed by the public request-reset endpoint. The Python request
-handler remains until delivery and runtime wiring are complete.
+The configured reset-email worker below drains the queue. This issuance
+operation is not yet exposed by the public request-reset endpoint; the Python
+request handler remains until that wiring and the reset UI are complete.
 
 ## Reset-email provider adapter
 
@@ -7069,10 +7069,9 @@ and authorization loss after sending are uncertain outcomes. No outcome causes
 an automatic retry or redirect. See the
 [Mail Send API](https://www.twilio.com/docs/sendgrid/api-reference/mail-send/mail-send).
 
-This adapter does not yet drain the reset queue. The worker must durably mark
-an attempt before calling it and verify current token digest, recipient and
-expiry under live authorization. Worker integration, receipt handling, reset
-UI and public token-issuance wiring remain unfinished.
+The durable executor below claims queued attempts before calling this adapter
+and verifies the current token digest, recipient and expiry under live
+authorization. Reset UI and public token-issuance wiring remain unfinished.
 
 ## Durable reset-email delivery executor
 
@@ -7100,5 +7099,46 @@ blind retry.
 
 Integration tests cover exclusive claims, superseded tokens, rejection, lost
 replies, receipt-commit failure and a separate connection verifying that the
-user row remains locked during sending. A startup polling worker, reset UI and
-public issuance remain to be integrated.
+user row remains locked during sending. Startup polling is configured below;
+reset UI and public issuance remain to be integrated.
+
+## Managed password-reset mail worker
+
+Set `CODETETHER_PASSWORD_RESET_MAIL_CONFIG_FILE` to an absolute JSON file to
+start the worker with the Rust application:
+
+```json
+{
+  "address": "127.0.0.1:8095",
+  "api_key_file": "/run/secrets/mail-gateway",
+  "from_email": "auth@example.test",
+  "reset_url": "https://app.example.test/reset-password",
+  "token_file": "/run/spiffe/mail-worker.jwt",
+  "interval_seconds": 30,
+  "batch_size": 10
+}
+```
+
+The existing SPIFFE bundle configuration is required. `token_file` is a
+rotatable JWT-SVID verified against that bundle and durable identity grants;
+it is distinct from the mail-gateway API credential. Invalid configuration or
+initial workload identity fails startup. With no file configured, the worker
+does not start. The reset URL must point to an implemented UI page.
+
+The worker pins its verified workload and tenant, rechecks identity and OPA
+throughout every attempt, and uses `email:write` with gateway/from/reset-URL
+context plus the delivery owner. The global scan uses global resource context;
+current policies require administrative authority for that scan. Role changes
+remain live; the worker does not pin old permissions. A denied check halts it.
+Only this explicitly configured worker identity can authorize processing; user
+sessions are not substituted.
+
+Intervals are 1–3600 seconds, with batches of 1–25 attempts. Accepted, rejected,
+superseded, uncertain and halted outcomes are observable through the runtime
+worker status. Uncertain attempts remain durable and are not retried by polling.
+The runtime owns the worker, wakes it on shutdown, and joins its thread; a
+shutdown during sending cannot turn an uncertain delivery into a success.
+
+Tests cover actual binary startup with JWT-SVID verification, configured polling,
+real OPA role revocation, gateway delivery, and managed shutdown. Reset UI and
+public issuance wiring remain unfinished.

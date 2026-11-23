@@ -8191,6 +8191,7 @@ fn executable_spiffe_resolves_durable_authority_and_worker_ownership() {
     let policy_listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();policy_listener.set_nonblocking(true).unwrap();
     let policy_address=policy_listener.local_addr().unwrap();
     let policy_stop=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));let stop=policy_stop.clone();
+    let reset_scans=std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));let reset_count=reset_scans.clone();
     let scans=std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));let scan_count=scans.clone();
     let policy_thread=std::thread::spawn(move||{
         while !stop.load(std::sync::atomic::Ordering::SeqCst){
@@ -8199,6 +8200,7 @@ fn executable_spiffe_resolves_durable_authority_and_worker_ownership() {
             let req=codetether_api::http::read_request(&mut std::io::BufReader::new(&mut stream)).unwrap();
             let body=String::from_utf8(req.body).unwrap();
             if body.contains("tenant_instance_reconciliation") {assert!(body.contains("tenants:write"));assert!(body.contains("spiffe"));scan_count.fetch_add(1,std::sync::atomic::Ordering::SeqCst);}
+            if body.contains("password_reset_delivery") {assert!(body.contains("email:write"));assert!(body.contains("spiffe"));assert!(!body.contains("synthetic-token"));reset_count.fetch_add(1,std::sync::atomic::Ordering::SeqCst);}
             let body=r#"{"result":true}"#;write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
         }
     });
@@ -8208,8 +8210,12 @@ fn executable_spiffe_resolves_durable_authority_and_worker_ownership() {
     let Value::Object(mut instance)=json::parse(r#"{"address":"127.0.0.1:1","cluster":"startup-test","domain":"example.test","port":8000,"pod":{"containers":[{"name":"a2a-server","image":"example/native:test"}]},"routing":{"kind":"gateway","name":"edge","namespace":"network","section":"https","controller":"example.test/controller"}}"#).unwrap() else {panic!()};
     instance.insert("token_file".into(),Value::String(gateway_token.to_str().unwrap().into()));signup.insert("instance".into(),Value::Object(instance));
     let signup_path=db.dir.join("signup.json");fs::write(&signup_path,json::encode(&Value::Object(signup))).unwrap();
+    let Value::Object(mut reset)=json::parse(r#"{"address":"127.0.0.1:1","from_email":"auth@example.test","reset_url":"https://app.example.test/reset-password","interval_seconds":1,"batch_size":2}"#).unwrap() else {panic!()};
+    reset.insert("api_key_file".into(),Value::String(gateway_token.to_str().unwrap().into()));reset.insert("token_file".into(),Value::String(svid_path.to_str().unwrap().into()));
+    let reset_path=db.dir.join("reset-mail.json");fs::write(&reset_path,json::encode(&Value::Object(reset))).unwrap();
     let mut command=Command::new(env!("CARGO_BIN_EXE_codetether-api"));
     configure_application(&mut command,&db.dir);
+    command.env("CODETETHER_PASSWORD_RESET_MAIL_CONFIG_FILE",&reset_path);
     command.env("CODETETHER_SIGNUP_CONFIG_FILE",&signup_path).env("CODETETHER_TENANT_RECONCILIATION_ENABLED","true").env("CODETETHER_TENANT_RECONCILIATION_TOKEN_FILE",&svid_path).env("CODETETHER_TENANT_RECONCILIATION_INTERVAL_SECONDS","1").env("OPA_ADDR",policy_address.to_string());
     let bundle_path=db.dir.join("spiffe-bundle.json"); fs::write(&bundle_path,json::encode(&fixture["bundle"])).unwrap();
     command.args(["--listen","127.0.0.1:0"]).env("DATABASE_URL",format!("postgresql://postgres@{}/postgres",db.tcp.unwrap()))
@@ -8222,10 +8228,12 @@ fn executable_spiffe_resolves_durable_authority_and_worker_ownership() {
     let mut logs=std::io::BufReader::new(server.0.stderr.take().unwrap());let mut line=String::new();
     logs.read_line(&mut line).unwrap();assert!(line.starts_with("Database migrations complete:"),"{line}");
     line.clear();logs.read_line(&mut line).unwrap();
+    assert!(line.contains("Started SPIFFE-authorized password-reset mail delivery"),"{line}");
+    line.clear();logs.read_line(&mut line).unwrap();
     assert!(line.contains("Started SPIFFE-authorized tenant instance reconciliation"),"{line}");
     line.clear();logs.read_line(&mut line).unwrap();
     let poll_deadline=Instant::now()+Duration::from_secs(5);
-    while scans.load(std::sync::atomic::Ordering::SeqCst)==0 {assert!(Instant::now()<poll_deadline);std::thread::sleep(Duration::from_millis(2));}
+    while scans.load(std::sync::atomic::Ordering::SeqCst)==0 || reset_scans.load(std::sync::atomic::Ordering::SeqCst)==0 {assert!(Instant::now()<poll_deadline);std::thread::sleep(Duration::from_millis(2));}
     let address=line.strip_prefix("Rust API listening on http://").unwrap().split(';').next().unwrap().parse().unwrap();
     let client=LocalClient::new(address,Duration::from_secs(5)).unwrap().with_bearer(token("valid")).unwrap();
     assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,200);
@@ -20201,7 +20209,7 @@ fn native_user_profile_checks_owner_tenant_and_live_authority() {
     exercise_atomic_password_reset(&db,&config);
     exercise_password_reset_http(&db,&config,&opa);
     exercise_password_reset_issuance(&db,&config);
-    exercise_password_reset_delivery(&db,&config);
+    exercise_password_reset_delivery(&db,&config,&opa);
 }
 
 fn exercise_atomic_password_reset(db:&Database,config:&codetether_api::postgres::usage::Config) {
@@ -20294,7 +20302,7 @@ fn exercise_password_reset_issuance(db:&Database,config:&codetether_api::postgre
     assert_eq!(c.query("SELECT count(*) FROM password_reset_deliveries d JOIN users u ON u.id=d.user_id WHERE d.phase='queued' AND d.token_sha256=encode(digest(u.password_reset_token,'sha256'),'hex')",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
 }
 
-fn exercise_password_reset_delivery(db:&Database,config:&codetether_api::postgres::usage::Config) {
+fn exercise_password_reset_delivery(db:&Database,config:&codetether_api::postgres::usage::Config,opa:&codetether_api::policy::Opa) {
     use codetether_api::{http,json::{self,Value},notifications::password_reset::Sender,postgres::{password_reset_delivery::{deliver_one,Outcome},password_reset_issue::issue,execution_claim::Error}};
     use std::{net::TcpListener,io::BufReader};
     fn gateway(status:u16,config:codetether_api::postgres::usage::Config)->(Sender,std::thread::JoinHandle<()>) {
@@ -20341,4 +20349,19 @@ fn exercise_password_reset_delivery(db:&Database,config:&codetether_api::postgre
     c.batch("DROP TRIGGER reject_reset_receipt ON password_reset_deliveries; DROP FUNCTION reject_reset_receipt()").unwrap();
     assert_eq!(deliver_one(config,&dead,|_|true),Ok(Outcome::Idle));
     assert_eq!(c.query("SELECT count(*) FROM password_reset_deliveries WHERE phase='sending'",&[]).unwrap().rows[0][0].as_deref(),Some("2"));
+    use codetether_api::{json::Object,policy::{access::IdentityVerifier,input::RoleConfig},protocol::rpc::tasks::AccessError,postgres::password_reset_worker::{Worker,Options}};
+    use std::sync::{Arc,Mutex};
+    struct Identity(Mutex<Object>);
+    impl IdentityVerifier for Identity {fn verify(&self)->Result<Object,AccessError>{Ok(self.0.lock().unwrap().clone())}}
+    let Value::Object(user)=json::parse(r#"{"user_id":"mail-worker","spiffe_id":"spiffe://example.test/mail-worker","auth_source":"spiffe","roles":["admin"],"scopes":[]}"#).unwrap() else {panic!()};
+    let identity=Arc::new(Identity(Mutex::new(user)));
+    issue(config,"reset@example.test",||true).unwrap();let (sender,server)=gateway(202,config.clone());
+    let mut worker=Worker::start(config.clone(),opa.clone(),RoleConfig::default(),identity.clone(),sender,Options{interval:Duration::from_millis(10),batch_size:2}).unwrap();
+    let deadline=Instant::now()+Duration::from_secs(5);
+    while worker.status().unwrap().accepted==0 {assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(5));}
+    server.join().unwrap();
+    identity.0.lock().unwrap().insert("roles".into(),Value::Array(vec![Value::String("viewer".into())]));
+    while worker.is_running() {assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(5));}
+    assert_eq!(worker.status().unwrap().halted,Some(Error::Forbidden));worker.shutdown().unwrap();
+
 }

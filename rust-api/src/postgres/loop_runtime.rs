@@ -23,6 +23,7 @@ struct Service {
 }
 #[derive(Default)]
 pub struct Services {
+    password_reset: Option<super::password_reset_worker::Worker>,
     tenant_reconciliation: Option<super::signup_runtime::worker::Worker>,
     ralph: BTreeMap<String,super::ralph_worker::Worker>,
     reapers:BTreeMap<String,super::reaper_worker::Worker>,
@@ -43,6 +44,8 @@ pub struct Status {
     pub delivery: Delivery,
 }
 impl Services {
+    pub fn password_reset_status(&self)->Result<Option<super::password_reset_worker::Status>,Error>{self.password_reset.as_ref().map(|w|w.status()).transpose()}
+    pub fn stop_password_reset(&mut self)->Result<(),Error>{if let Some(mut worker)=self.password_reset.take(){worker.shutdown()?;}Ok(())}
     pub fn tenant_reconciliation_status(&self)->Result<Option<super::signup_runtime::worker::Status>,Error>{self.tenant_reconciliation.as_ref().map(|w|w.status()).transpose()}
     pub fn stop_tenant_reconciliation(&mut self)->Result<(),Error>{if let Some(mut worker)=self.tenant_reconciliation.take(){worker.shutdown()?;}Ok(())}
 
@@ -197,7 +200,8 @@ impl Services {
         }))
     }
     pub fn shutdown(&mut self) -> Result<(), Error> {
-        let mut failed = self.stop_tenant_reconciliation().is_err();
+        let mut failed = self.stop_password_reset().is_err();
+        failed |= self.stop_tenant_reconciliation().is_err();
         if let Some(mut worker)=self.marketing.take(){failed |= worker.shutdown().is_err();}
         if let Some(mut worker)=self.billing.take(){failed |= worker.shutdown().is_err();}
         if let Some(mut worker)=self.funnel.take() {failed |= worker.shutdown().is_err();}
@@ -600,6 +604,11 @@ impl<A> Runtime<A> {
 }
 
 impl<A> Runtime<A> {
+    pub fn start_password_reset<I:IdentityVerifier+Send+Sync+'static>(&mut self,identity:Arc<I>,sender:crate::notifications::password_reset::Sender,options:super::password_reset_worker::Options)->Result<(),Error>{
+        if self.loops.password_reset.is_some(){return Err(Error::Conflict);}
+        self.loops.password_reset=Some(super::password_reset_worker::Worker::start(self.database.clone(),self.opa.clone(),self.roles.clone(),identity,sender,options)?);
+        Ok(())
+    }
     pub fn start_tenant_reconciliation<I:IdentityVerifier+Send+Sync+'static>(&mut self,identity:Arc<I>,options:super::signup_runtime::worker::Options)->Result<(),Error>{
         if self.loops.tenant_reconciliation.is_some(){return Err(Error::Conflict);}
         let settings=self.signup.clone().ok_or(Error::Invalid)?;

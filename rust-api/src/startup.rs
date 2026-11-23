@@ -48,6 +48,7 @@ struct TenantReconciliation {
     options: codetether_api::postgres::signup_runtime::worker::Options,
 }
 pub struct Application {
+    password_reset: Option<codetether_api::postgres::password_reset_worker::config::Settings>,
     tenant_reconciliation: Option<TenantReconciliation>,
     signup: Option<codetether_api::postgres::signup_runtime::Settings>,
     registry: Option<codetether_api::redis::Client>,
@@ -363,6 +364,8 @@ impl Application {
         };
         let local_agent=optional("CODETETHER_LOCAL_AGENT_CONFIG")?.map(|path|codetether_api::postgres::agent_runtime_config::Settings::load(Path::new(&path))).transpose().map_err(str::to_owned)?;
         let signup = optional("CODETETHER_SIGNUP_CONFIG_FILE")?.map(|path| codetether_api::postgres::signup_runtime::Settings::load(Path::new(&path))).transpose().map_err(str::to_owned)?;
+        let password_reset=optional("CODETETHER_PASSWORD_RESET_MAIL_CONFIG_FILE")?.map(|path|codetether_api::postgres::password_reset_worker::config::Settings::load(Path::new(&path))).transpose().map_err(str::to_owned)?;
+        if password_reset.is_some() && spiffe.is_none(){return Err("reset-mail delivery requires a SPIFFE bundle".into());}
         let tenant_reconciliation = match optional("CODETETHER_TENANT_RECONCILIATION_ENABLED")?.as_deref() {
             None | Some("false") | Some("0") => None,
             Some("true") | Some("1") => {
@@ -379,6 +382,7 @@ impl Application {
             _ => return Err("invalid CODETETHER_TENANT_RECONCILIATION_ENABLED".into()),
         };
         Ok(Self {
+            password_reset,
             tenant_reconciliation,
             signup,
             registry: registry_configuration()?,
@@ -409,6 +413,7 @@ impl Application {
         database: Config,
     ) -> Result<Runtime<codetether_api::postgres::authentication::Authentication>, String> {
         let local_runtime=self.local_agent.map(|settings|codetether_api::postgres::agent_runtime::Runtime::new(settings.into_config(database.clone()))).transpose().map_err(|_|"local agent runtime initialization failed")?;
+        let reset_auth=self.password_reset.as_ref().and(self.spiffe.as_ref()).map(|bundle|Arc::new(codetether_api::postgres::spiffe_auth::SpiffeAuthentication::from_file(bundle.clone(),database.clone())));
         let reconciliation_auth = self.tenant_reconciliation.as_ref().and(self.spiffe.as_ref()).map(|bundle|Arc::new(codetether_api::postgres::spiffe_auth::SpiffeAuthentication::from_file(bundle.clone(),database.clone())));
         let mut runtime = Runtime {
             signup: self.signup.map(Arc::new),
@@ -454,6 +459,12 @@ impl Application {
             client
                 .ping()
                 .map_err(|_| "health event Redis connection failed")?;
+        }
+        if let Some(config)=self.password_reset {
+            let authentication=reset_auth.ok_or("reset-mail delivery requires SPIFFE authentication")?;
+            let identity=Arc::new(codetether_api::postgres::spiffe_service::ServiceIdentity::new(authentication,config.token_file).map_err(|_|"reset-mail workload credential verification failed")?);
+            runtime.start_password_reset(identity,config.sender,config.options).map_err(|_|"reset-mail worker startup failed")?;
+            eprintln!("Started SPIFFE-authorized password-reset mail delivery");
         }
         if let Some(config)=self.tenant_reconciliation {
             let authentication=reconciliation_auth.ok_or("tenant reconciliation requires SPIFFE authentication")?;

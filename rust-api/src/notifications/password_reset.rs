@@ -32,6 +32,16 @@ impl Sender {
             reset_url: reset_url.into(),
         })
     }
+    pub(crate) fn policy_resource(&self) -> Object {
+        Object::from([
+            (
+                "gateway".into(),
+                Value::String(self.client.address().to_string()),
+            ),
+            ("from_email".into(), Value::String(self.from.clone())),
+            ("reset_url".into(), Value::String(self.reset_url.clone())),
+        ])
+    }
     /// Exactly one POST, after live authorization. Success means provider
     /// acceptance (202), not delivery to an inbox. Never follows or retries.
     pub fn send(
