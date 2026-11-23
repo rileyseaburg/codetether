@@ -58,6 +58,7 @@ where
         let receiver = receiver.clone();
         let handler = handler.clone();
         let streams = streams.clone();
+        let shutdown = shutdown.clone();
         workers.push(thread::spawn(move || {
             loop {
                 let stream = match receiver.lock() {
@@ -67,7 +68,7 @@ where
                 let Ok(stream) = stream else {
                     return;
                 };
-                connection(stream, config.timeout, handler.as_ref(), &streams);
+                connection(stream, config.timeout, handler.as_ref(), &streams, &shutdown);
             }
         }));
     }
@@ -105,7 +106,7 @@ where
     result
 }
 
-fn connection<F, R>(stream: TcpStream, timeout: Duration, handler: &F, streams: &StreamDispatch)
+fn connection<F, R>(stream: TcpStream, timeout: Duration, handler: &F, streams: &StreamDispatch, shutdown: &AtomicBool)
 where
     F: Fn(Request) -> R,
     R: Into<Outgoing>,
@@ -128,6 +129,13 @@ where
     match response {
         Outgoing::Buffered(response) => {
             let _ = write_response(reader.get_mut(), &response, head);
+        }
+        Outgoing::Download(download) => {
+            let _ = download.drive(head, shutdown, |bytes| {
+                reader.get_mut().until = Instant::now() + timeout;
+                reader.get_mut().write_all(bytes)?;
+                reader.get_mut().flush()
+            });
         }
         Outgoing::Events(events) => {
             if head {

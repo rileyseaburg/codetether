@@ -9471,7 +9471,14 @@ partial destination. Individual JSON records above 1,000,000 bytes fail explicit
 silently truncated. The reusable exporter
 checks its authorization callback before batches, records, and completion.
 
-This is the snapshot/export foundation and CLI. The large-download HTTP
-transport and removal of the old Python export routes remain separate work.
+The native HTTP endpoints `/v1/monitor/export/json` and `/v1/monitor/export/csv`
+require `monitor:read` and export only the authenticated tenant. They accept a
+positive `limit` (default 10000) and `all_messages=true` to export all history.
+Snapshots are staged in a private, immediately unlinked file before response
+headers are sent. Delivery uses 64 KiB chunks and a known Content-Length, with
+authorization checked before headers and each chunk. Revocation, shutdown, or
+the 15-minute export-and-download deadline stops delivery. Failed staging
+returns an error without publishing a partial download. Legacy Python archive
+export routes remain for extracting old SQLite/MinIO history.
 Large JSON exports must be split into bounded message arrays before using the
 current bounded import utility.

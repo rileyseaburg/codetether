@@ -30,6 +30,18 @@ impl Response {
 /// Write an HTTP/1.1 response with explicit close semantics, suppressing HEAD bodies.
 /// Invalid handler-supplied headers are rejected before any bytes are written.
 pub fn write_response<W: Write>(writer: &mut W, response: &Response, head: bool) -> io::Result<()> {
+    write_head(writer, response, response.body.len() as u64)?;
+    let no_body = matches!(response.status, 204 | 205 | 304);
+    if !head && !no_body {
+        writer.write_all(&response.body)?;
+    }
+    writer.flush()
+}
+pub(super) fn write_head<W: Write>(
+    writer: &mut W,
+    response: &Response,
+    length: u64,
+) -> io::Result<()> {
     if !(200..600).contains(&response.status) || response.headers.len() > 100 {
         return Err(io::ErrorKind::InvalidInput.into());
     }
@@ -56,18 +68,16 @@ pub fn write_response<W: Write>(writer: &mut W, response: &Response, head: bool)
         write!(
             writer,
             "Content-Length: {}\r\n",
-            if no_body { 0 } else { response.body.len() }
+            if no_body { 0 } else { length }
         )?;
     }
     for (name, value) in &response.headers {
         write!(writer, "{name}: {value}\r\n")?;
     }
     writer.write_all(b"\r\n")?;
-    if !head && !no_body {
-        writer.write_all(&response.body)?;
-    }
-    writer.flush()
+    Ok(())
 }
+
 fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",

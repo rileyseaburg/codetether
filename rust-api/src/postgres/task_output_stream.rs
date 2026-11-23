@@ -29,6 +29,7 @@ pub fn route(path: &str) -> Option<String> {
 impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
     /// Owned runtime dispatch lets a stream reverify credentials and authority.
     pub fn respond_shared(self: &Arc<Self>, request: Request, now: &Timestamp) -> Outgoing {
+        if super::monitor_export_http::recognizes(request.path()) { return super::monitor_export_http::handle(self,request); }
         if request.path()==super::monitor_stream::PATH { return super::monitor_stream::handle(self,request,now); }
         if super::workspace_stream::route(request.path()).is_some() { return super::workspace_stream::handle(self,request); }
         if super::ralph_stream::route(request.path()).is_some() { return super::ralph_stream::handle(self,request); }

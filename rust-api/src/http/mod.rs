@@ -3,6 +3,7 @@
 mod chunked;
 pub mod client;
 pub mod events;
+pub mod download;
 pub mod event_decoder;
 mod fields;
 pub mod replay;
@@ -13,9 +14,11 @@ pub mod worker_streams;
 pub use request::{Header, Request, read_request};
 pub use response::{Response, write_response};
 pub use server::{ServerConfig, serve};
-/// Buffered HTTP or connection-close framed SSE. Neither implies authorization.
+/// Buffered HTTP, finite file downloads, or connection-close framed SSE.
+/// Response framing does not imply authorization.
 pub enum Outgoing {
     Buffered(Response),
+    Download(download::Download),
     Events(events::EventStream),
 }
 impl From<Response> for Outgoing {

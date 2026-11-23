@@ -1077,3 +1077,5 @@ pub mod monitor_events;
 pub mod monitor_stream;
 
 pub mod monitor_export;
+
+pub mod monitor_export_http;

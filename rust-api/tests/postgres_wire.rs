@@ -21161,6 +21161,28 @@ fn exercise_monitor_reads<A:codetether_api::postgres::conversation_runtime::Auth
     assert!(codetether_api::postgres::monitor_registry::register(&runtime.database,"t2","monitor-http-agent","Other tenant",now,|_|Ok(())).unwrap());
     let req=|path:&str|Request{method:"GET".into(),target:path.into(),headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}],body:vec![],trailers:vec![]};
     let get=|path:&str|{let r=runtime.handle(&req(path),now).unwrap();assert_eq!(r.status,200,"{path}: {}",String::from_utf8_lossy(&r.body));assert!(r.headers.iter().any(|(k,v)|k.eq_ignore_ascii_case("cache-control") && v.contains("no-store")));json::parse(std::str::from_utf8(&r.body).unwrap()).unwrap()};
+    for (path, expected) in [("/v1/monitor/export/json?limit=1",1_i64),("/v1/monitor/export/json?limit=1&all_messages=true",2)] {
+        let codetether_api::http::Outgoing::Download(download)=runtime.respond_shared(req(path),now)else{panic!("expected download")};
+        let mut bytes=Vec::new();
+        download.drive(false,&std::sync::atomic::AtomicBool::new(false),|part|{bytes.extend_from_slice(part);Ok(())}).unwrap();
+        let text=String::from_utf8(bytes).unwrap();
+        let (headers,body)=text.split_once("\r\n\r\n").unwrap();
+        assert!(headers.contains("Cache-Control: no-store"));
+        let Value::Object(export)=json::parse(body).unwrap()else{panic!()};
+        assert_eq!(export["message_count"],Value::from(expected));
+        assert_eq!(export["total_in_database"],Value::from(2_i64));
+        assert!(!body.contains("Secret"));assert!(!body.contains("Legacy"));
+    }
+    let codetether_api::http::Outgoing::Download(download)=runtime.respond_shared(req("/v1/monitor/export/csv?limit=1"),now)else{panic!()};
+    let mut bytes=Vec::new();download.drive(false,&std::sync::atomic::AtomicBool::new(false),|part|{bytes.extend_from_slice(part);Ok(())}).unwrap();
+    let text=String::from_utf8(bytes).unwrap();assert!(text.contains("text/csv"));assert!(text.contains("second"));assert!(!text.contains("literal 100%"));
+    for path in ["/v1/monitor/export/json?limit=0","/v1/monitor/export/json?tenant_id=t2","/v1/monitor/export/json?limit=1&limit=2","/v1/monitor/export/json?all_messages=bad"] {
+        let codetether_api::http::Outgoing::Buffered(response)=runtime.respond_shared(req(path),now)else{panic!()};assert_eq!(response.status,422);
+    }
+    let mut denied=req("/v1/monitor/export/json");denied.headers.clear();
+    let codetether_api::http::Outgoing::Buffered(response)=runtime.respond_shared(denied,now)else{panic!()};assert_eq!(response.status,401);
+    let mut wrong_method=req("/v1/monitor/export/json");wrong_method.method="POST".into();
+    let codetether_api::http::Outgoing::Buffered(response)=runtime.respond_shared(wrong_method,now)else{panic!()};assert_eq!(response.status,405);
     let Value::Object(stats)=get("/v1/monitor/stats")else{panic!()};
     for (key,value) in [("total_messages",2),("tool_calls",1),("errors",1),("tokens",7),("active_agents",1),("interventions",1)] {assert_eq!(stats[key],Value::from(value as i64),"{key}");}
     let Value::Number(avg)=&stats["avg_response_time"]else{panic!()};assert_eq!(avg.as_str().parse::<f64>().unwrap(),25.0);
@@ -21190,6 +21212,7 @@ fn exercise_monitor_reads<A:codetether_api::postgres::conversation_runtime::Auth
     intervention.headers.clear();assert_eq!(runtime.handle(&intervention,now).unwrap().status,401);
     c.batch("DELETE FROM monitor_messages WHERE tenant_id='t1' AND metadata->>'target_agent'='monitor-http-agent'; DELETE FROM monitor_interventions WHERE tenant_id='t1' AND agent_id='monitor-http-agent'").unwrap();
     c.batch("UPDATE monitor_messages SET content=repeat('x',2200000) WHERE id='monitor-http-a'").unwrap();assert_eq!(runtime.handle(&req("/v1/monitor/messages"),now).unwrap().status,503);
+    let codetether_api::http::Outgoing::Buffered(response)=runtime.respond_shared(req("/v1/monitor/export/json"),now)else{panic!("oversize staging must not publish a download")};assert_eq!(response.status,503);
     c.batch("DELETE FROM monitor_agents WHERE id='monitor-http-agent'; DELETE FROM monitor_interventions WHERE id LIKE 'monitor-http-%'").unwrap();
     c.batch("DELETE FROM monitor_messages WHERE id LIKE 'monitor-http-%'").unwrap();
 }
