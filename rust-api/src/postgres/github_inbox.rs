@@ -53,10 +53,7 @@ pub fn accept(
             context.pr_number.map_or(Value::Null, Value::from),
         ),
         ("comment_id".into(), context.comment_id.into()),
-        (
-            "fix_requested".into(),
-            Value::Bool(mentions.is_fix_request(&context.body)),
-        ),
+        ("fix_requested".into(), Value::Bool(context.fix_requested)),
         ("body".into(), Value::String(context.body)),
         ("path".into(), Value::String(context.path)),
         ("diff_hunk".into(), Value::String(context.diff_hunk)),

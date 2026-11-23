@@ -2543,3 +2543,10 @@ A replay returns `duplicate: true`; a changed pinned routing configuration retur
 409. Successful intake means queued only: inbox consumption, GitHub installation
 tokens, execution, and result publication still need implementation. Do not switch
 a working GitHub automation over expecting full task execution yet.
+
+Review decisions are preserved in the normalized `fix_requested` field. A
+submitted `changes_requested` review is actionable even if its existing bot
+mention has no fix verb; approved/commented reviews still require explicit fix
+intent. Dismissed reviews are ignored. The original review body is retained when
+it already mentions the bot. This matches the Python dispatch decision and avoids
+losing review intent between webhook parsing and later inbox consumption.

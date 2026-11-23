@@ -9,6 +9,7 @@ pub struct Context {
     pub pr_number: Option<u64>,
     pub comment_id: u64,
     pub body: String,
+    pub fix_requested: bool,
     pub path: String,
     pub diff_hunk: String,
     pub actor: String,
@@ -136,6 +137,7 @@ fn extract_payload(event: &str, p: &Object, slug: &str, mentions: &Mentions) -> 
         issue_number,
         pr_number: is_pr.then_some(issue_number),
         comment_id,
+        fix_requested: changes || mentions.is_fix_request(&body),
         body,
         path: if event == "pull_request_review_comment" {
             text(p, &["comment", "path"])
@@ -222,6 +224,34 @@ mod tests {
         );
         assert!(parse("issue_comment", &edited).is_none());
         assert!(parse("issue_comment", &COMMENT.replace("created", "deleted")).is_none());
+    }
+    #[test]
+    fn review_state_authorizes_changes_without_a_fix_verb() {
+        let review = r#"{"action":"submitted","installation":{"id":7},"repository":{"full_name":"owner/repo"},"pull_request":{"number":42},"review":{"id":90,"state":"changes_requested","body":"@codetether this needs attention","user":{"login":"reviewer"}}}"#;
+        let c = parse("pull_request_review", review).unwrap();
+        assert!(c.fix_requested);
+        assert_eq!(c.body, "@codetether this needs attention");
+        let approved = parse(
+            "pull_request_review",
+            &review.replace("changes_requested", "approved"),
+        )
+        .unwrap();
+        assert!(!approved.fix_requested);
+        let explicit = parse(
+            "pull_request_review",
+            &review
+                .replace("changes_requested", "commented")
+                .replace("this needs attention", "fix this"),
+        )
+        .unwrap();
+        assert!(explicit.fix_requested);
+        assert!(
+            parse(
+                "pull_request_review",
+                &review.replace("submitted", "dismissed")
+            )
+            .is_none()
+        );
     }
     #[test]
     fn review_change_request_and_review_comment_context() {

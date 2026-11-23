@@ -16213,6 +16213,13 @@ fn github_mention_intake_is_atomic_and_deduplicated() {
         assert!(matches!(inbox::accept(&config,&other,&event,"codetether",&mentions,|_|Ok(())),Err(Error::Forbidden)));
     }
     assert_eq!(c.query("SELECT context->>'body',context->>'fix_requested',model,consumed_at IS NULL FROM github_mention_inbox",&[]).unwrap().rows,vec![vec![Some("@codetether fix this".into()),Some("true".into()),Some("provider:model".into()),Some("t".into())]]);
+    request.body=br#"{"action":"submitted","installation":{"id":7},"repository":{"full_name":"owner/repo"},"pull_request":{"number":42},"review":{"id":90,"state":"changes_requested","body":"@codetether this needs attention","user":{"login":"reviewer"}}}"#.to_vec();
+    request.headers[0].value=b"pull_request_review".to_vec();
+    request.headers[1].value=b"sha256=f1dbb3a4a35043ed76752ab665f3625d02ceb188c97baf7f89d5cdce6108bd4b".to_vec();
+    let review=webhook::verify(&request,b"synthetic-webhook-secret").unwrap();
+    assert_eq!(inbox::accept(&config,&binding,&review,"codetether",&mentions,|_|Ok(())).unwrap(),Some(true));
+    assert_eq!(c.query("SELECT context->>'fix_requested',context->>'body' FROM github_mention_inbox WHERE event_name='pull_request_review'",&[]).unwrap().rows,vec![vec![Some("true".into()),Some("@codetether this needs attention".into())]]);
+
 }
 
 fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>) {
