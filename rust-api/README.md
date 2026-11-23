@@ -3066,3 +3066,15 @@ claim. Use canonical quantity strings: server normalization to a different
 spelling currently requires reconciliation rather than relaxed size matching.
 The PVC adapter is not yet connected to the agent-trigger endpoint; the Python
 spawner remains until the orchestration and lifecycle cutover is complete.
+
+`knative_worker::configmap::load` reads the deployed JSON worker templates from
+one named ConfigMap through the explicit local Kubernetes gateway. The caller
+selects the namespace and ConfigMap from trusted configuration and supplies an
+authorization check. Both templates come from the same response; the snapshot
+retains the ConfigMap UID and resource version for the future durable operation
+record. Rendering is restricted to that namespace. Missing JSON entries, invalid
+JSON, deleting ConfigMaps, failed reads, and authorization changes fail closed.
+There is no YAML parsing, cached-template fallback, or automatic retry. Response
+size is limited to 1 MiB and each JSON template to 512 KiB. This connects deployed
+Helm templates to the native renderer, but the durable agent-trigger orchestration
+and API cutover remain unfinished.
