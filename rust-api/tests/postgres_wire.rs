@@ -2329,6 +2329,7 @@ fn exercise_conversation_runtime(
     exercise_conversion_rules(db, &runtime, now);
     exercise_marketing_rules(db, &runtime, now);
     exercise_marketing_loop(db, &runtime, now);
+    exercise_admin_directory(db, &runtime);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -10927,4 +10928,40 @@ fn exercise_marketing_loop<A>(db:&Database,runtime:&codetether_api::postgres::co
     }
     assert_eq!(c.query("SELECT count(*)::text FROM autonomous_decisions WHERE source='marketing_loop'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
     c.batch("DELETE FROM perpetual_loops WHERE id='loop-marketing-strategist'; DELETE FROM autonomous_decisions WHERE source='marketing_loop'").unwrap();
+}
+
+
+fn exercise_admin_directory<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+    use codetether_api::{json::{self,Object,Value},http::Request,policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{admin_directory::handle,loop_http::Services}};
+    struct Identity(&'static str);
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{
+        let Value::Object(mut o)=json::parse(r#"{"user_id":"directory-admin","tenant_id":"t1","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap()else{panic!()};
+        o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)
+    }}
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name,plan,k8s_namespace) VALUES ('directory-a','directory-a','directory-test','directory-ns'),('directory-b','directory-b','directory-test',NULL);
+        INSERT INTO users(id,email,password_hash,password_reset_token,tenant_id,status,tier_id,created_at) VALUES
+        ('directory-1','directory1@example.invalid','SECRET_HASH','SECRET_RESET','directory-a','active','pro','2026-01-01'),
+        ('directory-2','directory2@example.invalid','SECRET_HASH','SECRET_RESET','directory-a','active','pro','2026-01-02'),
+        ('directory-3','directory3@example.invalid','SECRET_HASH','SECRET_RESET','directory-b','active','free','2026-01-03'),
+        ('directory-4','directory4@example.invalid','SECRET_HASH','SECRET_RESET','directory-b','suspended','pro','2026-01-04')").unwrap();
+    let call=|path:&str,role|handle(&Request{method:"GET".into(),target:path.into(),headers:vec![],trailers:vec![],body:vec![]},&Identity(role),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles});
+    let response=call("/v1/admin/users?status=active&tier=pro&limit=1&offset=1","admin");
+    assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+    let body=std::str::from_utf8(&response.body).unwrap();
+    assert!(!body.contains("SECRET"));assert!(!body.contains("password"));assert!(!body.contains("verification_token"));
+    let Value::Object(data)=json::parse(body).unwrap()else{panic!()};
+    assert_eq!(data.get("total"),Some(&Value::from(2u64)));
+    let Some(Value::Array(users))=data.get("users")else{panic!()};assert_eq!(users.len(),1);
+    let Value::Object(user)=&users[0]else{panic!()};assert_eq!(user.get("id"),Some(&Value::String("directory-1".into())));
+    for (filter,id) in [("true","directory-a"),("false","directory-b")]{
+        let response=call(&format!("/v1/admin/tenants?plan=directory-test&has_k8s={filter}"),"admin");assert_eq!(response.status,200);
+        let Value::Object(data)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};
+        let Some(Value::Array(tenants))=data.get("tenants")else{panic!()};assert_eq!(tenants.len(),1);
+        let Value::Object(tenant)=&tenants[0]else{panic!()};assert_eq!(tenant.get("id"),Some(&Value::String(id.into())));assert_eq!(tenant.get("user_count"),Some(&Value::from(2u64)));
+    }
+    for path in ["/v1/admin/users","/v1/admin/tenants"]{assert_eq!(call(path,"viewer").status,403);}
+    for query in ["limit=0","limit=501","offset=-1","limit=1&limit=2","unknown=x","status=%00"]{assert_eq!(call(&format!("/v1/admin/users?{query}"),"admin").status,422);}
+    assert_eq!(call("/v1/admin/tenants?has_k8s=maybe","admin").status,422);
+    c.batch("DELETE FROM users WHERE id LIKE 'directory-%'; DELETE FROM tenants WHERE id IN ('directory-a','directory-b')").unwrap();
 }

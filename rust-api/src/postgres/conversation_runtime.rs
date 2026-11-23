@@ -137,6 +137,7 @@ impl<A: Authenticate> Runtime<A> {
         let conversion_stats = path == super::conversion_stats::PATH;
         let conversion_retry = path == super::conversion_retry::PATH;
         let funnel_state = path == super::funnel_state::PATH;
+        let admin_directory = matches!(path, super::admin_directory::USERS | super::admin_directory::TENANTS);
         let marketing_status = path == super::marketing_status::PATH;
         let proactive_status = path == super::proactive_status::PATH;
         let decisions = path == super::decision_http::PATH || path == super::decision_http::MARKETING_PATH;
@@ -207,6 +208,7 @@ impl<A: Authenticate> Runtime<A> {
             && !conversion_stats
             && !conversion_retry
             && !funnel_state
+            && !admin_directory
             && !marketing_status
             && !proactive_status
             && !decisions
@@ -493,6 +495,9 @@ impl<A: Authenticate> Runtime<A> {
             return Some(super::funnel_state::handle(request,&identity,super::loop_http::Services {
                 database:&self.database,opa:&self.opa,roles:&self.roles,
             }));
+        }
+        if admin_directory {
+            return Some(super::admin_directory::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));
         }
         if marketing_status {
             return Some(super::marketing_status::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},&self.loops,now));

@@ -2403,3 +2403,18 @@ The Python marketing-loop bootstrap and its superseded tests are removed.
 PostgreSQL/OPA integration verifies initial strategy and limits, repeated
 startup, cross-tenant denial, preservation of operator-controlled states, and
 rollback of loop creation when audit persistence fails.
+
+### Admin directories
+
+The native runtime serves `GET /v1/admin/users` and
+`GET /v1/admin/tenants` with OPA `admin:access` authorization. User filters
+are `status` and `tier`; tenant filters are `plan` and `has_k8s`.
+Both accept `limit` (default 50, range 1–500) and `offset`
+(default 0, maximum 1,000,000). Invalid, duplicate, or unknown parameters
+return 422. Results sort by creation time descending, then ID.
+
+User totals apply both filters. Explicit field projections omit password
+hashes, verification tokens, and password reset tokens. The PostgreSQL/OPA
+integration test checks filtering, pagination, secret omission, tenant user
+counts, and authorization denial. These routes replace the corresponding
+Python admin handlers; the remaining admin endpoints still require migration.
