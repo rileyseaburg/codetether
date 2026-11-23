@@ -31,6 +31,7 @@ impl Rule {
         }
     }
 }
+#[derive(Clone)]
 pub struct Opa {
     client: LocalClient,
 }

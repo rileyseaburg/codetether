@@ -2174,6 +2174,7 @@ fn exercise_conversation_runtime(
     exercise_runtime_health(db,&mut runtime,&loop_identity);
     exercise_runtime_rules(db,&runtime,&loop_identity,now);
     exercise_health_rules(db,&runtime,&loop_identity,now);
+    exercise_health_scheduler(db,&mut runtime,&loop_identity);
     published.lock().unwrap().clear();
     let worker_connections = runtime.workers.clone();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -5062,4 +5063,92 @@ fn exercise_health_rules<A>(db:&Database,runtime:&codetether_api::postgres::conv
     assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE id=$1",&[Some(&uncertain.task_id)]).unwrap().rows,vec![vec![Some("0".into())]]);
     assert_eq!(probe.query("SELECT trigger_count::text FROM agent_rules WHERE id='health-rules-b'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
     probe.batch("DROP TRIGGER reject_health_rule ON agent_rules; DROP FUNCTION reject_health_rule(); DELETE FROM autonomous_decisions WHERE tenant_id='health-rules'; DELETE FROM agent_rules WHERE tenant_id='health-rules'; DELETE FROM health_checks WHERE tenant_id='health-rules'; DELETE FROM tasks WHERE tenant_id='health-rules'; DELETE FROM workspaces WHERE tenant_id='health-rules'; DELETE FROM tenants WHERE id='health-rules';").unwrap();
+}
+
+fn exercise_health_scheduler<A>(db:&Database,runtime:&mut codetether_api::postgres::conversation_runtime::Runtime<A>,identity:&impl codetether_api::policy::access::IdentityVerifier){
+    use codetether_api::{json::{Object,Value},policy::access::IdentityVerifier,postgres::{health_rule_worker::Options,health_queue::Event,execution_claim::Error},protocol::rpc::tasks::AccessError};
+    use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+    struct Live{claims:Object,revoked:AtomicBool}
+    impl IdentityVerifier for Live{
+        fn verify(&self)->Result<Object,AccessError>{
+            let mut claims=self.claims.clone();
+            if self.revoked.load(Ordering::SeqCst){claims.insert("roles".into(),Value::Array(vec![Value::String("viewer".into())]));}
+            Ok(claims)
+        }
+    }
+    let mut claims=identity.verify().unwrap();
+    claims.insert("tenant_id".into(),Value::String("health-scheduler".into()));
+    let live=Arc::new(Live{claims,revoked:AtomicBool::new(false)});
+    let options=||Options{workspaces:vec!["health-scheduler-workspace".into()],interval:Duration::from_millis(20),check_limit:10,page_size:1,page_budget:1};
+    let mut probe=db.connect();
+    probe.batch(r#"INSERT INTO tenants(id,realm_name) VALUES ('health-scheduler','health-scheduler');
+        INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('health-scheduler-workspace','Scheduler','/health-scheduler','health-scheduler');
+        INSERT INTO health_checks(id,tenant_id,name,check_type,check_config) VALUES ('health-scheduler-check','health-scheduler','Queue','task_queue','{"max_pending":0}');
+        INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('health-scheduler-pending','health-scheduler','Pending','Pending','pending');
+        INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action)
+        SELECT 'health-scheduler-'||n,'health-scheduler','Rule','threshold','{"health_check_id":"health-scheduler-check","condition":"status == ''degraded''"}'::jsonb,'{"codebase_id":"health-scheduler-workspace","prompt":"Investigate"}'::jsonb FROM generate_series(1,3) n;"#).unwrap();
+    let discard=|_:&Event|Ok::<(),()>(());
+    live.revoked.store(true,Ordering::SeqCst);
+    assert!(matches!(runtime.start_health_rule_worker(live.clone(),options(),discard),Err(Error::Forbidden)));
+    live.revoked.store(false,Ordering::SeqCst);
+    runtime.start_health_rule_worker(live.clone(),options(),|_:&Event|Err::<(),()>(())).unwrap();
+    assert!(matches!(runtime.start_health_rule_worker(live.clone(),options(),discard),Err(Error::Conflict)));
+    assert!(matches!(runtime.start_health_worker(live.as_ref(),Duration::from_millis(20),10,discard),Err(Error::Conflict)));
+    let deadline=std::time::Instant::now()+Duration::from_secs(10);
+    loop{
+        let status=runtime.loops.health_rule_status("health-scheduler").unwrap().unwrap();
+        assert!(status.halted.is_none(),"unexpected halt: {:?}",status.halted);
+        if status.dispatched==3{break;}
+        assert!(std::time::Instant::now()<deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let status=runtime.loops.stop_health_rules("health-scheduler").unwrap().unwrap();
+    assert_eq!(status.checks,1);
+    assert_eq!(status.dispatched,3);
+    assert!(status.ticks>=3);
+    assert!(status.pending.is_empty());
+    assert_eq!(status.publication_failed,4);
+    // Revocation after the health commit, before rule evaluation, retains work.
+    probe.batch("UPDATE health_checks SET next_check_at=NULL WHERE tenant_id='health-scheduler'; UPDATE agent_rules SET last_triggered_at=NULL WHERE tenant_id='health-scheduler';").unwrap();
+    let revoke=live.clone();
+    runtime.start_health_rule_worker(live.clone(),options(),move|_:&Event|{
+        revoke.revoked.store(true,Ordering::SeqCst);Ok::<(),()>(())
+    }).unwrap();
+    let deadline=std::time::Instant::now()+Duration::from_secs(10);
+    loop{
+        if runtime.loops.health_rule_status("health-scheduler").unwrap().unwrap().halted.is_some(){break;}
+        assert!(std::time::Instant::now()<deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let status=runtime.loops.stop_health_rules("health-scheduler").unwrap().unwrap();
+    assert_eq!(status.halted,Some(Error::Forbidden));
+    assert_eq!(status.dispatched,0);
+    assert_eq!(status.pending.len(),1);
+    live.revoked.store(false,Ordering::SeqCst);
+    // An uncertain rule commit halts and retains its stable attempt IDs.
+    probe.batch("UPDATE health_checks SET next_check_at=NULL WHERE tenant_id='health-scheduler'; CREATE FUNCTION reject_scheduler_rule() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='health-scheduler-1' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_scheduler_rule AFTER UPDATE ON agent_rules DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_scheduler_rule();").unwrap();
+    runtime.start_health_rule_worker(live.clone(),options(),discard).unwrap();
+    let deadline=std::time::Instant::now()+Duration::from_secs(10);
+    loop{
+        if runtime.loops.health_rule_status("health-scheduler").unwrap().unwrap().halted.is_some(){break;}
+        assert!(std::time::Instant::now()<deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let status=runtime.loops.stop_health_rules("health-scheduler").unwrap().unwrap();
+    assert_eq!(status.halted,Some(Error::OutcomeUnknown));
+    assert_eq!(status.uncertain.as_ref().unwrap().rule_id,"health-scheduler-1");
+    assert_eq!(status.pending.len(),1);
+    probe.batch("DROP TRIGGER reject_scheduler_rule ON agent_rules; DROP FUNCTION reject_scheduler_rule();").unwrap();
+    // Even an hour-long wait is interruptible by runtime shutdown.
+    runtime.start_health_rule_worker(live,Options{interval:Duration::from_secs(3600),..options()},discard).unwrap();
+    let deadline=std::time::Instant::now()+Duration::from_secs(10);
+    while runtime.loops.health_rule_status("health-scheduler").unwrap().unwrap().ticks==0{
+        assert!(std::time::Instant::now()<deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let start=std::time::Instant::now();
+    runtime.loops.shutdown().unwrap();
+    assert!(start.elapsed()<Duration::from_secs(2));
+    assert!(runtime.loops.health_rule_status("health-scheduler").unwrap().is_none());
+    probe.batch("DELETE FROM autonomous_decisions WHERE tenant_id='health-scheduler'; DELETE FROM agent_rules WHERE tenant_id='health-scheduler'; DELETE FROM health_checks WHERE tenant_id='health-scheduler'; DELETE FROM tasks WHERE tenant_id='health-scheduler'; DELETE FROM workspaces WHERE tenant_id='health-scheduler'; DELETE FROM tenants WHERE id='health-scheduler';").unwrap();
 }

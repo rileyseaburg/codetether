@@ -15,6 +15,34 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
+## Owned health/rule scheduler (2026-11-23)
+
+Runtime::start_health_rule_worker now owns a periodic health/rule pipeline for
+an explicit tenant/workspace scope. It accepts a live identity verifier and
+reauthorizes scope every cycle; continuation pages also reverify identity and
+workspace access. The verifier is pinned to its original tenant, so a changed
+credential cannot silently repurpose a running service.
+
+The scheduler drains retained rule continuations before starting another
+health sweep. Per-cycle check/page limits remain bounded. It exposes tick,
+check, dispatch, failed-rule, publication, and notification counts plus pending
+continuations and any uncertain attempt IDs. Authorization or processing errors
+halt the worker for inspection. An uncertain commit never triggers a blind
+retry. Generic event delivery errors remain counters, independent from task
+creation. The ordinary health monitor and this pipeline are mutually exclusive
+for a tenant within a runtime.
+
+Stop and runtime shutdown join the worker and interrupt its interval wait;
+in-flight database/publisher calls must finish. Status/stop return the retained
+continuations. These are in memory, not a durable queue: callers must preserve
+them before teardown, and crash recovery/durable scheduling still needs work.
+The standalone server does not yet start this service.
+
+The integration test covers multi-tick continuation draining without repeated
+health checks, duplicate/conflicting starts, denied startup, revocation between
+the health commit and rule dispatch, retained uncertain attempt IDs, and
+interruptible shutdown with a one-hour interval.
+
 ## Bounded health-to-rule orchestration (2026-11-23)
 
 Runtime::sweep_health_rules now runs a tenant's queue-health sweep and feeds its

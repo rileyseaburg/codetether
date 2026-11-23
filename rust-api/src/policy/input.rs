@@ -4,6 +4,7 @@ use crate::json::{Object, Value};
 use std::collections::BTreeSet;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvalidContext;
+#[derive(Clone)]
 pub struct RoleConfig {
     pub known_roles: BTreeSet<String>,
     pub self_service_default: String,

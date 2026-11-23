@@ -25,6 +25,7 @@ struct Service {
 #[derive(Default)]
 pub struct Services {
     entries: BTreeMap<String, Service>,
+    health_rules: BTreeMap<String, super::health_rule_worker::Worker>,
     health: BTreeMap<String, super::health_worker::Worker>,
     maintenance: BTreeMap<String, super::timeout_worker::Worker>,
 }
@@ -33,6 +34,26 @@ pub struct Status {
     pub delivery: Delivery,
 }
 impl Services {
+    pub fn health_rule_status(
+        &self,
+        tenant: &str,
+    ) -> Result<Option<super::health_rule_worker::Status>, Error> {
+        self.health_rules
+            .get(tenant)
+            .map(|w| w.status())
+            .transpose()
+    }
+    pub fn stop_health_rules(
+        &mut self,
+        tenant: &str,
+    ) -> Result<Option<super::health_rule_worker::Status>, Error> {
+        let Some(mut worker) = self.health_rules.remove(tenant) else {
+            return Ok(None);
+        };
+        worker.shutdown()?;
+        worker.status().map(Some)
+    }
+
     pub fn health_status(
         &self,
         tenant: &str,
@@ -95,6 +116,9 @@ impl Services {
     }
     pub fn shutdown(&mut self) -> Result<(), Error> {
         let mut failed = false;
+        for (_, mut worker) in std::mem::take(&mut self.health_rules) {
+            failed |= worker.shutdown().is_err();
+        }
         for (_, mut entry) in std::mem::take(&mut self.entries) {
             failed |= entry.worker.shutdown().is_err();
         }
@@ -121,6 +145,48 @@ impl IdentityVerifier for Verified {
 }
 
 impl<A> Runtime<A> {
+    /// Start an owned pipeline using a live verifier; changed/expired credentials
+    /// halt it. Pending pages are in-memory and returned by status/stop.
+    pub fn start_health_rule_worker<I, F, E>(
+        &mut self,
+        identity: Arc<I>,
+        options: super::health_rule_worker::Options,
+        publish: F,
+    ) -> Result<(), Error>
+    where
+        I: IdentityVerifier + Send + Sync + 'static,
+        F: Fn(&super::health_queue::Event) -> Result<(), E> + Send + 'static,
+    {
+        let now = crate::timestamp::Timestamp::now_naive_utc().map_err(|_| Error::Unavailable)?;
+        let tenant = self.authorize_health_scope(identity.as_ref(), &options.sweep(&now))?;
+        if self.loops.health.contains_key(&tenant) || self.loops.health_rules.contains_key(&tenant)
+        {
+            return Err(Error::Conflict);
+        }
+        let context = Runtime {
+            execution_publisher: self.execution_publisher.clone(),
+            loops: Default::default(),
+            mcp: None,
+            authentication: (),
+            database: self.database.clone(),
+            opa: self.opa.clone(),
+            roles: self.roles.clone(),
+            workers: self.workers.clone(),
+            routing: self.routing.clone(),
+            local_bearer: None,
+            local_runtime: None,
+        };
+        let worker = super::health_rule_worker::Worker::start(
+            context,
+            identity,
+            tenant.clone(),
+            options,
+            publish,
+        )?;
+        self.loops.health_rules.insert(tenant, worker);
+        Ok(())
+    }
+
     /// Authorize a persistent tenant task-queue health monitor. Stop on grant
     /// revocation. The caller supplies event delivery (for example Event::publish
     /// through the existing Redis broker), not a tenant override.
@@ -149,7 +215,7 @@ impl<A> Runtime<A> {
                 Err(_) => return Err(Error::Unavailable),
             }
         }
-        if self.loops.health.contains_key(tenant) {
+        if self.loops.health.contains_key(tenant) || self.loops.health_rules.contains_key(tenant) {
             return Err(Error::Conflict);
         }
         let worker = super::health_worker::Worker::start(

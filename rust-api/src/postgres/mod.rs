@@ -363,3 +363,5 @@ pub mod rule_scan;
 pub mod rule_runtime;
 
 pub mod health_rules;
+
+pub mod health_rule_worker;

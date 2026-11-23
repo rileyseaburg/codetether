@@ -60,6 +60,40 @@ impl<A> Runtime<A> {
         sweep: Sweep<'_>,
         publish: impl Fn(&Event) -> Result<(), E>,
     ) -> Result<Report, Error> {
+        let tenant = self.authorize_health_scope(identity, &sweep)?;
+        let db = &self.database;
+        let pending = RefCell::new(VecDeque::new());
+        let health = health_queue::sweep(db, &tenant, sweep.now, sweep.check_limit, |event| {
+            // These envelopes were just constructed by the committed probe.
+            if let Value::Object(data) = &event.data
+                && let Some(Value::String(id)) = data.get("health_check_id")
+            {
+                pending
+                    .borrow_mut()
+                    .extend(sweep.workspaces.iter().map(|workspace| Continuation {
+                        workspace: workspace.clone(),
+                        health_check_id: id.clone(),
+                        after: None,
+                    }));
+            }
+            publish(event)
+        })?;
+        let mut report = self.resume_health_rules(
+            identity,
+            pending.into_inner(),
+            sweep.rule_page_size,
+            sweep.rule_page_budget,
+            sweep.now,
+        )?;
+        report.health = health;
+        Ok(report)
+    }
+
+    pub(super) fn authorize_health_scope(
+        &self,
+        identity: &impl IdentityVerifier,
+        sweep: &Sweep<'_>,
+    ) -> Result<String, Error> {
         if sweep.workspaces.is_empty()
             || sweep.workspaces.len() > 16
             || !(1..=100).contains(&sweep.check_limit)
@@ -101,25 +135,23 @@ impl<A> Runtime<A> {
                 })?;
         }
         drop(database);
-        let pending = RefCell::new(VecDeque::new());
-        let health = health_queue::sweep(db, &tenant, sweep.now, sweep.check_limit, |event| {
-            // These envelopes were just constructed by the committed probe.
-            if let Value::Object(data) = &event.data
-                && let Some(Value::String(id)) = data.get("health_check_id")
-            {
-                pending
-                    .borrow_mut()
-                    .extend(sweep.workspaces.iter().map(|workspace| Continuation {
-                        workspace: workspace.clone(),
-                        health_check_id: id.clone(),
-                        after: None,
-                    }));
-            }
-            publish(event)
-        })?;
-        let mut pending = pending.into_inner();
+        Ok(tenant)
+    }
+
+    /// Drain retained pages before taking a new health snapshot.
+    pub fn resume_health_rules(
+        &self,
+        identity: &impl IdentityVerifier,
+        mut pending: VecDeque<Continuation>,
+        page_size: u32,
+        budget: u32,
+        now: &Timestamp,
+    ) -> Result<Report, Error> {
+        if pending.len() > 1600 || !(1..=100).contains(&page_size) || !(1..=100).contains(&budget) {
+            return Err(Error::Invalid);
+        }
         let mut evaluated = Vec::new();
-        for _ in 0..sweep.rule_page_budget {
+        for _ in 0..budget {
             let Some(request) = pending.pop_front() else {
                 break;
             };
@@ -132,8 +164,8 @@ impl<A> Runtime<A> {
                         check_id: &request.health_check_id,
                     },
                     after: request.after.as_deref(),
-                    limit: sweep.rule_page_size,
-                    now: sweep.now,
+                    limit: page_size,
+                    now,
                 },
             );
             let mut halt = false;
@@ -155,7 +187,7 @@ impl<A> Runtime<A> {
             }
         }
         Ok(Report {
-            health,
+            health: health_queue::Report::default(),
             evaluated,
             pending,
         })

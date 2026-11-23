@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[derive(Clone)]
 pub struct LocalClient {
     address: SocketAddr,
     timeout: Duration,
