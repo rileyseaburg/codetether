@@ -83,7 +83,7 @@ fn authorized(check: &mut impl FnMut() -> bool) -> Result<(), Error> {
     }
 }
 /// Server-side defaults may add fields, but cannot replace requested values.
-fn includes(actual: &Value, expected: &Value) -> bool {
+pub(crate) fn includes(actual: &Value, expected: &Value) -> bool {
     match (actual, expected) {
         (Value::Object(a), Value::Object(e)) => e
             .iter()

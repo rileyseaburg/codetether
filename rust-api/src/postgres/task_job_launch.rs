@@ -1,0 +1,262 @@
+//! Durable launch intent under the legacy global finite-Job admission lock.
+//! A committed new intent permits one POST. Existing intents permit reads only.
+//! Keep this handle alive through capacity observation, prepare and delivery.
+use super::{
+    Session, Transaction,
+    execution_claim::{Error, command, one, text},
+    usage::Config,
+};
+use crate::json::{self, Object, Value};
+use std::net::SocketAddr;
+
+pub struct Scope<'a> {
+    pub tenant: &'a str,
+    pub task: &'a str,
+    pub workspace: &'a str,
+    pub gateway: SocketAddr,
+    pub namespace: &'a str,
+    pub name: &'a str,
+}
+pub struct Journal {
+    connection: Session,
+    tenant: String,
+    task: String,
+    workspace: String,
+    gateway: String,
+    namespace: String,
+    name: String,
+    uncertain: bool,
+}
+fn label(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 63
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && s.as_bytes()[0].is_ascii_alphanumeric()
+        && s.as_bytes()[s.len() - 1].is_ascii_alphanumeric()
+}
+fn object<'a>(row: &'a Object, key: &str) -> Result<&'a Object, Error> {
+    match row.get(key) {
+        Some(Value::Object(v)) => Ok(v),
+        _ => Err(Error::Invalid),
+    }
+}
+fn opaque(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 1024 && !s.chars().any(char::is_control)
+}
+impl Journal {
+    pub fn open(
+        config: &Config,
+        scope: &Scope<'_>,
+        mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+    ) -> Result<Self, Error> {
+        if !opaque(scope.tenant)
+            || !opaque(scope.task)
+            || !opaque(scope.workspace)
+            || !scope.gateway.ip().is_loopback()
+            || scope.gateway.port() == 0
+            || !label(scope.namespace)
+            || !label(scope.name)
+            || !scope.name.starts_with("ct-task-")
+        {
+            return Err(Error::Invalid);
+        }
+        let connection = config.connect().map_err(|_| Error::Unavailable)?;
+        let mut journal = Self {
+            connection,
+            tenant: scope.tenant.into(),
+            task: scope.task.into(),
+            workspace: scope.workspace.into(),
+            gateway: scope.gateway.to_string(),
+            namespace: scope.namespace.into(),
+            name: scope.name.into(),
+            uncertain: false,
+        };
+        journal.transaction(false,|j|{
+            let task=j.task()?;authorize(&task)?;
+            let locked=one(&mut j.connection,"SELECT jsonb_build_object('locked',pg_try_advisory_lock(hashtextextended('codetether-task-job-launch',0)))",&[])?.ok_or(Error::Unavailable)?;
+            if locked.get("locked")!=Some(&Value::Bool(true)){return Err(Error::Conflict);}
+            authorize(&task)?;
+            Ok(())
+        })?;
+        Ok(journal)
+    }
+    fn transaction<T>(
+        &mut self,
+        commit: bool,
+        action: impl FnOnce(&mut Self) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        if self.uncertain {
+            return Err(Error::OutcomeUnknown);
+        }
+        command(&mut self.connection, "BEGIN", Transaction::InTransaction)?;
+        match action(self) {
+            Ok(value) => {
+                if command(
+                    &mut self.connection,
+                    if commit { "COMMIT" } else { "ROLLBACK" },
+                    Transaction::Idle,
+                )
+                .is_err()
+                {
+                    self.uncertain = true;
+                    return Err(if commit {
+                        Error::OutcomeUnknown
+                    } else {
+                        Error::Unavailable
+                    });
+                }
+                Ok(value)
+            }
+            Err(error) => {
+                if command(&mut self.connection, "ROLLBACK", Transaction::Idle).is_err() {
+                    self.uncertain = true;
+                }
+                Err(error)
+            }
+        }
+    }
+    fn task(&mut self) -> Result<Object, Error> {
+        let task = one(
+            &mut self.connection,
+            "SELECT to_jsonb(t) FROM tasks t WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
+            &[Some(&self.task), Some(&self.tenant)],
+        )?
+        .ok_or(Error::Forbidden)?;
+        if one(&mut self.connection,
+            "SELECT jsonb_build_object('owned',true) FROM workspaces WHERE id=$1 AND tenant_id=$2 FOR SHARE",
+            &[Some(&self.workspace),Some(&self.tenant)])?.is_none() { return Err(Error::Forbidden); }
+        let meta = object(&task, "metadata")?;
+        if text(&task, "workspace_id")? != Some(&self.workspace)
+            || meta.get("job_execution") != Some(&Value::Bool(true))
+            || text(meta, "job_name")? != Some(&self.name)
+            || text(meta, "job_workspace_id")? != Some(&self.workspace)
+            || text(meta, "target_agent_name")? != Some(&self.name)
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(task)
+    }
+    fn row(&mut self) -> Result<Option<Object>, Error> {
+        let row = one(
+            &mut self.connection,
+            "SELECT to_jsonb(j) FROM task_job_launches j WHERE tenant_id=$1 AND task_id=$2 FOR UPDATE",
+            &[Some(&self.tenant), Some(&self.task)],
+        )?;
+        if let Some(row) = &row {
+            for (key, value) in [
+                ("gateway", &self.gateway),
+                ("namespace", &self.namespace),
+                ("job_name", &self.name),
+                ("workspace_id", &self.workspace),
+            ] {
+                if text(row, key)? != Some(value.as_str()) {
+                    return Err(Error::Conflict);
+                }
+            }
+        }
+        Ok(row)
+    }
+    pub fn read(
+        &mut self,
+        mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+    ) -> Result<Option<Object>, Error> {
+        self.transaction(false, |j| {
+            let task = j.task()?;
+            authorize(&task)?;
+            let row = j.row()?;
+            authorize(&task)?;
+            Ok(row)
+        })
+    }
+    fn manifest(&self, manifest: &Object, task: &Object) -> Result<(), Error> {
+        if text(manifest, "apiVersion")? != Some("batch/v1")
+            || text(manifest, "kind")? != Some("Job")
+        {
+            return Err(Error::Invalid);
+        }
+        let meta = object(manifest, "metadata")?;
+        let annotations = object(meta, "annotations")?;
+        if text(meta, "name")? != Some(&self.name)
+            || meta
+                .get("namespace")
+                .is_some_and(|v| v != &Value::String(self.namespace.clone()))
+            || text(annotations, "codetether.io/task-id")? != Some(&self.task)
+            || text(annotations, "codetether.io/workspace-id")? != Some(&self.workspace)
+            || text(object(meta, "labels")?, "codetether.io/task-job")? != Some("true")
+            || meta.contains_key("uid")
+            || meta.contains_key("resourceVersion")
+            || meta.contains_key("generateName")
+        {
+            return Err(Error::Conflict);
+        }
+        let task_meta = object(task, "metadata")?;
+        let readonly = match task_meta.get("job_readonly") {
+            Some(Value::Bool(v)) => *v,
+            _ => return Err(Error::Invalid),
+        };
+        if text(object(meta, "labels")?, "codetether.io/job-class")?
+            != Some(if readonly { "readonly" } else { "coding" })
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+    /// True means a NEW committed intent. False never permits resubmission.
+    pub fn prepare(
+        &mut self,
+        manifest: &Object,
+        mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+    ) -> Result<bool, Error> {
+        let encoded = json::encode(&Value::Object(manifest.clone()));
+        if encoded.len() > 1_000_000 {
+            return Err(Error::Invalid);
+        }
+        self.transaction(true,|j|{
+            let task=j.task()?;authorize(&task)?;j.manifest(manifest,&task)?;
+            if let Some(row)=j.row()?{
+                if row.get("manifest")!=Some(&Value::Object(manifest.clone())){return Err(Error::Conflict);}
+                authorize(&task)?;return Ok(false);
+            }
+            if !matches!(text(&task,"status")?,Some("pending"|"queued"|"assigned"|"running"|"working"|"in_progress")){return Err(Error::Conflict);}
+            j.connection.query("INSERT INTO task_job_launches(tenant_id,task_id,gateway,namespace,job_name,workspace_id,manifest,state) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,'posting')",
+                &[Some(&j.tenant),Some(&j.task),Some(&j.gateway),Some(&j.namespace),Some(&j.name),Some(&j.workspace),Some(&encoded)]).map_err(|_|Error::Unavailable)?;
+            authorize(&task)?;Ok(true)
+        })
+    }
+    /// Store only an observed, matching Job. UID and source checkpoint commit
+    /// atomically; later resource versions of the same UID are harmless replays.
+    pub fn confirm(
+        &mut self,
+        observed: &Object,
+        mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+    ) -> Result<bool, Error> {
+        let meta = object(observed, "metadata")?;
+        let uid = text(meta, "uid")?
+            .filter(|s| opaque(s))
+            .ok_or(Error::Invalid)?;
+        let version = text(meta, "resourceVersion")?
+            .filter(|s| opaque(s))
+            .ok_or(Error::Invalid)?;
+        if text(meta, "namespace")? != Some(&self.namespace) {
+            return Err(Error::Conflict);
+        }
+        self.transaction(true,|j|{
+            let task=j.task()?;authorize(&task)?;
+            let row=j.row()?.ok_or(Error::Conflict)?;
+            let expected=object(&row,"manifest")?;
+            if !crate::task_jobs::kubernetes::includes(&Value::Object(observed.clone()),&Value::Object(expected.clone())){return Err(Error::Conflict);}
+            let created=text(&row,"state")?==Some("created");
+            if created&&text(&row,"job_uid")?!=Some(uid){return Err(Error::Conflict);}
+            if text(object(&task,"metadata")?,"job_uid")?.is_some_and(|old|old!=uid){return Err(Error::Conflict);}
+            if !created{
+                j.connection.query("UPDATE task_job_launches SET state='created',job_uid=$3,observed_resource_version=$4,updated_at=NOW() WHERE tenant_id=$1 AND task_id=$2",
+                    &[Some(&j.tenant),Some(&j.task),Some(uid),Some(version)]).map_err(|_|Error::Unavailable)?;
+            }
+            let updated=one(&mut j.connection,"WITH updated AS (UPDATE tasks SET metadata=metadata || jsonb_build_object('job_uid',$3::text,'job_created',true),updated_at=NOW() WHERE id=$1 AND tenant_id=$2 AND (metadata->>'job_uid' IS DISTINCT FROM $3 OR metadata->>'job_created' IS DISTINCT FROM 'true') RETURNING *) SELECT to_jsonb(updated) FROM updated",
+                &[Some(&j.task),Some(&j.tenant),Some(uid)])?;
+            authorize(updated.as_ref().unwrap_or(&task))?;
+            Ok(!created)
+        })
+    }
+}

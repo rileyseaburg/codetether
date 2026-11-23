@@ -4457,3 +4457,20 @@ never retries the POST. Lookup checks the configured namespace and exact
 task/workspace annotations. The gateway remains responsible for upstream TLS
 and Kubernetes credentials. Durable admission and runtime/controller wiring
 remain outstanding, so the Python finite-Job controller is still active.
+
+Migration 101 and `postgres::task_job_launch::Journal` add durable finite-Job
+launch intents. The handle holds the existing global
+`codetether-task-job-launch` PostgreSQL advisory lock until dropped, coordinating
+with the legacy controller. Each operation checks the tenant-owned task,
+workspace ownership and routing metadata, then rechecks caller authorization
+before committing. A new intent freezes the destination and manifest; replay,
+destination changes or manifest changes cannot authorize another POST.
+
+A matching observed Job commits its UID and initial resource version with the
+task's `job_uid`/`job_created` checkpoint in one transaction. A failed checkpoint
+or authorization check rolls both back. Later versions of the same UID are
+idempotent; replacement UIDs are rejected. Uncertain transaction completion
+makes the handle unusable until a new connection reads durable state.
+This is the persistence component: capacity reservations, authenticated launch
+orchestration, terminal reconciliation and scheduler cutover remain unfinished.
+The Python finite-Job controller has not yet been removed.

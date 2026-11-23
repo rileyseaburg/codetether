@@ -15407,3 +15407,67 @@ fn exercise_forgejo_merge_runtime<A:codetether_api::postgres::conversation_runti
     c.batch("DELETE FROM forgejo_merge_intents WHERE repository='merge/repo'; DELETE FROM tasks WHERE id IN ('runtime-merge-source','aaa-invalid-merge','foreign-merge')").unwrap();
     if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; durable finite Job launch"]
+fn task_job_launch_intent_is_atomic_and_restart_safe() {
+    use codetether_api::{postgres::{task_job_launch::{Journal,Scope},usage,execution_claim::Error},json::{self,Value}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('job-tenant','job'),('job-other','other');
+        INSERT INTO workspaces(id,tenant_id,name,path) VALUES('job-workspace','job-tenant','W','/w'),('job-foreign-workspace','job-other','F','/f');
+        INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES('job-task','job-tenant','job-workspace','Job','P','pending','{"job_execution":true,"job_name":"ct-task-test","target_agent_name":"ct-task-test","job_workspace_id":"job-workspace","job_readonly":false}');"#).unwrap();
+    let scope=Scope{tenant:"job-tenant",task:"job-task",workspace:"job-workspace",gateway:"127.0.0.1:3000".parse().unwrap(),namespace:"jobs",name:"ct-task-test"};
+    let mut journal=Journal::open(&config,&scope,|_|Ok(())).unwrap();
+    assert!(matches!(Journal::open(&config,&scope,|_|Ok(())),Err(Error::Conflict)));
+    // The lock also coordinates the legacy Python admission controller.
+    assert_eq!(c.query("SELECT pg_try_advisory_lock(hashtextextended('codetether-task-job-launch',0))::text",&[]).unwrap().rows,vec![vec![Some("false".into())]]);
+    let foreign=Scope{tenant:"job-other",..scope};
+    assert!(matches!(Journal::open(&config,&foreign,|_|Ok(())),Err(Error::Forbidden)));
+    let Value::Object(manifest)=json::parse(r#"{"apiVersion":"batch/v1","kind":"Job","metadata":{"name":"ct-task-test","labels":{"codetether.io/task-job":"true","codetether.io/job-class":"coding"},"annotations":{"codetether.io/task-id":"job-task","codetether.io/workspace-id":"job-workspace"}},"spec":{"backoffLimit":0}}"#).unwrap() else {panic!()};
+    let mut calls=0;
+    assert!(matches!(journal.prepare(&manifest,|_|{calls+=1;if calls==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert!(journal.read(|_|Ok(())).unwrap().is_none());
+    assert!(journal.prepare(&manifest,|_|Ok(())).unwrap());
+    assert!(!journal.prepare(&manifest,|_|Ok(())).unwrap());
+    drop(journal);
+    let mut journal=Journal::open(&config,&scope,|_|Ok(())).unwrap();
+    assert_eq!(journal.read(|_|Ok(())).unwrap().unwrap().get("state"),Some(&Value::String("posting".into())));
+    assert!(!journal.prepare(&manifest,|_|Ok(())).unwrap(),"a restart must not permit another POST");
+    let mut changed=manifest.clone();changed.insert("spec".into(),json::parse(r#"{"backoffLimit":2}"#).unwrap());
+    assert!(matches!(journal.prepare(&changed,|_|Ok(())),Err(Error::Conflict)));
+    let mut observed=manifest.clone();
+    let Some(Value::Object(mut meta))=observed.remove("metadata") else{panic!()};
+    meta.insert("namespace".into(),Value::String("jobs".into()));meta.insert("uid".into(),Value::String("uid-1".into()));meta.insert("resourceVersion".into(),Value::String("rv-1".into()));
+    observed.insert("metadata".into(),Value::Object(meta));
+    let mut calls=0;
+    assert!(matches!(journal.confirm(&observed,|_|{calls+=1;if calls==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT state,job_uid FROM task_job_launches",&[]).unwrap().rows,vec![vec![Some("posting".into()),None]]);
+    assert_eq!(c.query("SELECT metadata->>'job_uid' FROM tasks WHERE id='job-task'",&[]).unwrap().rows,vec![vec![None]]);
+    assert!(journal.confirm(&observed,|_|Ok(())).unwrap());
+    assert_eq!(c.query("SELECT metadata->>'job_uid',metadata->>'job_created' FROM tasks WHERE id='job-task'",&[]).unwrap().rows,vec![vec![Some("uid-1".into()),Some("true".into())]]);
+    let saved=c.query("SELECT updated_at::text FROM tasks WHERE id='job-task'",&[]).unwrap().rows;
+    let Value::Object(later)=json::parse(&json::encode(&Value::Object(observed.clone())).replace("rv-1","rv-2")).unwrap() else{panic!()};
+    assert!(!journal.confirm(&later,|_|Ok(())).unwrap());
+    assert_eq!(c.query("SELECT updated_at::text FROM tasks WHERE id='job-task'",&[]).unwrap().rows,saved);
+    let Value::Object(other)=json::parse(&json::encode(&Value::Object(observed.clone())).replace("uid-1","uid-2")).unwrap() else{panic!()};
+    assert!(matches!(journal.confirm(&other,|_|Ok(())),Err(Error::Conflict)));
+    c.batch("UPDATE tasks SET tenant_id='job-other' WHERE id='job-task'").unwrap();
+    assert!(matches!(journal.read(|_|Ok(())),Err(Error::Forbidden)));
+    c.batch("UPDATE tasks SET tenant_id='job-tenant' WHERE id='job-task'").unwrap();
+    drop(journal);
+    let redirected=Scope{gateway:"127.0.0.1:3001".parse().unwrap(),..scope};
+    let mut journal=Journal::open(&config,&redirected,|_|Ok(())).unwrap();
+    assert!(matches!(journal.read(|_|Ok(())),Err(Error::Conflict)));
+    drop(journal);
+    c.batch("DELETE FROM task_job_launches; UPDATE tasks SET status='cancelled' WHERE id='job-task'").unwrap();
+    let mut journal=Journal::open(&config,&scope,|_|Ok(())).unwrap();
+    assert!(matches!(journal.prepare(&manifest,|_|Ok(())),Err(Error::Conflict)));
+    assert!(journal.read(|_|Ok(())).unwrap().is_none());
+    drop(journal);
+    c.batch("UPDATE tasks SET workspace_id='job-foreign-workspace',metadata=jsonb_set(metadata,'{job_workspace_id}','\"job-foreign-workspace\"') WHERE id='job-task'").unwrap();
+    let foreign_workspace=Scope{workspace:"job-foreign-workspace",..scope};
+    assert!(matches!(Journal::open(&config,&foreign_workspace,|_|Ok(())),Err(Error::Forbidden)));
+}
