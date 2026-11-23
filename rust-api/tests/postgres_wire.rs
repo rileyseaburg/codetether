@@ -8755,7 +8755,7 @@ fn exercise_forgejo_worker<A: codetether_api::postgres::conversation_runtime::Au
     use codetether_api::{forgejo::config::Config,postgres::forgejo_worker::Worker,json::{self,Value}};
     let mut setup=db.connect();
     setup.batch(r#"INSERT INTO sessions(id,workspace_id,tenant_id) VALUES ('forgejo-worker-session','w1','t1');
-        INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES ('forgejo-worker-task','t1','w1','Publish','Publish','completed','{"source":"forgejo-webhook","repo":"owner/repo","forgejo_agent_task_id":7,"issue_number":9,"session_id":"forgejo-worker-session"}');
+        INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES ('forgejo-worker-task','t1','w1','Publish','Publish','completed','{"source":"forgejo-webhook","repo":"owner/repo","forgejo_agent_task_id":7,"issue_number":9,"session_id":"forgejo-worker-session","forgejo_agent_task_url":"https://forgejo.example/owner/repo/agent/tasks/7"}');
         INSERT INTO session_messages(id,session_id,role,content) VALUES ('forgejo-worker-message','forgejo-worker-session','assistant','hello');"#).unwrap();
     let folder=directory("forgejo-worker");let service=folder.join("service");let token=folder.join("token");let configuration=folder.join("config.json");
     fs::write(&service,"synthetic-test-credential").unwrap();fs::write(&token,"first-token").unwrap();
@@ -8784,6 +8784,7 @@ fn exercise_forgejo_worker<A: codetether_api::postgres::conversation_runtime::Au
                     let Value::Object(mut data)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
                     let Value::String(body)=&data["body"] else {panic!()};
                     assert!(body.contains("worker reported completion"));
+                    assert!(body.contains("[View session](https://forgejo.example/owner/repo/agent/tasks/7)"));
                     assert!(body.contains("<!-- codetether-forgejo-terminal:forgejo-worker-task -->"));
                     data.insert("id".into(),44_u64.into());
                     json::encode(&Value::Object(data))
@@ -14902,6 +14903,7 @@ fn forgejo_terminal_delivery_recovers_without_reposting() {
     // Confirmed receipt replays without a listener or another remote request.
     assert_eq!(forgejo_terminal::deliver(&config,&d,"synthetic",&comment,|_|Ok(())).unwrap(),91);
     assert_eq!(setup.query("SELECT state,comment_id::text FROM forgejo_terminal_deliveries",&[]).unwrap().rows,vec![vec![Some("delivered".into()),Some("91".into())]]);
+    assert_eq!(forgejo_terminal::publish(&config,&d,"synthetic",|_|Ok(())).unwrap(),Some(91));
     setup.batch("UPDATE tasks SET metadata=metadata || '{\"temporal_orchestrated\":true}'::jsonb WHERE id='terminal-task'").unwrap();
     assert!(matches!(forgejo_terminal::deliver(&config,&d,"synthetic",&comment,|_|Ok(())),Err(Error::Forbidden)));
 }

@@ -34,11 +34,6 @@ async def handle_github_app_terminal_task(
         # Prefer the released status over a possibly stale database read.
         task = {**task, 'status': released_status}
     metadata = (task or {}).get('metadata') or {}
-    if metadata.get('source') == 'forgejo-webhook':
-        from ..forgejo_task_completion import notify_forgejo_task_completion
-
-        await notify_forgejo_task_completion(task)
-        return
     if metadata.get('source') == 'github-app':
         try:
             if metadata.get('workflow_stage') == 'fix':

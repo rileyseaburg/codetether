@@ -11,7 +11,7 @@ import os
 import uuid
 from datetime import datetime, timedelta
 from functools import lru_cache
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import (
@@ -40,16 +40,9 @@ logger = logging.getLogger(__name__)
 # Import agent bridge (lazy load to avoid circular imports)
 _agent_bridge = None
 
-# Worker-synced session data: {workspace_id: [session_dicts]}
-# Worker-synced messages: {session_id: [message_dicts]}
-_worker_messages: Dict[str, List[Dict[str, Any]]] = {}
 
-# Optional Redis backing store for worker-synced sessions/messages.
-#
-# Why: These in-memory dicts work for single-process dev, but in production
-# (multiple replicas / restarts) the UI can appear to show only "local" sessions.
-# When Redis is available, we persist worker sync payloads there so any instance
-# can serve them.
+# Legacy workspace metadata cache. Session reads and transcript publication
+# are owned by the Rust API and use tenant-scoped PostgreSQL data.
 try:
     import redis.asyncio as aioredis  # type: ignore
 
@@ -100,10 +93,6 @@ async def _get_redis_client():
             )
             _redis_client = None
             return None
-
-
-def _redis_key_worker_messages(session_id: str) -> str:
-    return f'a2a:agent:sessions:{session_id}:messages'
 
 
 def _redis_key_workspaces_index() -> str:
@@ -421,182 +410,12 @@ async def create_forgejo_review_remediation(
 # ========================================
 
 
-async def _get_session_messages_impl(
-    workspace_id: str, session_id: str, limit: int = 100
-):
-    """Internal implementation for get_session_messages_by_id."""
-    import aiohttp
-
-    try:
-        bridge = get_agent_bridge()
-        workspace = (
-            bridge.get_workspace(workspace_id) if bridge is not None else None
-        )
-    except Exception as e:
-        logger.warning(
-            f'Failed to get bridge/workspace for session messages: {e}'
-        )
-        workspace = None
-        bridge = None
-
-    # Check Redis-backed worker-synced messages first.
-    try:
-        redis_client = await _get_redis_client()
-    except Exception as e:
-        logger.warning(f'Failed to get Redis client for session messages: {e}')
-        redis_client = None
-
-    if redis_client is not None:
-        try:
-            raw = await redis_client.get(_redis_key_worker_messages(session_id))
-            if raw:
-                payload = json.loads(raw)
-                messages = (
-                    payload.get('messages')
-                    if isinstance(payload, dict)
-                    else None
-                )
-                if messages:
-                    return {
-                        'messages': messages[:limit],
-                        'session_id': session_id,
-                        'source': 'worker_sync',
-                        'synced_at': payload.get('updated_at')
-                        if isinstance(payload, dict)
-                        else None,
-                    }
-        except Exception as e:
-            logger.debug(f'Failed to read worker messages from Redis: {e}')
-
-    # Check if we have worker-synced messages
-    if session_id in _worker_messages and _worker_messages[session_id]:
-        messages = _worker_messages[session_id][:limit]
-        return {
-            'messages': messages,
-            'session_id': session_id,
-            'source': 'worker_sync',
-        }
-
-    # If we don't have a workspace locally, try to rehydrate it so we can query
-    # the agent API / local state for local workspaces.
-    if workspace is None and bridge is not None:
-        try:
-            workspace = await _rehydrate_workspace_into_bridge(workspace_id)
-        except Exception as e:
-            logger.warning(
-                f'Failed to rehydrate workspace for session messages: {e}'
-            )
-            workspace = None
-
-    # If there's a running agent instance, query its API
-    if workspace and workspace.agent_port:
-        try:
-            base_url = bridge._get_agent_base_url(workspace.agent_port)
-            async with aiohttp.ClientSession() as session:
-                async with session.get(
-                    f'{base_url}/session/{session_id}/message',
-                    params={'directory': workspace.path, 'limit': limit},
-                ) as resp:
-                    if resp.status == 200:
-                        messages = await resp.json()
-                        return {'messages': messages, 'session_id': session_id}
-        except Exception as e:
-            logger.warning(f'Failed to query agent API: {e}')
-
-    # Fallback: Read from local state (only works when the server has filesystem access).
-    if workspace:
-        try:
-            messages = await _read_local_session_messages(
-                workspace.path, session_id
-            )
-            if messages:
-                return {
-                    'messages': messages[:limit],
-                    'session_id': session_id,
-                    'source': 'local_state',
-                }
-        except Exception as e:
-            logger.warning(f'Failed to read local session messages: {e}')
-
-    # Final fallback: PostgreSQL persistence (common for remote workers).
-    try:
-        persisted = await db.db_list_messages(
-            session_id=session_id, limit=limit
-        )
-        if persisted:
-            # Normalize DB rows into the shape expected by the Swift client
-            # (SessionMessage: {id, sessionID, role, info{...}, time{created}, model, ...}).
-            normalized: List[Dict[str, Any]] = []
-            for row in persisted:
-                role = row.get('role')
-                model = row.get('model')
-                content = row.get('content')
-                created_at = row.get('created_at')
-                normalized.append(
-                    {
-                        'id': row.get('id'),
-                        'sessionID': session_id,
-                        'role': role,
-                        'info': {
-                            'role': role,
-                            'model': model,
-                            'content': content,
-                        },
-                        'time': {'created': created_at},
-                        'model': model,
-                        'cost': row.get('cost'),
-                        'tokens': row.get('tokens', {}),
-                    }
-                )
-            return {
-                'messages': normalized,
-                'session_id': session_id,
-                'source': 'database',
-            }
-    except Exception as e:
-        logger.debug(f'Failed to read session messages from PostgreSQL: {e}')
-
-    return {'messages': [], 'session_id': session_id, 'source': 'local_state'}
-
-
-async def _read_local_session(
-    workspace_path: str, session_id: str
-) -> Optional[Dict[str, Any]]:
-    """Read a specific session from agent's local state directory."""
-    session_file = os.path.join(
-        workspace_path, '.codetether', 'state', 'session', f'{session_id}.json'
-    )
-
-    if not os.path.exists(session_file):
-        return None
-
-    try:
-        with open(session_file, 'r') as f:
-            return json.load(f)
-    except Exception as e:
-        logger.warning(f'Failed to read session file {session_file}: {e}')
-        return None
-
-
-async def _read_local_session_messages(
-    workspace_path: str, session_id: str
-) -> List[Dict[str, Any]]:
-    """Read messages from a session's local state."""
-    session_data = await _read_local_session(workspace_path, session_id)
-    if session_data:
-        return session_data.get('messages', [])
-    return []
-
-
 # Helper function to integrate monitoring with existing A2A server
 
 
 # ========================================
 # Worker Registration & Management
 # ========================================
-
-# In-memory worker registry (workers are transient - they re-register on start)
-_registered_workers: Dict[str, Dict[str, Any]] = {}
 
 
 # Worker profiles and agent definition CRUD are served by the native Rust API.

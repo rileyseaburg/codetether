@@ -5,7 +5,7 @@ import pytest
 from fastapi import HTTPException
 
 from a2a_server import forgejo_automation as automation
-from a2a_server import forgejo_task_completion, forgejo_webhooks
+from a2a_server import forgejo_webhooks
 from a2a_server.github_app.settings import DEFAULT_MODEL_REF, TASK_PRIORITY
 
 
@@ -346,76 +346,8 @@ async def test_failed_third_party_status_creates_deduped_fix(monkeypatch):
     assert len(dispatched) == 1
 
 
-@pytest.mark.asyncio
-async def test_code_completion_creates_review_and_terminal_comment(monkeypatch):
-    calls = []
-
-    async def fake_review(task):
-        assert task['id'] == 'code-1'
-        return 'review-1'
-
-    async def fake_json(method, base, path, payload=None):
-        calls.append((method, path, payload))
-        return [] if method == 'GET' else {'id': 1}
-
-    monkeypatch.setattr(
-        forgejo_task_completion, 'create_forgejo_review_task', fake_review
-    )
-    monkeypatch.setattr(forgejo_task_completion, 'forgejo_json', fake_json)
-    task = {
-        'id': 'code-1',
-        'status': 'completed',
-        'result': 'Pushed abc123.',
-        'metadata': {
-            'source': 'forgejo-webhook',
-            'workflow_stage': 'code',
-            'workspace_id': 'ws1',
-            'repo': 'owner/repo',
-            'issue_number': 5,
-            'pr_number': 5,
-            'forgejo_api_url': 'https://forge.example/api/v1',
-        },
-    }
-    await forgejo_task_completion.notify_forgejo_task_completion(task)
-    assert [call[0] for call in calls] == ['GET', 'POST']
-    assert 'Queued review task `review-1`' in calls[1][2]['body']
 
 
-@pytest.mark.asyncio
-async def test_review_completion_publishes_and_queues_fix_once(monkeypatch):
-    calls = []
-    reconciled = []
-
-    async def fake_publish(task):
-        return {'event': 'REQUEST_CHANGES', 'review_id': 44}
-
-    async def fake_fix(task):
-        return 'fix-1'
-
-    async def fake_mark(task_id):
-        reconciled.append(task_id)
-
-    async def fake_json(method, base, path, payload=None):
-        calls.append((method, path, payload))
-        return [] if method == 'GET' else {'id': 1}
-
-    monkeypatch.setattr(
-        forgejo_task_completion, 'publish_forgejo_review', fake_publish
-    )
-    monkeypatch.setattr(
-        forgejo_task_completion, 'create_forgejo_fix_followup', fake_fix
-    )
-    monkeypatch.setattr(
-        forgejo_task_completion, '_mark_review_reconciled', fake_mark
-    )
-    monkeypatch.setattr(forgejo_task_completion, 'forgejo_json', fake_json)
-    await forgejo_task_completion.notify_forgejo_task_completion(review_task())
-    assert reconciled == ['review-1']
-    assert (
-        'Published Forgejo review event `REQUEST_CHANGES`'
-        in calls[1][2]['body']
-    )
-    assert 'Queued fix follow-up task `fix-1`' in calls[1][2]['body']
 
 
 @pytest.mark.asyncio
@@ -470,25 +402,6 @@ async def test_issue_code_completion_discovers_created_pr_by_branch(
     assert dispatched[0]['model_ref'] == DEFAULT_MODEL_REF
     assert dispatched[0]['priority'] == TASK_PRIORITY
 
-    created = []
-
-    async def fake_create_review(task):
-        created.append(task['id'])
-        return 'review-issue-pr'
-
-    async def fake_comment_json(method, base, path, payload=None):
-        return [] if method == 'GET' else {'id': 1}
-
-    monkeypatch.setattr(
-        forgejo_task_completion,
-        'create_forgejo_review_task',
-        fake_create_review,
-    )
-    monkeypatch.setattr(
-        forgejo_task_completion, 'forgejo_json', fake_comment_json
-    )
-    await forgejo_task_completion.notify_forgejo_task_completion(code_task)
-    assert created == ['code-issue-1']
 
 
 

@@ -9542,3 +9542,28 @@ reconnects. Authentication/authorization failures stop retries. Changing the
 session or tenant cancels the old stream and clears its displayed messages.
 The standalone HTML files in `ui/` are historical assets, no longer served by
 the Python or Rust API; their retired OpenCode calls are not supported.
+
+### Forgejo terminal publication cutover
+
+Forgejo transcript publication, lifecycle updates, review/fix handoff, terminal
+comments, and Temporal stage signals run through the Rust publication worker
+configured by `CODETETHER_FORGEJO_PUBLICATION_FILE`. The Python GitHub terminal
+hook no longer routes Forgejo tasks; the Python Forgejo completion module and
+its session-reader module are removed. Worker-synced sessions must be persisted
+through the native tenant-scoped session APIs. Publication no longer consults
+unscoped Redis message caches, process-local message maps, agent HTTP fallbacks,
+or `.codetether/state/session` files.
+
+New terminal comments prefer the task's validated `forgejo_agent_task_url`.
+Otherwise, `CODETETHER_PUBLIC_URL` and `CODETETHER_SESSION_VIEW_SECRET` (falling
+back to `FORGEJO_WEBHOOK_SECRET`) enable an HMAC-signed transcript link.
+`CODETETHER_SESSION_VIEW_TTL_SECONDS` defaults to 604800. Expiry is relative to
+the persisted completion time, or creation time when completion time is absent,
+so retries produce stable bodies. Missing or invalid link configuration omits
+the link without preventing the terminal comment. Existing journaled comment
+bodies are reused exactly, including after key/configuration rotation; uncertain
+writes are reconciled rather than posted again.
+
+The remaining Python workspace metadata cache is still used by legacy webhook
+admission and worker-pool code. Its removal is separate from this transcript
+cutover. Original session archives are not modified or deleted.

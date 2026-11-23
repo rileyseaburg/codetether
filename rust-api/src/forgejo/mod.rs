@@ -38,3 +38,5 @@ pub mod merge_transport;
 
 pub mod job_environment;
 pub mod job_reclamation;
+
+pub mod session_link;

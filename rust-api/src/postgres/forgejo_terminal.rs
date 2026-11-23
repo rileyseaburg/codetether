@@ -176,6 +176,14 @@ pub fn publish(
     )?
     .ok_or(Error::Forbidden)?;
     authorize(&current)?;
+    let recorded = one(
+        &mut c,
+        "SELECT jsonb_build_object('body',body) FROM forgejo_terminal_deliveries WHERE tenant_id=$1 AND task_id=$2",
+        &[
+            Some(destination.binding.tenant),
+            Some(destination.binding.task),
+        ],
+    )?;
     command(&mut c, "ROLLBACK", Transaction::Idle)?;
     let status = text(&current, "status")?.ok_or(Error::Invalid)?;
     if !matches!(status, "completed" | "failed" | "cancelled") {
@@ -195,10 +203,18 @@ pub fn publish(
     } else {
         format!("## CodeTether task\n\nTask ended with status `{status}`.")
     };
-    let comment = TerminalComment::new(
-        destination.binding.task,
-        &format!("{message}\n\nTask: `{}`", destination.binding.task),
-    )
+    let mut footer = format!("{message}\n\nTask: `{}`", destination.binding.task);
+    if let Some(url) = crate::forgejo::session_link::from_env(&current) {
+        footer.push_str(&format!(" · [View session]({url})"));
+    }
+    let comment = if let Some(recorded) = recorded {
+        TerminalComment::from_recorded(
+            destination.binding.task,
+            text(&recorded, "body")?.ok_or(Error::Unavailable)?,
+        )
+    } else {
+        TerminalComment::new(destination.binding.task, &footer)
+    }
     .map_err(remote)?;
     deliver(config, destination, token, &comment, |task| {
         authorize(task)?;

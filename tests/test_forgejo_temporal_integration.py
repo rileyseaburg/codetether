@@ -7,7 +7,7 @@ import pytest
 
 from temporalio.exceptions import ApplicationError
 
-from a2a_server import forgejo_task_completion, forgejo_webhooks
+from a2a_server import forgejo_webhooks
 from a2a_server.github_app.settings import MODEL_REF
 from a2a_server.temporal import activities
 from a2a_server.temporal.activities import safe_activity
@@ -315,60 +315,6 @@ async def _async_value(value):
     return value
 
 
-@pytest.mark.asyncio
-async def test_temporal_terminal_sync_signals_without_legacy_followup(
-    monkeypatch,
-):
-    sync_calls = []
-    signals = []
-
-    async def fake_sync(task, *, workflow_terminal=True):
-        sync_calls.append((task, workflow_terminal))
-
-    async def fake_signal(forgejo_task_id, signal):
-        signals.append((forgejo_task_id, signal))
-
-    async def fail_legacy(*args, **kwargs):
-        raise AssertionError('legacy stage advancement must not run')
-
-    monkeypatch.setattr(
-        forgejo_task_completion, 'sync_forgejo_agent_task', fake_sync
-    )
-    monkeypatch.setattr(
-        'a2a_server.temporal.client.signal_task_terminal', fake_signal
-    )
-    monkeypatch.setattr(
-        forgejo_task_completion, 'create_forgejo_review_task', fail_legacy
-    )
-    monkeypatch.setattr(
-        forgejo_task_completion, 'create_forgejo_fix_followup', fail_legacy
-    )
-
-    task = {
-        'id': 'review-1',
-        'status': 'completed',
-        'session_id': 'session-1',
-        'result': 'APPROVED: focused tests pass',
-        'metadata': {
-            'source': 'forgejo-webhook',
-            'workflow_stage': 'review',
-            'temporal_orchestrated': True,
-            'forgejo_agent_task_id': 42,
-            'repo': 'owner/repo',
-            'pr_number': 12,
-            'pr_head_sha': 'abc123',
-        },
-    }
-    await forgejo_task_completion.notify_forgejo_task_completion(task)
-
-    assert sync_calls == [(task, False)]
-    assert len(signals) == 1
-    forgejo_task_id, signal = signals[0]
-    assert forgejo_task_id == 42
-    assert signal.task_id == 'review-1'
-    assert signal.stage == 'review'
-    assert signal.status == 'completed'
-    assert signal.verdict == 'APPROVED'
 
 
 @pytest.mark.asyncio

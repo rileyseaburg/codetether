@@ -164,3 +164,12 @@ fn malformed_and_failed_lists_do_not_authorize_creation() {
         assert!(TerminalComment::new(id, "message").is_err());
     }
 }
+
+#[test]
+fn recorded_intents_keep_the_original_body_and_exact_task_marker() {
+    let original = TerminalComment::new("task", "Original body with an old signed link").unwrap();
+    let restored = TerminalComment::from_recorded("task", original.body()).unwrap();
+    assert_eq!(restored.body(), original.body());
+    assert!(TerminalComment::from_recorded("other", original.body()).is_err());
+    assert!(TerminalComment::from_recorded("task", "missing marker").is_err());
+}

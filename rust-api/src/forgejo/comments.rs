@@ -33,6 +33,12 @@ impl TerminalComment {
         let body = format!("{message}\n\n{marker}");
         Ok(Self { marker, body })
     }
+    /// Reuse an immutable delivery intent across configuration/key rotation.
+    pub fn from_recorded(task: &str, body: &str) -> Result<Self, Error> {
+        let suffix = format!("\n\n<!-- codetether-forgejo-terminal:{task} -->");
+        let message = body.strip_suffix(&suffix).ok_or(Error::Invalid)?;
+        Self::new(task, message)
+    }
     pub(crate) fn is_for_task(&self, task: &str) -> bool {
         self.marker == format!("<!-- codetether-forgejo-terminal:{task} -->")
     }
