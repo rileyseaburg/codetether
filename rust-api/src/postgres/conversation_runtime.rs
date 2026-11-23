@@ -66,6 +66,9 @@ impl<A: Authenticate> Runtime<A> {
     /// Known routes fail closed on identity or dependency failures.
     pub fn handle(&self, request: &Request, now: &Timestamp) -> Option<Response> {
         let path = request.path();
+        if path == super::email_http::PATH {
+            return Some(super::email_http::handle(self, request, now));
+        }
         if path == "/mcp" {
             let config = self.mcp.as_ref()?;
             // Defer credential verification until protocol and origin checks

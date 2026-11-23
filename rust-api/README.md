@@ -601,8 +601,38 @@ write. Keycloak authentication now retains the verified-email boolean from the
 validated token. Local mailbox spelling is case-sensitive; domains ignore case.
 Recipients must include the workspace for this entry point.
 
-This is not yet a public SendGrid webhook route. Provider ingress must verify
+The Rust HTTP host exposes the authenticated JSON form at `/v1/email/inbound`.
+This is not a direct SendGrid multipart webhook adapter. Provider ingress must verify
 its transport and map sender identity to an authorized user before submitting a
 reply; neither an email From header nor a provider service identity alone grants
 user session access. The HTTP form/MIME adapter and provider identity mapping
 remain unfinished, so the Python inbound handler is still present.
+
+
+### Authenticated JSON email ingress
+
+Set `EMAIL_INBOUND_DOMAIN` to the expected recipient domain; the optional
+`EMAIL_REPLY_PREFIX` defaults to `task`. Without a domain the route returns
+503. Submit `POST /v1/email/inbound` with a verified user bearer credential and
+`Content-Type: application/json`:
+
+```json
+{
+  "delivery_id": "stable-delivery-identifier",
+  "from": "user@example.com",
+  "to": "task+session-id+workspace-id@inbound.example.com",
+  "subject": "Re: task [model:provider/model-id]",
+  "text": "Please continue."
+}
+```
+
+All five string fields are required; extra fields, query parameters and bodies
+larger than 1 MiB are rejected. The sender must match the token's verified email.
+The environment-configured route supports explicit model IDs; the application
+adapter also accepts operator-provided alias mappings.
+
+A committed task returns 202 with `success`, `task_id`, `status: "queued"` and
+`published`. A publication failure leaves the durable task queued and sets
+`published: false`. Duplicate receipt or changed scope returns 409; an uncertain
+commit returns 503 with `email_commit_unknown`. Preserve the delivery identifier
+on retries. No response implies that a worker has executed the task.

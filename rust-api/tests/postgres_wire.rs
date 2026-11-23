@@ -7354,6 +7354,23 @@ fn exercise_notification_dispatch(db: &Database, config: &codetether_api::postgr
     assert!(created.publication.is_err()); // The durable task survives a publication failure.
     assert_eq!(setup.query("SELECT tenant_id,metadata->>'resume_session_id' FROM tasks WHERE id=$1",&[Some(created.task.id())]).unwrap().rows,vec![vec![Some("nt".into()),Some("email-session".into())]]);
     assert!(matches!(receive("sender@example.test",to),Err(codetether_api::postgres::email_inbound::Error::Commit(_))));
+
+    let body=br#"{"delivery_id":"http-email-one","from":"sender@example.test","to":"task+email-session+email-ws@inbound.example.test","subject":"Re: continue","text":"Please continue"}"#;
+    let mut wire=format!("POST /v1/email/inbound HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",body.len()).into_bytes();
+    wire.extend_from_slice(body);
+    let mut http_request=codetether_api::http::read_request(&mut std::io::Cursor::new(wire)).unwrap();
+    let handle=|request:&Request|codetether_api::postgres::email_http::handle_with(&runtime,request,&now,&routing,&std::collections::BTreeMap::new());
+    let accepted=handle(&http_request);
+    assert_eq!(accepted.status,202);
+    let Value::Object(accepted)=codetether_api::json::parse(std::str::from_utf8(&accepted.body).unwrap()).unwrap() else {panic!("expected JSON response object")};
+    assert_eq!(accepted.get("status"),Some(&Value::String("queued".into())));
+    assert_eq!(accepted.get("published"),Some(&Value::Bool(false)));
+    assert_eq!(handle(&http_request).status,409);
+    http_request.method="GET".into();
+    assert_eq!(handle(&http_request).status,405);
+    assert!(runtime.handle(&http_request,&now).is_some());
+    http_request.method="POST".into();
     allowed.store(false,Ordering::SeqCst);
     assert!(matches!(receive("sender@example.test",to),Err(codetether_api::postgres::email_inbound::Error::Identity(_))));
+    assert_eq!(handle(&http_request).status,401);
 }
