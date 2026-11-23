@@ -214,8 +214,12 @@ receipt together (migration 112). It requires the native review admission,
 completed task/run, and a confirmed review publication matching the result and
 commit. A repeated admission returns the recorded task/run; competing reviews
 cannot exceed five admissions for a repository/PR/head. Authorization revocation
-or a failed commit rolls back the whole admission. The runtime still needs to
-fetch fresh proof and invoke this handoff, then handle fix completion.
+or a failed commit rolls back the whole admission. `Runtime::admit_github_fix` now reads a specific completed review, fetches a fresh
+same-repository open PR snapshot including head/base commits, and rechecks the
+local candidate and authorization around that read. A changed branch/head or
+invalid snapshot creates no task. Valid proof reaches atomic admission with
+fresh token and workspace checks. Replay returns the same task/run. Automatic
+candidate scheduling and fix completion handling remain unfinished.
 
 ## Agent provenance verifier
 

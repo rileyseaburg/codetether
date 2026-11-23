@@ -16673,6 +16673,7 @@ fn exercise_github_success<A:codetether_api::postgres::conversation_runtime::Aut
     assert!(matches!(github_review_completed::next(&runtime.database,binding,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
     exercise_github_completed_review(runtime,binding,token,credential,&completed);
     exercise_github_fix_admission(runtime,binding,&completed);
+    exercise_github_fix_runtime(runtime,binding,token,credential,&completed);
     assert!(github_review_completed::next(&runtime.database,binding,|_|Ok(())).unwrap().is_none());
 }
 
@@ -16881,4 +16882,34 @@ fn exercise_github_fix_admission<A:codetether_api::postgres::conversation_runtim
     assert_eq!(results.iter().filter(|r|r.created).count(),1);assert_eq!(results[0].task,results[1].task);assert_eq!(results[0].run,results[1].run);
     assert_eq!(c.query("SELECT t.status,r.status,t.metadata->>'workflow_stage',j.attempt::text FROM github_fix_admissions j JOIN tasks t ON t.id=j.task_id JOIN task_runs r ON r.id=j.run_id",&[]).unwrap().rows,vec![vec![Some("pending".into()),Some("queued".into()),Some("fix".into()),Some("1".into())]]);
     c.query("DELETE FROM task_runs WHERE id=$1",&[Some(&results[0].run)]).unwrap();c.query("DELETE FROM tasks WHERE id=$1",&[Some(&results[0].task)]).unwrap();c.batch("DELETE FROM github_fix_admissions").unwrap();
+}
+
+fn exercise_github_fix_runtime<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,binding:&codetether_api::postgres::github_inbox::Binding<'_>,
+    token:&codetether_api::github::installation_token::Token,credential:&codetether_api::http::Request,
+    completed:&codetether_api::postgres::github_review_completed::Completed,
+) {
+    use codetether_api::postgres::{github_publish::Gateway,github_fix_runtime::Outcome};
+    use std::io::BufRead;
+    let snapshot=|head:&str|format!(r#"{{"number":55,"title":"Fix","state":"open","merged":false,"head":{{"ref":"codetether/issue-42","sha":"{head}","repo":{{"full_name":"owner/repo"}}}},"base":{{"ref":"main","sha":"cccccccccccccccccccccccccccccccccccccccc","repo":{{"full_name":"owner/repo"}}}}}}"#);
+    let good=snapshot(&completed.head);
+    let responses=vec![snapshot(&"d".repeat(40)),good.replace("cccccccccccccccccccccccccccccccccccccccc","bad-sha"),good.clone(),good];
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    let server=std::thread::spawn(move||{
+        for body in responses {
+            let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();assert_eq!(line,"GET /repos/owner/repo/pulls/55 HTTP/1.1\r\n");
+            loop {line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n" {break}}
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let gateway=Gateway{address,token};
+    assert_eq!(runtime.admit_github_fix(binding,&gateway,&completed.task,credential).unwrap(),Outcome::Stale);
+    assert_eq!(runtime.admit_github_fix(binding,&gateway,&completed.task,credential).unwrap(),Outcome::Unverified);
+    let mut c=runtime.database.connect().unwrap();
+    assert_eq!(c.query("SELECT count(*)::text FROM github_fix_admissions",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    let Outcome::Admitted(admitted)=runtime.admit_github_fix(binding,&gateway,&completed.task,credential).unwrap() else {panic!("admitted")};assert!(admitted.created);
+    let Outcome::Admitted(replay)=runtime.admit_github_fix(binding,&gateway,&completed.task,credential).unwrap() else {panic!("replayed")};assert!(!replay.created);assert_eq!(replay.task,admitted.task);assert_eq!(replay.run,admitted.run);
+    server.join().unwrap();
+    c.query("DELETE FROM task_runs WHERE id=$1",&[Some(&admitted.run)]).unwrap();c.query("DELETE FROM tasks WHERE id=$1",&[Some(&admitted.task)]).unwrap();c.batch("DELETE FROM github_fix_admissions").unwrap();
 }

@@ -30,6 +30,37 @@ pub struct Proof {
     pub base_branch: String,
 }
 impl Client {
+    /// Current same-repository open PR snapshot, including both commit IDs.
+    pub fn pull_request_proof(
+        &self,
+        number: u64,
+        mut authorize: impl FnMut() -> Result<(), RemoteError>,
+    ) -> Result<Proof, Error> {
+        if number == 0 || number > i64::MAX as u64 {
+            return Err(Error::Invalid);
+        }
+        let snapshot = self
+            .read(&format!("{}/pulls/{number}", self.path), &mut authorize)
+            .map_err(Error::Remote)?;
+        let pr = checkout::Checkout::pull_request(&self.repository, number, &snapshot)
+            .map_err(|e| Error::Remote(RemoteError::Snapshot(e)))?;
+        let Some(Value::Object(base)) = snapshot.get("base") else {
+            return Err(Error::Mismatch);
+        };
+        let Some(Value::String(base_head)) = base.get("sha") else {
+            return Err(Error::Mismatch);
+        };
+        let base_head = checkout::sha(base_head).map_err(|_| Error::Mismatch)?;
+        authorize().map_err(Error::Remote)?;
+        Ok(Proof {
+            number,
+            url: format!("https://github.com/{}/pull/{number}", self.repository),
+            head: pr.head_sha,
+            base_head,
+            branch: pr.work_branch,
+            base_branch: pr.base_branch,
+        })
+    }
     pub fn verify_completion(
         &self,
         expected: &Expected<'_>,
