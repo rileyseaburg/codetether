@@ -85,25 +85,35 @@ Resources are automatically configured based on the `tier` value:
 
 ## Automatic Provisioning
 
-This chart is designed to be deployed automatically by the CodeTether provisioning service when a new user signs up. The provisioning flow:
+Automatic signup is handled by the Rust API's durable provisioning coordinator.
+It creates the account and tenant, provisions the Keycloak realm, configures DNS
+when enabled, and creates Kubernetes resources through the configured gateway.
+It records operation identities and reconciles incomplete work.
 
-1. **User signs up** → Creates Keycloak realm
-2. **Database tenant created** → Stores tenant metadata
-3. **Cloudflare DNS** → Creates CNAME record and tunnel ingress
-4. **Helm install** → Deploys this chart
+The native coordinator creates resources directly; it does not invoke this Helm
+chart. This chart remains available for operator-managed installations using the
+commands above. Configure automatic signup in the
+[native API settings](../../rust-api/README.md).
 
-### Programmatic Installation
+### Programmatic Registration
 
-```python
-from a2a_server.k8s_provisioning import k8s_provisioning_service
+For a local-password account, send the registration payload to the Rust API:
 
-result = await k8s_provisioning_service.provision_instance(
-    user_id="user-123",
-    tenant_id="4f5d33d4-...",
-    org_slug="riley-041b27",
-    tier="free",
-)
+```bash
+curl --fail-with-body "${API_URL}/v1/users/register" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: registration-example-001' \
+  --data-binary @signup.json
 ```
+
+`signup.json` contains `email`, `password`, and optional `first_name`, `last_name`
+and `referral_source`. Use a unique retry key per registration and reuse it with
+the same payload if the response is uncertain. The response contains the tenant
+and instance fields plus the actual `provisioning_status`. An account being
+created does not imply that its workspace is already ready.
+
+For Keycloak-only signup, use `/v1/tenants/signup` with `org_name`, `admin_email`,
+`admin_password` and `plan` instead.
 
 ## Upgrading
 

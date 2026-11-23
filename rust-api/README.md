@@ -7286,3 +7286,25 @@ The Python registration endpoint, its exclusive user-creation helpers and
 `a2a_server/provisioning_service.py` have been removed. Existing native
 Keycloak-only signup tests and local-registration-to-password-login tests pass
 through the same coordinator, including retained Vault bundles and retries.
+
+
+## Retired Python provisioning adapters
+
+The active Python `cloudflare_dns.py` and `k8s_provisioning.py` adapters have been
+removed after their last caller was replaced. Their responsibilities now map to:
+
+| Responsibility | Native implementation |
+| --- | --- |
+| Tenant CNAME and tunnel setup/removal | `cloudflare::{setup,remove}` |
+| Durable DNS setup and inspection | `postgres::tenant_dns` |
+| Namespace, workload, service and route provisioning | `postgres::tenant_instance_provisioning` |
+| Service accounts and copied image-pull secrets | `tenant_instance::{api,secret}` and `postgres::tenant_instance_resources` |
+| Scaling, suspension and resumption | `instance_scaling` and `postgres::admin_instance_control` |
+| Instance status | `postgres::admin_instances` |
+| UID-preconditioned namespace deletion | `postgres::admin_instance_delete` |
+
+Automatic native signup does not shell out to Helm. The tenant chart remains an
+operator-managed installation option; its README uses the native registration
+API instead of the deleted Python adapter. Cloudflare removal preserves other
+hosts, and namespace deletion uses the observed UID rather than deleting a
+replacement resource by name.
