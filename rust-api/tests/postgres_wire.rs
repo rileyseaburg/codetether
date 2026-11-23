@@ -9910,6 +9910,10 @@ fn exercise_playbook_admission<A:codetether_api::postgres::conversation_runtime:
         http::Response::json(200,&json::parse(body).unwrap())
     }).unwrap());
     let mut request=HttpRequest{method:"POST".into(),target:format!("{}conversion_spike",playbook_http::PREFIX),headers:vec![],body:vec![],trailers:vec![]};
+    let status_request=http::Request{method:"GET".into(),target:"/v1/proactive/orchestrator/status".into(),headers:vec![http::Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}],body:vec![],trailers:vec![]};
+    let read_status=||{let response=runtime.handle(&status_request,now).unwrap();assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));let Value::Object(body)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};body};
+    let status=read_status();assert_eq!(status["total_executions"],Value::from(0_u64));assert_eq!(status["last_execution"],Value::Null);assert_eq!(status["running"],Value::Bool(false));
+    assert_eq!(codetether_api::postgres::playbook_status::handle(&status_request,&Identity("viewer"),services(),now).status,403);
     assert_eq!(runtime.handle(&request,now).unwrap().status,401);
     assert_eq!(playbook_http::handle_with::<playbook_http::LocalExecutor>(&request,&Identity("viewer"),services(),now,|_|panic!("unauthorized factory")).status,403);
     request.method="GET".into();assert_eq!(playbook_http::handle_with::<playbook_http::LocalExecutor>(&request,&Identity("admin"),services(),now,|_|panic!("invalid method factory")).status,405);request.method="POST".into();
@@ -9924,6 +9928,15 @@ fn exercise_playbook_admission<A:codetether_api::postgres::conversation_runtime:
         if n<3 {assert_eq!(body["steps_completed"],Value::from(3_u64));let Value::String(id)=&body["id"]else{panic!()};ids.push(id.clone());}
     }
     assert_eq!(calls.load(Ordering::SeqCst),9);
+    let status=read_status();assert_eq!(status["total_executions"],Value::from(3_u64));assert_eq!(status["unfinished_runs"],Value::from(0_u64));
+    let Value::Object(today)=&status["executions_today"]else{panic!()};assert_eq!(today["conversion_spike"],Value::from(3_u64));
+    let Value::Object(last)=&status["last_execution"]else{panic!()};assert_eq!(last["status"],Value::String("completed".into()));assert_eq!(last["success"],Value::Bool(true));
+    conn.query("UPDATE marketing_playbook_runs SET status='running',result=NULL,started_at=NOW()+interval '1 day' WHERE id=$1",&[Some(&ids[0])]).unwrap();
+    let status=read_status();assert_eq!(status["unfinished_runs"],Value::from(1_u64));let Value::Object(last)=&status["last_execution"]else{panic!()};assert_eq!(last["id"],Value::String(ids[0].clone()));
+    conn.query("UPDATE marketing_playbook_runs SET status='completed',result=jsonb_build_object('large',repeat('x',1000000)) WHERE id=$1",&[Some(&ids[0])]).unwrap();
+    assert_eq!(runtime.handle(&status_request,now).unwrap().status,413);
+    conn.query("UPDATE marketing_playbook_runs SET result=NULL WHERE id=$1",&[Some(&ids[0])]).unwrap();
+
     assert_eq!(conn.query("SELECT count(*)::text FROM marketing_playbook_runs WHERE playbook='conversion_spike' AND status='completed'",&[]).unwrap().rows[0][0].as_deref(),Some("3"));
     for id in ids{
         let snapshot=format!("playbook:{id}:snapshot_funnel");

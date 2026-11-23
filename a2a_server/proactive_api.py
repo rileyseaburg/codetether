@@ -35,21 +35,3 @@ async def get_marketing_status():
         }
     except Exception:
         return {'running': False, 'enabled': False, 'last_report': None}
-
-
-# ============================================================================
-# Orchestrator Endpoints
-# ============================================================================
-
-
-@router.get('/orchestrator/status')
-async def get_orchestrator_status():
-    """Get marketing orchestrator status."""
-    try:
-        from .marketing_orchestrator import get_orchestrator
-        orch = get_orchestrator()
-        if not orch:
-            return {'running': False, 'enabled': False}
-        return orch.get_health()
-    except Exception:
-        return {'running': False, 'enabled': False}

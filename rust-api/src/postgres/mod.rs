@@ -610,3 +610,5 @@ pub mod playbook_admission;
 pub mod playbook_execution;
 
 pub mod playbook_http;
+
+pub mod playbook_status;

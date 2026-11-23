@@ -1792,5 +1792,15 @@ storage errors return 503 with `run_id` for inspection, not an automatic retry.
 The direct snapshot action persists a report under a stable run/step snapshot ID.
 Local integration fixtures exercise the full conversion-spike sequence and daily
 cap; no production advertising or video services were invoked. Python event-driven
-orchestration and its status endpoint remain until their native replacements are
-connected.
+orchestration remains until its native event source is connected.
+
+
+`GET /v1/proactive/orchestrator/status` now reads native durable runs and UTC-day
+admission counters under OPA `admin:access`. It preserves `total_executions`,
+`executions_today` and `last_execution`, adding the saved run status and an
+`unfinished_runs` count for admitted, running or uncertain records. Counts include
+admissions, not just successful completions. `running:false` with
+`execution_mode:request` describes the native execution model; a stored running
+record does not prove that a worker is alive. `enabled` reflects the feature flag,
+not gateway connectivity. Oversized results fail with 413, database failures with
+503. The Python status endpoint and process-local health summary are removed.

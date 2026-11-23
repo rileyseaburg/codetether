@@ -451,18 +451,6 @@ class MarketingOrchestrator:
         except Exception:
             pass
 
-    def get_health(self) -> Dict[str, Any]:
-        return {
-            'running': self._running,
-            'enabled': ORCHESTRATOR_ENABLED,
-            'total_executions': self._total_executions,
-            'executions_today': dict(self._executions_today),
-            'last_execution': (
-                self._last_execution.to_dict() if self._last_execution else None
-            ),
-        }
-
-
 # ============================================================================
 # Global instance management
 # ============================================================================

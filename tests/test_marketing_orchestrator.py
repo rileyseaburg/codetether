@@ -51,12 +51,6 @@ class TestOrchestratorLifecycle:
         await orch.stop()
         assert orch._running is False
 
-    def test_get_health(self):
-        orch = MarketingOrchestrator()
-        health = orch.get_health()
-        assert health['running'] is False
-        assert health['total_executions'] == 0
-
     def test_playbook_result_to_dict(self):
         result = PlaybookResult('test_playbook', {'key': 'value'})
         d = result.to_dict()
