@@ -15,6 +15,39 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
+## Loop lifecycle integration checkpoint (2026-11-23)
+
+At implementation commit `3b7311e3`, both reproducible full check commands pass:
+
+- `./rust-api/check.sh check`: 294 tests passed, zero failed, 12 PostgreSQL
+  tests intentionally ignored. Strict all-target Clippy and the offline
+  dependency guard pass. The crate still has no third-party normal, build,
+  or development dependencies.
+- `./rust-api/check.sh postgres`: all 12 isolated PostgreSQL tests passed
+  (five schema tests and seven transport/runtime tests).
+
+The shared runtime now owns authorized loop polling and uses its existing
+persona-scoped worker notification path. Loop task/iteration creation and
+dispatch audit records commit atomically. The native maintenance worker
+handles daily budgets, missed completion feedback, and stale orphan iterations.
+Terminal task changes settle pending audit outcomes within their transaction;
+transient retries retain pending outcomes. Tests cover concurrent polling,
+bounded recovery, locked rows, tenant separation, commit failures, preserved
+costs, and actual event-stream delivery. The large PostgreSQL runtime test
+contains these checks; the top-level test count is not the number of scenarios.
+
+This is a component integration checkpoint, not a completed migration.
+Source inspection still finds 251 Python application files, Python startup in
+`make dev`, and probe-only routing in the standalone Rust executable.
+Production Keycloak/SPIFFE verification, the TLS/system-service boundary,
+standalone service startup, real worker/UI cutover, remaining integrations,
+and retirement of the Python runtime remain required. The identity used by
+the shared-runtime fixture is synthetic.
+
+The check commands use disposable databases and the current worktree's SQL
+migrations, including pre-existing migration edits outside this checkpoint
+commit. They do not test against or modify the application database.
+
 ## Full integration checkpoint (2026-11-22)
 
 At implementation commit `fb84809b`, both reproducible check commands pass:
