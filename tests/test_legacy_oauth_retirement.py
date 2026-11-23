@@ -25,9 +25,13 @@ def test_legacy_oauth_token_is_rejected_without_keycloak_fallback(monkeypatch):
     assert error.value.detail == 'Legacy OAuth issuer retired'
 
 
-def test_remaining_local_token_helper_still_decodes_its_own_tokens(monkeypatch):
+def test_remaining_decoder_accepts_a_legacy_local_token(monkeypatch):
     monkeypatch.setattr(user_auth, 'JWT_SECRET', 'test-only-retirement-key-32-bytes-long')
-    token, _ = user_auth.create_access_token('local-user', 'local@example.test')
+    token = jwt.encode(
+        {'sub': 'local-user', 'email': 'local@example.test', 'type': 'access', 'exp': 4102444800},
+        user_auth.JWT_SECRET,
+        algorithm='HS256',
+    )
     assert user_auth.decode_access_token(token)['sub'] == 'local-user'
 
 

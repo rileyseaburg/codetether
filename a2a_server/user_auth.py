@@ -1,4 +1,4 @@
-"""Legacy authentication and usage helpers for Python callers.
+"""Legacy credential-verification helpers for Python callers.
 
 Account registration, login, profile, API-key management and password reset are
 implemented by the native Rust API. Remove these helpers as callers migrate.
@@ -8,11 +8,11 @@ import os
 import hashlib
 import secrets
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Optional, Dict, Any, List
 
 from jose import jwt, JWTError
-from fastapi import APIRouter, HTTPException, Depends, Request
+from fastapi import HTTPException, Depends, Request
 from fastapi.security import (
     HTTPBearer,
     HTTPAuthorizationCredentials,
@@ -25,7 +25,6 @@ logger = logging.getLogger(__name__)
 # JWT Configuration
 JWT_SECRET = os.environ.get('JWT_SECRET', secrets.token_urlsafe(32))
 JWT_ALGORITHM = 'HS256'
-JWT_EXPIRATION_HOURS = int(os.environ.get('JWT_EXPIRATION_HOURS', '24'))
 
 # Keycloak Configuration (for validating Keycloak-issued tokens)
 KEYCLOAK_ISSUER = os.environ.get(
@@ -39,9 +38,6 @@ _keycloak_jwks_client = None
 # Security
 security = HTTPBearer(auto_error=False)
 
-router = APIRouter(prefix='/v1/users', tags=['User Authentication'])
-
-
 def hash_api_key(key: str) -> str:
     """Hash an API key using SHA256."""
     return hashlib.sha256(key.encode('utf-8')).hexdigest()
@@ -50,27 +46,6 @@ def hash_api_key(key: str) -> str:
 # ========================================
 # JWT Token Management
 # ========================================
-
-
-def create_access_token(
-    user_id: str, email: str, expires_delta: Optional[timedelta] = None
-) -> tuple[str, datetime]:
-    """Create a JWT access token."""
-    if expires_delta is None:
-        expires_delta = timedelta(hours=JWT_EXPIRATION_HOURS)
-
-    expires_at = datetime.utcnow() + expires_delta
-
-    payload = {
-        'sub': user_id,
-        'email': email,
-        'type': 'access',
-        'exp': expires_at,
-        'iat': datetime.utcnow(),
-    }
-
-    token = jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
-    return token, expires_at
 
 
 def decode_access_token(token: str) -> Dict[str, Any]:
@@ -550,49 +525,3 @@ async def get_user_by_id(user_id: str) -> Optional[Dict[str, Any]]:
     async with pool.acquire() as conn:
         row = await conn.fetchrow('SELECT * FROM users WHERE id = $1', user_id)
         return dict(row) if row else None
-
-
-async def increment_task_usage(user_id: str) -> bool:
-    """Increment user's task usage. Returns True if within limit."""
-    pool = await get_pool()
-    if not pool:
-        return False
-
-    async with pool.acquire() as conn:
-        # Atomic increment and check
-        result = await conn.fetchrow(
-            """
-            UPDATE users
-            SET tasks_used_this_month = tasks_used_this_month + 1,
-                updated_at = NOW()
-            WHERE id = $1
-            RETURNING tasks_used_this_month, tasks_limit
-        """,
-            user_id,
-        )
-
-        if result:
-            return result['tasks_used_this_month'] <= result['tasks_limit']
-        return False
-
-
-# ========================================
-# Usage Tracking Middleware
-# ========================================
-
-
-async def check_usage_limit(
-    user: Dict[str, Any] = Depends(require_user),
-) -> Dict[str, Any]:
-    """Check if user is within their usage limit."""
-    if user['tasks_used_this_month'] >= user['tasks_limit']:
-        raise HTTPException(
-            status_code=429,
-            detail={
-                'error': 'Usage limit exceeded',
-                'used': user['tasks_used_this_month'],
-                'limit': user['tasks_limit'],
-                'message': 'Upgrade to Pro for unlimited tasks',
-            },
-        )
-    return user

@@ -60,7 +60,6 @@ from .email_inbound import email_router
 from .email_api import email_api_router
 from .tenant_middleware import TenantContextMiddleware
 from .policy_middleware import PolicyAuthorizationMiddleware
-from .user_auth import router as user_auth_router
 from .okr_api import okr_router
 
 try:
@@ -474,10 +473,6 @@ class A2AServer:
 
         self.app.include_router(forgejo_webhook_router)
         logger.info('Forgejo webhook route mounted at /v1/webhooks/forgejo')
-
-        # Include user authentication and billing routes (mid-market individual users)
-        self.app.include_router(user_auth_router)
-        logger.info('User auth API router mounted at /v1/users')
 
         # Mount static files for analytics.js and other assets
         import os

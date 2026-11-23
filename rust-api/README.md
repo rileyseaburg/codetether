@@ -7890,7 +7890,7 @@ client-metadata or dynamic-registration support it does not implement.
 
 Verification includes native retired-route responses, no credential redirects,
 Python rejection of correctly signed legacy issuer tokens without a Keycloak
-fallback, preservation of the remaining local-token helper, and middleware
+fallback, preservation of legacy local-token decoding, and middleware
 challenge generation without importing the deleted issuer module.
 The policy-middleware change also includes the existing workspace cleanup of a
 malformed duplicated block in the committed Python module. The full middleware
@@ -7921,3 +7921,20 @@ non-invocation of tool handlers when scope or role authorization fails. The
 synthetic transport fixture explicitly represents a first-party test credential;
 signed Keycloak audience checks remain covered by their dedicated integration
 fixtures.
+
+
+## Removed unused Python user-auth helpers
+
+The Python users router is now removed from `user_auth.py` and server startup;
+all of its routes had already moved to native handlers. The module remains only
+for credential-verification dependencies of Python endpoints that have not yet
+migrated. Its unused `create_access_token`, `increment_task_usage`, and
+`check_usage_limit` helpers are deleted, along with issuance-only configuration
+and imports. Repository searches found no application callers of these helpers;
+the sole test caller of issuance now constructs its legacy decoding fixture
+independently. Native local-token issuance remains in Rust.
+
+Removing the unused quota helpers does not introduce quota enforcement at a new
+request boundary or change stored usage counters. Remaining task-accounting
+requirements must be verified during the broader cutover. Existing Keycloak
+normalization and legacy decoding/rejection tests still pass.
