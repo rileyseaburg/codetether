@@ -1023,28 +1023,6 @@ async def delete_ralph_run(run_id: str):
     return {'status': 'deleted', 'run_id': run_id}
 
 
-@ralph_router.get('/runs/{run_id}/logs')
-async def get_ralph_run_logs(
-    run_id: str,
-    since: Optional[str] = None,
-    limit: int = 100,
-):
-    """Get logs for a Ralph run.
-
-    Use 'since' timestamp to get only new logs (for polling).
-    """
-    db_run = await db.db_get_ralph_run(run_id)
-    if not db_run:
-        raise HTTPException(status_code=404, detail='Ralph run not found')
-
-    logs = db_run.get('logs') or []
-
-    if since:
-        logs = [log for log in logs if log.get('timestamp', '') > since]
-
-    return logs[-limit:]
-
-
 @ralph_router.get('/runs/{run_id}/stream')
 async def stream_ralph_run(run_id: str):
     """Stream real-time updates for a Ralph run via Server-Sent Events.

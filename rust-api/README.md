@@ -5330,3 +5330,17 @@ legacy adoption, absent Jobs, rejected heads, malformed-task isolation,
 foreign-tenant exclusion, revoked credentials, lost comment recovery and
 Temporal retries with the same request ID/run. The remaining Python routing
 adapter and GitHub terminal hooks retain their regression tests.
+
+### Ralph run logs
+
+`GET /v1/ralph/runs/{run_id}/logs` is served by the Rust runtime. It requires
+an authenticated tenant and OPA `ralph:read` permission. Missing, unowned and
+other-tenant runs return 404. The response remains a JSON array in stored order,
+filtered by the exclusive `since` timestamp string before taking the last
+`limit` entries (default 100, range 1–1000). This preserves the legacy polling
+comparison; it does not reinterpret stored timestamps in another timezone.
+Unknown or duplicate query parameters, invalid encoding and request bodies
+return 422. Malformed stored logs fail closed; records above 900,000 encoded
+bytes return 413. Responses are not cacheable. Ralph execution and its legacy
+aggregate SSE stream are separate migration work; this endpoint does not start
+or advance a run.

@@ -2388,6 +2388,7 @@ fn exercise_conversation_runtime(
     exercise_stuck_recovery(db,&mut runtime,now);
     exercise_task_requeue(db,&runtime,now);
     exercise_stuck_tasks(db,&runtime,now);
+    exercise_ralph_logs(db,&runtime,now);
     exercise_knative_cleanup(db,&runtime,now);
     exercise_knative_cleanup_cycle(db,&mut runtime,now);
     exercise_agent_trigger_journal(db,&runtime);
@@ -18311,4 +18312,28 @@ fn task_output_lock_ordering_and_snapshot_consistency() {
             .rows,
         vec![vec![Some("0".into())]]
     );
+}
+
+fn exercise_ralph_logs<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+ use codetether_api::{http::Request,json::{self,Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{ralph_logs,loop_http::Services}};
+ struct Identity(&'static str);
+ impl IdentityVerifier for Identity {fn verify(&self)->Result<Object,AccessError>{Ok(Object::from([("user_id".into(),Value::String("log-user".into())),("tenant_id".into(),Value::String("t1".into())),("roles".into(),Value::Array(vec![Value::String("viewer".into())])),("auth_source".into(),Value::String(if self.0=="unscoped-key" {"api_key"} else {"keycloak"}.into()))]))}}
+ let mut c=db.connect();
+ c.batch(r#"INSERT INTO ralph_runs(id,tenant_id,prd,logs) VALUES('logs-owned','t1','{}','[{"timestamp":"2026-01-01","message":"first"},{"timestamp":"2026-01-02","message":"second"},{"timestamp":"2026-01-03","message":"third"}]'),('logs-foreign','t2','{}','[{"message":"secret"}]'),('logs-unowned',NULL,'{}','[]')"#).unwrap();
+ let request=|id:&str,q:&str|Request{method:"GET".into(),target:format!("/v1/ralph/runs/{id}/logs{q}"),headers:vec![],body:vec![],trailers:vec![]};
+ let call=|id:&str,q:&str,role|ralph_logs::handle(&request(id,q),&Identity(role),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles});
+ assert_eq!(runtime.handle(&request("logs-owned",""),now).unwrap().status,401);
+ let r=call("logs-owned","?since=2026-01-01&limit=1","viewer");
+ assert_eq!(r.status,200,"{}",String::from_utf8_lossy(&r.body));
+ assert_eq!(json::parse(std::str::from_utf8(&r.body).unwrap()).unwrap(),json::parse(r#"[{"timestamp":"2026-01-03","message":"third"}]"#).unwrap());
+ assert_eq!(call("logs-owned","?since=9999","viewer").body,b"[]");
+ for id in ["logs-foreign","logs-unowned","missing"]{assert_eq!(call(id,"","viewer").status,404);}
+ assert_eq!(call("logs-owned","","unscoped-key").status,403);
+ for q in ["?limit=0","?limit=1001","?limit=-1","?limit=1&limit=2","?tenant_id=t2","?since=%00","?since=%xx"]{assert_eq!(call("logs-owned",q,"viewer").status,422,"{q}");}
+ let mut r=request("logs-owned","");r.method="POST".into();assert_eq!(ralph_logs::handle(&r,&Identity("viewer"),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles}).status,405);
+ c.batch("UPDATE ralph_runs SET logs='{}' WHERE id='logs-owned'").unwrap();
+ assert_eq!(call("logs-owned","","viewer").status,503);
+ c.batch("UPDATE ralph_runs SET logs=jsonb_build_array(jsonb_build_object('message',repeat('x',900001))) WHERE id='logs-owned'").unwrap();
+ assert_eq!(call("logs-owned","","viewer").status,413);
+ c.batch("DELETE FROM ralph_runs WHERE id IN ('logs-owned','logs-foreign','logs-unowned')").unwrap();
 }
