@@ -20396,6 +20396,7 @@ fn exercise_user_api_keys(db:&Database,config:&codetether_api::postgres::usage::
     let Value::Object(key)=json::parse(std::str::from_utf8(&created.body).unwrap()).unwrap()else{panic!()};
     let Value::String(raw)=&key["key"]else{panic!()};let Value::String(id)=&key["id"]else{panic!()};
     assert!(raw.starts_with("ct_"));assert_eq!(raw.len(),46);
+    exercise_api_key_authentication(db,config,raw,id);
     let saved=c.query("SELECT key_hash=encode(digest($1,'sha256'),'hex'),key_prefix=left($1,11),expires_at>clock_timestamp()+interval '6 days',scopes::text FROM api_keys WHERE id=$2",&[Some(raw),Some(id)]).unwrap();
     assert_eq!(saved.rows[0],vec![Some("t".into()),Some("t".into()),Some("t".into()),Some("{tasks:read,tasks:write}".into())]);
     let list=call("GET",user_api_keys::PATH,"",&identity("profile-tenant",false));assert_eq!(list.status,200);let body=String::from_utf8(list.body).unwrap();assert!(!body.contains(raw));assert!(!body.contains("key_hash"));assert!(body.contains(id));
@@ -20419,4 +20420,33 @@ fn exercise_user_api_keys(db:&Database,config:&codetether_api::postgres::usage::
     assert_eq!(call("DELETE",&path,"",&identity("profile-tenant",false)).status,200);
     assert_eq!(c.query("SELECT status FROM api_keys WHERE id=$1",&[Some(id)]).unwrap().rows[0][0].as_deref(),Some("revoked"));
     assert_eq!(call("DELETE","/v1/users/api-keys/missing","",&identity("profile-tenant",false)).status,404);
+}
+
+
+fn exercise_api_key_authentication(db:&Database,config:&codetether_api::postgres::usage::Config,raw:&str,key_id:&str){
+    use codetether_api::{http::{Request,Header},json::{self,Value},postgres::{authentication::Authentication,keycloak_auth::KeycloakAuthentication,conversation_runtime::Authenticate},policy::access::IdentityVerifier,identity::keycloak_verify::TrustedIssuer,protocol::rpc::tasks::AccessError,conversations::worker_sync};
+    use std::sync::Arc;
+    let Value::Object(fixture)=json::parse(include_str!("fixtures/keycloak-http.json")).unwrap()else{panic!()};
+    let issuer=TrustedIssuer::new("https://keycloak.example/realms/test".into(),"test".into(),["test-api".into()].into(),json::encode(&fixture["jwks"]),4102444800).unwrap();
+    let auth=Authentication{users:Arc::new(KeycloakAuthentication::new(issuer,config.clone())),workloads:None};
+    let request=|token:&str|Request{method:"GET".into(),target:"/v1/users/me".into(),headers:vec![Header{name:"authorization".into(),value:format!("Bearer {token}").into_bytes()},Header{name:"x-tenant-id".into(),value:b"foreign".to_vec()}],trailers:vec![],body:vec![]};
+    let identity=auth.authenticate(&request(raw)).unwrap();
+    let context=identity.verify().unwrap();assert_eq!(context["user_id"],Value::String("profile-user".into()));assert_eq!(context["tenant_id"],Value::String("profile-tenant".into()));assert_eq!(context["auth_source"],Value::String("api_key".into()));assert!(!json::encode(&Value::Object(context)).contains(raw));
+    assert!(matches!(worker_sync::IdentityVerifier::verify_worker(&identity),Err(worker_sync::Error::Forbidden)));
+    assert!(matches!(worker_sync::IdentityVerifier::verify_worker_stream(&identity),Err(worker_sync::Error::Forbidden)));
+    let mut c=db.connect();assert_eq!(c.query("SELECT last_used_at IS NOT NULL FROM api_keys WHERE id=$1",&[Some(key_id)]).unwrap().rows[0][0].as_deref(),Some("t"));
+    c.query("UPDATE api_keys SET scopes=ARRAY['users:profile'] WHERE id=$1",&[Some(key_id)]).unwrap();
+    assert_eq!(identity.verify().unwrap()["scopes"],Value::Array(vec![Value::String("users:profile".into())]));
+    c.query("UPDATE api_keys SET status='revoked' WHERE id=$1",&[Some(key_id)]).unwrap();assert!(matches!(identity.verify(),Err(AccessError::Unauthenticated)));assert!(matches!(auth.authenticate(&request(raw)),Err(AccessError::Unauthenticated)));
+    c.query("UPDATE api_keys SET status='active',expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",&[Some(key_id)]).unwrap();assert!(matches!(identity.verify(),Err(AccessError::Unauthenticated)));
+    c.query("UPDATE api_keys SET expires_at=clock_timestamp()+interval '7 days' WHERE id=$1",&[Some(key_id)]).unwrap();
+    c.batch("UPDATE users SET status='suspended' WHERE id='profile-user'").unwrap();assert!(matches!(identity.verify(),Err(AccessError::Unauthenticated)));
+    c.batch("UPDATE users SET status='active',tenant_id='foreign-tenant' WHERE id='profile-user'").unwrap();assert!(matches!(identity.verify(),Err(AccessError::Unauthenticated)));
+    c.batch("UPDATE users SET tenant_id='profile-tenant' WHERE id='profile-user'").unwrap();
+    c.query("INSERT INTO api_keys(id,user_id,name,key_hash,key_prefix) SELECT 'duplicate-hash',user_id,'duplicate',key_hash,key_prefix FROM api_keys WHERE id=$1",&[Some(key_id)]).unwrap();assert!(matches!(auth.authenticate(&request(raw)),Err(AccessError::Unauthenticated)));
+    c.batch("DELETE FROM api_keys WHERE id='duplicate-hash'").unwrap();
+    c.query("UPDATE api_keys SET scopes=ARRAY['tasks:read','tasks:write'] WHERE id=$1",&[Some(key_id)]).unwrap();
+    assert!(identity.verify().is_ok());
+    assert!(matches!(auth.authenticate(&request("ct_short")),Err(AccessError::Unauthenticated)));
+    let mut ambiguous=request(raw);ambiguous.headers.push(ambiguous.headers[0].clone());assert!(matches!(auth.authenticate(&ambiguous),Err(AccessError::Unauthenticated)));
 }

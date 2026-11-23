@@ -31,6 +31,7 @@ pub mod tenant_http;
 pub mod tenant_admin;
 pub mod user_profile;
 pub mod user_api_keys;
+pub mod api_key_auth;
 pub mod password_reset;
 pub mod password_reset_worker;
 pub mod password_reset_delivery;

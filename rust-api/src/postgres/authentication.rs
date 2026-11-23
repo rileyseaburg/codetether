@@ -20,12 +20,20 @@ pub struct Authentication {
 }
 pub enum Identity {
     User(AuthenticatedUser),
+    ApiKey(super::api_key_auth::AuthenticatedKey),
     Workload(AuthenticatedWorkload),
 }
 impl Authenticate for Authentication {
     type Identity = Identity;
     fn authenticate(&self, request: &Request) -> Result<Identity, AccessError> {
         let raw = bearer(request)?;
+        if raw.starts_with("ct_") {
+            return super::api_key_auth::AuthenticatedKey::authenticate(
+                self.users.database.clone(),
+                raw,
+            )
+            .map(Identity::ApiKey);
+        }
         // This only routes a credential; it does not authenticate its claims.
         let parsed = UnverifiedToken::parse(raw)
             .or_else(|_| UnverifiedToken::parse_svid(raw))
@@ -46,6 +54,7 @@ impl IdentityVerifier for Identity {
     fn verify(&self) -> Result<Object, AccessError> {
         match self {
             Self::User(user) => user.verify(),
+            Self::ApiKey(key) => key.verify(),
             Self::Workload(workload) => workload.verify(),
         }
     }
@@ -54,12 +63,14 @@ impl worker_sync::IdentityVerifier for Identity {
     fn verify_worker(&self) -> Result<worker_sync::WorkerIdentity, worker_sync::Error> {
         match self {
             Self::User(user) => user.verify_worker(),
+            Self::ApiKey(_) => Err(worker_sync::Error::Forbidden),
             Self::Workload(workload) => workload.verify_worker(),
         }
     }
     fn verify_worker_stream(&self) -> Result<worker_sync::StreamIdentity, worker_sync::Error> {
         match self {
             Self::User(user) => user.verify_worker_stream(),
+            Self::ApiKey(_) => Err(worker_sync::Error::Forbidden),
             Self::Workload(workload) => workload.verify_worker_stream(),
         }
     }

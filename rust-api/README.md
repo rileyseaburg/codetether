@@ -7187,7 +7187,19 @@ rolls back creation or revocation. A lost commit acknowledgement reports an
 uncertain outcome without retrying credential creation.
 
 The replaced Python API-key management routes and their request/response models
-are removed. Native production credential selection still accepts Keycloak and
-SPIFFE only; accepting these database API keys is a remaining authentication
-migration task. The management integration test injects verified identities and
-does not claim end-to-end API-key authentication coverage.
+are removed. Production credential selection recognizes `ct_` bearer keys before
+JWT parsing and authenticates them against the database. The integration test
+passes a newly minted credential through this selector and checks live expiry,
+revocation, suspension, scope changes, duplicate hashes and tenant reassignment.
+
+`postgres::api_key_auth` keeps a SHA-256 digest rather than the raw credential in
+its request identity. Every authorization check reads current key and user state;
+key ID, owner and tenant are pinned for that request. Last-used time is recorded
+at authentication, while subsequent checks are read-only so they do not block
+an operation that is revoking its own credential. Missing, expired, revoked,
+ambiguous or suspended credentials fail authentication. Database failures fail
+closed. API keys cannot impersonate SPIFFE workers or enter worker streams.
+
+The Python verification helper remains temporarily because Python endpoints and
+Keycloak middleware still import it. It can be removed with those remaining
+callers; native authentication does not invoke it.

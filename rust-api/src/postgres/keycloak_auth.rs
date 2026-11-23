@@ -12,7 +12,7 @@ use crate::{
 
 pub struct KeycloakAuthentication {
     issuer: TrustedIssuer,
-    database: Config,
+    pub(super) database: Config,
 }
 /// Request-scoped user context; no public constructor and no bearer credential.
 pub struct AuthenticatedUser {
