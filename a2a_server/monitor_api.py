@@ -5197,11 +5197,6 @@ async def list_sessions(
     return _paginate_sessions([], 'database')
 
 
-class SessionSyncRequest(BaseModel):
-    """Request model for syncing sessions from a worker."""
-
-    worker_id: str
-    sessions: List[Dict[str, Any]]
 
 
 class ExternalSessionIngestRequest(BaseModel):
@@ -5439,63 +5434,6 @@ async def ingest_external_session(
     }
 
 
-@agent_router_alias.post('/workspaces/{workspace_id}/sessions/sync')
-async def sync_sessions(workspace_id: str, request: SessionSyncRequest):
-    """Receive synced sessions from a worker.
-
-    This endpoint accepts session data from workers and persists it to PostgreSQL
-    and Redis. It does NOT require the workspace to exist in the in-memory bridge -
-    workers can sync sessions for any workspace_id they manage.
-    """
-    # Store the synced sessions
-    _worker_sessions[workspace_id] = request.sessions
-
-    # Best-effort persist to PostgreSQL (primary persistence)
-    for session_data in request.sessions:
-        try:
-            created_at = _normalize_iso_timestamp(
-                session_data.get('created_at') or session_data.get('created')
-            )
-            updated_at = _normalize_iso_timestamp(
-                session_data.get('updated_at') or session_data.get('updated')
-            )
-            await db.db_upsert_session(
-                {
-                    'id': session_data.get('id'),
-                    'workspace_id': workspace_id,
-                    'project_id': session_data.get('project_id'),
-                    'directory': session_data.get('directory'),
-                    'title': session_data.get('title'),
-                    'version': session_data.get('version'),
-                    'summary': session_data.get('summary', {}),
-                    'created_at': created_at,
-                    'updated_at': updated_at,
-                }
-            )
-        except Exception as e:
-            logger.debug(f'Failed to persist session to PostgreSQL: {e}')
-
-    # Best-effort persist to Redis (if configured) so sessions survive restarts / replicas.
-    redis_client = await _get_redis_client()
-    if redis_client is not None:
-        try:
-            await redis_client.set(
-                _redis_key_worker_sessions(workspace_id),
-                json.dumps(
-                    {
-                        'worker_id': request.worker_id,
-                        'updated_at': datetime.utcnow().isoformat(),
-                        'sessions': request.sessions,
-                    }
-                ),
-            )
-        except Exception as e:
-            logger.debug(f'Failed to persist worker sessions to Redis: {e}')
-
-    logger.info(
-        f'Synced {len(request.sessions)} sessions for workspace {workspace_id} from worker {request.worker_id}'
-    )
-    return {'success': True, 'sessions_count': len(request.sessions)}
 
 
 

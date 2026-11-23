@@ -1124,7 +1124,7 @@ fn exercise_runtime_authentication(tcp: bool, scram: bool) {
             writes: &mut store,
             usage: &usage,
         };
-        let mut request = Request { method: "POST".into(), target: "/v1/agent/workspaces/w1/sessions/sync".into(), headers: vec![], trailers: vec![], body: br#"{"worker_id":"worker-two","sessions":[{"id":"native-http-sync","title":"Worker snapshot"}]}"#.to_vec() };
+        let mut request = Request { method: "POST".into(), target: "/v1/agent/workspaces/w1/sessions/sync".into(), headers: vec![], trailers: vec![], body: br#"{"worker_id":"worker-two","sessions":[{"id":"native-http-sync","title":"Worker snapshot","directory":"/one"}]}"#.to_vec() };
         let response = endpoint.handle(&request, &now).unwrap();
         assert_eq!(
             response.status,
@@ -1137,6 +1137,19 @@ fn exercise_runtime_authentication(tcp: bool, scram: bool) {
                 .headers
                 .contains(&("Cache-Control".into(), "no-store".into()))
         );
+        request.body = br#"{"worker_id":"worker-two","sessions":[{"id":"native-http-sync","title":"Updated snapshot","directory":"/changed","summary":{"completed":true}}]}"#.to_vec();
+        for _ in 0..2 {
+            assert_eq!(endpoint.handle(&request,&now).unwrap().status,200);
+        }
+        assert_eq!(setup.query("SELECT title,directory,summary->>'completed' FROM sessions WHERE id='native-http-sync'",&[]).unwrap().rows,vec![vec![Some("Updated snapshot".into()),Some("/one".into()),Some("true".into())]]);
+        request.body = br#"{"worker_id":"worker-one","sessions":[{"id":"forged-session-sync","title":"denied"}]}"#.to_vec();
+        assert_eq!(endpoint.handle(&request,&now).unwrap().status,403);
+        assert_eq!(setup.query("SELECT count(*)::text FROM sessions WHERE id='forged-session-sync'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+        setup.batch("INSERT INTO sessions(id,workspace_id,tenant_id,title) VALUES ('foreign-session-sync','w2','t2','Original')").unwrap();
+        request.body = br#"{"worker_id":"worker-two","sessions":[{"id":"foreign-session-sync","title":"Overwrite"}]}"#.to_vec();
+        assert_eq!(endpoint.handle(&request,&now).unwrap().status,403);
+        assert_eq!(setup.query("SELECT title,tenant_id FROM sessions WHERE id='foreign-session-sync'",&[]).unwrap().rows,vec![vec![Some("Original".into()),Some("t2".into())]]);
+        setup.batch("DELETE FROM sessions WHERE id='foreign-session-sync'").unwrap();
         request.target = "/v1/agent/workspaces/w1/sessions/native-http-sync/messages/sync".into();
         request.body = br#"{"worker_id":"worker-two","messages":[{"id":"native-http-message","role":"user","content":"Synced over HTTP"}]}"#.to_vec();
         assert_eq!(endpoint.handle(&request, &now).unwrap().status, 200);

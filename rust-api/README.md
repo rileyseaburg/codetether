@@ -1226,3 +1226,12 @@ verifies one ledger entry and one prepaid deduction. Existing tests cover
 billing outages without losing the persisted message, forged workers, token
 normalization, conflicting replays, and transaction failure behavior. The
 remaining Python `token_billing.py` contains only legacy Stripe reporting.
+
+The Python worker session-sync route and request model are removed. Native
+`POST /v1/agent/workspaces/{workspace}/sessions/sync` persists sessions only
+for the verified worker assignment and rejects attempts to overwrite a session
+owned by another tenant/workspace. Replays update title, version, and summary
+while preserving the original directory/project metadata, matching the existing
+upsert contract. PostgreSQL integration checks cover those updates and rejected
+worker/tenant forgeries. Native readers use PostgreSQL as the durable source;
+this route does not require the legacy in-memory bridge or Redis snapshots.
