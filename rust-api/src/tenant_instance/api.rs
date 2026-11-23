@@ -1,5 +1,6 @@
 //! Single-attempt writes and read-only reconciliation. The caller must durably
 //! journal each resource before creation and retain its Prepared intent on retry.
+pub mod readiness;
 use super::{Config, Scope, Tier};
 use crate::{
     http::client::LocalClient,
@@ -117,6 +118,15 @@ impl Prepared {
         client: &LocalClient,
         mut authorize: impl FnMut() -> bool,
     ) -> Result<Option<Receipt>, Error> {
+        self.read(client, &mut authorize)?
+            .map(|value| self.verify(&value))
+            .transpose()
+    }
+    fn read(
+        &self,
+        client: &LocalClient,
+        authorize: &mut impl FnMut() -> bool,
+    ) -> Result<Option<Value>, Error> {
         if !authorize() {
             return Err(Error::Forbidden);
         }
@@ -128,7 +138,8 @@ impl Prepared {
         }
         let value = parse(&response.body)?;
         if response.status == 200 {
-            return self.verify(&value).map(Some);
+            self.verify(&value)?;
+            return Ok(Some(value));
         }
         if response.status == 404 && self.missing(&value) {
             return Ok(None);

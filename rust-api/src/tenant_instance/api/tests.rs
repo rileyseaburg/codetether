@@ -167,3 +167,48 @@ fn canonical_cpu_is_accepted_but_configuration_changes_are_not() {
         &mut Vec::new()
     ));
 }
+
+#[test]
+fn observations_are_owned_authorized_and_do_not_write() {
+    use super::readiness::State;
+    let resources = prepared();
+    for index in [1, 3] {
+        let p = &resources[index];
+        let observe = |client: &LocalClient| {
+            if index == 1 {
+                p.rollout(client, || true)
+            } else {
+                p.route_acceptance(client, "example.test/controller", || true)
+            }
+        };
+        serve("GET", &p.path, 200, json::encode(&confirmed(p)), |c| {
+            let observed = observe(c).unwrap().unwrap();
+            assert_eq!(observed.receipt.uid, "uid-1");
+            assert_eq!(observed.state, State::Pending);
+        });
+        serve(
+            "GET",
+            &p.path,
+            200,
+            json::encode(&confirmed(p)).replace("operation-1", "foreign-op"),
+            |c| {
+                assert_eq!(observe(c), Err(Error::Conflict));
+            },
+        );
+        let c =
+            LocalClient::new("127.0.0.1:1".parse().unwrap(), Duration::from_millis(10)).unwrap();
+        if index == 1 {
+            assert_eq!(p.rollout(&c, || false), Err(Error::Forbidden));
+            assert_eq!(
+                p.route_acceptance(&c, "example.test/controller", || true),
+                Err(Error::Invalid)
+            );
+        } else {
+            assert_eq!(
+                p.route_acceptance(&c, "example.test/controller", || false),
+                Err(Error::Forbidden)
+            );
+            assert_eq!(p.rollout(&c, || true), Err(Error::Invalid));
+        }
+    }
+}

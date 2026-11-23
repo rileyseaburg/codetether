@@ -6581,3 +6581,17 @@ creating dependent resources. This adapter does not yet supply that journal,
 secret/service-account provisioning, readiness checks, or signup orchestration.
 Mock-server tests cover creation and lookup of all resource types, conflicting
 ownership, missing resources, authorization revocation, and CPU normalization.
+
+The adapter also offers read-only controller observations:
+
+- `Prepared::rollout` requires the Deployment controller to have observed the
+  current generation, with every desired replica updated, ready, and available.
+  A current failure condition reports `Failed`; stale status remains `Pending`.
+- `Prepared::route_acceptance` requires current `Accepted=True` and
+  `ResolvedRefs=True` conditions for the configured HTTPRoute parent and an
+  explicit expected controller name. Missing or ambiguous status stays pending.
+
+Both verify resource ownership and authorization before returning an observation
+with its UID and resource version. These are controller observations, not proof
+of public DNS, Gateway programming, TLS, or application health. Ingress readiness
+and the final end-to-end signup readiness gate still need orchestration.
