@@ -443,7 +443,7 @@ Unrelated task-run updates do not extend native claim leases.
 This is retryable, at-least-once delivery, not exactly-once delivery: a provider
 may accept a request before its response or the database receipt is lost. A
 revoked credential cannot record a receipt even if delivery already occurred.
-The email transport and external HTTPS support remain to be connected; Python
+External HTTPS and automatic email scheduling remain to be connected; Python
 notification code is still present. Do not run legacy Python and native
 notification senders against the same runs: legacy receipts have no claim-token
 fencing. Background webhook delivery is disabled unless explicitly configured below.
@@ -493,3 +493,22 @@ are retried on the next interval. Config changes require a restart; credential
 and signing-secret rotation do not. Stopping interrupts the polling wait and
 finishes any active delivery before joining the worker. External HTTPS and
 automatic email delivery are not enabled by this setting.
+
+### Task email delivery
+
+`notifications::email` builds SendGrid-compatible JSON envelopes for completed,
+failed and needs-input tasks. It extracts text from NDJSON results, bounds
+result/error previews, escapes all dynamic HTML fields, and supports reply
+addresses of the form `prefix+session+workspace@domain` when explicit session
+context is supplied. Reply instructions appear only when a reply address exists.
+Addresses use a conservative ASCII dot-atom form; quoted and internationalized
+mailboxes are rejected rather than rewritten.
+
+`notification_email::Sender` posts envelopes to `/v3/mail/send` on a configured
+literal loopback address using an explicit bearer credential. Only HTTP 200 or
+202 is accepted. `Runtime::deliver_email` connects this sender to the existing
+credential/OPA checks, fenced claims and retry receipts. The claim adapter uses
+the full result's summary/result text when available and otherwise the stored
+summary. Like the old hosted-worker completion caller, it does not invent reply
+session context. Automatic email scheduling, external SendGrid HTTPS, and the
+remaining Python email entry points have not yet been cut over.

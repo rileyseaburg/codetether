@@ -7214,4 +7214,30 @@ fn exercise_notification_dispatch(db: &Database, config: &codetether_api::postgr
     let mut worker=codetether_api::postgres::webhook_worker::Worker::start(Arc::downgrade(&runtime),config).unwrap();
     let started=Instant::now();worker.shutdown();assert!(started.elapsed()<Duration::from_secs(3));
 
+    // SendGrid-compatible response handling goes through the same claim lifecycle.
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address=listener.local_addr().unwrap();
+    let receiver=std::thread::spawn(move || {
+        for status in [500,202] {
+            let (mut stream,_)=listener.accept().unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let received=codetether_api::http::read_request(&mut std::io::BufReader::new(&mut stream)).unwrap();
+            assert_eq!(received.target,"/v3/mail/send");
+            let body=String::from_utf8(received.body).unwrap();
+            assert!(body.contains("full result text"));
+            use std::io::Write;
+            write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        }
+    });
+    setup.batch("INSERT INTO task_runs(id,task_id,tenant_id,status,notify_email,result_summary,result_full) VALUES
+        ('email-failed','notification-task','nt','completed','recipient@example.test','short','{\"summary\":\"full result text\"}'::jsonb),
+        ('email-accepted','notification-task','nt','completed','recipient@example.test','short','{\"summary\":\"full result text\"}'::jsonb);").unwrap();
+    let content=codetether_api::notifications::email::Config::new("sender@example.test","worker",None,"task").unwrap();
+    let sender=codetether_api::postgres::notification_email::Sender::new(address,"synthetic-key",content).unwrap();
+    assert_eq!(runtime.deliver_email("nt","email-failed",&request,&sender).unwrap(),Delivery::Failed);
+    assert_eq!(runtime.deliver_email("nt","email-accepted",&request,&sender).unwrap(),Delivery::Sent);
+    receiver.join().unwrap();
+    assert_eq!(setup.query("SELECT id,notification_status FROM task_runs WHERE id LIKE 'email-%' ORDER BY id",&[]).unwrap().rows,
+        vec![vec![Some("email-accepted".into()),Some("sent".into())],vec![Some("email-failed".into()),Some("failed".into())]]);
+
 }

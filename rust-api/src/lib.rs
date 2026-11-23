@@ -34,3 +34,5 @@ pub mod workers;
 pub mod forgejo;
 #[cfg(unix)]
 pub mod migration_cli;
+
+pub mod notifications;

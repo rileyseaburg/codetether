@@ -498,3 +498,5 @@ pub mod notification_webhook;
 
 pub mod webhook_config;
 pub mod webhook_worker;
+
+pub mod notification_email;

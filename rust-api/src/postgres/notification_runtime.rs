@@ -164,3 +164,17 @@ impl<A: Authenticate> Runtime<A> {
             .collect()
     }
 }
+
+impl<A: Authenticate> Runtime<A> {
+    pub fn deliver_email(
+        &self,
+        tenant: &str,
+        run: &str,
+        credential: &Request,
+        sender: &super::notification_email::Sender,
+    ) -> Result<Delivery, Error> {
+        self.deliver_notification(tenant, run, Channel::Email, credential, |claim| {
+            sender.send_claim(claim).map_err(|_| ())
+        })
+    }
+}
