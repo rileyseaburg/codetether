@@ -61,6 +61,36 @@ impl PullReview {
             event,
         })
     }
+    /// Aggregate owner reviews use COMMENT and a stable attempt-specific marker.
+    pub fn owner(
+        task: &str,
+        attempt: u64,
+        head: &str,
+        verdict: &str,
+        detail: &str,
+    ) -> Result<Self, Error> {
+        // Reuse identifier/head validation; owner text must never impersonate a receipt.
+        Self::new(task, head, "", "")?;
+        if attempt == 0
+            || attempt > i64::MAX as u64
+            || !matches!(verdict, "APPROVED" | "CHANGES_REQUESTED" | "BLOCKED")
+            || detail.contains("<!-- codetether-review-owner:")
+        {
+            return Err(Error::Invalid);
+        }
+        let marker = format!("<!-- codetether-review-owner:{task}:{attempt} -->");
+        let body = format!("{verdict}\n\n{detail}\n\n{marker}");
+        // Preserve complete evidence rather than silently truncating it.
+        if body.chars().count() > 60000 {
+            return Err(Error::Invalid);
+        }
+        Ok(Self {
+            marker,
+            body,
+            head: head.to_ascii_lowercase(),
+            event: "COMMENT",
+        })
+    }
     pub fn body(&self) -> &str {
         &self.body
     }

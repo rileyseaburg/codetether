@@ -17,6 +17,7 @@ pub struct Client {
     repository: String,
 }
 impl Client {
+    pub fn address(&self) -> SocketAddr { self.http.address() }
     pub fn repository(&self) -> &str { &self.repository }
     /// The address must be loopback. No environment credentials or task-supplied URLs.
     pub fn new(

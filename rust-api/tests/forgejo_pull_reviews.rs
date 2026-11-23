@@ -272,3 +272,14 @@ fn matching_marker_must_also_match_head_verdict_and_body() {
         server.join().unwrap();
     }
 }
+
+#[test]
+fn owner_review_preserves_attempt_marker_and_complete_evidence() {
+    let r=PullReview::owner("owner-1",2,SHA,"APPROVED","Complete evidence").unwrap();
+    assert_eq!(r.event(),"COMMENT");
+    assert_eq!(r.body(),"APPROVED\n\nComplete evidence\n\n<!-- codetether-review-owner:owner-1:2 -->");
+    assert!(PullReview::owner("owner-1",0,SHA,"APPROVED","x").is_err());
+    assert!(PullReview::owner("owner-1",1,SHA,"UNKNOWN","x").is_err());
+    assert!(PullReview::owner("owner-1",1,SHA,"BLOCKED","<!-- codetether-review-owner:forged:1 -->").is_err());
+    assert!(PullReview::owner("owner-1",1,SHA,"BLOCKED",&"a".repeat(60000)).is_err());
+}

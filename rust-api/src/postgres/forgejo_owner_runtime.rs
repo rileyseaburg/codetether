@@ -110,6 +110,27 @@ impl<A: Authenticate> Authorization<'_, A> {
     }
 }
 impl<A: Authenticate> Runtime<A> {
+    pub fn publish_forgejo_owner_review(
+        &self,
+        scope: &Scope<'_>,
+        client: &Client,
+        workspace: &str,
+        attempt: u64,
+        credential: &Request,
+    ) -> Result<u64, Error> {
+        let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?.to_owned();
+        let auth = Authorization {
+            runtime: self,
+            scope,
+            workspace,
+            request: credential,
+            subject,
+        };
+        super::forgejo_owner_delivery::deliver(&self.database, scope, attempt, client, |owner| {
+            auth.check(owner, &auth.workspace()?)
+        })
+    }
     /// Record the evaluated verdict; publication and terminal state follow separately.
     pub fn stage_forgejo_review(
         &self,

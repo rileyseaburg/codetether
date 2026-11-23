@@ -3845,3 +3845,16 @@ commit time leaves no decision. Chunk admission stops for a staged attempt.
 The owner remains working with a pending decision until remote publication is
 implemented and acknowledged. Owner scheduling and final publication remain
 unfinished.
+
+Native `publish_forgejo_owner_review` publishes the frozen aggregate as a
+Forgejo COMMENT review with the existing owner-and-attempt marker. It persists
+the gateway and posting intent before network writes, rechecks authorization
+and the bound PR head before each review request, and records the exact remote
+receipt. An ambiguous POST is reconciled by a complete paginated read; absence
+does not authorize another POST. Confirmed receipts replay without network
+traffic, while cancelled owners and changed destinations are rejected.
+Evidence over the review body limit is rejected rather than truncated.
+
+This completes the owner review-comment delivery step only. The decision stays
+pending and the owner stays working until commit-status delivery and final
+owner completion are implemented; scheduler integration also remains.

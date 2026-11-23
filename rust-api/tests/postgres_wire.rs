@@ -13978,9 +13978,94 @@ fn exercise_forgejo_review_owner<A: codetether_api::postgres::conversation_runti
     assert_eq!(runtime.stage_forgejo_review(&scope,&client,"w1",1,&credential).unwrap().verdict,"BLOCKED");
     assert_eq!(c.query("SELECT state,decision->>'verdict' FROM forgejo_review_decisions WHERE owner_task_id='runtime-owner'",&[]).unwrap().rows,vec![vec![Some("pending".into()),Some("BLOCKED".into())]]);
     server.join().unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let publisher=Client::new(listener.local_addr().unwrap(),"synthetic",scope.repository,1).unwrap();
+    assert!(matches!(runtime.publish_forgejo_owner_review(&scope,&publisher,"w1",1,&invalid),Err(Error::Forbidden)));
+    let server=std::thread::spawn(move || {
+        for kind in ["head","list","head","post"] {
+            let (socket,_)=listener.accept().unwrap();
+            let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();
+            let body=match kind {
+                "head"=>r#"{"number":9,"state":"open","head":{"sha":"1234567890123456789012345678901234567890","ref":"work"},"base":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"title":"Change","body":"Details","html_url":"https://forgejo.example/pr/9"}"#.to_string(),
+                "post"=>{
+                    assert_eq!(request.method,"POST");
+                    let codetether_api::json::Value::Object(mut payload)=codetether_api::json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
+                    assert_eq!(payload.remove("event"),Some(codetether_api::json::Value::String("COMMENT".into())));
+                    payload.insert("state".into(),codetether_api::json::Value::String("COMMENT".into()));
+                    payload.insert("id".into(),92_u64.into());
+                    codetether_api::json::encode(&codetether_api::json::Value::Object(payload))
+                },
+                _=>"[]".to_string(),
+            };
+            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    assert_eq!(runtime.publish_forgejo_owner_review(&scope,&publisher,"w1",1,&credential).unwrap(),92);
+    server.join().unwrap();
     assert_eq!(c.query("SELECT status FROM task_runs WHERE id=$1",&[Some(&first.run_id)]).unwrap().rows,vec![vec![Some("queued".into())]]);
     c.query("DELETE FROM task_runs WHERE id=$1",&[Some(&first.run_id)]).unwrap();
     c.query("DELETE FROM tasks WHERE id=$1",&[Some(&first.task_id)]).unwrap();
     c.batch("DELETE FROM forgejo_review_decisions WHERE owner_task_id='runtime-owner'; DELETE FROM forgejo_review_chunk_admissions WHERE owner_task_id='runtime-owner'; DELETE FROM tasks WHERE id='runtime-owner'; DELETE FROM workers WHERE worker_id='runtime-review-worker'").unwrap();
     if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; owner review receipts"]
+fn forgejo_owner_delivery_reconciles_frozen_decision() {
+    use codetether_api::{forgejo::{client::Client,pull_reviews::PullReview},postgres::{forgejo_owner_delivery as delivery,forgejo_review_snapshot::Scope,usage,execution_claim::Error},json::{self,Value,Object}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('owner-tenant','owner');
+      INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES('owner','owner-tenant','T','P','working','{"source":"forgejo-review-owner","review_owner":true,"repo":"owner/repo","pr_number":9,"pr_head_sha":"1234567890123456789012345678901234567890","review_attempt":1}');
+      INSERT INTO forgejo_review_decisions(tenant_id,owner_task_id,attempt,repository,pr_number,head_sha,decision) VALUES('owner-tenant','owner',1,'owner/repo',9,'1234567890123456789012345678901234567890','{"verdict":"APPROVED","detail":"Complete evidence","task_ids":[],"findings":[]}');"#).unwrap();
+    let scope=Scope{tenant:"owner-tenant",owner:"owner",repository:"owner/repo",number:9,head:"1234567890123456789012345678901234567890"};
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client=Client::new(listener.local_addr().unwrap(),"synthetic","owner/repo",1).unwrap();
+    let review=PullReview::owner("owner",1,scope.head,"APPROVED","Complete evidence").unwrap();
+    let body=review.body().to_owned();
+    assert!(matches!(delivery::deliver(&config,&scope,1,&client,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT review_state FROM forgejo_review_decisions",&[]).unwrap().rows,vec![vec![None]]);
+    let server=std::thread::spawn(move || {
+        // Every review operation is preceded by a live head check.
+        for (index,kind) in ["head","list","head","post","head","list","head","found","head","list"].iter().enumerate() {
+            let (socket,_)=listener.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();
+            let expected=if *kind=="head" {"/api/v1/repos/owner/repo/pulls/9".to_string()}
+                else if *kind=="post" {"/api/v1/repos/owner/repo/pulls/9/reviews".to_string()}
+                else {format!("/api/v1/repos/owner/repo/pulls/9/reviews?page={}&limit=50",if index==9 {2}else{1})};
+            assert_eq!(request.target,expected);
+            assert_eq!(request.method,if *kind=="post" {"POST"}else{"GET"});
+            let (status,payload)=match *kind {
+                "head"=>(200,r#"{"number":9,"state":"open","head":{"sha":"1234567890123456789012345678901234567890","ref":"work"},"base":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"title":"Change","body":"Details","html_url":"https://forgejo.example/pr/9"}"#.to_string()),
+                "post"=>{
+                    let Value::Object(p)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
+                    assert_eq!(p["body"],Value::String(body.clone()));
+                    assert_eq!(p["event"],Value::String("COMMENT".into()));
+                    (500,"{}".into())
+                },
+                "found"=>(200,json::encode(&Value::Array(vec![Value::Object(Object::from([
+                    ("id".into(),91_u64.into()),("body".into(),Value::String(body.clone())),
+                    ("commit_id".into(),Value::String("1234567890123456789012345678901234567890".into())),("state".into(),Value::String("COMMENT".into()))
+                ]))]))),
+                _=>(200,"[]".into()),
+            };
+            write!(reader.get_mut(),"HTTP/1.1 {status} Response\r\nContent-Length: {}\r\n\r\n{payload}",payload.len()).unwrap();
+        }
+    });
+    assert!(matches!(delivery::deliver(&config,&scope,1,&client,|_|Ok(())),Err(Error::OutcomeUnknown)));
+    assert!(matches!(delivery::deliver(&config,&scope,1,&client,|_|Ok(())),Err(Error::OutcomeUnknown)));
+    assert_eq!(delivery::deliver(&config,&scope,1,&client,|_|Ok(())).unwrap(),91);
+    server.join().unwrap();
+    assert_eq!(delivery::deliver(&config,&scope,1,&client,|_|Ok(())).unwrap(),91);
+    assert_eq!(c.query("SELECT d.state,d.review_state,d.review_id::text,t.status FROM forgejo_review_decisions d JOIN tasks t ON t.id=d.owner_task_id",&[]).unwrap().rows,
+        vec![vec![Some("pending".into()),Some("delivered".into()),Some("91".into()),Some("working".into())]]);
+    let other=Client::new("127.0.0.1:9".parse().unwrap(),"synthetic","owner/repo",1).unwrap();
+    assert!(matches!(delivery::deliver(&config,&scope,1,&other,|_|Ok(())),Err(Error::Conflict)));
+    c.batch("UPDATE tasks SET status='cancelled' WHERE id='owner'").unwrap();
+    assert!(matches!(delivery::deliver(&config,&scope,1,&client,|_|Ok(())),Err(Error::Conflict)));
 }
