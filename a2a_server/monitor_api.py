@@ -20,7 +20,7 @@ import threading
 import uuid
 from collections import deque
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from functools import lru_cache
 from typing import Any, Dict, List, Literal, Optional
 
@@ -75,9 +75,6 @@ except ModuleNotFoundError:
             raise RuntimeError(
                 'VM workspace provisioning module is unavailable'
             )
-
-        async def get_vm_status(self, *_: Any):
-            return 'unavailable'
 
     vm_workspace_provisioner = _UnavailableVMWorkspaceProvisioner()
 
@@ -1539,30 +1536,6 @@ async def _rehydrate_workspace_into_bridge(workspace_id: str):
         return None
 
 
-def _extract_workspace_runtime_meta(
-    workspace: Optional[Dict[str, Any]],
-) -> Dict[str, Any]:
-    """Extract runtime metadata from a workspace dict."""
-    if not isinstance(workspace, dict):
-        return {'runtime': 'container'}
-
-    agent_config = workspace.get('agent_config')
-    if not isinstance(agent_config, dict):
-        agent_config = {}
-
-    runtime = agent_config.get('workspace_runtime') or 'container'
-    return {
-        'runtime': runtime,
-        'vm_name': agent_config.get('vm_name'),
-        'vm_namespace': agent_config.get('vm_namespace'),
-        'vm_status': agent_config.get('vm_status'),
-        'vm_pvc_name': agent_config.get('vm_workspace_pvc'),
-        'vm_ssh_service': agent_config.get('vm_ssh_service'),
-        'vm_ssh_host': agent_config.get('vm_ssh_host'),
-        'vm_ssh_port': agent_config.get('vm_ssh_port'),
-    }
-
-
 def _build_vm_spec_from_registration(
     registration: 'WorkspaceRegistration',
 ) -> VMWorkspaceSpec:
@@ -2084,100 +2057,6 @@ async def register_workspace(registration: WorkspaceRegistration):
         raise HTTPException(
             status_code=500, detail='Failed to create registration task'
         )
-
-
-@agent_router_alias.get('/workspaces/{workspace_id}')
-async def get_workspace(
-    workspace_id: str, include_runtime_status: bool = False
-):
-    """Get details of a registered workspace."""
-    bridge = get_agent_bridge()
-    if bridge is None:
-        raise HTTPException(
-            status_code=503, detail='Agent bridge not available'
-        )
-
-    # Check local bridge first
-    workspace = bridge.get_workspace(workspace_id)
-    if workspace:
-        workspace_dict = workspace.to_dict()
-        try:
-            db_workspace = await db.db_get_workspace(workspace_id)
-        except Exception:
-            db_workspace = None
-        try:
-            redis_workspace = await _redis_get_workspace_meta(workspace_id)
-        except Exception:
-            redis_workspace = None
-        for source in (db_workspace, redis_workspace):
-            if not source:
-                continue
-            for key in (
-                'git_url',
-                'git_branch',
-                'status',
-                'description',
-                'agent_config',
-            ):
-                if not workspace_dict.get(key) and source.get(key) is not None:
-                    workspace_dict[key] = source[key]
-        if include_runtime_status:
-            runtime_meta = _extract_workspace_runtime_meta(workspace_dict)
-            if runtime_meta.get('runtime') == 'vm' and runtime_meta.get(
-                'vm_name'
-            ):
-                vm_status = await vm_workspace_provisioner.get_vm_status(
-                    runtime_meta['vm_name']
-                )
-                if isinstance(workspace_dict.get('agent_config'), dict):
-                    workspace_dict['agent_config']['vm_status'] = vm_status
-        return workspace_dict
-
-    # Check PostgreSQL
-    db_workspace = await db.db_get_workspace(workspace_id)
-    if db_workspace:
-        redis_workspace = await _redis_get_workspace_meta(workspace_id)
-        if redis_workspace:
-            for key in (
-                'git_url',
-                'git_branch',
-                'status',
-                'description',
-                'agent_config',
-            ):
-                if (
-                    not db_workspace.get(key)
-                    and redis_workspace.get(key) is not None
-                ):
-                    db_workspace[key] = redis_workspace[key]
-        if include_runtime_status:
-            runtime_meta = _extract_workspace_runtime_meta(db_workspace)
-            if runtime_meta.get('runtime') == 'vm' and runtime_meta.get(
-                'vm_name'
-            ):
-                vm_status = await vm_workspace_provisioner.get_vm_status(
-                    runtime_meta['vm_name']
-                )
-                if isinstance(db_workspace.get('agent_config'), dict):
-                    db_workspace['agent_config']['vm_status'] = vm_status
-        return db_workspace
-
-    # Check Redis fallback
-    redis_workspace = await _redis_get_workspace_meta(workspace_id)
-    if redis_workspace:
-        if include_runtime_status:
-            runtime_meta = _extract_workspace_runtime_meta(redis_workspace)
-            if runtime_meta.get('runtime') == 'vm' and runtime_meta.get(
-                'vm_name'
-            ):
-                vm_status = await vm_workspace_provisioner.get_vm_status(
-                    runtime_meta['vm_name']
-                )
-                if isinstance(redis_workspace.get('agent_config'), dict):
-                    redis_workspace['agent_config']['vm_status'] = vm_status
-        return redis_workspace
-
-    raise HTTPException(status_code=404, detail='Workspace not found')
 
 
 @agent_router_alias.post('/workspaces/{workspace_id}/git/credentials')

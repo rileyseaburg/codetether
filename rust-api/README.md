@@ -8842,7 +8842,9 @@ API host's home directory. Workspace registration retains its separate path
 handling. The native catalog returns a storage error above its 4096-row bound;
 it does not silently substitute a stale in-memory catalog.
 
-Workspace detail reads are separate. Their Python handler remains while live VM
-status is migrated: native `include_runtime_status=true` currently returns 503
-for VM workspaces requiring that live lookup. Persisted detail reads are already
-implemented in Rust.
+Workspace detail reads also use Rust's tenant-scoped persisted catalog. The
+Python detail reader and its runtime-metadata helper have been removed. The
+optional Python VM provisioner is absent from this repository; its fallback only
+returned `unavailable`. Native `include_runtime_status=true` returns 503 for VM
+workspaces requiring a live lookup. Persisted details remain available without
+that option. No live VM-status support is claimed.
