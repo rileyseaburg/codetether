@@ -569,6 +569,9 @@ impl<A: Authenticate> Runtime<A> {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
             }));
         }
+        if automation_read && request.method == "DELETE" {
+            return Some(super::automation_cancel::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},now,&|task: &crate::execution::AgentTask| self.execution_publisher.publish(task)));
+        }
         if automation_read {
             return Some(super::automation_read::handle(request, &identity, super::loop_http::Services {database: &self.database, opa: &self.opa, roles: &self.roles}));
         }

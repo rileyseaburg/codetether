@@ -2344,6 +2344,7 @@ fn exercise_conversation_runtime(
     exercise_agent_identity_operation(db,&runtime);
     exercise_agent_identity_provision(db,&runtime);
     exercise_automation_reads(db,&runtime,now);
+    exercise_automation_cancellation(db,&runtime,now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -11660,4 +11661,194 @@ fn exercise_automation_reads<A: codetether_api::postgres::conversation_runtime::
         422
     );
     c.batch("DELETE FROM task_runs WHERE id LIKE 'automation-read-%'; DELETE FROM tasks WHERE id LIKE 'automation-read-%'; DELETE FROM users WHERE id IN ('automation-reader','other-reader')").unwrap();
+}
+
+fn exercise_automation_cancellation<A>(
+    db: &Database,
+    runtime: &codetether_api::postgres::conversation_runtime::Runtime<A>,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{
+        conversations::worker_sync::WorkerIdentity,
+        execution::AgentTask,
+        http::Request,
+        json::{Object, Value},
+        policy::access::IdentityVerifier,
+        postgres::{
+            automation_cancel::handle, execution_claim::Error, execution_renew, loop_http::Services,
+        },
+        protocol::rpc::tasks::AccessError,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Identity(&'static str, &'static str);
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> {
+            Ok(Object::from([
+                ("user_id".into(), Value::String(self.0.into())),
+                ("tenant_id".into(), Value::String("t1".into())),
+                (
+                    "roles".into(),
+                    Value::Array(vec![Value::String(self.1.into())]),
+                ),
+                ("auth_source".into(), Value::String("keycloak".into())),
+            ]))
+        }
+    }
+    let mut c = db.connect();
+    c.batch("INSERT INTO users(id,email,password_hash,tenant_id) VALUES ('cancel-owner','cancel-owner@example.invalid','unused','t1'),('cancel-other','cancel-other@example.invalid','unused','t1'); INSERT INTO workers(worker_id,name,tenant_id,status) VALUES ('cancel-worker','Cancel worker','t1','active'); INSERT INTO tasks(id,title,prompt,tenant_id,status,worker_id) VALUES ('auto-cancel','Cancel','Prompt','t1','running','cancel-worker'),('auto-cancel-race','Cancel','Prompt','t1','pending',NULL),('auto-cancel-rollback','Cancel','Prompt','t1','pending',NULL),('auto-cancel-other','Other','Secret','t1','pending',NULL),('auto-cancel-foreign','Foreign','Secret','t2','pending',NULL); INSERT INTO task_runs(id,task_id,tenant_id,user_id,status,lease_owner,lease_expires_at) VALUES ('auto-cancel-run','auto-cancel','t1','cancel-owner','running','cancel-worker',now()+interval '1 hour'),('auto-cancel-race-run','auto-cancel-race','t1','cancel-owner','queued',NULL,NULL),('auto-cancel-rollback-run','auto-cancel-rollback','t1','cancel-owner','queued',NULL,NULL),('auto-cancel-other-run','auto-cancel-other','t1','cancel-other','queued',NULL,NULL),('auto-cancel-foreign-run','auto-cancel-foreign','t2','cancel-owner','queued',NULL,NULL)").unwrap();
+    let publications = AtomicUsize::new(0);
+    let publish = |_: &AgentTask| {
+        publications.fetch_add(1, Ordering::SeqCst);
+        Ok::<_, ()>(())
+    };
+    let config = &runtime.database;
+    let opa = &runtime.opa;
+    let roles = &runtime.roles;
+    let call = |id: &str, who, role| {
+        handle(
+            &Request {
+                method: "DELETE".into(),
+                target: format!("/v1/automation/tasks/{id}"),
+                body: vec![],
+                headers: vec![],
+                trailers: vec![],
+            },
+            &Identity(who, role),
+            Services {
+                database: config,
+                opa,
+                roles,
+            },
+            now,
+            &publish,
+        )
+    };
+    assert_eq!(call("auto-cancel", "cancel-owner", "viewer").status, 403);
+    for id in ["auto-cancel-other", "auto-cancel-foreign", "missing"] {
+        assert_eq!(call(id, "cancel-owner", "admin").status, 404);
+    }
+    let response = call("auto-cancel", "cancel-owner", "admin");
+    assert_eq!(
+        response.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&response.body)
+    );
+    assert_eq!(publications.load(Ordering::SeqCst), 1);
+    assert_eq!(call("auto-cancel", "cancel-owner", "admin").status, 409);
+    assert_eq!(c.query("SELECT status,lease_owner,lease_expires_at::text FROM task_runs WHERE id='auto-cancel-run'",&[]).unwrap().rows,vec![vec![Some("cancelled".into()),None,None]]);
+    assert_eq!(
+        execution_renew::renew(
+            config,
+            &WorkerIdentity {
+                id: "cancel-worker".into(),
+                tenant: "t1".into()
+            },
+            "auto-cancel",
+            "auto-cancel-run",
+            60,
+            now
+        ),
+        Err(Error::Conflict)
+    );
+    assert_eq!(
+        codetether_api::postgres::execution_finish::finish(
+            config,
+            &WorkerIdentity {
+                id: "cancel-worker".into(),
+                tenant: "t1".into()
+            },
+            &codetether_api::postgres::execution_finish::Completion {
+                task: "auto-cancel",
+                run: "auto-cancel-run",
+                status: "completed",
+                result: None,
+                error: None
+            },
+            now
+        ),
+        Err(Error::Conflict)
+    );
+    c.batch("INSERT INTO task_runs(id,task_id,tenant_id,user_id,status,created_at) VALUES ('auto-cancel-old-owner','auto-cancel-other','t1','cancel-owner','completed',now()-interval '1 day'),('auto-cancel-ambiguous','auto-cancel-rollback','t1','cancel-owner','queued',now()-interval '1 day')").unwrap();
+    assert_eq!(
+        call("auto-cancel-other", "cancel-owner", "admin").status,
+        404
+    );
+    assert_eq!(
+        call("auto-cancel-rollback", "cancel-owner", "admin").status,
+        409
+    );
+    c.batch("DELETE FROM task_runs WHERE id='auto-cancel-ambiguous'")
+        .unwrap();
+    let statuses = std::thread::scope(|scope| {
+        let a = scope.spawn(|| call("auto-cancel-race", "cancel-owner", "admin").status);
+        let b = scope.spawn(|| call("auto-cancel-race", "cancel-owner", "admin").status);
+        let mut statuses = [a.join().unwrap(), b.join().unwrap()];
+        statuses.sort();
+        statuses
+    });
+    assert_eq!(statuses, [200, 409]);
+    assert_eq!(publications.load(Ordering::SeqCst), 2);
+    c.batch("CREATE FUNCTION reject_auto_cancel() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='auto-cancel-rollback' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_auto_cancel BEFORE UPDATE ON tasks FOR EACH ROW EXECUTE FUNCTION reject_auto_cancel()").unwrap();
+    assert_eq!(
+        call("auto-cancel-rollback", "cancel-owner", "admin").status,
+        503
+    );
+    assert_eq!(
+        c.query(
+            "SELECT status FROM task_runs WHERE id='auto-cancel-rollback-run'",
+            &[]
+        )
+        .unwrap()
+        .rows,
+        vec![vec![Some("queued".into())]]
+    );
+    assert_eq!(publications.load(Ordering::SeqCst), 2);
+    c.batch("DROP TRIGGER reject_auto_cancel ON tasks; DROP FUNCTION reject_auto_cancel()")
+        .unwrap();
+    struct Revoked(AtomicUsize);
+    impl IdentityVerifier for Revoked {
+        fn verify(&self) -> Result<Object, AccessError> {
+            Identity(
+                "cancel-owner",
+                if self.0.fetch_add(1, Ordering::SeqCst) == 0 {
+                    "admin"
+                } else {
+                    "viewer"
+                },
+            )
+            .verify()
+        }
+    }
+    let revoked = Revoked(AtomicUsize::new(0));
+    let response = handle(
+        &Request {
+            method: "DELETE".into(),
+            target: "/v1/automation/tasks/auto-cancel-rollback".into(),
+            body: vec![],
+            headers: vec![],
+            trailers: vec![],
+        },
+        &revoked,
+        Services {
+            database: config,
+            opa,
+            roles,
+        },
+        now,
+        &publish,
+    );
+    assert_eq!(response.status, 403);
+    assert_eq!(revoked.0.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        c.query(
+            "SELECT status FROM task_runs WHERE id='auto-cancel-rollback-run'",
+            &[]
+        )
+        .unwrap()
+        .rows,
+        vec![vec![Some("queued".into())]]
+    );
+    assert_eq!(publications.load(Ordering::SeqCst), 2);
+    c.batch("DELETE FROM task_runs WHERE id LIKE 'auto-cancel-%'; DELETE FROM tasks WHERE id LIKE 'auto-cancel%'; DELETE FROM workers WHERE worker_id='cancel-worker'; DELETE FROM users WHERE id IN ('cancel-owner','cancel-other')").unwrap();
 }

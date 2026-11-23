@@ -2863,4 +2863,15 @@ with `X-RateLimit-*` and `Retry-After` headers. The limiter is process-local,
 bounded to 4,096 active subjects, and fails closed at capacity. Multiple API
 instances need a shared gateway limit for a deployment-wide quota. The replaced
 Python read handlers and list model are removed; automation creation,
-cancellation, dispatch, and discovery remain to be migrated.
+dispatch, and discovery remain to be migrated.
+
+`DELETE /v1/automation/tasks/{task_id}` now uses native cancellation. It requires
+`tasks:write`, matching tenant and ownership of the latest run, and exactly one
+active run. Queued or running work is cancelled atomically with the parent task;
+ambiguous or terminal state returns 409. The task lock serializes this with
+worker claims, renewal, and completion. Cancellation clears the run's lease,
+settles decision audit records, and publishes the committed task plus loop
+feedback. A publication failure is reported in a response header; it does not
+undo the cancellation. An uncertain commit returns 503 without automatic retry.
+This revokes execution authority; it does not forcibly kill an external process.
+The replaced Python cancellation handler is removed.

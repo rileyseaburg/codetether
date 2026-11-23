@@ -691,3 +691,5 @@ pub mod agent_identity_operation;
 pub mod agent_identity_provision;
 
 pub mod automation_read;
+
+pub mod automation_cancel;
