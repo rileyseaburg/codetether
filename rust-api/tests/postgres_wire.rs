@@ -5001,6 +5001,12 @@ fn exercise_proactive_status(db:&Database,address:std::net::SocketAddr) {
         let response=client.get_json(path).unwrap();
         assert_eq!(response.status,200);
         let Value::Object(data)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else {panic!("object");};
+        for name in ["rule_engine","health_monitor","perpetual_loops"] {
+            let Value::Object(service)=&data[name]else{panic!("service")};
+            assert_eq!(service["running"],Value::Bool(false));
+        }
+        let Value::Object(marketing)=&data["marketing_automation"]else{panic!("marketing")};
+        assert_eq!(marketing["available"],Value::Bool(false));
         let Value::Object(counts)=data["counts"].clone() else {panic!("counts");};
         counts
     };
@@ -5770,6 +5776,12 @@ fn exercise_cron_worker<A>(db:&Database,runtime:&mut codetether_api::postgres::c
     assert!(matches!(runtime.start_cron_worker(live.clone(),workspace,options()),Err(Error::Conflict)));
     let status=wait(runtime,&|s|s.dispatched==3 || s.halted.is_some());
     assert!(status.halted.is_none(),"{status:?}");
+    let health=runtime.loops.proactive_health("cron-worker",&[workspace.into()]);
+    let Value::Object(rule_health)=&health["rule_engine"]else{panic!()};
+    assert_eq!(rule_health["running"],Value::Bool(true));
+    let foreign_health=runtime.loops.proactive_health("t2",&[]);
+    let Value::Object(rule_health)=&foreign_health["rule_engine"]else{panic!()};
+    assert_eq!(rule_health["running"],Value::Bool(false));
     let status=runtime.loops.stop_cron(workspace).unwrap().unwrap();
     assert_eq!(status.dispatched,3);
     assert!(status.ticks>=3);

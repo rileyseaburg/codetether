@@ -1622,3 +1622,14 @@ resuming. Existing scheduled task rows are not canceled by deleting the schedule
 The Python cron API and Knative cron module are removed, along with their router
 mount. Cron management, triggering, polling, and cluster reconciliation now live
 in the Rust API. Other Python application features remain under migration.
+
+The proactive status response now combines tenant-scoped database counts with
+native worker liveness. Rule, health, and perpetual-loop `running` flags inspect
+owned thread handles; workspace workers are filtered through current database
+tenant ownership. A row that says a loop is running does not by itself mark its
+worker thread running. Marketing automation, conversion tracking, and marketing
+orchestration report `available=false` with `native_service_not_started` until
+those native services are wired. This describes the local Rust process, not
+other replicas or remaining Python processes.
+
+The legacy Python `/v1/proactive/status` handler is removed.

@@ -425,7 +425,7 @@ impl<A: Authenticate> Runtime<A> {
         if proactive_status {
             return Some(super::proactive_status::handle(request,&identity,super::loop_http::Services {
                 database:&self.database,opa:&self.opa,roles:&self.roles,
-            }));
+            }, &self.loops));
         }
         if decisions {
             return Some(super::decision_http::handle(request,&identity,super::loop_http::Services {

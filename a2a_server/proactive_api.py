@@ -1,114 +1,18 @@
 """
-Remaining Python proactive endpoints: status and marketing integrations.
+Remaining Python proactive endpoints: marketing integrations.
 Rule, health-check, loop, and decision-history endpoints run in native Rust.
 
-Provides status and marketing integration endpoints during the migration.
+Provides marketing integration endpoints during the migration.
 """
 
 import logging
-from typing import Any, Dict
 
 from fastapi import APIRouter, HTTPException, Query
 
-from . import database as db
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix='/v1/proactive', tags=['proactive'])
-
-
-# ============================================================================
-# Status / Dashboard
-# ============================================================================
-
-
-@router.get('/status')
-async def get_proactive_status():
-    """Get overall proactive layer status: rule engine, health monitor, perpetual loops."""
-    result: Dict[str, Any] = {}
-
-    try:
-        from .rule_engine import get_rule_engine
-        engine = get_rule_engine()
-        result['rule_engine'] = engine.get_health() if engine else {'running': False}
-    except Exception:
-        result['rule_engine'] = {'running': False}
-
-    try:
-        from .health_monitor import get_health_monitor
-        monitor = get_health_monitor()
-        result['health_monitor'] = monitor.get_health() if monitor else {'running': False}
-    except Exception:
-        result['health_monitor'] = {'running': False}
-
-    # Perpetual loops status (Phase 3)
-    try:
-        from .perpetual_loop import get_perpetual_manager
-        manager = get_perpetual_manager()
-        result['perpetual_loops'] = manager.get_health() if manager else {'running': False}
-    except Exception:
-        result['perpetual_loops'] = {'running': False}
-
-    # Marketing automation status
-    try:
-        from .marketing_automation import get_marketing_automation
-        marketing = get_marketing_automation()
-        result['marketing_automation'] = marketing.get_health() if marketing else {'running': False}
-    except Exception:
-        result['marketing_automation'] = {'running': False}
-
-    # Conversion tracker status
-    try:
-        from .conversion_tracker import get_conversion_tracker
-        tracker = get_conversion_tracker()
-        result['conversion_tracker'] = tracker.get_health() if tracker else {'running': False}
-    except Exception:
-        result['conversion_tracker'] = {'running': False}
-
-    # Marketing orchestrator status
-    try:
-        from .marketing_orchestrator import get_orchestrator
-        orch = get_orchestrator()
-        result['marketing_orchestrator'] = orch.get_health() if orch else {'running': False}
-    except Exception:
-        result['marketing_orchestrator'] = {'running': False}
-
-    # Summary counts
-    try:
-        pool = await db.get_pool()
-        if pool:
-            async with pool.acquire() as conn:
-                result['counts'] = {
-                    'active_rules': await conn.fetchval(
-                        'SELECT count(*) FROM agent_rules WHERE enabled = true'
-                    ),
-                    'active_health_checks': await conn.fetchval(
-                        'SELECT count(*) FROM health_checks WHERE enabled = true'
-                    ),
-                    'rule_triggers_today': await conn.fetchval(
-                        """SELECT count(*) FROM agent_rule_runs
-                           WHERE started_at >= CURRENT_DATE
-                             AND status = 'task_created'"""
-                    ),
-                    'failed_health_checks': await conn.fetchval(
-                        "SELECT count(*) FROM health_checks WHERE last_status = 'failed'"
-                    ),
-                    'running_loops': await conn.fetchval(
-                        "SELECT count(*) FROM perpetual_loops WHERE status = 'running'"
-                    ),
-                    'loop_iterations_today': await conn.fetchval(
-                        "SELECT count(*) FROM perpetual_loop_iterations WHERE started_at >= CURRENT_DATE"
-                    ),
-                    'marketing_decisions_today': await conn.fetchval(
-                        """SELECT count(*) FROM autonomous_decisions
-                           WHERE source IN ('marketing_automation', 'marketing_orchestrator')
-                             AND created_at >= CURRENT_DATE"""
-                    ),
-                }
-    except Exception:
-        result['counts'] = {}
-
-    return result
 
 
 # ============================================================================

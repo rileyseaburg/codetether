@@ -36,6 +36,28 @@ pub struct Status {
     pub delivery: Delivery,
 }
 impl Services {
+    pub(super) fn tracked_workspaces(&self) -> Vec<String> {
+        self.cron.keys().chain(self.entries.keys()).cloned().collect()
+    }
+    /// Only pass workspaces whose current ownership has been verified for tenant.
+    pub fn proactive_health(&self, tenant: &str, workspaces: &[String]) -> Object {
+        let health_rules = self.health_rules.get(tenant).is_some_and(|w| w.is_running());
+        let cron = workspaces.iter().any(|id| self.cron.get(id).is_some_and(|w| w.is_running()));
+        let loops = workspaces.iter().any(|id| self.entries.get(id).is_some_and(|s| s.worker.is_running()));
+        let health = health_rules || self.health.get(tenant).is_some_and(|w| w.is_running());
+        let mut result = Object::new();
+        for (name,running) in [("rule_engine",cron || health_rules),("health_monitor",health),("perpetual_loops",loops)] {
+            result.insert(name.into(),Value::Object(Object::from([("running".into(),Value::Bool(running))])));
+        }
+        for name in ["marketing_automation","conversion_tracker","marketing_orchestrator"] {
+            result.insert(name.into(),Value::Object(Object::from([
+                ("running".into(),Value::Bool(false)),
+                ("available".into(),Value::Bool(false)),
+                ("reason".into(),Value::String("native_service_not_started".into())),
+            ])));
+        }
+        result
+    }
     pub fn cron_reconcile_status(&self, tenant: &str) -> Result<Option<super::cron_reconcile_worker::Status>, Error> {
         self.cron_reconcile.get(tenant).map(|w| w.status()).transpose()
     }
