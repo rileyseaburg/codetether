@@ -22,10 +22,6 @@ from a2a_server.enhanced_server import (
     EnhancedA2AServer,
     create_enhanced_agent_card,
 )
-from a2a_server.integrated_agents_server import (
-    IntegratedAgentsServer,
-    create_integrated_agent_card,
-)
 from a2a_server.models import Message, Part
 
 
@@ -66,7 +62,6 @@ async def create_server(
     port: int,
     use_redis: bool = False,
     use_enhanced: bool = True,
-    use_agents_sdk: bool = False,  # Disabled by default - requires OPENAI_API_KEY
 ) -> A2AServer:
     """Create an A2A server instance."""
     # Create agent configuration
@@ -115,34 +110,7 @@ async def create_server(
         def auth_callback(token: str) -> bool:
             return token in config.auth_tokens.values()
 
-    # Check if OpenAI API key is available for agents SDK
-    if use_agents_sdk:
-        import os
-
-        if not os.getenv('OPENAI_API_KEY'):
-            print('⚠ OPENAI_API_KEY not set, falling back to enhanced server')
-            use_agents_sdk = False
-            use_enhanced = True
-
-    if use_agents_sdk:
-        # Use OpenAI Agents SDK integration (requires OPENAI_API_KEY)
-        print('✓ Using OpenAI Agents SDK integration')
-        agent_card = create_integrated_agent_card()
-        agent_card.card.name = agent_config.name
-        agent_card.card.description = agent_config.description
-        agent_card.card.url = (
-            agent_config.base_url or f'http://localhost:{port}'
-        )
-        agent_card.card.provider.organization = agent_config.organization
-        agent_card.card.provider.url = agent_config.organization_url
-
-        return IntegratedAgentsServer(
-            agent_card=agent_card,
-            task_manager=task_manager,
-            message_broker=message_broker,
-            auth_callback=auth_callback,
-        )
-    elif use_enhanced:
+    if use_enhanced:
         # Create enhanced agent card with MCP tool capabilities
         agent_card = create_enhanced_agent_card()
         agent_card.card.name = agent_config.name
@@ -242,7 +210,6 @@ async def run_server(args):
         port=args.port,
         use_redis=args.redis,
         use_enhanced=args.enhanced,
-        use_agents_sdk=args.agents_sdk if hasattr(args, 'agents_sdk') else True,
     )
 
     print(f"Starting A2A server '{args.name}' on port {args.port}")
@@ -342,13 +309,6 @@ def main():
         action='store_true',
         default=False,
         help='Use enhanced MCP-enabled agents (legacy)',
-    )
-    single_parser.add_argument(
-        '--agents-sdk',
-        dest='agents_sdk',
-        action='store_true',
-        default=True,
-        help='Use OpenAI Agents SDK (default, recommended)',
     )
     single_parser.add_argument(
         '--basic',

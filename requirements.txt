@@ -3,7 +3,6 @@ fastapi>=0.104.0
 uvicorn[standard]>=0.24.0
 
 # JSON-RPC implementation
-openai-agents>=0.3.0
 jsonrpcserver>=5.0.0
 
 # Message broker support

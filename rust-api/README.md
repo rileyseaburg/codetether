@@ -10200,3 +10200,20 @@ context. Repeating a message ID does not create or publish another task.
 This adds new tasks within a context; messages targeting an existing `taskId`,
 blocking completion, non-text inputs, reference-task lists and push notification
 configuration remain unsupported by this submission path.
+
+### Retired Python SDK agent servers
+
+The Python `agents_server` and `integrated_agents_server` variants, and the
+`run_server.py run --agents-sdk` option, are retired. The API does not run
+OpenAI Agents SDK tools or maintain their local SQLite sessions. Use the native
+A2A `SendMessage` / `SendStreamingMessage` submission path and an authorized
+worker workspace for execution. Use returned `contextId` values for follow-up
+tasks; monitor completion through task reads or subscriptions. Worker model
+credentials belong to the worker's execution configuration.
+
+The old standalone `/chat`, `/chat/stream` and `/agents` demo endpoints are not
+compatibility aliases. Calculator, canned weather, text-analysis and pretend
+“remember fact” tools from those servers are removed. Existing `a2a_sessions.db`
+files are left untouched but are not imported into native task contexts.
+`SESSIONS_DB_PATH` no longer configures the API. The remaining Python runner
+is a legacy server entry point, not the native development startup command.

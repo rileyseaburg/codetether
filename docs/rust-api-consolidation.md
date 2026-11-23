@@ -2851,3 +2851,18 @@ Same-task continuation and the other previously unsupported submission modes
 remain separate work. Integration coverage verifies durable context projection,
 original-result inheritance, metadata mutation resistance, cross-scope denial,
 root reference integrity and duplicate-message suppression.
+
+## Retire in-process Python SDK execution
+
+Removed `a2a_server/agents_server.py`, `integrated_agents_server.py`, their
+runner selection and the last `openai-agents` requirement. Native A2A task
+submission, context follow-ups and worker dispatch now provide the execution
+boundary instead of a second model runner inside the control plane. The old
+SDK flag is rejected by argument parsing; it does not silently select another
+server.
+
+This is an intentional cutover of the unused demo variants, not a claim of
+endpoint or SQLite-session compatibility. Their `/chat`, `/chat/stream`,
+`/agents`, bundled demo tools and `SESSIONS_DB_PATH` setting are retired. No
+local session database is deleted. The root Python server and its enhanced
+agent variant remain separate migration work.
