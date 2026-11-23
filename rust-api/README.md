@@ -4421,3 +4421,20 @@ the PR still appears open. Successful receipt recovery also finishes the source
 checkpoint atomically. PR/issue automation pauses and source cancellation block
 new submissions; authorized receipt recovery can still record a merge that
 already happened.
+
+The native `task_jobs` module now implements finite-Job routing, capacity
+decisions, and manifest construction. Routing preserves the legacy
+`ct-task-<SHA-256 prefix>` identity, repository opt-in, capability requirements,
+and separate read-only review classification. Admission keeps review capacity
+independent of retained coding Jobs and prevents overlapping live work in a
+writer workspace. Its input must be a complete managed-Job listing; it does not
+authorize Kubernetes operations or treat a partial page as complete.
+
+The manifest builder preserves the operator's SPIRE init containers before
+appending workspace preparation, instead of replacing them. It retains SVID
+configuration, adds a bounded ephemeral workspace, applies the separate review
+resource budget, fixes Job retry/deadline settings, and rejects conflicting
+task environment values and bootstrap workspace bindings. Kubernetes transport,
+serialized admission, terminal observation/reclamation and worker scheduling
+still need to be connected before the Python finite-Job controller can be
+removed. This does not change the active supervisor entrypoint.

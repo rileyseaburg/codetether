@@ -62,3 +62,5 @@ pub mod knative_worker;
 
 mod base64;
 pub mod temporal;
+
+pub mod task_jobs;
