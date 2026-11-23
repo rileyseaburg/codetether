@@ -135,6 +135,7 @@ impl<A: Authenticate> Runtime<A> {
         let queue_summary = path == super::queue_summary::PATH;
         let queue_admin = path == super::queue_admin::PATH;
         let workflow_monitor = path == super::workflow_monitor::PATH;
+        let finops_policies = path == super::finops_policies::PATH;
         let finops_forecast = path == super::finops_forecast::PATH;
         let finops_snapshots = path == super::finops_snapshots::PATH;
         let finops_generate = path == super::finops_generate::PATH;
@@ -175,6 +176,7 @@ impl<A: Authenticate> Runtime<A> {
             && !queue_summary
             && !queue_runs
             && !workflow_monitor
+            && !finops_policies
             && !finops_forecast
             && !finops_snapshots
             && !finops_generate
@@ -196,6 +198,11 @@ impl<A: Authenticate> Runtime<A> {
             return Some(super::workflow_monitor::handle(request, &identity, super::loop_http::Services {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
             }, now));
+        }
+        if finops_policies {
+            return Some(super::finops_policies::handle(request, &identity, super::loop_http::Services {
+                database: &self.database, opa: &self.opa, roles: &self.roles,
+            }));
         }
         if finops_forecast {
             return Some(super::finops_forecast::handle(request, &identity, super::loop_http::Services {

@@ -536,3 +536,5 @@ pub mod finops_generate;
 pub mod finops_snapshots;
 
 pub mod finops_forecast;
+
+pub mod finops_policies;

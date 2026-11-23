@@ -6,11 +6,10 @@ budget policies, alerts, and optimization recommendations.
 """
 
 import logging
-from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from .keycloak_auth import require_auth, UserSession
 from .finops import (
@@ -37,34 +36,6 @@ class CostAnomalyResponse(BaseModel):
     expected_value: float
     actual_value: float
     deviation_factor: float
-
-
-class BudgetPolicyRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=100)
-    soft_limit_cents: Optional[int] = Field(None, ge=0, description='Warning threshold in cents')
-    hard_limit_cents: Optional[int] = Field(None, ge=0, description='Block threshold in cents')
-    scope: str = Field(default='tenant', description='tenant, user, model, or project')
-    scope_filter: Optional[str] = Field(None, description='Filter value for scope (e.g., user_id)')
-    period: str = Field(default='monthly', description='daily, weekly, or monthly')
-    action_on_soft: str = Field(default='alert', description='alert or alert+webhook')
-    action_on_hard: str = Field(default='alert', description='alert, block, alert+block, or throttle')
-    webhook_url: Optional[str] = None
-
-
-class BudgetPolicyResponse(BaseModel):
-    id: int
-    name: str
-    scope: str
-    scope_filter: Optional[str] = None
-    period: str
-    soft_limit_cents: Optional[int] = None
-    hard_limit_cents: Optional[int] = None
-    action_on_soft: str
-    action_on_hard: str
-    webhook_url: Optional[str] = None
-    is_active: bool
-    last_evaluated_at: Optional[str] = None
-    created_at: Optional[str] = None
 
 
 class EnforceBudgetResponse(BaseModel):
@@ -116,57 +87,6 @@ async def detect_anomalies(
 # ========================================
 # Budget Policies
 # ========================================
-
-
-@router.get('/policies', response_model=List[BudgetPolicyResponse])
-async def list_budget_policies(
-    user: UserSession = Depends(require_auth),
-    finops: FinOpsService = Depends(get_finops_service),
-):
-    """List all budget policies for the tenant."""
-    tenant_id = _get_tenant_id(user)
-    policies = await finops.list_budget_policies(tenant_id)
-    return [
-        BudgetPolicyResponse(
-            **{k: (v.isoformat() if isinstance(v, datetime) else v) for k, v in p.items()}
-        )
-        for p in policies
-    ]
-
-
-@router.post('/policies', status_code=201)
-async def create_budget_policy(
-    request: BudgetPolicyRequest,
-    user: UserSession = Depends(require_auth),
-    finops: FinOpsService = Depends(get_finops_service),
-):
-    """Create or update a budget policy."""
-    tenant_id = _get_tenant_id(user)
-
-    if request.scope not in ('tenant', 'user', 'model', 'project'):
-        raise HTTPException(status_code=400, detail='Invalid scope')
-    if request.period not in ('daily', 'weekly', 'monthly'):
-        raise HTTPException(status_code=400, detail='Invalid period')
-    if not request.soft_limit_cents and not request.hard_limit_cents:
-        raise HTTPException(status_code=400, detail='At least one limit is required')
-
-    policy_id = await finops.create_budget_policy(
-        tenant_id=tenant_id,
-        name=request.name,
-        soft_limit_cents=request.soft_limit_cents,
-        hard_limit_cents=request.hard_limit_cents,
-        scope=request.scope,
-        scope_filter=request.scope_filter,
-        period=request.period,
-        action_on_soft=request.action_on_soft,
-        action_on_hard=request.action_on_hard,
-        webhook_url=request.webhook_url,
-    )
-
-    if policy_id is None:
-        raise HTTPException(status_code=500, detail='Failed to create policy')
-
-    return {'id': policy_id, 'status': 'created'}
 
 
 @router.post('/policies/evaluate')

@@ -8418,4 +8418,65 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
         0.0
     );
     connection.batch("DELETE FROM token_usage WHERE provider='forecast-test'; DELETE FROM daily_cost_snapshots WHERE provider='forecast-test'").unwrap();
+    connection.batch("INSERT INTO budget_policies(tenant_id,name,hard_limit_cents) VALUES ('t2','policy-test',9999)").unwrap();
+    let mut policy = request("/v1/finops/policies");
+    policy.method = "POST".into();
+    policy.body =
+        br#"{"name":"policy-test","hard_limit_cents":0,"action_on_hard":"block"}"#.to_vec();
+    let first = runtime.handle(&policy, now).unwrap();
+    assert_eq!(
+        first.status,
+        201,
+        "{}",
+        String::from_utf8_lossy(&first.body)
+    );
+    let Value::Object(first) = json::parse(std::str::from_utf8(&first.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    let rows = read("/v1/finops/policies");
+    assert_eq!(rows.len(), 1);
+    let Value::Object(row) = &rows[0] else {
+        panic!()
+    };
+    assert_eq!(row["hard_limit_cents"], Value::from(0_u64));
+    assert_eq!(row["scope"], Value::String("tenant".into()));
+    assert_eq!(row["period"], Value::String("monthly".into()));
+    policy.body=br#"{"name":"policy-test","soft_limit_cents":100,"hard_limit_cents":200,"scope":"project","scope_filter":"project-a","period":"weekly","action_on_soft":"alert+webhook","action_on_hard":"throttle","webhook_url":"https://example.test/hook"}"#.to_vec();
+    let updated = runtime.handle(&policy, now).unwrap();
+    assert_eq!(updated.status, 201);
+    let Value::Object(updated) = json::parse(std::str::from_utf8(&updated.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(updated["id"], first["id"]);
+    let stored=connection.query("SELECT hard_limit_cents::text,scope,scope_filter,period,action_on_hard FROM budget_policies WHERE tenant_id='t1' AND name='policy-test'",&[]).unwrap();
+    assert_eq!(
+        stored.rows[0],
+        vec![
+            Some("200".into()),
+            Some("project".into()),
+            Some("project-a".into()),
+            Some("weekly".into()),
+            Some("throttle".into())
+        ]
+    );
+    let foreign=connection.query("SELECT hard_limit_cents::text FROM budget_policies WHERE tenant_id='t2' AND name='policy-test'",&[]).unwrap();
+    assert_eq!(foreign.rows[0][0].as_deref(), Some("9999"));
+    for invalid in [
+        r#"{"name":"bad"}"#,
+        r#"{"name":"bad","hard_limit_cents":-1}"#,
+        r#"{"name":"bad","hard_limit_cents":2147483648}"#,
+        r#"{"name":"bad","hard_limit_cents":1,"scope":"bad"}"#,
+        r#"{"name":"bad","hard_limit_cents":1,"action_on_hard":"execute"}"#,
+        r#"{"name":"bad","hard_limit_cents":1,"tenant_id":"t2"}"#,
+    ] {
+        policy.body = invalid.as_bytes().to_vec();
+        assert_eq!(runtime.handle(&policy, now).unwrap().status, 422);
+    }
+    policy.headers.clear();
+    assert_eq!(runtime.handle(&policy, now).unwrap().status, 401);
+    connection
+        .batch("DELETE FROM budget_policies WHERE name='policy-test'")
+        .unwrap();
 }

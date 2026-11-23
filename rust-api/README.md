@@ -1096,3 +1096,15 @@ excludes future usage/snapshots, and uses live usage instead of a duplicate
 snapshot for today. UTC month boundaries include leap years and year rollover.
 Database failure returns 503. The Python forecast endpoint, service method,
 and response model have been removed.
+
+Budget-policy configuration is native at `GET` and `POST /v1/finops/policies`.
+Reads require `billing:read` and writes require `billing:write`, with tenant
+ownership taken only from the verified identity. POST retains the existing
+same-name upsert and 201 response, preserving the policy ID on updates.
+At least one nonnegative, 32-bit cent limit is required; explicit zero is valid.
+Scope, period, and actions are checked against their supported values. Names
+are limited to 100 characters and request bodies to 16 KiB. A webhook URL is
+stored as configuration only; this endpoint does not make an outbound request.
+Invalid input returns 422 and storage failure returns 503. Policy evaluation
+and budget enforcement remain pending migration; Python configuration routes
+and methods have been removed.

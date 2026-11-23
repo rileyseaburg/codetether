@@ -256,56 +256,6 @@ async def test_detect_anomalies_no_pool():
 
 
 # =========================================================================
-# Async Tests: Budget Policy Management
-# =========================================================================
-
-
-@pytest.mark.asyncio
-async def test_create_budget_policy():
-    """Should create a budget policy and return its ID."""
-    async with _mock_pool() as (pool, conn):
-        conn.fetchval.return_value = 42
-        with patch('a2a_server.finops.get_pool', return_value=pool):
-            svc = FinOpsService()
-            policy_id = await svc.create_budget_policy(
-                tenant_id='tenant-1',
-                name='Monthly Cap',
-                soft_limit_cents=5000,
-                hard_limit_cents=10000,
-            )
-            assert policy_id == 42
-
-
-@pytest.mark.asyncio
-async def test_create_budget_policy_no_pool():
-    """Should return None when DB pool unavailable."""
-    with patch('a2a_server.finops.get_pool', return_value=None):
-        svc = FinOpsService()
-        result = await svc.create_budget_policy('t', 'test')
-        assert result is None
-
-
-@pytest.mark.asyncio
-async def test_list_budget_policies():
-    """Should return list of policies."""
-    async with _mock_pool() as (pool, conn):
-        conn.fetch.return_value = [
-            {
-                'id': 1, 'name': 'Cap', 'scope': 'tenant', 'scope_filter': None,
-                'period': 'monthly', 'soft_limit_cents': 5000, 'hard_limit_cents': 10000,
-                'action_on_soft': 'alert', 'action_on_hard': 'block',
-                'webhook_url': None, 'is_active': True,
-                'last_evaluated_at': None, 'created_at': datetime.now(tz=timezone.utc),
-            }
-        ]
-        with patch('a2a_server.finops.get_pool', return_value=pool):
-            svc = FinOpsService()
-            policies = await svc.list_budget_policies('tenant-1')
-            assert len(policies) == 1
-            assert policies[0]['name'] == 'Cap'
-
-
-# =========================================================================
 # Unit Tests: Singleton
 # =========================================================================
 
