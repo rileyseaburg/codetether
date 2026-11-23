@@ -2330,6 +2330,7 @@ fn exercise_conversation_runtime(
     exercise_marketing_rules(db, &runtime, now);
     exercise_marketing_loop(db, &runtime, now);
     exercise_admin_directory(db, &runtime);
+    exercise_admin_email(db, &runtime);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -10964,4 +10965,42 @@ fn exercise_admin_directory<A>(db:&Database,runtime:&codetether_api::postgres::c
     for query in ["limit=0","limit=501","offset=-1","limit=1&limit=2","unknown=x","status=%00"]{assert_eq!(call(&format!("/v1/admin/users?{query}"),"admin").status,422);}
     assert_eq!(call("/v1/admin/tenants?has_k8s=maybe","admin").status,422);
     c.batch("DELETE FROM users WHERE id LIKE 'directory-%'; DELETE FROM tenants WHERE id IN ('directory-a','directory-b')").unwrap();
+}
+
+fn exercise_admin_email<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+ use codetether_api::{json::{self,Object,Value},http::Request,policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{admin_email::handle,loop_http::Services}};
+ struct Identity(&'static str);
+ impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{
+  let Value::Object(mut o)=json::parse(r#"{"user_id":"email-admin","tenant_id":"t1","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap()else{panic!()};
+  o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)
+ }}
+ let call=|method:&str,path:&str,body:&str,role|handle(&Request{method:method.into(),target:path.into(),headers:vec![],trailers:vec![],body:body.as_bytes().to_vec()},&Identity(role),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles});
+ let path="/v1/admin/tenants/t1/email-settings";
+ let body=r#"{"api_key":"synthetic-email-secret","from_email":"sender@example.invalid","daily_limit":20}"#;
+ assert_eq!(call("GET",path,"","admin").status,404);
+ assert_eq!(call("POST",path,body,"viewer").status,403);
+ assert_eq!(call("POST",path,body,"admin").status,503);
+ let mut c=db.connect();
+ assert!(c.query("SELECT tenant_id FROM tenant_email_settings WHERE tenant_id='t1'",&[]).unwrap().rows.is_empty());
+ c.batch("ALTER DATABASE postgres SET app.encryption_key='synthetic-at-rest-key'").unwrap();
+ let response=call("POST",path,body,"admin");assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+ let output=String::from_utf8(response.body).unwrap();assert!(!output.contains("synthetic-email-secret"));assert!(!output.contains("api_key"));
+ assert_eq!(c.query("SELECT pgp_sym_decrypt(decode(api_key_encrypted,'base64'),'synthetic-at-rest-key') FROM tenant_email_settings WHERE tenant_id='t1'",&[]).unwrap().rows,vec![vec![Some("synthetic-email-secret".into())]]);
+ c.batch("UPDATE tenant_email_settings SET emails_sent_today=5 WHERE tenant_id='t1';
+ INSERT INTO outbound_emails(id,to_email,from_email,subject,status,tenant_id,created_at) VALUES
+ ('email-stat-new','to@example.invalid','from@example.invalid','test','sent','t1',NOW()),
+ ('email-stat-failed','to@example.invalid','from@example.invalid','test','failed','t1',NOW()-INTERVAL '2 days'),
+ ('email-stat-old','to@example.invalid','from@example.invalid','test','sent','t1',NOW()-INTERVAL '40 days'),
+ ('email-stat-foreign','to@example.invalid','from@example.invalid','test','sent','t2',NOW())").unwrap();
+ let response=call("GET","/v1/admin/tenants/t1/email-stats?days=30","","admin");assert_eq!(response.status,200);
+ let Value::Object(stats)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};
+ for (key,count) in [("total_sent",2),("total_failed",1),("sent_last_24h",1),("sent_last_7d",2),("sent_last_30d",2)]{assert_eq!(stats.get(key),Some(&Value::from(count as u64)));}
+ let Some(Value::Number(percent))=stats.get("quota_usage_percent")else{panic!()};assert_eq!(percent.as_str().parse::<f64>().unwrap(),25.0);
+ assert_eq!(call("POST",path,&body.replace("synthetic-email-secret","replacement-secret"),"admin").status,200);
+ assert_eq!(c.query("SELECT emails_sent_today::text,pgp_sym_decrypt(decode(api_key_encrypted,'base64'),'synthetic-at-rest-key') FROM tenant_email_settings WHERE tenant_id='t1'",&[]).unwrap().rows,vec![vec![Some("5".into()),Some("replacement-secret".into())]]);
+ for invalid in [r#"{"api_key":"x","from_email":"bad"}"#,r#"{"api_key":"x","from_email":"a@b","daily_limit":-1}"#,r#"{"api_key":"x","from_email":"a@b","unknown":true}"#]{assert_eq!(call("POST",path,invalid,"admin").status,422);}
+ assert_eq!(call("GET","/v1/admin/tenants/t1/email-stats?days=0","","admin").status,422);
+ assert_eq!(call("GET","/v1/admin/tenants/t2/email-settings","","admin").status,404);
+ assert_eq!(call("POST","/v1/admin/tenants/missing/email-settings",body,"admin").status,404);
+ c.batch("ALTER DATABASE postgres RESET app.encryption_key; DELETE FROM tenant_email_settings WHERE tenant_id='t1'; DELETE FROM outbound_emails WHERE id LIKE 'email-stat-%'").unwrap();
 }

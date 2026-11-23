@@ -662,3 +662,5 @@ pub mod marketing_rules;
 pub mod marketing_loop;
 
 pub mod admin_directory;
+
+pub mod admin_email;

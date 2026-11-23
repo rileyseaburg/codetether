@@ -71,28 +71,7 @@ pub fn handle(
     identity: &impl IdentityVerifier,
     services: Services<'_>,
 ) -> Response {
-    let allowed = (|| {
-        let user = identity.verify().map_err(|_| Error::Forbidden)?;
-        let input = build_input(
-            &user,
-            "admin:access",
-            &Object::from([
-                ("type".into(), Value::String("admin_directory".into())),
-                ("tenant_id".into(), Value::Null),
-            ]),
-            services.roles,
-        )
-        .map_err(|_| Error::Forbidden)?;
-        if services
-            .opa
-            .evaluate(Rule::Access, &input)
-            .map_err(|_| Error::Unavailable)?
-        {
-            Ok(())
-        } else {
-            Err(Error::Forbidden)
-        }
-    })();
+    let allowed = authorize(identity, &services);
     if let Err(error) = allowed {
         return failure(
             if error == Error::Forbidden { 403 } else { 503 },
@@ -145,5 +124,31 @@ pub fn handle(
     match result {
         Ok(value) => no_store(Response::json(200, &value)),
         Err(_) => failure(503, "admin_directory_unavailable"),
+    }
+}
+
+pub(super) fn authorize(
+    identity: &impl IdentityVerifier,
+    services: &Services<'_>,
+) -> Result<(), Error> {
+    let user = identity.verify().map_err(|_| Error::Forbidden)?;
+    let input = build_input(
+        &user,
+        "admin:access",
+        &Object::from([
+            ("type".into(), Value::String("admin_directory".into())),
+            ("tenant_id".into(), Value::Null),
+        ]),
+        services.roles,
+    )
+    .map_err(|_| Error::Forbidden)?;
+    if services
+        .opa
+        .evaluate(Rule::Access, &input)
+        .map_err(|_| Error::Unavailable)?
+    {
+        Ok(())
+    } else {
+        Err(Error::Forbidden)
     }
 }

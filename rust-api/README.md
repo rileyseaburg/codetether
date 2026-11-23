@@ -2418,3 +2418,27 @@ hashes, verification tokens, and password reset tokens. The PostgreSQL/OPA
 integration test checks filtering, pagination, secret omission, tenant user
 counts, and authorization denial. These routes replace the corresponding
 Python admin handlers; the remaining admin endpoints still require migration.
+
+### Tenant email administration
+
+The Rust runtime owns `GET`/`POST /v1/admin/tenants/{tenant_id}/email-settings`
+and `GET /v1/admin/tenants/{tenant_id}/email-stats?days=30`. All require
+global OPA `admin:access`; settings and statistics are scoped to the selected
+tenant. The statistics window accepts 1–3650 days. For compatibility,
+`total_sent` and the time-window counts include all recorded attempts;
+`total_failed` counts failed attempts separately.
+
+Migration 064 installs PostgreSQL's `pgcrypto` extension and the existing
+tenant email settings schema, isolation policy, and counter-reset function.
+The database migration role needs permission to install that extension.
+Credential updates require the database session setting `app.encryption_key`;
+provision it through protected database configuration. Missing/empty keys
+cause the transaction to fail without storing the credential. API keys are
+stored as base64-encoded encrypted values using AES-256 and are never included
+in settings responses. Updating settings preserves usage counters.
+
+These administrative settings do not replace the explicit operator-owned
+`CODETETHER_EMAIL_DELIVERY_FILE` binding used by the native delivery worker.
+The PostgreSQL/OPA integration test covers encryption/decryption, missing-key
+rollback, credential replacement, usage preservation, statistics, invalid
+inputs, and denial of non-admin callers.
