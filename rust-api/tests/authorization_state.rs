@@ -102,6 +102,7 @@ fn untrusted_configuration_cannot_create_state() {
         "http://auth.example/realms/test",
         "https://user@auth.example/realms/test",
         "https://auth.example/realms/other",
+        "https://auth.example/?injected=1/realms/test",
     ] {
         assert!(matches!(
             store.begin(Config { issuer, ..config() }),

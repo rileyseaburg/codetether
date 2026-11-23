@@ -7642,7 +7642,8 @@ prevents replacement of an existing state record.
 State keys and browser bindings are stored as SHA-256 digests. The nonce and
 verifier stay in the private transaction record. The HTTP initiator must place
 the binding in a Secure, HttpOnly, SameSite cookie, not the authorization URL.
-That HTTP/cookie integration is not implemented by this store. Consumption
+The browser transport below supplies these headers; executable routing is still
+pending. Consumption
 requires both state and binding and atomically deletes the record before
 returning it. A wrong binding does not consume the legitimate transaction;
 concurrent callbacks cannot both succeed. Expired, missing or consumed state
@@ -7680,3 +7681,32 @@ nonce, time, purpose and hash claims, plus tampered signatures. No private test
 signing key is retained in the repository.
 
 Reference: [OpenID Connect Core ID-token validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation).
+
+
+## Native OIDC browser transport
+
+`sessions::authorization_browser::begin` creates a saved authorization
+transaction and returns a 302 redirect to the configured Keycloak authorization
+endpoint. It requests the code flow with S256 PKCE, nonce, query response mode,
+and `openid profile email`. The binding is emitted only in a
+`__Host-codetether-oidc` cookie with Secure, HttpOnly, SameSite=Lax, Path=/ and a
+ten-minute lifetime. One flow per browser is supported; a new flow replaces the
+cookie. The handler must be served over HTTPS on the configured callback origin.
+
+`consume` checks the GET callback path, bounded query parameters, duplicate
+fields, exact issuer, and a unique binding cookie before consuming saved state.
+It rechecks the saved issuer, realm, client and redirect against configuration.
+Provider errors consume state without releasing a code; successful callbacks
+return the code and saved transaction for token exchange and verification.
+`clear_cookie` supplies expiration and no-store/no-referrer headers for every
+callback response, including failures. Initiation responses also suppress caching
+and referrer disclosure. Issuer URLs cannot contain query components.
+
+This profile requires an `iss` authorization response parameter, following
+[RFC 9207](https://www.rfc-editor.org/rfc/rfc9207.html). Configure Keycloak to emit
+it. Missing or mismatched issuers are rejected before code exchange. These
+helpers do not yet register executable routes, apply admission quotas, exchange
+tokens or create authenticated sessions; that coordinator remains migration
+work. Real Redis tests cover browser round trips across restart, cookie mismatch,
+replay, duplicate parameters/cookies, issuer mismatch, provider errors and
+configuration injection.

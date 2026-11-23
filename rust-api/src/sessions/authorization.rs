@@ -52,6 +52,7 @@ impl Store {
     }
     pub fn begin(&self, config: Config<'_>) -> Result<Pending, Error> {
         if !https(config.issuer)
+            || config.issuer.contains('?')
             || !https(config.redirect_uri)
             || !crate::keycloak_admin::valid_realm(config.realm)
             || !config
@@ -148,6 +149,7 @@ impl Store {
         };
         if text("binding_hash")? != digest(binding)
             || !https(&record.issuer)
+            || record.issuer.contains('?')
             || !https(&record.redirect_uri)
             || !crate::keycloak_admin::valid_realm(&record.realm)
             || !record

@@ -146,3 +146,4 @@ fn default(fields: &mut Object, key: &str, value: Value) {
 }
 
 pub mod authorization;
+pub mod authorization_browser;
