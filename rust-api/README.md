@@ -51,7 +51,7 @@ Normal startup requires these exported settings before it applies migrations:
 | `CODETETHER_POLICY_DATA_FILE` | Policy role data, normally `policies/data.json` |
 | `OPA_ADDR` | Local OPA address; defaults to `127.0.0.1:8181` |
 
-Provision the key snapshot through a trusted channel. Expired snapshots fail closed; automatic key refresh is not implemented. OPA must be available for policy-protected operations. No worker authentication provider or extra execution lifecycle callbacks are configured yet. Cron, task-health scheduling, and tenant recovery are available with the explicit service configuration below; other background services are not automatically started. Owned handlers retain their scoped worker notifications.
+Provision the key snapshot through a trusted channel. Expired snapshots fail closed; automatic key refresh is not implemented. OPA must be available for policy-protected operations. No worker authentication provider or extra execution lifecycle callbacks are configured yet. Cron, task-health scheduling, tenant recovery, and loop dispatch are available with the explicit service configuration below; other background services are not automatically started. Owned handlers retain their scoped worker notifications.
 
 To start cron scheduling with the API, set both `CODETETHER_CRON_WORKSPACES`
 (comma-separated workspace IDs, at most 64 unique entries) and
@@ -101,6 +101,18 @@ sweep mutates the database. Correct the cause and restart the API to resume.
 The setting accepts only `true` or `false`; recovery is disabled by default and
 can be enabled independently of cron and health monitoring. Extra execution
 lifecycle callbacks remain unconfigured.
+
+For perpetual-loop dispatch, set `CODETETHER_LOOP_WORKSPACES` to at most 64
+unique comma-separated workspace IDs and configure the same service token file.
+One poller per workspace checks up to 100 loops every 15 seconds, retaining the
+page cursor. It uses the existing due-time, daily-iteration, budget, and task
+creation rules; the model downgrade threshold is 0.8. The service credential
+needs automation, task, and workspace permissions. Identity, OPA permission,
+and the original tenant/workspace path binding are rechecked before each page.
+A failed check halts that poller before dispatch; correct the cause and restart
+the API. Individual task creation still checks durable workspace ownership
+inside its transaction. Committed tasks use the shared worker notification path.
+
 
 
 

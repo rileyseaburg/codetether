@@ -2314,3 +2314,30 @@ after credential expiry it halted and left a newly overdue task untouched. The
 broader SCRAM-authenticated runtime regression also passed (89.88 seconds),
 including the updated maintenance API. Seven startup/host tests, strict all-target
 Clippy, and scoped whitespace checks passed.
+
+## Executable loop dispatch with live authorization (2026-11-23)
+
+`CODETETHER_LOOP_WORKSPACES` now starts perpetual-loop dispatch from the Rust
+executable, using the shared verified service token file. Each of at most 64
+explicit workspaces gets a 15-second poller, a 100-loop page limit, and the existing
+0.8 model downgrade threshold. The existing transactional due-time, daily-limit,
+budget, iteration/task creation, and scoped worker-notification behavior remains.
+
+`Runtime::start_loop_worker` now owns the identity verifier and rechecks automation,
+task, and workspace permissions before each page. It pins the original tenant
+and workspace path, and halts with observable status and a diagnostic if live
+authorization fails or the binding changes. The low-level trusted constructor
+remains available, while `start_authorized` adds the guard for application use.
+Committed task dispatch still independently checks durable ownership. Expired
+service credentials require correction and an explicit restart after a halt.
+
+This wires another existing Rust service into the executable; workload identity,
+remaining integrations/probes, deployment and development entry points, and final
+Python removal are still unfinished.
+
+Validation: all six executable integration tests passed. The new loop test
+created an iteration and task, expired its service credential, and verified that
+a newly due loop remained undispatched. The broader SCRAM-authenticated runtime
+regression passed in 99.95 seconds, covering the updated loop API and existing
+scoped worker delivery. Seven startup/host tests, strict all-target Clippy, and
+scoped whitespace checks passed as well.

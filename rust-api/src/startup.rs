@@ -16,6 +16,7 @@ pub struct Application {
     roles: RoleConfig,
     opa: Opa,
     cron: Option<(std::path::PathBuf, Vec<String>)>,
+    loops: Option<(std::path::PathBuf, Vec<String>)>,
     recovery: Option<std::path::PathBuf>,
     health: Option<(
         std::path::PathBuf,
@@ -73,7 +74,13 @@ impl Application {
         let opa = Opa::new(address).map_err(|_| "OPA_ADDR must be a local address")?;
         let cron_scope = optional("CODETETHER_CRON_WORKSPACES")?;
         let health_scope = optional("CODETETHER_HEALTH_WORKSPACES")?;
+        let loop_scope = optional("CODETETHER_LOOP_WORKSPACES")?;
         let token = optional("CODETETHER_SERVICE_TOKEN_FILE")?;
+        let loops = if loop_scope.is_some() {
+            workspace_configuration(loop_scope, token.clone())?
+        } else {
+            None
+        };
         let recovery = match optional("CODETETHER_RECOVERY_ENABLED")?.as_deref() {
             None | Some("false") => None,
             Some("true") => {
@@ -89,7 +96,9 @@ impl Application {
             }
             _ => return Err("CODETETHER_RECOVERY_ENABLED must be true or false".into()),
         };
-        let cron = if cron_scope.is_some() || (health_scope.is_none() && recovery.is_none()) {
+        let cron = if cron_scope.is_some()
+            || (health_scope.is_none() && recovery.is_none() && loops.is_none())
+        {
             workspace_configuration(cron_scope, token.clone())?
         } else {
             None
@@ -125,6 +134,7 @@ impl Application {
             roles,
             opa,
             cron,
+            loops,
             recovery,
             health,
         })
@@ -219,6 +229,32 @@ impl Application {
             }
             eprintln!(
                 "Started {} authorized cron workspace pollers",
+                workspaces.len()
+            );
+        }
+        if let Some((path, workspaces)) = self.loops {
+            let identity = Arc::new(
+                codetether_api::postgres::keycloak_service::ServiceIdentity::new(
+                    runtime.authentication.clone(),
+                    path,
+                )
+                .map_err(|_| "background service credential verification failed")?,
+            );
+            for workspace in &workspaces {
+                runtime
+                    .start_loop_worker(
+                        identity.clone(),
+                        workspace,
+                        codetether_api::postgres::loop_worker::Options {
+                            interval: std::time::Duration::from_secs(15),
+                            limit: 100,
+                            downgrade_threshold: 0.8,
+                        },
+                    )
+                    .map_err(|_| "background loop startup failed")?;
+            }
+            eprintln!(
+                "Started {} authorized loop workspace pollers",
                 workspaces.len()
             );
         }

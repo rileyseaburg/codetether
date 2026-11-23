@@ -133,6 +133,7 @@ pub struct Status {
     pub failed: u64,
     pub publication_failed: u64,
     pub uncertain: Option<Attempt>,
+    pub halted: Option<Error>,
 }
 pub struct Worker {
     stop: Option<mpsc::Sender<()>>,
@@ -149,6 +150,21 @@ impl Worker {
         options: Options,
         publisher: P,
     ) -> Result<Self, Error> {
+        Self::start_authorized(config, routing, workspace, options, publisher, || Ok(()))
+    }
+    /// Recheck the live scheduling grant before every bounded page.
+    pub fn start_authorized<P, F>(
+        config: Config,
+        routing: routing::Config,
+        workspace: Arc<WorkspaceBinding>,
+        options: Options,
+        publisher: P,
+        authorize: F,
+    ) -> Result<Self, Error>
+    where
+        P: Publisher + Send + 'static,
+        F: Fn() -> Result<(), Error> + Send + 'static,
+    {
         if !workspace.may_write() {
             return Err(Error::Forbidden);
         }
@@ -172,6 +188,13 @@ impl Worker {
                     match receiver.try_recv() {
                         Ok(()) | Err(mpsc::TryRecvError::Disconnected) => return,
                         Err(mpsc::TryRecvError::Empty) => (),
+                    }
+                    if let Err(error) = authorize() {
+                        if let Ok(mut status) = shared.lock() {
+                            status.halted = Some(error);
+                        }
+                        eprintln!("Loop background worker halted: {error:?}");
+                        return;
                     }
                     let result = Timestamp::now_naive_utc()
                         .map_err(|_| Error::Unavailable)

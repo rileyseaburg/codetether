@@ -3,10 +3,9 @@ use super::{
     conversation_runtime::Runtime, conversations::Database, execution_claim::Error, loop_worker,
 };
 use crate::{
-    conversations::{access, resume_notify},
+    conversations::resume_notify,
     json::{Object, Value},
     policy::{Rule, access::IdentityVerifier, input::build_input},
-    protocol::rpc::tasks::AccessError,
 };
 use std::{
     collections::BTreeMap,
@@ -149,13 +148,6 @@ impl Services {
 }
 // Worker::drop joins threads when the runtime-owned services are dropped.
 
-struct Verified(Object);
-impl IdentityVerifier for Verified {
-    fn verify(&self) -> Result<Object, AccessError> {
-        Ok(self.0.clone())
-    }
-}
-
 impl<A> Runtime<A> {
     /// Start one bounded cron poller per workspace. The verifier is called on
     /// every page; status/stop retain the cursor and uncertain attempt IDs.
@@ -292,45 +284,15 @@ impl<A> Runtime<A> {
     }
 
     /// Startup/control-plane API, not an HTTP endpoint. The supplied verifier
-    /// authorizes persistent scheduling; callers must stop it when that grant
-    /// is revoked. Task delivery rechecks durable workspace ownership.
-    pub fn start_loop_worker(
+    /// rechecks scheduling permission before every page. Task delivery also
+    /// rechecks durable workspace ownership.
+    pub fn start_loop_worker<I: IdentityVerifier + Send + Sync + 'static>(
         &mut self,
-        identity: &impl IdentityVerifier,
+        identity: Arc<I>,
         workspace: &str,
         options: loop_worker::Options,
     ) -> Result<(), Error> {
-        let user = identity.verify().map_err(|_| Error::Forbidden)?;
-        let tenant = match user.get("tenant_id") {
-            Some(Value::String(tenant)) if !tenant.is_empty() => tenant,
-            _ => return Err(Error::Forbidden),
-        };
-        let input = build_input(
-            &user,
-            "tasks:write",
-            &Object::from([("tenant_id".into(), Value::String(tenant.clone()))]),
-            &self.roles,
-        )
-        .map_err(|_| Error::Forbidden)?;
-        match self.opa.evaluate(Rule::Access, &input) {
-            Ok(true) => (),
-            Ok(false) => return Err(Error::Forbidden),
-            Err(_) => return Err(Error::Unavailable),
-        }
-        let config = &self.database;
-        let database = Database::from_config(config)
-        .map_err(|_| Error::Unavailable)?;
-        let binding = access::authorize_workspace(
-            workspace,
-            &Verified(user),
-            &database,
-            &self.opa,
-            &self.roles,
-        )
-        .map_err(|e| match e {
-            access::Error::Unavailable => Error::Unavailable,
-            _ => Error::Forbidden,
-        })?;
+        let binding = self.authorize_rule_workspace(identity.as_ref(), workspace)?;
         if self.loops.entries.contains_key(workspace) {
             return Err(Error::Conflict);
         }
@@ -375,12 +337,28 @@ impl<A> Runtime<A> {
             // Generic event publication still runs if notification failed.
             publisher.publish(task)
         };
-        let worker = loop_worker::Worker::start(
+        let authorization = Runtime {
+            execution_publisher: self.execution_publisher.clone(),
+            loops: Default::default(), mcp: None, authentication: (),
+            database: self.database.clone(), opa: self.opa.clone(), roles: self.roles.clone(),
+            workers: self.workers.clone(), routing: self.routing.clone(),
+            local_bearer: None, local_runtime: None,
+        };
+        let pinned = binding.clone();
+        let worker = loop_worker::Worker::start_authorized(
             self.database.clone(),
             self.routing.clone(),
             binding,
             options,
             publish,
+            move || {
+                let current = authorization.authorize_rule_workspace(identity.as_ref(), pinned.id())?;
+                if current.tenant_id() != pinned.tenant_id() || current.path() != pinned.path()
+                    || !current.may_write() {
+                    return Err(Error::Forbidden);
+                }
+                Ok(())
+            },
         )?;
         self.loops
             .entries

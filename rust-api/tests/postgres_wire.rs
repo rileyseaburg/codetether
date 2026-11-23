@@ -4375,6 +4375,11 @@ fn exercise_runtime_loops<A>(db: &Database, runtime: &mut codetether_api::postgr
             Err(codetether_api::protocol::rpc::tasks::AccessError::Unauthenticated)
         }
     }
+    struct Verified(codetether_api::json::Object);
+    impl codetether_api::policy::access::IdentityVerifier for Verified {
+        fn verify(&self)->Result<codetether_api::json::Object,codetether_api::protocol::rpc::tasks::AccessError> { Ok(self.0.clone()) }
+    }
+    let identity=std::sync::Arc::new(Verified(identity.verify().unwrap()));
     let mut probe=db.connect();
     probe.batch(r#"INSERT INTO workers(worker_id,name,tenant_id,status) VALUES ('runtime-loop-worker','runtime-loop-profile','t1','active'); INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('runtime-loop-workspace','Loop','/runtime-loop','t1','runtime-loop-worker'); INSERT INTO worker_profiles(slug,name,tenant_id,is_builtin,allowed_tools) VALUES ('runtime-loop-profile','Loop profile','t1',false,'["read"]'); INSERT INTO perpetual_loops(id,tenant_id,workspace_id,persona_slug,max_iterations_per_day) VALUES ('runtime-loop','t1','runtime-loop-workspace','runtime-loop-profile',1);"#).unwrap();
     let (_,stream)=runtime.workers.connect(Registration {
@@ -4382,10 +4387,10 @@ fn exercise_runtime_loops<A>(db: &Database, runtime: &mut codetether_api::postgr
         codebases:vec!["runtime-loop-workspace".into()],capabilities:vec![],
     },now,None).unwrap();
     let options=Options { interval:Duration::from_millis(20),limit:10,downgrade_threshold:0.8 };
-    assert!(matches!(runtime.start_loop_worker(&Denied,"runtime-loop-workspace",options),Err(Error::Forbidden)));
+    assert!(matches!(runtime.start_loop_worker(std::sync::Arc::new(Denied),"runtime-loop-workspace",options),Err(Error::Forbidden)));
     assert!(runtime.loops.status("runtime-loop-workspace").unwrap().is_none());
-    runtime.start_loop_worker(identity,"runtime-loop-workspace",options).unwrap();
-    assert!(matches!(runtime.start_loop_worker(identity,"runtime-loop-workspace",options),Err(Error::Conflict)));
+    runtime.start_loop_worker(identity.clone(),"runtime-loop-workspace",options).unwrap();
+    assert!(matches!(runtime.start_loop_worker(identity.clone(),"runtime-loop-workspace",options),Err(Error::Conflict)));
     let deadline=std::time::Instant::now()+Duration::from_secs(10);
     loop {
         let status=runtime.loops.status("runtime-loop-workspace").unwrap().unwrap();
@@ -4407,7 +4412,7 @@ fn exercise_runtime_loops<A>(db: &Database, runtime: &mut codetether_api::postgr
     // A profile moved out of the tenant must not leak its prompt or suppress
     // the generic publisher when scoped notification refuses delivery.
     probe.batch("UPDATE worker_profiles SET tenant_id='t2',system_prompt='PRIVATE-FOREIGN-PROMPT' WHERE slug='runtime-loop-profile'; UPDATE perpetual_loops SET max_iterations_per_day=2,last_iteration_at=NULL WHERE id='runtime-loop';").unwrap();
-    runtime.start_loop_worker(identity,"runtime-loop-workspace",options).unwrap();
+    runtime.start_loop_worker(identity.clone(),"runtime-loop-workspace",options).unwrap();
     let deadline=std::time::Instant::now()+Duration::from_secs(10);
     loop {
         if runtime.loops.status("runtime-loop-workspace").unwrap().unwrap().execution.dispatched==1 { break; }
@@ -6286,7 +6291,7 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
 fn configure_application(command: &mut Command, directory: &std::path::Path) {
     command.env_remove("CODETETHER_CRON_WORKSPACES").env_remove("CODETETHER_SERVICE_TOKEN_FILE");
     command.env_remove("CODETETHER_HEALTH_WORKSPACES");
-    command.env_remove("CODETETHER_RECOVERY_ENABLED");
+    command.env_remove("CODETETHER_RECOVERY_ENABLED").env_remove("CODETETHER_LOOP_WORKSPACES");
     use codetether_api::json::{self,Value};
     let Value::Object(fixture)=json::parse(include_str!("fixtures/keycloak-http.json")).unwrap() else {panic!();};
     let keys=directory.join("application-jwks.json");
@@ -6301,22 +6306,31 @@ fn configure_application(command: &mut Command, directory: &std::path::Path) {
 #[test]
 #[ignore = "requires Docker, local postgres:16-alpine image and OPA; executable cron startup"]
 fn executable_cron_uses_live_signed_service_identity() {
-    exercise_executable_service(false, false);
+    exercise_executable_service("cron");
 }
 
 #[test]
 #[ignore = "requires Docker, local postgres:16-alpine image, Redis and OPA; executable health startup"]
 fn executable_health_publishes_and_dispatches_under_live_identity() {
-    exercise_executable_service(true, false);
+    exercise_executable_service("health");
 }
 
 #[test]
 #[ignore = "requires Docker, local postgres:16-alpine image and OPA; executable recovery startup"]
 fn executable_recovery_rechecks_live_identity_before_mutation() {
-    exercise_executable_service(false, true);
+    exercise_executable_service("recovery");
 }
 
-fn exercise_executable_service(health: bool, recovery: bool) {
+#[test]
+#[ignore = "requires Docker, local postgres:16-alpine image and OPA; executable loop startup"]
+fn executable_loops_recheck_live_identity_before_dispatch() {
+    exercise_executable_service("loops");
+}
+
+fn exercise_executable_service(mode: &str) {
+    let health=mode=="health";
+    let recovery=mode=="recovery";
+    let loops=mode=="loops";
     use codetether_api::{
         identity::keycloak_verify::TrustedIssuer,
         json::{self, Object, Value},
@@ -6347,6 +6361,9 @@ fn exercise_executable_service(health: bool, recovery: bool) {
     let Value::Object(fixture)=json::parse(include_str!("fixtures/keycloak-cron.json")).unwrap() else {panic!()};
     let Value::Object(tokens)=&fixture["tokens"] else {panic!()};
     let token=|name:&str| { let Value::String(token)=&tokens[name] else {panic!()}; token.as_str() };
+    if loops {
+        setup.batch("INSERT INTO perpetual_loops(id,tenant_id,workspace_id,persona_slug,max_iterations_per_day) VALUES ('startup-loop','cron-tenant','cron-space','test',1);").unwrap();
+    }
     let token_path=db.dir.join("service-token");
     let rotate=|name:&str| {
         let replacement=db.dir.join("service-token-new");
@@ -6391,6 +6408,9 @@ fn exercise_executable_service(health: bool, recovery: bool) {
         .env("DATABASE_URL",format!("postgresql://postgres@{}/postgres",db.tcp.unwrap()))
         .env("OPA_ADDR",address.to_string()).env("CODETETHER_CRON_WORKSPACES","cron-space")
         .env("CODETETHER_SERVICE_TOKEN_FILE",&token_path).stderr(Stdio::piped());
+    if loops {
+        command.env_remove("CODETETHER_CRON_WORKSPACES").env("CODETETHER_LOOP_WORKSPACES","cron-space");
+    }
     let mut redis_process=None;
     let mut subscription=None;
     if recovery {
@@ -6422,7 +6442,7 @@ fn exercise_executable_service(health: bool, recovery: bool) {
     let reader=std::thread::spawn(move || {for line in std::io::BufReader::new(logs).lines() {if send.send(line.unwrap()).is_err(){break;}}});
     assert!(receive.recv_timeout(Duration::from_secs(10)).unwrap().starts_with("Database migrations complete:"));
     let started=receive.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert!(started.starts_with(if health {"Started authorized health and rule poller"} else if recovery {"Started authorized tenant recovery poller"} else {"Started 1 authorized cron"}),"{started}");
+    assert!(started.starts_with(if health {"Started authorized health and rule poller"} else if recovery {"Started authorized tenant recovery poller"} else if loops {"Started 1 authorized loop"} else {"Started 1 authorized cron"}),"{started}");
     assert!(receive.recv_timeout(Duration::from_secs(10)).unwrap().starts_with("Rust API listening"));
     let deadline=Instant::now()+Duration::from_secs(10);
     loop {
@@ -6444,14 +6464,23 @@ fn exercise_executable_service(health: bool, recovery: bool) {
         assert_eq!(setup.query("SELECT last_status FROM health_checks WHERE id='startup-check'",&[]).unwrap().rows[0][0].as_deref(),Some("degraded"));
         assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE metadata->>'rule_id'='health-startup'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
     }
+    if loops {
+        assert_eq!(setup.query("SELECT count(*)::text FROM perpetual_loop_iterations WHERE loop_id='startup-loop' AND task_id IS NOT NULL",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+    }
     rotate("expired");
+    if loops {
+        setup.batch("INSERT INTO perpetual_loops(id,tenant_id,workspace_id,persona_slug,max_iterations_per_day) VALUES ('blocked-loop','cron-tenant','cron-space','test',1);").unwrap();
+    }
     if recovery {
         setup.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('blocked-recovery','cron-tenant','Blocked','Blocked','running'); INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('blocked-recovery-run','blocked-recovery','cron-tenant','running','2000-01-01',60);").unwrap();
     }
-    assert_eq!(receive.recv_timeout(Duration::from_secs(40)).unwrap(),if health {"Health background worker halted: Forbidden"} else if recovery {"Recovery background worker halted: authorization unavailable or denied"} else {"Cron background worker halted: Forbidden"});
+    assert_eq!(receive.recv_timeout(Duration::from_secs(40)).unwrap(),if health {"Health background worker halted: Forbidden"} else if recovery {"Recovery background worker halted: authorization unavailable or denied"} else if loops {"Loop background worker halted: Forbidden"} else {"Cron background worker halted: Forbidden"});
     assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some(if health || recovery {"2"} else {"1"}));
     if recovery {
         assert_eq!(setup.query("SELECT status FROM tasks WHERE id='blocked-recovery'",&[]).unwrap().rows[0][0].as_deref(),Some("running"));
+    }
+    if loops {
+        assert_eq!(setup.query("SELECT count(*)::text FROM perpetual_loop_iterations WHERE loop_id='blocked-loop'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
     }
     drop(server); reader.join().unwrap();
     // Invalid credentials fail startup rather than opening a listener.
@@ -6465,7 +6494,7 @@ fn exercise_executable_service(health: bool, recovery: bool) {
     let output=command.output().unwrap();
     assert!(!output.status.success());
     let error=String::from_utf8_lossy(&output.stderr);
-    assert!(error.contains(if health {"background health startup failed"} else if recovery {"background recovery startup failed"} else {"background cron startup failed"}));
+    assert!(error.contains(if health {"background health startup failed"} else if recovery {"background recovery startup failed"} else if loops {"background loop startup failed"} else {"background cron startup failed"}));
     assert!(!error.contains("Rust API listening"));
     assert!(!error.contains(token("viewer")));
     drop(redis_process);
