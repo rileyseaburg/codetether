@@ -1,5 +1,5 @@
 """
-Health Monitor - Configurable system health probes for proactive agents.
+Remaining Python HTTP and database-query health probes.
 
 Runs registered health checks at their configured intervals and publishes
 results as events that the ProactiveRuleEngine can react to. This backs the
@@ -8,8 +8,7 @@ marketing claim about "a monitoring persona that watches your systems."
 Check types:
 - http:       HTTP GET/POST with expected status code
 - db_query:   SQL query with threshold on result
-- metric:     Named metric with threshold bounds
-- task_queue: Built-in check on pending/stuck task counts
+Task-queue and task-metric checks run in the Rust API.
 
 Usage:
     monitor = HealthMonitor()
@@ -125,6 +124,7 @@ class HealthMonitor:
                            interval_seconds, consecutive_failures
                     FROM health_checks
                     WHERE enabled = true
+                      AND check_type IN ('http', 'db_query')
                       AND (next_check_at IS NULL OR next_check_at <= NOW())
                     ORDER BY next_check_at ASC NULLS FIRST
                     """
@@ -198,12 +198,8 @@ class HealthMonitor:
 
         if check_type == 'http':
             return await self._check_http(config)
-        elif check_type == 'task_queue':
-            return await self._check_task_queue(config)
         elif check_type == 'db_query':
             return await self._check_db_query(config)
-        elif check_type == 'metric':
-            return await self._check_metric(config)
         else:
             return 'failed', {'error': f'Unknown check type: {check_type}'}
 
@@ -231,40 +227,6 @@ class HealthMonitor:
             return 'failed', {'error': 'timeout', 'timeout_ms': timeout_ms, 'url': url}
         except Exception as e:
             return 'failed', {'error': str(e), 'url': url}
-
-    async def _check_task_queue(self, config: dict) -> tuple:
-        """Built-in check on task queue health."""
-        max_pending = config.get('max_pending', 50)
-        max_stuck = config.get('max_stuck', 5)
-
-        try:
-            from . import database as db
-
-            pool = await db.get_pool()
-            if not pool:
-                return 'failed', {'error': 'Database pool not available'}
-
-            async with pool.acquire() as conn:
-                pending = await conn.fetchval(
-                    "SELECT count(*) FROM tasks WHERE status = 'pending'"
-                )
-                stuck_cutoff = datetime.now(timezone.utc) - timedelta(seconds=300)
-                stuck = await conn.fetchval(
-                    "SELECT count(*) FROM tasks WHERE status = 'running' AND started_at < $1",
-                    stuck_cutoff,
-                )
-
-            result = {'pending_tasks': pending, 'stuck_tasks': stuck}
-
-            if stuck > max_stuck:
-                return 'failed', result
-            elif pending > max_pending:
-                return 'degraded', result
-            else:
-                return 'healthy', result
-
-        except Exception as e:
-            return 'failed', {'error': str(e)}
 
     async def _check_db_query(self, config: dict) -> tuple:
         """Run a read-only DB query and check threshold."""
@@ -300,10 +262,6 @@ class HealthMonitor:
 
         except Exception as e:
             return 'failed', {'error': str(e)}
-
-    async def _check_metric(self, config: dict) -> tuple:
-        """Placeholder for custom metric checks."""
-        return 'healthy', {'note': 'Metric check not yet implemented', 'config': config}
 
     async def _publish_check_event(self, check: dict, status: str, result: dict) -> None:
         """Publish a health check event via the message broker."""

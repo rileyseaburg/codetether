@@ -1640,3 +1640,10 @@ service-token file on the Rust API to run those rules. The remaining Python
 rule engine only enables event and threshold callbacks; its start method no
 longer creates a polling task. Broker event ingestion and Python health callback
 retirement remain outstanding migration work.
+
+The Python health monitor now polls only HTTP and database-query checks.
+Its task-queue probe and placeholder metric probe are removed; the Rust health
+worker owns task-queue and task-metric checks and their threshold-rule pipeline.
+Use `CODETETHER_HEALTH_WORKSPACES` with the service-token file and configured
+Redis event transport to start that native pipeline. HTTP and arbitrary-query
+health checks still require migration before the Python monitor can be deleted.
