@@ -105,21 +105,27 @@ export default function Register() {
 
   // Success state - show provisioning status and login button
   if (signupResult) {
+    const statusLabels: Record<string, string> = {
+      completed: 'Workspace ready',
+      identity_ready: 'Account ready',
+      shared: 'Shared workspace configured',
+      instance_pending: 'Workspace setup pending',
+      instance_failed: 'Workspace setup needs attention',
+      controller_ready: 'Workspace awaiting verification',
+    }
+    const setupFailed = signupResult.provisioning_status === 'instance_failed'
     return (
       <AuthLayout
-        title="Workspace Created!"
-        subtitle={<>Your dedicated instance is being set up</>}
+        title="Account created"
+        subtitle={<>Sign in to your account below</>}
       >
         <div className="space-y-6">
           {/* Status Banner */}
           <div className="rounded-lg border border-cyan-500/20 bg-gradient-to-r from-cyan-950/40 to-gray-900 p-4">
             <div className="mb-3 flex items-center gap-3">
-              <span className="h-3 w-3 animate-pulse rounded-full bg-green-500" />
+              <span className={`h-3 w-3 rounded-full ${setupFailed ? 'bg-amber-500' : 'bg-cyan-500'}`} />
               <span className="text-sm font-medium text-gray-200">
-                Provisioning{' '}
-                {signupResult.provisioning_status === 'completed'
-                  ? 'Complete'
-                  : 'In Progress'}
+                {statusLabels[signupResult.provisioning_status] ?? 'Workspace setup pending'}
               </span>
             </div>
 
@@ -146,6 +152,13 @@ export default function Register() {
               )}
             </div>
           </div>
+
+          {setupFailed && (
+            <p className="text-sm text-amber-200">
+              Your account was created, but workspace setup encountered a problem.
+              Contact your administrator for help completing setup.
+            </p>
+          )}
 
           {/* Login Button */}
           <form action={startWorkspaceSignIn}>

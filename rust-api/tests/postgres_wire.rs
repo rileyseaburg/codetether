@@ -19446,9 +19446,10 @@ fn tenant_provisioning_journals_imports_and_recovers_database_failures() {
     exercise_stored_signup(&db,&config);
     exercise_signup_intake(&db,&config);
     exercise_signup_admission(&db,&config);
-    exercise_signup_http(&db,&config,false,false);
-    exercise_signup_http(&db,&config,true,false);
-    exercise_signup_http(&db,&config,true,true);
+    exercise_signup_http(&db,&config,false,false,false);
+    exercise_signup_http(&db,&config,true,false,false);
+    exercise_signup_http(&db,&config,true,true,false);
+    exercise_signup_http(&db,&config,true,false,true);
     exercise_tenant_dns(&db,&config);
     exercise_tenant_instance_resources(&db,&config);
     exercise_tenant_instance_provisioning(&db,&config);
@@ -19533,15 +19534,15 @@ fn exercise_stored_signup(db:&Database,config:&codetether_api::postgres::usage::
     let service=store.version("service/keycloak",1).unwrap();
     let services=||Services{database:config,vault:&store,keycloak:&client,service_realm:"master",service_client:"provisioner",service_secret:&service};
     let realm=Realm{domain:"example.test",web_redirects:&["https://app.example.test/callback"],web_origins:&["https://app.example.test"],mobile_redirects:&["codetether://callback/app"]};
-    assert_eq!(tenant_signup_stored::run(services(),&version,realm,None,|_|panic!("denied secret"),|_|false),Err(Error::Forbidden));
-    assert_eq!(tenant_signup_stored::run(services(),&version,realm,None,|_|false,|_|true),Err(Error::Forbidden));
+    assert_eq!(tenant_signup_stored::run(services(),&version,realm,None,None,|_|panic!("denied secret"),|_|false),Err(Error::Forbidden));
+    assert_eq!(tenant_signup_stored::run(services(),&version,realm,None,None,|_|false,|_|true),Err(Error::Forbidden));
     let mut c=db.connect();
     assert_eq!(c.query("SELECT count(*) FROM users WHERE id=$1",&[Some(&attempt.user_id)]).unwrap().rows[0][0].as_deref(),Some("0"));
     let mut checks=0;
-    let result=tenant_signup_stored::run(services(),&version,realm,None,|a|{checks+=1;a.operation_id==attempt.operation_id && a.tenant_id==attempt.tenant_id && a.input.plan==attempt.input.plan},|v|v==&version||v==&service).unwrap();
+    let result=tenant_signup_stored::run(services(),&version,realm,None,None,|a|{checks+=1;a.operation_id==attempt.operation_id && a.tenant_id==attempt.tenant_id && a.input.plan==attempt.input.plan},|v|v==&version||v==&service).unwrap();
     assert!(checks>2);assert_eq!(result["phase"],Value::String("completed".into()));
-    assert_eq!(tenant_signup_stored::run(services(),&version,realm,None,|_|true,|_|true).unwrap()["phase"],Value::String("completed".into()));
-    assert_eq!(tenant_signup_stored::run(services(),&version,Realm{domain:"invalid/domain",..realm},None,|_|true,|_|true),Err(Error::Invalid));
+    assert_eq!(tenant_signup_stored::run(services(),&version,realm,None,None,|_|true,|_|true).unwrap()["phase"],Value::String("completed".into()));
+    assert_eq!(tenant_signup_stored::run(services(),&version,Realm{domain:"invalid/domain",..realm},None,None,|_|true,|_|true),Err(Error::Invalid));
     let import=server.join().unwrap();
     let Value::Object(import)=import else {panic!()};
     assert_eq!(import["realm"],Value::String(format!("{}.example.test",attempt.slug)));
@@ -19593,7 +19594,7 @@ fn exercise_signup_intake(db:&Database,config:&codetether_api::postgres::usage::
     c.query("DELETE FROM signup_intakes WHERE request_key=$1",&[Some(key)]).unwrap();
 }
 
-fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Config,dns:bool,lose_dns_reply:bool) {
+fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Config,dns:bool,lose_dns_reply:bool,instance:bool) {
     use codetether_api::{http::{self,Request,Header,client::LocalClient},json::{self,Value},vault::Store,postgres::{tenant_signup_http::{self,Config as HttpConfig},tenant_signup_stored::Realm,tenant_provisioning_secrets::Services}};
     use std::{io::BufReader,net::TcpListener};
     db.connect().batch("DELETE FROM signup_admission").unwrap();
@@ -19606,7 +19607,9 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
         let mut bundle=None;let mut bundle_path=String::new();let mut imports=0;let mut writes=0;
         let mut dns_record=None::<String>;let mut dns_writes=0;let mut tunnel_writes=0;
         let mut tunnel_config=r#"{"config":{"ingress":[{"service":"http_status:404"}]}}"#.to_owned();
-        for _ in 0..(9 + if dns {4} else {0} + if lose_dns_reply {3} else {0}) {
+        let mut kube=std::collections::BTreeMap::<String,String>::new();
+        let mut kube_writes=0;
+        for _ in 0..(9 + if dns {4} else {0} + if lose_dns_reply {3} else {0} + if instance {12} else {0}) {
             let deadline=Instant::now()+Duration::from_secs(20);
             let mut stream=loop{match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline,"missing HTTP signup upstream request");std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
             stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
@@ -19634,14 +19637,25 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
             }else if dns && req.target=="/client/v4/accounts/account/cfd_tunnel/tunnel/configurations" && (req.method=="GET"||req.method=="PUT") {
                 if req.method=="PUT" {tunnel_writes+=1;tunnel_config=std::str::from_utf8(&req.body).unwrap().into();if lose_dns_reply {continue;}}
                 (200,format!(r#"{{"success":true,"result":{tunnel_config}}}"#))
+            }else if instance && (req.target.starts_with("/api/") || req.target.starts_with("/apis/")) {
+                if req.method=="POST" {
+                    kube_writes+=1;
+                    let Value::Object(mut root)=json::parse(std::str::from_utf8(&req.body).unwrap()).unwrap() else {panic!()};
+                    let Some(Value::Object(mut meta))=root.get("metadata").cloned() else {panic!()};
+                    let Some(Value::String(name))=meta.get("name") else {panic!()};
+                    let path=format!("{}/{}",req.target,name);
+                    meta.insert("uid".into(),Value::String(format!("kube-{kube_writes}")));meta.insert("resourceVersion".into(),Value::String("1".into()));root.insert("metadata".into(),Value::Object(meta));
+                    let body=json::encode(&Value::Object(root));assert!(kube.insert(path,body.clone()).is_none());(201,body)
+                } else {assert_eq!(req.method,"GET");(200,kube.get(&req.target).unwrap().clone())}
             }else {panic!("unexpected {} {}",req.method,req.target)};
             write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
         }
+        assert_eq!(kube_writes,if instance {4} else {0});
         assert_eq!(imports,1);assert_eq!(writes,1);assert_eq!(dns_writes,usize::from(dns));assert_eq!(tunnel_writes,usize::from(dns));
         std::thread::sleep(Duration::from_millis(20));assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
     });
     let services=||Services{database:config,vault:&vault,keycloak:&client,service_realm:"master",service_client:"provisioner",service_secret:&service};
-    let settings=HttpConfig{dns:None,public_keycloak_origin:"https://auth.example.test",realm:Realm{domain:"example.test",web_redirects:&["https://app.example.test/callback"],web_origins:&["https://app.example.test"],mobile_redirects:&["codetether://callback/app"]}};
+    let settings=HttpConfig{instance:None,dns:None,public_keycloak_origin:"https://auth.example.test",realm:Realm{domain:"example.test",web_redirects:&["https://app.example.test/callback"],web_origins:&["https://app.example.test"],mobile_redirects:&["codetether://callback/app"]}};
     use codetether_api::{policy::Opa,postgres::signup_runtime};
     let opa_listener=TcpListener::bind("127.0.0.1:0").unwrap();opa_listener.set_nonblocking(true).unwrap();
     let opa=Opa::new(opa_listener.local_addr().unwrap()).unwrap();
@@ -19654,7 +19668,7 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
             stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             let req=http::read_request(&mut BufReader::new(&mut stream)).unwrap();
             assert_eq!(req.target,"/v1/data/access/allow");
-            let body=std::str::from_utf8(&req.body).unwrap();assert!(body.contains("auth:register"));assert!(!body.contains("synthetic-password"));assert!(!body.contains("admin_password"));
+            let body=std::str::from_utf8(&req.body).unwrap();assert!(body.contains("auth:register"));if instance {assert!(body.contains("\"cluster\":\"signup-cluster\""));assert!(body.contains("example/native:test"));}assert!(!body.contains("synthetic-password"));assert!(!body.contains("admin_password"));
             let body=if allow.load(std::sync::atomic::Ordering::SeqCst){r#"{"result":true}"#}else{r#"{"result":false}"#};
             write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
         }
@@ -19666,6 +19680,10 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
     if dns {
         let Value::Object(mut d)=json::parse(r#"{"address":"","token_file":"","zone":"zone","account":"account","tunnel":"tunnel","domain":"example.test","service":"https://ingress.local","no_tls_verify":false}"#).unwrap() else {panic!()};
         d.insert("address".into(),Value::String(gateway_address.to_string()));d.insert("token_file".into(),Value::String(token_path.to_str().unwrap().into()));conf.insert("dns".into(),Value::Object(d));
+    }
+    if instance {
+        let Value::Object(mut i)=json::parse(r#"{"address":"","token_file":"","cluster":"signup-cluster","domain":"example.test","port":8000,"pod":{"containers":[{"name":"a2a-server","image":"example/native:test"}]},"routing":{"kind":"gateway","name":"edge","namespace":"network","section":"https","controller":"example.test/controller"}}"#).unwrap() else {panic!()};
+        i.insert("address".into(),Value::String(gateway_address.to_string()));i.insert("token_file".into(),Value::String(token_path.to_str().unwrap().into()));conf.insert("instance".into(),Value::Object(i));
     }
     let config_path=db.dir.join("signup-fixture.json");std::fs::write(&config_path,json::encode(&Value::Object(conf))).unwrap();
     let configured=signup_runtime::Settings::load(&config_path).unwrap();
@@ -19684,8 +19702,9 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
     let Value::String(tenant)=&result["tenant_id"] else {panic!()};
     let Value::String(realm)=&result["realm_name"] else {panic!()};
     assert_eq!(result["login_url"],Value::String(format!("https://auth.example.test/realms/{realm}/protocol/openid-connect/auth")));
-    assert_eq!(result["instance_url"],if dns {Value::String(format!("https://{realm}"))} else {Value::Null});
-    assert_eq!(result["provisioning_status"],Value::String(if dns {"shared"} else {"identity_ready"}.into()));
+    assert_eq!(result["instance_url"],if dns || instance {Value::String(format!("https://{realm}"))} else {Value::Null});
+    assert_eq!(result["provisioning_status"],Value::String(if instance {"instance_pending"} else if dns {"shared"} else {"identity_ready"}.into()));
+    assert_eq!(result["instance_namespace"],if instance {Value::String(format!("tenant-{tenant}"))} else {Value::Null});
     assert!(!String::from_utf8_lossy(&first.body).contains("synthetic-password"));
     request.body=br#"{"org_name":"HTTP Signup","admin_email":"http-signup@example.test","admin_password":"different-password","plan":"free"}"#.to_vec();
     assert_eq!(signup_runtime::handle(&request,config,&opa,Some(&configured)).status,403);
@@ -19705,6 +19724,8 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
     server.join().unwrap();
     let mut c=db.connect();
     assert_eq!(c.query("SELECT count(*) FROM signup_intakes WHERE request_key='http-signup-test-key'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+    c.query("DELETE FROM tenant_instance_resources WHERE tenant_id=$1",&[Some(tenant)]).unwrap();
+    c.query("DELETE FROM tenant_instance_plans WHERE tenant_id=$1",&[Some(tenant)]).unwrap();
     c.query("DELETE FROM tenant_dns_operations WHERE tenant_id=$1",&[Some(tenant)]).unwrap();
     c.query("DELETE FROM tenant_provisioning_operations WHERE tenant_id=$1",&[Some(tenant)]).unwrap();
     c.query("DELETE FROM users WHERE tenant_id=$1",&[Some(tenant)]).unwrap();

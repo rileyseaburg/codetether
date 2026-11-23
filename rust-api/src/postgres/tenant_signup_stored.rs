@@ -24,6 +24,13 @@ pub struct Dns<'a> {
     pub config: &'a crate::cloudflare::Config,
     pub client: &'a crate::http::client::LocalClient,
 }
+#[derive(Clone, Copy)]
+pub struct Instance<'a> {
+    pub client: &'a crate::http::client::LocalClient,
+    pub cluster: &'a str,
+    pub config: crate::tenant_instance::Config<'a>,
+    pub gateway_controller: Option<&'a str>,
+}
 fn vault_error(error: vault::Error) -> Error {
     match error {
         vault::Error::Invalid => Error::Invalid,
@@ -40,6 +47,7 @@ pub fn run(
     version: &Version,
     realm: Realm<'_>,
     dns: Option<Dns<'_>>,
+    instance: Option<Instance<'_>>,
     mut authorize: impl FnMut(&Attempt) -> bool,
     mut authorize_secret: impl FnMut(&Version) -> bool,
 ) -> Result<Object, Error> {
@@ -126,6 +134,54 @@ pub fn run(
             Value::String(format!("https://{hostname}")),
         );
         result.insert("provisioning_status".into(), Value::String("shared".into()));
+    }
+    if let Some(instance) = instance {
+        use crate::{
+            instance_scaling::Plan as Tier,
+            tenant_instance::{Scope, api::readiness::State},
+            tenant_signup::Plan,
+        };
+        let observed = super::tenant_instance_provisioning::run(
+            services.database,
+            instance.client,
+            super::tenant_instance_provisioning::Request {
+                cluster: instance.cluster,
+                scope: Scope {
+                    tenant: &attempt.tenant_id,
+                    user: &attempt.user_id,
+                    slug: &attempt.slug,
+                },
+                config: instance.config,
+                tier: match attempt.input.plan {
+                    Plan::Free => Tier::Free,
+                    Plan::Pro => Tier::Pro,
+                    Plan::Enterprise => Tier::Enterprise,
+                },
+                operation: &attempt.operation_id,
+                gateway_controller: instance.gateway_controller,
+            },
+            &mut allowed,
+        )?;
+        let state = if observed.rollout == State::Failed
+            || observed.route_acceptance == Some(State::Failed)
+        {
+            "instance_failed"
+        } else if observed.rollout == State::Ready
+            && observed.route_acceptance == Some(State::Ready)
+        {
+            "controller_ready"
+        } else {
+            "instance_pending"
+        };
+        result.insert(
+            "instance_namespace".into(),
+            Value::String(observed.namespace),
+        );
+        result.insert(
+            "instance_url".into(),
+            Value::String(format!("https://{}", observed.hostname)),
+        );
+        result.insert("provisioning_status".into(), Value::String(state.into()));
     }
     Ok(result)
 }

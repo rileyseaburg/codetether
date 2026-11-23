@@ -9,11 +9,13 @@ use crate::{
 pub enum Error {
     Invalid,
 }
+#[derive(Clone, Copy)]
 pub struct Scope<'a> {
     pub tenant: &'a str,
     pub user: &'a str,
     pub slug: &'a str,
 }
+#[derive(Clone, Copy)]
 pub enum Routing<'a> {
     Gateway {
         name: &'a str,
@@ -25,6 +27,7 @@ pub enum Routing<'a> {
         issuer: &'a str,
     },
 }
+#[derive(Clone, Copy)]
 pub struct Config<'a> {
     /// Complete pod spec including images, identity/config mounts and gateway
     /// sidecars. No ambient image or secret source is inferred.

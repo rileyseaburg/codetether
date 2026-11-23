@@ -6629,6 +6629,51 @@ The same request resumes a partial attempt without repeating an uncertain write;
 a confirmed missing resource still requires reconciliation. Referenced secrets,
 service accounts, Gateway/TLS infrastructure, and final application health checks
 remain operator/orchestration prerequisites. Ingress returns no route-acceptance
-state. Signup is not yet wired to this coordinator. The disposable-PostgreSQL
+state. Native signup can opt into this coordinator as described below. The disposable-PostgreSQL
 test exercises plan admission failure, partial creation with a lost Service
 response, changed-plan rejection, completion, and a fully read-only replay.
+
+Native public signup now invokes this coordinator when its configuration includes
+an optional `instance` object. Existing configurations without it retain the
+identity-only or shared-DNS workflow. Example (all values are operator supplied):
+
+```json
+{
+  "instance": {
+    "address": "127.0.0.1:8091",
+    "token_file": "/run/secrets/kubernetes-gateway-token",
+    "cluster": "development",
+    "domain": "example.test",
+    "port": 8000,
+    "pod": {
+      "containers": [
+        { "name": "a2a-server", "image": "registry.example/native-api:tested" }
+      ]
+    },
+    "routing": {
+      "kind": "gateway",
+      "name": "edge",
+      "namespace": "networking",
+      "section": "https",
+      "controller": "example.test/gateway-controller"
+    }
+  }
+}
+```
+
+`address` must be a loopback authenticated Kubernetes gateway; the configured
+pod must supply a reachable listener, its runtime configuration, and any required
+identity/proxy sidecars. No image, credentials, or infrastructure are inferred.
+Ingress routing instead uses `{"kind":"ingress","class":"nginx","issuer":"letsencrypt"}`.
+When DNS and instance provisioning are both configured, their public domains must
+match. Invalid instance settings fail configuration loading before signup.
+
+OPA's signup resource now includes `instance` with the cluster, expected
+controller, and complete rendered resources. Policies must authorize that intent.
+Successful signup responses include `instance_namespace` and the intended
+`instance_url`. `instance_pending`, `instance_failed`, and `controller_ready`
+describe observed provisioning state; none asserts successful public TLS or
+application reachability. The registration page distinguishes these states.
+Retries use the original signup key and immutable operation, and inspect existing
+resources. Automatic completion polling, tenant endpoint persistence, secret and
+service-account provisioning, and final application health validation remain.

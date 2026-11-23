@@ -1,5 +1,6 @@
 //! Explicit operator configuration for public signup; absent configuration disables it.
 mod config;
+mod instance;
 use super::{
     signup_admission, tenant_provisioning_secrets::Services, tenant_signup_http,
     tenant_signup_stored::Realm, usage,
@@ -17,6 +18,7 @@ struct Dns {
 }
 pub struct Settings {
     dns: Option<Dns>,
+    instance: Option<instance::Instance>,
     vault: Store,
     keycloak: LocalClient,
     service_secret: Version,
@@ -144,6 +146,7 @@ fn handle_admitted(
             service_secret: &s.service_secret,
         },
         tenant_signup_http::Config {
+            instance: s.instance.as_ref().map(instance::Instance::borrow),
             public_keycloak_origin: &s.public_keycloak_origin,
             dns: s.dns.as_ref().map(|d| super::tenant_signup_stored::Dns {
                 config: &d.config,
@@ -163,6 +166,13 @@ fn handle_admitted(
             let dns = match &s.dns {
                 Some(d) => match d.config.intent(&attempt.slug, &attempt.tenant_id) {
                     Ok(v) => Value::Object(v),
+                    Err(_) => return false,
+                },
+                None => Value::Null,
+            };
+            let instance = match &s.instance {
+                Some(i) => match i.intent(attempt) {
+                    Ok(v) => v,
                     Err(_) => return false,
                 },
                 None => Value::Null,
@@ -190,6 +200,7 @@ fn handle_admitted(
                         ),
                         ("domain".into(), Value::String(s.domain.clone())),
                         ("dns".into(), dns),
+                        ("instance".into(), instance),
                     ])),
                 ),
             ]);

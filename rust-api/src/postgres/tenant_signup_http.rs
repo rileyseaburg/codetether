@@ -17,6 +17,7 @@ pub const PATH: &str = "/v1/tenants/signup";
 pub struct Config<'a> {
     pub realm: Realm<'a>,
     pub dns: Option<super::tenant_signup_stored::Dns<'a>>,
+    pub instance: Option<super::tenant_signup_stored::Instance<'a>>,
     pub public_keycloak_origin: &'a str,
 }
 fn failure(status: u16, detail: &str) -> Response {
@@ -116,6 +117,7 @@ pub fn handle(
             &version,
             config.realm,
             config.dns,
+            config.instance,
             |actual| {
                 reservation.matches(actual)
                     && actual.input.org_name == proposed.input.org_name
@@ -155,7 +157,12 @@ pub fn handle(
                         "instance_url".into(),
                         row.get("instance_url").cloned().unwrap_or(Value::Null),
                     ),
-                    ("instance_namespace".into(), Value::Null),
+                    (
+                        "instance_namespace".into(),
+                        row.get("instance_namespace")
+                            .cloned()
+                            .unwrap_or(Value::Null),
+                    ),
                     (
                         "provisioning_status".into(),
                         row.get("provisioning_status")

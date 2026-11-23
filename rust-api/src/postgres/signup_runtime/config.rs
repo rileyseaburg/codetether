@@ -36,7 +36,7 @@ impl Settings {
         ];
         if fields.iter().any(|k| !o.contains_key(*k))
             || o.keys()
-                .any(|k| !fields.contains(&k.as_str()) && k != "dns")
+                .any(|k| !fields.contains(&k.as_str()) && k != "dns" && k != "instance")
         {
             return Err(());
         }
@@ -189,7 +189,18 @@ impl Settings {
             }
             _ => return Err(()),
         };
+        let instance = match o.get("instance") {
+            None | Some(Value::Null) => None,
+            Some(v) => Some(instance::Instance::parse(v, &mut read)?),
+        };
+        if let (Some(d), Some(i)) = (&dns, &instance)
+            && d.config.hostname("validate", "validate").map_err(|_| ())?
+                != format!("validate.{}", i.borrow().config.domain)
+        {
+            return Err(());
+        }
         Ok(Self {
+            instance,
             dns,
             vault,
             keycloak,
