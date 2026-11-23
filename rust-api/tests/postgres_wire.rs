@@ -2314,6 +2314,7 @@ fn exercise_conversation_runtime(
         request.method="GET".into();request.target.push_str("?execute=true");assert_eq!(runtime.handle(&request,now).unwrap().status,422);
         request.headers.clear();assert_eq!(runtime.handle(&request,now).unwrap().status,401);
     }
+    exercise_playbook_admission(db, &runtime, now);
     exercise_funnel_state(db, &runtime, now);
     exercise_conversion_stats(db, &runtime, now);
     exercise_cronjob_history(db, &runtime, now);
@@ -9826,4 +9827,38 @@ fn exercise_conversion_stats<A:codetether_api::postgres::conversation_runtime::A
     conn.batch("DELETE FROM conversion_events WHERE id LIKE 'retry-%'").unwrap();
 
 
+}
+
+
+fn exercise_playbook_admission<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{self,Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{playbook_admission::{self,Admission,Request},execution_claim::Error,loop_http::Services}};
+    struct Identity(&'static str);
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{let Value::Object(v)=json::parse(&format!(r#"{{"user_id":"admin-test","roles":["{}"],"tenant_id":"t1","auth_source":"keycloak","scopes":[]}}"#,self.0)).unwrap()else{panic!()};Ok(v)}}
+    let empty=Object::new();
+    let services=||Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles};
+    assert_eq!(playbook_admission::admit(services(),&Identity("viewer"),Request{id:"admission-denied",playbook:"roas_recovery",trigger:&empty,now}),Err(Error::Forbidden));
+    assert_eq!(playbook_admission::admit(services(),&Identity("admin"),Request{id:"admission-invalid",playbook:"not-a-playbook",trigger:&empty,now}),Err(Error::Invalid));
+    let barrier=std::sync::Arc::new(std::sync::Barrier::new(6));
+    let results=std::thread::scope(|scope|{
+        let mut threads=vec![];
+        for n in 0..6{
+            let database=runtime.database.clone();let opa=runtime.opa.clone();let roles=runtime.roles.clone();let barrier=barrier.clone();
+            threads.push(scope.spawn(move||{barrier.wait();playbook_admission::admit(Services{database:&database,opa:&opa,roles:&roles},&Identity("admin"),Request{id:&format!("admission-{n}"),playbook:"roas_recovery",trigger:&Object::new(),now})}));
+        }
+        threads.into_iter().map(|t|t.join().unwrap()).collect::<Vec<_>>()
+    });
+    assert_eq!(results.iter().filter(|r|**r==Ok(Admission::Admitted)).count(),3,"{results:?}");
+    assert_eq!(results.iter().filter(|r|**r==Ok(Admission::DailyCapReached)).count(),3,"{results:?}");
+    let mut conn=db.connect();
+    let rows=conn.query("SELECT id FROM marketing_playbook_runs WHERE playbook='roas_recovery'",&[]).unwrap();assert_eq!(rows.rows.len(),3);
+    let id=rows.rows[0][0].as_deref().unwrap();
+    assert_eq!(playbook_admission::admit(services(),&Identity("admin"),Request{id,playbook:"roas_recovery",trigger:&empty,now}),Err(Error::Conflict));
+    assert_eq!(conn.query("SELECT count(*)::text FROM autonomous_decisions WHERE id LIKE 'playbook-start:admission-%'",&[]).unwrap().rows[0][0].as_deref(),Some("3"));
+    conn.batch("UPDATE marketing_playbook_daily_runs SET run_day=run_day-1 WHERE playbook='roas_recovery'").unwrap();
+    assert_eq!(playbook_admission::admit(services(),&Identity("admin"),Request{id:"admission-next-day",playbook:"roas_recovery",trigger:&empty,now}),Ok(Admission::Admitted));
+    conn.batch("CREATE FUNCTION reject_playbook_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test playbook commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_playbook_commit AFTER INSERT ON autonomous_decisions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_playbook_commit();").unwrap();
+    assert_eq!(playbook_admission::admit(services(),&Identity("admin"),Request{id:"admission-uncertain",playbook:"creative_refresh",trigger:&empty,now}),Err(Error::OutcomeUnknown));
+    assert!(conn.query("SELECT id FROM marketing_playbook_runs WHERE id='admission-uncertain'",&[]).unwrap().rows.is_empty());
+    assert!(conn.query("SELECT playbook FROM marketing_playbook_daily_runs WHERE playbook='creative_refresh'",&[]).unwrap().rows.is_empty());
+    conn.batch("DROP TRIGGER reject_playbook_commit ON autonomous_decisions; DROP FUNCTION reject_playbook_commit(); DELETE FROM autonomous_decisions WHERE id LIKE 'playbook-start:admission-%'; DELETE FROM marketing_playbook_runs WHERE id LIKE 'admission-%'; DELETE FROM marketing_playbook_daily_runs;").unwrap();
 }

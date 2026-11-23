@@ -604,3 +604,5 @@ pub mod funnel_snapshot;
 pub mod funnel_worker;
 
 pub mod marketing_playbooks;
+
+pub mod playbook_admission;

@@ -1742,3 +1742,13 @@ actions and sequential execution: rejected steps skip dependent steps, while
 The executor is responsible for live authorization, durable admission/audit and
 budget controls. This sequence engine is not yet attached to the run endpoint;
 Python still owns playbook execution until those adapters and controls migrate.
+
+`postgres::playbook_admission` requires OPA `admin:access` for global marketing
+runs. Migration 052 stores run admissions and a per-playbook UTC-day counter.
+The default three-run daily cap is reserved atomically with the run and its
+`playbook_started` audit record, before external actions. Concurrent callers share
+the same cap across tenants and processes. Duplicate run IDs fail without taking
+another slot; uncertain commits retain the caller's ID for reconciliation.
+Admitted/interrupted runs consume capacity, so restarts cannot reset the cap.
+This admission primitive still needs connecting to native action execution before
+the Python run endpoint can be retired.
