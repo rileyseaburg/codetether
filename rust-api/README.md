@@ -3001,21 +3001,21 @@ operations. URLs are display data and are never followed by this adapter.
 Readiness uses the Service's Ready condition and requires the controller's
 observed generation to match the resource generation. Stale status remains
 pending. This follows the [Knative Serving API](https://github.com/knative/serving/blob/main/docs/serving-api.md).
-It does not infer pod count or scale-to-zero from Ready. Service/Trigger and PVC adapters are now implemented below; agent-trigger
-endpoint integration still needs migration. This lookup alone does not replace
-`knative_spawner.py`.
+It does not infer pod count or scale-to-zero from Ready. The native trigger and
+worker-status endpoints now use these adapters. Python `knative_spawner.py`
+retains only the observations and deletion needed by its garbage collector.
 
 The worker-template ConfigMap now emits `service-template.json` and
-`trigger-template.json` alongside the legacy YAML entries. All four entries use
-shared Helm templates. `knative_worker::template::render` consumes the JSON
+`trigger-template.json`. The legacy YAML entries have been removed; both JSON
+entries use shared Helm templates. `knative_worker::template::render` consumes the JSON
 entries, substitutes only string values in one pass, and validates the resulting
 namespace, names, ownership labels, session/tenant event filters, and subscriber
 Service reference. Replacement text is never parsed as JSON or substituted a
 second time. Templates are trusted deployment configuration; authorization must
 supply the scope, and rendering does not itself provision resources. Persistent
-volume placeholders require an explicit claim name. The existing Python path
-can continue consuming YAML while the native provisioning lifecycle is wired.
-Both formats now filter session task events by tenant as well as session.
+volume placeholders require an explicit claim name. The Python renderer and
+worker creation path have been removed. Triggers filter session task events by
+tenant as well as session.
 
 Run the chart/native integration check without contacting a cluster:
 
@@ -3042,8 +3042,7 @@ reads and before writes. Lost acknowledgements, post-write verification failures
 and failure of the second provisioning stage remain uncertain outcomes for the
 caller's journal. No retries, replacement, or rollback deletion occur here.
 The result contains verified Service and Trigger UIDs. The executor below connects this adapter to PVC provisioning and the durable
-journal. Public API integration remains unfinished, so it does not yet replace
-the Python spawner.
+journal and public trigger API. The Python creation path has been removed.
 
 `knative_worker::volume` provides persistent workspace claim creation and reuse
 through the same verified Kubernetes read/create/read-back path. The trusted
@@ -3062,8 +3061,9 @@ This adapter accepts filesystem claims and does not resize, delete, or wait for
 binding. Successful creation is not proof that a storage provider has bound the
 claim. Use canonical quantity strings: server normalization to a different
 spelling currently requires reconciliation rather than relaxed size matching.
-The PVC adapter is not yet connected to the agent-trigger endpoint; the Python
-spawner remains until the orchestration and lifecycle cutover is complete.
+The PVC adapter is connected to native trigger admission and execution. Python
+workspace persistence configuration, PVC creation, and their superseded tests
+have been removed. Native volume and Helm tests cover the replacement.
 
 `knative_worker::configmap::load` reads the deployed JSON worker templates from
 one named ConfigMap through the explicit local Kubernetes gateway. The caller
@@ -3074,8 +3074,8 @@ record. Rendering is restricted to that namespace. Missing JSON entries, invalid
 JSON, deleting ConfigMaps, failed reads, and authorization changes fail closed.
 There is no YAML parsing, cached-template fallback, or automatic retry. Response
 size is limited to 1 MiB and each JSON template to 512 KiB. This connects deployed
-Helm templates to the native renderer; public request-to-plan construction and
-API cutover remain unfinished.
+Helm templates to the native renderer and the public trigger request-to-plan
+construction described below.
 
 Migration `071_agent_trigger_operations.sql` adds the durable journal for the
 remaining agent-trigger orchestration. Admission is composed with task creation

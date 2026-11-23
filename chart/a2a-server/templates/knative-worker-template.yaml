@@ -7,10 +7,6 @@ metadata:
   labels:
     {{- include "a2a-server.labels" . | nindent 4 }}
 data:
-  service-template.yaml: |
-    {{- include "a2a-server.knativeServiceTemplate" . | nindent 4 }}
-  trigger-template.yaml: |
-    {{- include "a2a-server.knativeTriggerTemplate" . | nindent 4 }}
   service-template.json: |
     {{- include "a2a-server.knativeServiceTemplate" . | fromYaml | mustToJson | nindent 4 }}
   trigger-template.json: |

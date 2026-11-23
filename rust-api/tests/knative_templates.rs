@@ -51,6 +51,8 @@ fn helm_json_templates_render_to_owned_native_resources() {
             String::from_utf8_lossy(&output.stderr)
         );
         let text = String::from_utf8(output.stdout).unwrap();
+        assert!(!text.contains("service-template.yaml:"));
+        assert!(!text.contains("trigger-template.yaml:"));
         let service = data(&text, "service-template.json");
         let trigger = data(&text, "trigger-template.json");
         // Replacement content must not itself undergo subsequent substitution.
