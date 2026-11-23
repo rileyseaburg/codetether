@@ -4,6 +4,23 @@ This is CodeTether's standard-library-only Rust control plane. It has no third-p
 
 **The application has not cut over.** Normal executable startup applies migrations and serves the implemented APIs on loopback using issuer-bound Keycloak verification. Workload authentication and background-service startup remain incomplete. Root `make dev` now starts the Rust API and web UI; missing APIs still return migration errors. `run-all` and `dev-with-worker` also launch the native API, but end-to-end worker authentication and execution still need verification.
 
+## GitHub review transport
+
+`github::Client::post_review` submits a commit-bound PR review through the
+configured loopback gateway, using the pinned `2026-03-10` API and the documented
+[review endpoint](https://docs.github.com/en/rest/pulls/reviews?apiVersion=2026-03-10#create-a-review-for-a-pull-request).
+The caller supplies an explicit approve, request-changes, or comment event and
+checks current authorization and token expiry immediately before the write.
+Bodies are limited to 60,000 UTF-8 bytes. A successful HTTP 200 receipt must match
+the PR, commit, exact body, submitted event state, and canonical review URL.
+
+Transport errors, redirects, and malformed or unexpected success responses have
+an unknown outcome. There are no automatic retries or fallback writes. An
+explicit rejection is returned separately; a future comment fallback must be
+reserved durably after that rejection. Durable review publication, verdict
+processing, and runtime scheduling remain to be connected before the Python
+review publisher can be removed.
+
 ## GitHub comment transport
 
 `github::Client::post_issue_comment` posts issue and PR discussion comments

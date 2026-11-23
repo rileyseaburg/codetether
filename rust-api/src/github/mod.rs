@@ -11,3 +11,5 @@ pub mod task_plan;
 pub mod comment;
 pub mod completion;
 pub mod review_plan;
+
+pub mod review;
