@@ -8603,3 +8603,34 @@ This flow does not claim archive inspection, immutable versioning, or atomicity
 between object storage and PostgreSQL.
 
 Signing follows [S3 Signature Version 4 query authentication](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-query-string-auth.html).
+
+### Real object-storage contract test
+
+`tests/object_storage.rs` can run an isolated MinIO process on loopback with an
+OpenSSL-generated one-day certificate, temporary data, and synthetic credentials.
+It requires `openssl`, `curl` with `--aws-sigv4`, and an explicitly supplied MinIO
+binary; it does not download or install dependencies automatically.
+
+```sh
+CODETETHER_TEST_MINIO_BINARY=/absolute/path/to/minio \
+  cargo test --manifest-path rust-api/Cargo.toml --locked --offline \
+  --test object_storage -- --include-ignored
+```
+
+Verified with the official Linux amd64 release asset
+`minio.linux-amd64.RELEASE.2025-09-07T16-13-09Z`, SHA-256
+`7c5bd8512c6e966455b1d198209358b2d191c77a83ab377c4073281065fb855f`.
+This is a test fixture version, not a production deployment recommendation.
+The [upstream release](https://github.com/minio/minio/releases/tag/RELEASE.2025-09-07T16-13-09Z)
+provides the binary and published digest.
+
+The test creates a bucket, uploads through the native signed PUT URL, requires
+403 for a changed body length, media type, or object path, and confirms the stored
+bytes through a native signed GET URL. It then exercises the Rust HEAD client
+through a test-only authenticated loopback forwarder that uses curl with verified
+upstream TLS. It checks the real storage size and ETag and removes its process
+and temporary data on completion. No production storage or credentials are used.
+
+This verifies the presigner and HEAD transport against MinIO. PostgreSQL route
+integration is tested separately in `postgres_wire`; an installed production TLS
+gateway, browser CORS, and AWS S3 deployment are not covered by this test.
