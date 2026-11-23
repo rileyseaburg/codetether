@@ -212,3 +212,147 @@ fn explicit_gateways_preserve_get_body_and_credentials() {
     );
     server.join().unwrap();
 }
+
+#[test]
+fn marketing_authorization_binds_account_and_honors_live_policy() {
+    use codetether_api::{
+        http,
+        json::Object,
+        marketing::spotless::{access, config},
+        policy::{Opa, access::IdentityVerifier, input::RoleConfig},
+        protocol::rpc::tasks::AccessError,
+    };
+    use std::{
+        io::{BufReader, Write},
+        net::TcpListener,
+        time::Duration,
+    };
+    struct Identity(&'static str);
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> {
+            Ok(Object::from([
+                ("tenant_id".into(), Value::String(self.0.into())),
+                ("user_id".into(), Value::String("subject".into())),
+                (
+                    "roles".into(),
+                    Value::Array(vec![Value::String("admin".into())]),
+                ),
+            ]))
+        }
+    }
+    struct Fixture(std::path::PathBuf);
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = Fixture(std::env::temp_dir().join(format!(
+        "spotless-config-{}",
+        codetether_api::ids::Uuid::generate().unwrap().hyphenated()
+    )));
+    std::fs::create_dir(&dir.0).unwrap();
+    let token = dir.0.join("token");
+    std::fs::write(&token, "synthetic-account-token\n").unwrap();
+    let file = dir.0.join("config.json");
+    let row = Object::from([
+        ("tenant_id".into(), Value::String("t1".into())),
+        ("account_id".into(), Value::String("account-one".into())),
+        (
+            "orpc_address".into(),
+            Value::String("127.0.0.1:8081".into()),
+        ),
+        (
+            "rust_address".into(),
+            Value::String("127.0.0.1:8080".into()),
+        ),
+        (
+            "orpc_bearer_file".into(),
+            Value::String(token.to_str().unwrap().into()),
+        ),
+        (
+            "rust_bearer_file".into(),
+            Value::String(token.to_str().unwrap().into()),
+        ),
+    ]);
+    std::fs::write(
+        &file,
+        json::encode(&Value::Object(Object::from([(
+            "bindings".into(),
+            Value::Array(vec![Value::Object(row)]),
+        )]))),
+    )
+    .unwrap();
+    let config = config::Config::load(&file).unwrap();
+    let roles = RoleConfig::default();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        for allowed in [true, false] {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let request = http::read_request(&mut BufReader::new(&mut stream)).unwrap();
+            let Value::Object(envelope) =
+                json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap()
+            else {
+                panic!()
+            };
+            let Value::Object(input) = &envelope["input"] else {
+                panic!()
+            };
+            assert_eq!(input["action"], Value::String("admin:access".into()));
+            let Value::Object(resource) = &input["resource"] else {
+                panic!()
+            };
+            assert_eq!(resource["tenant_id"], Value::String("t1".into()));
+            assert_eq!(resource["account_id"], Value::String("account-one".into()));
+            let body = format!(r#"{{"result":{allowed}}}"#);
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let opa = Opa::new(address).unwrap();
+    assert!(matches!(
+        access::authorize(
+            &config,
+            &Identity("t2"),
+            &opa,
+            &roles,
+            "spotless_create_campaign"
+        ),
+        Err(access::Denied::Forbidden)
+    ));
+    let bound = access::authorize(
+        &config,
+        &Identity("t1"),
+        &opa,
+        &roles,
+        "spotless_create_campaign",
+    )
+    .unwrap();
+    assert_eq!(
+        (bound.tenant(), bound.user(), bound.binding().account()),
+        ("t1", "subject", "account-one")
+    );
+    assert!(matches!(
+        access::authorize(
+            &config,
+            &Identity("t1"),
+            &opa,
+            &roles,
+            "spotless_create_campaign"
+        ),
+        Err(access::Denied::Forbidden)
+    ));
+    server.join().unwrap();
+    assert!(matches!(
+        access::authorize(
+            &config,
+            &Identity("t1"),
+            &opa,
+            &roles,
+            "spotless_create_campaign"
+        ),
+        Err(access::Denied::Unavailable)
+    ));
+}

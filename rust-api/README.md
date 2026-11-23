@@ -5962,3 +5962,39 @@ MCP result projection must be connected before replacing the Python marketing
 tools. The existing Python implementation remains until that integration is
 verified. The graph planner currently accepts the catalog's string-step format;
 the Python helper's additional object-step format still needs migration.
+
+The Spotless adapter now has explicit account configuration and live policy
+checks. `marketing::spotless::config::Config::load` reads a bounded,
+deployment-owned JSON file with this shape:
+
+```json
+{
+  "bindings": [{
+    "tenant_id": "tenant-one",
+    "account_id": "spotless-account-one",
+    "orpc_address": "127.0.0.1:8081",
+    "rust_address": "127.0.0.1:8080",
+    "orpc_bearer_file": "/run/secrets/spotless-orpc",
+    "rust_bearer_file": "/run/secrets/spotless-rust",
+    "timeout_seconds": 30
+  }]
+}
+```
+
+Addresses must be explicit loopback socket addresses; an authenticated gateway
+is responsible for any remote TLS connection. Credential paths must be absolute.
+The operator must supply credentials scoped to the named upstream account.
+Duplicate tenants and duplicate account/address combinations are rejected.
+There is no default account or fallback to another tenant. Credentials are loaded
+once and are not included in configuration errors or debug representations.
+
+`spotless::access::authorize` verifies the caller through `IdentityVerifier`,
+selects that tenant's binding, and asks OPA about the configured account resource.
+The 11 reporting/recommendation tools require `proactive:read`; the 16 mutation,
+generation, sync, and event tools require `admin:access`, consistent with the
+existing marketing playbook executor. Policy denial and policy outage both
+prevent access. Reauthorization is required before every upstream stage.
+
+Startup loading, durable mutation admission, and MCP dispatch are still pending;
+this file format is the adapter's configuration interface, not yet an active
+server environment setting. These components alone do not enable the tools.
