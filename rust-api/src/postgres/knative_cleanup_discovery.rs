@@ -54,6 +54,7 @@ pub fn run(
                 "SELECT jsonb_build_object('terminated',true) FROM sessions s JOIN workspaces w ON w.id=s.workspace_id WHERE s.id=$1 AND w.id=$2 AND w.tenant_id=$3 AND (s.tenant_id=$3 OR s.tenant_id IS NULL) AND s.worker_status='terminated' AND s.knative_service_name IS NOT NULL",
                 &[Some(&worker.session), Some(&worker.workspace), Some(tenant)],
             )?.is_some();
+            let orphan = one(&mut c, "SELECT jsonb_build_object('orphan',true) WHERE NOT EXISTS(SELECT 1 FROM sessions WHERE id=$1)", &[Some(&worker.session)])?.is_some();
             command(&mut c, "ROLLBACK", Transaction::Idle)?;
             drop(c);
             let created = Timestamp::from_value(&Value::String(worker.created_at))
@@ -86,6 +87,7 @@ pub fn run(
                 config,
                 gateway,
                 Candidate {
+                    orphan,
                     scope: Scope {
                         tenant,
                         workspace: &worker.workspace,

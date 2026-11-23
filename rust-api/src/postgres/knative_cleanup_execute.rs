@@ -19,12 +19,20 @@ pub enum Outcome {
     Progress,
     Completed,
 }
-pub(super) fn eligible(c: &mut Session, s: Scope<'_>, cutoff: &Timestamp) -> Result<bool, Error> {
+pub(super) fn eligible(
+    c: &mut Session,
+    s: Scope<'_>,
+    cutoff: &Timestamp,
+    orphan: bool,
+) -> Result<bool, Error> {
+    if orphan {
+        return journal::orphan_eligible(c, s);
+    }
     Ok(one(c,"SELECT jsonb_build_object('eligible',true) FROM sessions WHERE id=$1 AND workspace_id=$2 AND (tenant_id=$3 OR tenant_id IS NULL) AND ((worker_status='terminated' AND knative_service_name IS NOT NULL) OR COALESCE(last_activity_at,updated_at,created_at)<$4::timestamptz) AND NOT EXISTS(SELECT 1 FROM tasks WHERE workspace_id=$2 AND tenant_id=$3 AND status IN ('pending','queued','assigned','running')) AND NOT EXISTS(SELECT 1 FROM interactive_session_operations WHERE workspace_id=$2 AND tenant_id=$3 AND status<>'completed') AND NOT EXISTS(SELECT 1 FROM agent_trigger_operations WHERE workspace_id=$2 AND tenant_id=$3 AND status<>'completed')",&[Some(s.session),Some(s.workspace),Some(s.tenant),Some(&cutoff.isoformat())])?.is_some())
 }
 /// Config/gateway and cutoff come from trusted operator configuration. This is
-/// not exposed as a public endpoint. Interactive-session admission must still be
-/// coordinated before enabling background GC in the application.
+/// not exposed as a public endpoint. Database admission and execution locks
+/// coordinate cleanup with native task creation and interactive sessions.
 pub fn execute(
     config: &Config,
     client: &LocalClient,
@@ -37,7 +45,10 @@ pub fn execute(
     }
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
-    one(&mut c,"SELECT jsonb_build_object('id',id) FROM workspaces WHERE id=$1 AND tenant_id=$2 FOR UPDATE",&[Some(s.workspace),Some(s.tenant)])?.ok_or(Error::Forbidden)?;
+    let row=one(&mut c,"SELECT to_jsonb(o) FROM knative_cleanup_operations o WHERE tenant_id=$1 AND workspace_id=$2 AND session_id=$3 AND operation_key=$4",&[Some(s.tenant),Some(s.workspace),Some(s.session),Some(s.key)])?.ok_or(Error::Conflict)?;
+    let orphan = row.get("orphan") == Some(&crate::json::Value::Bool(true));
+    journal::lock_scope(&mut c, s, orphan)?;
+    // Re-read after locking: another executor may have advanced the journal.
     let row=one(&mut c,"SELECT to_jsonb(o) FROM knative_cleanup_operations o WHERE tenant_id=$1 AND workspace_id=$2 AND session_id=$3 AND operation_key=$4",&[Some(s.tenant),Some(s.workspace),Some(s.session),Some(s.key)])?.ok_or(Error::Conflict)?;
     if text(&row, "kube_address")? != Some(client.address().to_string().as_str()) {
         return Err(Error::Conflict);
@@ -46,8 +57,10 @@ pub fn execute(
     if phase == "completed" {
         return Ok(Outcome::Completed);
     }
-    one(&mut c,"SELECT jsonb_build_object('id',id) FROM sessions WHERE id=$1 AND workspace_id=$2 AND (tenant_id=$3 OR tenant_id IS NULL) FOR SHARE",&[Some(s.session),Some(s.workspace),Some(s.tenant)])?.ok_or(Error::Forbidden)?;
-    if !eligible(&mut c, s, cutoff)? {
+    if !orphan {
+        one(&mut c,"SELECT jsonb_build_object('id',id) FROM sessions WHERE id=$1 AND workspace_id=$2 AND (tenant_id=$3 OR tenant_id IS NULL) FOR SHARE",&[Some(s.session),Some(s.workspace),Some(s.tenant)])?.ok_or(Error::Forbidden)?;
+    }
+    if !eligible(&mut c, s, cutoff, orphan)? {
         return Err(Error::Conflict);
     }
     let (resource, uid, from, to, fresh) = match phase {
@@ -97,7 +110,7 @@ pub fn execute(
         };
         journal::advance(config, s, a, b)?;
     }
-    let mut check = || authorize() && eligible(&mut c, s, cutoff).unwrap_or(false);
+    let mut check = || authorize() && eligible(&mut c, s, cutoff, orphan).unwrap_or(false);
     let result = (|| {
         if matches!(resource, Resource::Service)
             && trigger_absent
@@ -124,7 +137,7 @@ pub fn execute(
             Err(Error::OutcomeUnknown)
         }
         Ok(State::Absent) => {
-            if !authorize() || !eligible(&mut c, s, cutoff)? {
+            if !authorize() || !eligible(&mut c, s, cutoff, orphan)? {
                 journal::mark_uncertain(config, s)?;
                 return Err(Error::OutcomeUnknown);
             }
@@ -134,7 +147,7 @@ pub fn execute(
             if r.command != "UPDATE 1" {
                 return Err(Error::Conflict);
             }
-            if to == "completed" {
+            if to == "completed" && !orphan {
                 let r=c.query("UPDATE sessions SET worker_status='terminated',knative_service_name=NULL WHERE id=$1 AND workspace_id=$2 AND (tenant_id=$3 OR tenant_id IS NULL)",&[Some(s.session),Some(s.workspace),Some(s.tenant)]).map_err(|_|Error::OutcomeUnknown)?;
                 if r.command != "UPDATE 1" {
                     return Err(Error::Conflict);

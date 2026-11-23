@@ -16,6 +16,7 @@ use crate::{
     timestamp::Timestamp,
 };
 pub struct Candidate<'a> {
+    pub orphan: bool,
     pub scope: Scope<'a>,
     pub namespace: &'a str,
     pub service_uid: &'a str,
@@ -34,15 +35,15 @@ pub fn admit(
     command(&mut db, "BEGIN", Transaction::InTransaction)?;
     let mut check = || {
         authorize()
-            && one(
+            && (c.orphan || one(
                 &mut db,
                 "SELECT jsonb_build_object('id',id) FROM workspaces WHERE id=$1 AND tenant_id=$2",
                 &[Some(s.workspace), Some(s.tenant)],
             )
             .ok()
             .flatten()
-            .is_some()
-            && eligible(&mut db, s, c.idle_before).unwrap_or(false)
+            .is_some())
+            && eligible(&mut db, s, c.idle_before, c.orphan).unwrap_or(false)
     };
     if !check() {
         return Err(Error::Forbidden);
@@ -64,6 +65,7 @@ pub fn admit(
     journal::admit(
         config,
         Plan {
+            orphan: c.orphan,
             kube_address: &gateway.address().to_string(),
             scope: s,
             namespace: c.namespace,

@@ -12911,7 +12911,7 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
  let gc_listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
  let gc_address=gc_listener.local_addr().unwrap().to_string();
  let scope=||Scope{tenant:"t1",workspace:"gc-workspace",session:"gc-session",key:"gc-key"};
- let plan=||Plan{kube_address:&gc_address,scope:scope(),namespace:"workers",service_uid:"service-uid",trigger_uid:Some("trigger-uid"),idle_before:now};
+ let plan=||Plan{orphan:false,kube_address:&gc_address,scope:scope(),namespace:"workers",service_uid:"service-uid",trigger_uid:Some("trigger-uid"),idle_before:now};
  let empty=Object::new();
  let trigger_plan=||trigger::Plan{scope:trigger::Scope{tenant:"t1",workspace:"gc-workspace",user:"gc-user",key:"gc-trigger"},task:"gc-task",session:"gc-session",intent:&empty,plan:&empty};
  c.batch("BEGIN").unwrap();trigger::admit(&mut c,trigger_plan()).unwrap();c.batch("COMMIT").unwrap();
@@ -12974,6 +12974,7 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
   format!(r#"{{"apiVersion":"{group}/v1","kind":"{kind}","metadata":{{"name":"{name}","namespace":"workers","uid":"{uid}","resourceVersion":"42","labels":{{"codetether.run/session":"gc-session","codetether.run/tenant":"t1","codetether.run/codebase":"gc-workspace"}}}}}}"#)
  };
  let missing=|trigger:bool|format!(r#"{{"kind":"Status","reason":"NotFound","details":{{"name":"{}"}}}}"#,if trigger {"trigger-session-gc-session"} else {"codetether-session-gc-session"});
+ let verify_orphan_lock=std::cell::Cell::new(false);
  let attempt_steps=|steps:Vec<(bool,&'static str,u16,String)>| {
   let listener=gc_listener.try_clone().unwrap();
   let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap();
@@ -12985,7 +12986,15 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
     if status!=0 {write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();}
    }
   });
-  let result=execute(&runtime.database,&client,scope(),now,||true);server.join().unwrap();result
+  let mut checks=0;
+  let result=execute(&runtime.database,&client,scope(),now,||{
+   checks+=1;
+   if checks==2 && verify_orphan_lock.replace(false) {
+    let mut contender=db.connect();contender.batch("SET lock_timeout='100ms'").unwrap();
+    assert!(matches!(contender.query("INSERT INTO workspaces(id,name,path,tenant_id) VALUES('gc-workspace','Recreated','/gc','t1')",&[]),Err(codetether_api::postgres::Error::Server(code)) if &code==b"55P03"));
+   }
+   true
+  });server.join().unwrap();result
  };
  let attempt=|trigger,steps:Vec<(&'static str,u16,String)>| attempt_steps(steps.into_iter().map(|(method,status,body)|(trigger,method,status,body)).collect());
  assert_eq!(attempt(true,vec![("GET",200,resource(true)),("DELETE",202,"{}".into()),("GET",404,missing(true))]).unwrap(),Outcome::Progress);
@@ -13005,6 +13014,33 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
  assert!(matches!(attempt(true,vec![("GET",200,resource(true))]),Err(Error::OutcomeUnknown)));
  assert_eq!(attempt_steps(vec![(true,"GET",404,missing(true)),(false,"GET",200,resource(false))]).unwrap(),Outcome::Pending);
  assert_eq!(attempt_steps(vec![(true,"GET",404,missing(true)),(false,"GET",404,missing(false))]).unwrap(),Outcome::Completed);
+ // Orphans keep their resource identity, and never attach themselves to a recreated session.
+ c.batch("DELETE FROM interactive_session_operations WHERE id='gc-interactive'; DELETE FROM knative_cleanup_operations WHERE workspace_id='gc-workspace'; DELETE FROM sessions WHERE id='gc-session'").unwrap();
+ let orphan_plan=|| {let mut p=plan();p.orphan=true;p};
+ let gateway=LocalClient::new(gc_listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap();
+ let listener=gc_listener.try_clone().unwrap();let responses=vec![resource(false),resource(true)];
+ let discover=std::thread::spawn(move||{
+  for body in responses {
+   let(mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+   let request=http::read_request(&mut BufReader::new(&stream)).unwrap();assert_eq!(request.method,"GET");
+   write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+  }
+ });
+ let adopted=codetether_api::postgres::knative_cleanup_legacy::admit(&runtime.database,&gateway,codetether_api::postgres::knative_cleanup_legacy::Candidate{orphan:true,scope:scope(),namespace:"workers",service_uid:"service-uid",idle_before:now},||true).unwrap();
+ discover.join().unwrap();assert_eq!(adopted["orphan"],Value::Bool(true));
+ assert_eq!(gc::admit(&runtime.database,orphan_plan(),||true).unwrap()["orphan"],Value::Bool(true));
+ assert!(matches!(gc::admit(&runtime.database,plan(),||true),Err(Error::Conflict)));
+ c.batch("INSERT INTO sessions(id,workspace_id,tenant_id) VALUES('gc-session','gc-workspace','t1')").unwrap();
+ let gateway=LocalClient::new(gc_listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap();
+ assert!(matches!(execute(&runtime.database,&gateway,scope(),now,||true),Err(Error::Conflict)));
+ c.batch("DELETE FROM sessions WHERE id='gc-session'; UPDATE workspaces SET tenant_id='t2' WHERE id='gc-workspace'").unwrap();
+ assert!(matches!(execute(&runtime.database,&gateway,scope(),now,||true),Err(Error::Conflict)));
+ c.batch("DELETE FROM workspaces WHERE id='gc-workspace'").unwrap();
+ verify_orphan_lock.set(true);
+ assert_eq!(attempt(true,vec![("GET",404,missing(true))]).unwrap(),Outcome::Progress);
+ assert_eq!(attempt(false,vec![("GET",200,resource(false)),("DELETE",202,"{}".into()),("GET",404,missing(false))]).unwrap(),Outcome::Completed);
+ assert!(!verify_orphan_lock.get());
+ assert_eq!(c.query("SELECT count(*)::text FROM sessions WHERE id='gc-session'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
  c.batch("DELETE FROM interactive_session_operations WHERE id='gc-interactive'; DELETE FROM knative_cleanup_operations WHERE workspace_id='gc-workspace'; DELETE FROM agent_trigger_operations WHERE task_id='gc-task'; DELETE FROM workspaces WHERE id='gc-workspace'; DELETE FROM users WHERE id='gc-user'").unwrap();
 }
 
@@ -13041,6 +13077,8 @@ fn exercise_knative_cleanup_cycle<A>(db:&Database,runtime:&mut codetether_api::p
  assert_eq!(run(&runtime.database,&gateway,options("t1"),||true).unwrap().considered,0);
  assert!(matches!(codetether_api::postgres::knative_cleanup_execute::execute(&runtime.database,&gateway,codetether_api::postgres::knative_cleanup::Scope{tenant:"t1",workspace:"cycle-workspace",session:"cycle-session",key:"gc-cycle-task"},now,||true),Err(codetether_api::postgres::execution_claim::Error::Conflict)));
  c.batch("UPDATE sessions SET worker_status='terminated' WHERE id='cycle-session'").unwrap();
+ // If the session and workspace disappear, the existing journal becomes orphan cleanup.
+ c.batch("DELETE FROM sessions WHERE id='cycle-session'; DELETE FROM workspaces WHERE id='cycle-workspace'").unwrap();
  // Recovery must use the durable cleanup record even without provisioning history.
  c.batch("DELETE FROM agent_trigger_operations WHERE task_id='cycle-task'").unwrap();
  let second=run(&runtime.database,&gateway,options("t1"),||true).unwrap();assert_eq!(second.admitted,0);assert_eq!(second.completed,1);

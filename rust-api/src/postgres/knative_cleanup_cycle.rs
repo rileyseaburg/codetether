@@ -71,13 +71,14 @@ pub fn run(
             session: get("session_id")?,
             key: get("operation_key")?,
         };
-        let address=gateway.address().to_string();
+        let address = gateway.address().to_string();
         let plan = Plan {
+            orphan: row.get("orphan") == Some(&crate::json::Value::Bool(true)),
             kube_address: &address,
             scope,
             namespace: get("namespace")?,
             service_uid: get("service_uid")?,
-            trigger_uid: text(&row,"trigger_uid")?,
+            trigger_uid: text(&row, "trigger_uid")?,
             idle_before: o.idle_before,
         };
         if journal::admit(config, plan, &mut authorize).is_err() {

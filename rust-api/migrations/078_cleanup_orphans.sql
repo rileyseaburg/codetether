@@ -1,0 +1,1 @@
+ALTER TABLE knative_cleanup_operations ADD COLUMN orphan BOOLEAN NOT NULL DEFAULT FALSE;

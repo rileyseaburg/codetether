@@ -3487,8 +3487,7 @@ again checks eligibility under the workspace lock and records the observed UIDs.
 
 A missing Service returns a conflict for reconciliation. Migration 077 allows
 a NULL Trigger UID to record verified absence. Cleanup rechecks that absence
-in both stages; a replacement Trigger blocks cleanup without being deleted. Missing sessions, orphaned workspaces, and active
-sessions are not adopted by this path. Automatic inventory-to-admission wiring is described below. Partial/orphan
+in both stages; a replacement Trigger blocks cleanup without being deleted. Active sessions are not adopted by this path; orphan handling is described below. Automatic inventory-to-admission wiring is described below. Partial/orphan
 resource cleanup remains unfinished. Existing Python GC therefore remains in place.
 
 Migration 076 binds cleanup records to `kube_address`. Every new admission stores
@@ -3516,9 +3515,8 @@ per pass. Inventory retains its 128-page / 16,384-worker bound.
 Discovery records UIDs but issues no deletes. Adopted work is picked up by the
 normal journal recovery pass on a later tick. Runtime reports include observed
 and adopted counts; discovery transport/adoption failures remain visible. The
-scanner still rejects missing sessions, missing Services, and orphaned
-workspaces. Those cases require reconciliation before the Python collector can
-be fully removed.
+scanner still requires an observed Service. Missing-Service cases require
+reconciliation before the Python collector can be fully removed.
 
 Terminated-session cleanup uses the same durable Rust worker. A session marked
 `worker_status=terminated` with a recorded `knative_service_name` need not wait
@@ -3527,4 +3525,21 @@ Admission, recovery selection, and every execution eligibility check still
 require the owning tenant and exclude unfinished tasks, interactive operations,
 and provisioning. Reactivating a session restores the ordinary idle requirement.
 Both resource-absence checks must succeed before the session's Service reference
-is cleared. Missing-session and missing-workspace orphan cleanup remains pending.
+is cleared. Missing-session and missing-workspace handling is described below.
+
+Migration 078 records whether cleanup targets an orphan. Inventory can now
+adopt a worker with no database session, even if its workspace has also been
+removed. Kubernetes tenant/workspace/session labels and observed UIDs remain
+mandatory. An existing workspace owned by another tenant prevents adoption.
+The recovery cycle also promotes unfinished records to orphan cleanup if their
+session disappears, retaining the original UIDs, phase, and uncertainty.
+
+Orphan execution rechecks global session absence and excludes unfinished work
+in the workspace before every Kubernetes request. A recreated session blocks
+cleanup regardless of tenant or activity age. Because absent rows cannot be
+row-locked, orphan admission and each bounded deletion stage acquire PostgreSQL
+`SHARE ROW EXCLUSIVE` locks on `workspaces` and `sessions`, with a five-second
+lock acquisition timeout. These temporarily block writes to both tables while
+the stage runs; ordinary reads continue. Completion updates only the journal,
+without creating or changing a session. Service-missing inventory cases and
+final Python collector cutover remain pending.
