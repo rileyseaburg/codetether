@@ -23,7 +23,6 @@ def get_agent_bridge():
 __all__ = [
     'A2AServer',
     'AgentCard',
-    'MessageBroker',
     'get_agent_bridge',
 ]
 
@@ -31,7 +30,6 @@ __all__ = [
 _LAZY_ATTRS = {
     'A2AServer': ('.server', 'A2AServer'),
     'AgentCard': ('.agent_card', 'AgentCard'),
-    'MessageBroker': ('.message_broker', 'MessageBroker'),
 }
 
 

@@ -12,9 +12,8 @@ import sys
 import argparse
 import os
 
-from a2a_server.config import load_config, create_agent_config
+from a2a_server.config import create_agent_config
 from a2a_server.agent_card import create_agent_card
-from a2a_server.message_broker import MessageBroker, InMemoryMessageBroker
 from a2a_server.server import A2AServer
 
 
@@ -34,22 +33,12 @@ async def create_server(
     agent_name: str,
     agent_description: str,
     port: int,
-    use_redis: bool = False,
 ) -> A2AServer:
     """Create the remaining Python application."""
     # Create agent configuration
     agent_config = create_agent_config(
         name=agent_name, description=agent_description, port=port
     )
-
-    # This is only the remaining Python message broker, not task storage.
-    config = load_config()
-    if use_redis:
-        if not config.redis_url:
-            raise ValueError('--redis requires a configured Redis URL')
-        message_broker = MessageBroker(config.redis_url)
-    else:
-        message_broker = InMemoryMessageBroker()
 
     # The remaining Python app mounts webhook and worker routes only.
     agent_card = create_agent_card(
@@ -61,7 +50,6 @@ async def create_server(
     ).build()
     return A2AServer(
         agent_card=agent_card,
-        message_broker=message_broker,
     )
 
 
@@ -103,7 +91,6 @@ async def run_server(args):
         agent_name=args.name,
         agent_description=args.description,
         port=args.port,
-        use_redis=args.redis,
     )
 
     print(f"Starting legacy Python application '{args.name}' on port {args.port}")
@@ -145,9 +132,6 @@ def main():
         '--port', type=int, default=8000, help='Port to bind to'
     )
     single_parser.add_argument(
-        '--redis', action='store_true', help='Use Redis message broker'
-    )
-    single_parser.add_argument(
         '--log-level',
         default='INFO',
         choices=['DEBUG', 'INFO', 'WARNING', 'ERROR'],
@@ -182,16 +166,13 @@ def main():
         print('1. Run remaining Python application routes:')
         print("   python run_server.py run --name 'My Agent' --port 8000")
         print()
-        print('2. Run with Redis message broker:')
-        print('   python run_server.py run --redis')
-        print()
-        print('3. Run with Row-Level Security enabled:')
+        print('2. Run with Row-Level Security enabled:')
         print('   python run_server.py run --enable-rls')
         print()
-        print('4. Run database migrations:')
+        print('3. Run database migrations:')
         print('   python run_server.py run --run-migrations')
         print()
-        print('5. Environment variables:')
+        print('4. Environment variables:')
         print('   A2A_HOST=0.0.0.0')
         print('   A2A_PORT=8000')
         print('   A2A_REDIS_URL=redis://localhost:6379')

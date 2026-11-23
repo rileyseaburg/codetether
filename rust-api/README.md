@@ -5735,8 +5735,8 @@ credentials. Repeating the operation leaves the registration inactive but
 publishes another event; unregistering an unknown name creates an inactive
 record, matching the existing broker behavior. A later heartbeat cannot
 reactivate it; explicitly register the card again to restore discovery.
-Legacy Python broker lifecycle callers still need migration before their
-implementation can be removed.
+Legacy Python broker lifecycle callers and their implementation are removed.
+The old global `/agents` route is retired; use authorized MCP discovery.
 
 With `CODETETHER_API_ADDR` and `CODETETHER_API_TOKEN` configured, use the
 native MCP client from the repository root:

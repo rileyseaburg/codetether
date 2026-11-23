@@ -2941,3 +2941,18 @@ Existing `a2a_tasks`, `a2a_push_notification_configs` and legacy Redis keys are
 not dropped or imported by this removal. Rust Redis storage coverage retains
 legacy-format reads, claim ownership, persistence and terminal-state invariants;
 that storage adapter does not imply automatic adoption into native executions.
+
+## Retire the Python message broker and global discovery
+
+Removed the unused Python Redis/in-memory broker implementations, package
+export, global `/agents` route, automatic server registration and their tests.
+The runner no longer takes `--redis`; active Redis configuration belongs to the
+native services. Model-reference normalization and task-run tests remain.
+Native MCP registration/discovery and tenant-scoped broker events replace the
+old process-local/global registry. Existing global Redis keys are not deleted
+or adopted into a tenant automatically.
+
+Native registry and broker integration tests exercise real Redis, including
+registration, model metadata, expiry, tenant separation and event delivery.
+Python webhook and worker routes remain mounted. Stopping that remaining app
+now requests Uvicorn shutdown instead of only closing an obsolete broker.

@@ -6,7 +6,7 @@ A2A JSON-RPC and execution are served exclusively by the Rust API.
 
 import logging
 import os
-from typing import Optional, List
+from typing import List
 from datetime import datetime
 
 from fastapi import FastAPI
@@ -14,7 +14,6 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 
-from .message_broker import MessageBroker, InMemoryMessageBroker
 from .agent_card import AgentCard
 from .monitor_api import (
     agent_router,
@@ -96,10 +95,8 @@ class A2AServer:
     def __init__(
         self,
         agent_card: AgentCard,
-        message_broker: Optional[MessageBroker] = None,
     ):
         self.agent_card = agent_card
-        self.message_broker = message_broker or InMemoryMessageBroker()
 
         # Create FastAPI app
         self.app = FastAPI(
@@ -158,12 +155,6 @@ class A2AServer:
                 result['policy_engine'] = await opa_health()
             return result
 
-        @self.app.get('/agents')
-        async def discover_agents():
-            """Discover other agents through the message broker."""
-            agents = await self.message_broker.discover_agents()
-            return [agent.model_dump() for agent in agents]
-
         # Include agent integration routes (/v1/agent/*)
         self.app.include_router(agent_router)
         logger.info('Agent API router mounted at /v1/agent')
@@ -204,14 +195,6 @@ class A2AServer:
 
     async def start(self, host: str = '0.0.0.0', port: int = 8000) -> None:
         """Start the A2A server."""
-        # Start message broker
-        await self.message_broker.start()
-
-        # Register this agent
-        await self.message_broker.register_agent(self.agent_card.card)
-
-        logger.info(f'Starting A2A server for {self.agent_card.card.name}')
-
         # Start the server
         config = uvicorn.Config(
             self.app,
@@ -221,15 +204,10 @@ class A2AServer:
             proxy_headers=True,
             forwarded_allow_ips='*',
         )
-        server = uvicorn.Server(config)
-        await server.serve()
+        self._server = uvicorn.Server(config)
+        await self._server.serve()
 
     async def stop(self) -> None:
         """Stop the A2A server."""
-        # Unregister this agent
-        await self.message_broker.unregister_agent(self.agent_card.card.name)
-
-        # Stop message broker
-        await self.message_broker.stop()
-
-        logger.info(f'Stopped A2A server for {self.agent_card.card.name}')
+        if hasattr(self, '_server'):
+            self._server.should_exit = True
