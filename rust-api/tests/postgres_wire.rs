@@ -5828,6 +5828,14 @@ fn exercise_workspace_details(db: &Database, address: std::net::SocketAddr) {
         ('detail-own','Owned','/owned','t1','https://example.test/project.git','dev',NULL),
         ('detail-foreign','Foreign','/foreign','t2',NULL,NULL,NULL),
         ('detail-conflict','Conflict','/conflict','t1',NULL,NULL,'detail-other-worker');").unwrap();
+    let alias=client.get_json("/v1/agent/workspaces?include_duplicates=true").unwrap();
+    let listing=client.get_json("/v1/agent/workspaces/list?include_duplicates=true").unwrap();
+    assert_eq!(alias.status,200);
+    assert_eq!(alias.body,listing.body);
+    let Value::Array(catalog)=json::parse(std::str::from_utf8(&alias.body).unwrap()).unwrap() else {panic!("catalog");};
+    assert!(catalog.iter().any(|v|matches!(v,Value::Object(row) if row["id"]==Value::String("detail-own".into()) && row["git_branch"]==Value::String("dev".into()))));
+    assert!(!catalog.iter().any(|v|matches!(v,Value::Object(row) if row["id"]==Value::String("detail-foreign".into()))));
+    assert_eq!(LocalClient::new(address,Duration::from_secs(5)).unwrap().get_json("/v1/agent/workspaces").unwrap().status,401);
     let path="/v1/agent/workspaces/detail-own";
     assert_eq!(LocalClient::new(address,Duration::from_secs(5)).unwrap().get_json(path).unwrap().status,401);
     let response=client.get_json(path).unwrap();
@@ -5915,7 +5923,7 @@ fn exercise_workspace_registration(db:&Database,address:std::net::SocketAddr) {
     let original=probe.query("SELECT advertised_workspaces::text FROM workers WHERE worker_id='worker-two'",&[]).unwrap().rows[0][0].clone();
     probe.batch("INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('register-foreign','Foreign','/remote','t2');").unwrap();
     assert_eq!(LocalClient::new(address,Duration::from_secs(5)).unwrap().post_json(path,b"{}").unwrap().status,401);
-    assert_eq!(client.get_json(path).unwrap().status,405);
+    assert_eq!(client.get_json(path).unwrap().status,200);
     for body in [r#"{}"#,r#"{"worker_id":"worker-two","name":"Test"}"#,
         r#"{"worker_id":"worker-two","name":"Test","path":"/remote","tenant_id":"t2"}"#,
         r#"{"worker_id":"worker-two","name":"Test","path":"/remote","runtime":"vm"}"#,

@@ -151,6 +151,9 @@ impl<A: Authenticate> Runtime<A> {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
             });
         }
+        if workspace_registration && request.method == "GET" {
+            return super::workspace_http::handle(request, &identity, &self.database, &self.opa, &self.roles, now);
+        }
         if workspace_registration {
             let worker_confirmation = std::str::from_utf8(&request.body).ok()
                 .and_then(|s|crate::json::parse(s).ok())

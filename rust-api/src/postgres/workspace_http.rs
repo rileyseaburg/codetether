@@ -21,7 +21,7 @@ pub fn detail_id(path: &str) -> Option<String> {
     crate::conversations::worker_sync_http::segment(id)
 }
 pub fn recognizes(path: &str) -> bool {
-    path == "/v1/agent/workspaces/list" || detail_id(path).is_some()
+    matches!(path, "/v1/agent/workspaces" | "/v1/agent/workspaces/list") || detail_id(path).is_some()
 }
 
 pub fn handle(

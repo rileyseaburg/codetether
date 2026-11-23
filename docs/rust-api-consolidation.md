@@ -1854,5 +1854,35 @@ Validation passed: strict all-target Clippy and the isolated PostgreSQL
 conversation/runtime integration test. New cases exercise pending task
 discovery, refusal of premature user tasks, worker activation, duplicate-ID
 conflicts, no available worker, and rollback of both records on commit
-failure. End-to-end execution by the separate worker binary remains
-unverified; its source directory was not present in this checkout.
+failure. End-to-end execution by the separate worker binary remained unverified at
+this checkpoint. The later worker-catalog audit below corrects the initial
+source-location check.
+
+### Worker catalog contract audit (2026-11-23)
+
+Correction: the agent repository is present in this checkout. Its source moved
+under codetether-agent/crates; checking only codetether-agent/src was
+insufficient. This audit reads the current agent worktree without changing or
+building it.
+
+The agent's codetether-a2a-http workspace/catalog/request.rs and
+workspace/sync.rs both request GET /v1/agent/workspaces. The Rust server now
+serves its authenticated, tenant-scoped catalog at that path as well as
+/v1/agent/workspaces/list. Both use the same handler and response, including
+the persisted git_url and git_branch needed by workspace consumers. POST at
+the same path continues to dispatch registration requests. The catalog
+response remains an array accepted by the agent's workspace_entries parser.
+
+The agent's workspace/register.rs confirms cloned workspaces through POST
+at that same path. However, no dedicated register_workspace handler was found
+in the current Rust agent crates. codetether-a2a-worker-core's
+task_driver/special/run.rs handles clone_repo and forage explicitly; other
+task types go to ordinary execution. Therefore the server-side queued path
+validation flow is not yet proven executable by this worker. Worker-side
+validation and confirmation remain required, along with broader claim,
+release, and stream contract verification before cutover.
+
+Validation passed: strict all-target Clippy and the isolated PostgreSQL
+conversation/runtime integration test. Added coverage confirms both catalog
+URLs return identical responses, retain Git metadata, require authentication,
+exclude foreign-tenant records, and coexist with POST registration.
