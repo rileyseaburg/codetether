@@ -2550,3 +2550,13 @@ mention has no fix verb; approved/commented reviews still require explicit fix
 intent. Dismissed reviews are ignored. The original review body is retained when
 it already mentions the bot. This matches the Python dispatch decision and avoids
 losing review intent between webhook parsing and later inbox consumption.
+
+`github::checkout` now validates GitHub API snapshots into issue/PR checkout
+plans. PR plans require an open, unmerged PR whose base and head repositories both
+match the configured repository; fork heads are rejected. Issue plans verify the
+default-branch ref and commit and retain the deterministic `codetether/issue-N`
+work branch. Both validate object numbers, commit hashes, and branch syntax, and
+construct the clone URL from the configured repository rather than using an
+untrusted `clone_url`. Callers must fetch snapshots from the authenticated,
+configured GitHub destination. Network fetching, duplicate-open-PR checks, and task
+admission remain unfinished; these plans do not themselves create work.
