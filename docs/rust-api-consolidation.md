@@ -2560,3 +2560,19 @@ construct the clone URL from the configured repository rather than using an
 untrusted `clone_url`. Callers must fetch snapshots from the authenticated,
 configured GitHub destination. Network fetching, duplicate-open-PR checks, and task
 admission remain unfinished; these plans do not themselves create work.
+
+`github::client` fetches checkout snapshots through a fixed loopback gateway with
+an explicitly supplied installation bearer token. The gateway must verify TLS
+and pin its upstream to GitHub; no destination is taken from webhook data. Reads
+send `Accept: application/vnd.github+json`, `User-Agent: CodeTether`, and
+`X-GitHub-Api-Version: 2026-03-10`. This is the newest version listed in
+[GitHub's supported versions](https://docs.github.com/en/rest/about-the-rest-api/api-versions)
+at implementation time; the [breaking changes](https://docs.github.com/en/rest/about-the-rest-api/breaking-changes)
+were reviewed for the repository, issue, ref, and PR reads used here.
+
+Authorization is rechecked before each read and after assembling the validated
+checkout. Transport failures, redirects, and non-200 responses fail without
+following destinations or retrying. Response sizes inherit the bounded local HTTP
+transport. Branch names are encoded as path components. Installation token
+acquisition, configured background consumption, duplicate-open-PR lookup, and task
+admission are still required before this executes GitHub work end to end.

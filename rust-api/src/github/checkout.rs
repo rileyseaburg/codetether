@@ -39,7 +39,7 @@ fn number(o: &Object, expected: u64) -> Result<(), Error> {
         _ => Err(Error::Invalid),
     }
 }
-fn repository(name: &str) -> Result<String, Error> {
+pub(super) fn repository(name: &str) -> Result<String, Error> {
     let parts = name.split('/').collect::<Vec<_>>();
     if parts.len() != 2
         || parts.iter().any(|p| {
@@ -55,7 +55,7 @@ fn repository(name: &str) -> Result<String, Error> {
     }
     Ok(format!("https://github.com/{name}.git"))
 }
-fn branch(name: &str) -> Result<String, Error> {
+pub(super) fn branch(name: &str) -> Result<String, Error> {
     if name.is_empty()
         || name.len() > 1024
         || name == "@"

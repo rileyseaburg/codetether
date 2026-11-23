@@ -1,6 +1,7 @@
-//! GitHub App protocol support. Task admission is not yet wired to HTTP.
+//! GitHub App protocol support. HTTP intake is wired; execution is in progress.
 pub mod mention;
 pub mod payload;
 pub mod webhook;
 pub mod webhook_config;
 pub mod checkout;
+pub mod client;
