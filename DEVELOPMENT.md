@@ -440,7 +440,7 @@ psql -U postgres -c "CREATE DATABASE a2a_server_dev;"
 
 ### Migration Catalog
 
-Migration SQL currently lives in `a2a_server/migrations/` and is bundled into the Rust executable at build time. Run `make dev-migrate` or `./scripts/migrate` to apply it under the migration lock; avoid applying numbered files individually. The runner requires a Rust toolchain and no Python packages. A copied `codetether-migrate` binary can run without the source tree.
+Migration SQL currently lives in `rust-api/migrations/` and is bundled into the Rust executable at build time. Run `make dev-migrate` or `./scripts/migrate` to apply it under the migration lock; avoid applying numbered files individually. The runner requires a Rust toolchain and no Python packages. A copied `codetether-migrate` binary can run without the source tree.
 
 The runner supports Unix sockets and loopback PostgreSQL TCP connections, with optional SCRAM authentication; remote/TLS database connections are not implemented yet. It reads the root `.env` when invoked through the wrapper, with exported variables taking precedence. Quoted values and comments are supported, but `${...}` interpolation is rejected: export a resolved URL instead. `--env-file PATH` selects another file. An explicit `--url` takes precedence over both environment configuration and `--dev`/`--prod`.
 
@@ -570,7 +570,7 @@ SELECT policyname, tablename FROM pg_policies WHERE tablename = 'okrs';
 **Rollback:**
 ```bash
 # Disable all RLS policies (core tables only)
-psql -d a2a_server_dev -f a2a_server/migrations/disable_rls.sql
+psql -d a2a_server_dev -f rust-api/migrations/disable_rls.sql
 ```
 
 ### Helm Chart Configuration

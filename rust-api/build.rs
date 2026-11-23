@@ -3,7 +3,7 @@ use std::{env, fs, path::PathBuf};
 
 fn main() {
     let root = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("manifest directory"));
-    let directory = root.join("../a2a_server/migrations");
+    let directory = root.join("migrations");
     // Directory tracking also detects newly added or removed migrations.
     println!("cargo:rerun-if-changed={}", directory.display());
     let mut paths = Vec::new();

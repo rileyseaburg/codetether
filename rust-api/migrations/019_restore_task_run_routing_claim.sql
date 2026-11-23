@@ -7,6 +7,10 @@
 -- migration preserves tenant isolation while restoring agent/capability/model
 -- routing and the expected return columns.
 
+-- The restored result adds tenant_id to migration 008's return columns.
+-- PostgreSQL requires dropping that exact overload before changing its type.
+DROP FUNCTION IF EXISTS claim_next_task_run(TEXT, INTEGER, TEXT, JSONB, TEXT[]);
+
 CREATE OR REPLACE FUNCTION claim_next_task_run(
     p_worker_id TEXT,
     p_lease_duration_seconds INTEGER DEFAULT 600,

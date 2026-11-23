@@ -105,7 +105,7 @@ fn duplicate_or_unsorted_plans_never_touch_schema() {
 #[test]
 fn repository_discovery_excludes_administrative_scripts() {
     let directory =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../a2a_server/migrations");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
     let migrations = migrations::discover(&directory).unwrap();
     assert!(!migrations.is_empty());
     assert!(
@@ -168,7 +168,7 @@ fn embedded_schema_retains_all_captured_python_statements_in_order() {
 #[test]
 fn bundled_plan_matches_repository_migrations() {
     let directory =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../a2a_server/migrations");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
     assert_eq!(
         migrations::bundled(),
         migrations::discover(&directory).unwrap()

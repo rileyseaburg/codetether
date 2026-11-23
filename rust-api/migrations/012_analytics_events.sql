@@ -211,7 +211,7 @@ CREATE INDEX IF NOT EXISTS idx_conversions_type
 -- Configurable conversion funnels for analysis
 -- ============================================================================
 CREATE TABLE IF NOT EXISTS analytics_funnels (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
     name TEXT NOT NULL,
     description TEXT,
     

@@ -412,7 +412,7 @@ fn native_migrations_initialize_skip_and_rollback_failed_batches() {
         .unwrap()
     };
     let plans = migrations::discover(
-        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../a2a_server/migrations"),
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations"),
     )
     .unwrap();
     assert!(!plans.is_empty());
@@ -646,7 +646,7 @@ fn exercise_runtime_authentication(tcp: bool, scram: bool) {
     if scram { db.enable_scram(); }
     let mut setup = db.connect();
     let migration_plan = codetether_api::migrations::discover(
-        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../a2a_server/migrations"),
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations"),
     )
     .unwrap();
     let migrator = codetether_api::postgres::migrations::Database::connect(
@@ -1951,7 +1951,7 @@ fn native_usage_transactions_charge_once_and_rollback_commit_failure() {
     };
     let db = Database::start();
     let plan = codetether_api::migrations::discover(
-        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../a2a_server/migrations"),
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("migrations"),
     )
     .unwrap();
     codetether_api::migrations::run(

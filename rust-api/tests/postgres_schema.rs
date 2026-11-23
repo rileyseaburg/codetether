@@ -105,7 +105,7 @@ fn base_schema_upgrades_preserve_data_and_numbered_migrations_apply() {
     );
     db.sql(BASE_SCHEMA);
     let directory =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../a2a_server/migrations");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
     let migrations = discover(&directory).unwrap();
     for migration in &migrations {
         eprintln!("Applying {}", migration.name);
@@ -134,7 +134,7 @@ fn message_upsert_checks_ownership_and_never_overwrites_another_session() {
     let db = Database::start();
     db.sql(BASE_SCHEMA);
     let directory =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../a2a_server/migrations");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
     for migration in discover(&directory).unwrap() {
         db.sql(&format!("BEGIN;\n{}\n; COMMIT;", migration.sql));
     }

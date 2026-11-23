@@ -2,7 +2,7 @@
 
 These Node/native `psql` tests extract literal SQL from
 `a2a_server/task_output.py` without executing Python and apply
-`a2a_server/migrations/038_task_output_replay.sql` to isolated fixture tables.
+`rust-api/migrations/038_task_output_replay.sql` to isolated fixture tables.
 Use a dedicated local or CI test database, never a production database.
 
 Prerequisites: Node 22+, native `psql`, and PostgreSQL 16+. Set connection

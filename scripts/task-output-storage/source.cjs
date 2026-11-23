@@ -5,7 +5,7 @@ const { createHash } = require('node:crypto');
 const { resolve } = require('node:path');
 const root = resolve(__dirname, '../..');
 const source = readFileSync(resolve(root, 'a2a_server/task_output.py'), 'utf8');
-const migration = readFileSync(resolve(root, 'a2a_server/migrations/038_task_output_replay.sql'), 'utf8');
+const migration = readFileSync(resolve(root, 'rust-api/migrations/038_task_output_replay.sql'), 'utf8');
 function query(prefix) {
     const matches = [...source.matchAll(/(?:'[^'\n]*'\s*)+/g)]
         .map(([block]) => [...block.matchAll(/'([^']*)'/g)].map(([, part]) => part).join(''))

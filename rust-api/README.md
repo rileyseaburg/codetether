@@ -266,7 +266,12 @@ cargo run --manifest-path rust-api/Cargo.toml --locked --offline -- \
   --postgres-user codetether --postgres-database codetether
 ```
 
-Replace the socket, role, and database with the development instance's values. Add `--migrate-only` to exit after migration without requiring the API settings above. Startup applies missing migrations under an advisory lock before opening the listener; failure exits with a nonzero status. Schema and migrations are bundled at build time, so a copied binary needs no Python source tree or external SQL files. Builds currently read numbered SQL from `a2a_server/migrations`. `--migrations DIR` selects an explicit replacement plan.
+Replace the socket, role, and database with the development instance's values. Add `--migrate-only` to exit after migration without requiring the API settings above. Startup applies missing migrations under an advisory lock before opening the listener; failure exits with a nonzero status. Schema and migrations are bundled at build time, so a copied binary needs no Python source tree or external SQL files. Builds read numbered SQL from `rust-api/migrations`. `--migrations DIR` selects an explicit replacement plan.
+
+`rust-api/migrations/` is the canonical migration directory. The temporary
+`a2a_server/migrations` symlink lets the remaining Python runtime use the same
+files until its removal. Add migrations here, preserving existing filenames:
+the database ledger identifies applied migrations by filename stem.
 
 For a local PostgreSQL instance explicitly configured to trust its development
 connection, replace the socket option with --postgres-address 127.0.0.1:5432.

@@ -10,6 +10,9 @@
 -- are only claimed by that worker.  Tasks without a target_worker_id are
 -- unaffected (the NULL check preserves the open-pool behaviour).
 
+-- The result columns differ from migration 029; replace the exact overload.
+DROP FUNCTION IF EXISTS claim_next_task_run_extended(TEXT, INTEGER, TEXT, JSONB, TEXT[], INTEGER);
+
 CREATE OR REPLACE FUNCTION claim_next_task_run_extended(
     p_worker_id TEXT,
     p_lease_duration INTEGER DEFAULT 600,

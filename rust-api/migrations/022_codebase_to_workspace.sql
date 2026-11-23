@@ -7,19 +7,90 @@ BEGIN;
 -- ============================================================
 -- 1. Rename the primary table
 -- ============================================================
-ALTER TABLE IF EXISTS codebases RENAME TO workspaces;
+DO $$
+BEGIN
+    IF to_regclass('workspaces') IS NULL AND EXISTS (
+        SELECT 1 FROM pg_class WHERE oid = to_regclass('codebases') AND relkind = 'r'
+    ) THEN
+        ALTER TABLE codebases RENAME TO workspaces;
+    END IF;
+END $$;
 
 -- ============================================================
 -- 2. Rename foreign-key columns in dependent tables
 -- ============================================================
-ALTER TABLE tasks          RENAME COLUMN codebase_id TO workspace_id;
-ALTER TABLE sessions       RENAME COLUMN codebase_id TO workspace_id;
-ALTER TABLE ralph_runs     RENAME COLUMN codebase_id TO workspace_id;
-ALTER TABLE perpetual_loops RENAME COLUMN codebase_id TO workspace_id;
-ALTER TABLE prd_chat_sessions RENAME COLUMN codebase_id TO workspace_id;
-ALTER TABLE inbound_emails  RENAME COLUMN codebase_id TO workspace_id;
-ALTER TABLE outbound_emails RENAME COLUMN codebase_id TO workspace_id;
-ALTER TABLE workers        RENAME COLUMN global_codebase_id TO global_workspace_id;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'tasks' AND column_name = 'codebase_id')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'tasks' AND column_name = 'workspace_id') THEN
+        ALTER TABLE tasks RENAME COLUMN codebase_id TO workspace_id;
+    END IF;
+END $$;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'sessions' AND column_name = 'codebase_id')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'sessions' AND column_name = 'workspace_id') THEN
+        ALTER TABLE sessions RENAME COLUMN codebase_id TO workspace_id;
+    END IF;
+END $$;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'ralph_runs' AND column_name = 'codebase_id')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'ralph_runs' AND column_name = 'workspace_id') THEN
+        ALTER TABLE ralph_runs RENAME COLUMN codebase_id TO workspace_id;
+    END IF;
+END $$;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'perpetual_loops' AND column_name = 'codebase_id')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'perpetual_loops' AND column_name = 'workspace_id') THEN
+        ALTER TABLE perpetual_loops RENAME COLUMN codebase_id TO workspace_id;
+    END IF;
+END $$;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'prd_chat_sessions' AND column_name = 'codebase_id')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'prd_chat_sessions' AND column_name = 'workspace_id') THEN
+        ALTER TABLE prd_chat_sessions RENAME COLUMN codebase_id TO workspace_id;
+    END IF;
+END $$;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'inbound_emails' AND column_name = 'codebase_id')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'inbound_emails' AND column_name = 'workspace_id') THEN
+        ALTER TABLE inbound_emails RENAME COLUMN codebase_id TO workspace_id;
+    END IF;
+END $$;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'outbound_emails' AND column_name = 'codebase_id')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'outbound_emails' AND column_name = 'workspace_id') THEN
+        ALTER TABLE outbound_emails RENAME COLUMN codebase_id TO workspace_id;
+    END IF;
+END $$;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'workers' AND column_name = 'global_codebase_id')
+       AND NOT EXISTS (SELECT 1 FROM information_schema.columns
+               WHERE table_schema = current_schema() AND table_name = 'workers' AND column_name = 'global_workspace_id') THEN
+        ALTER TABLE workers RENAME COLUMN global_codebase_id TO global_workspace_id;
+    END IF;
+END $$;
 
 -- ============================================================
 -- 3. Rename indexes on the workspaces (formerly codebases) table

@@ -104,7 +104,7 @@ CREATE INDEX IF NOT EXISTS idx_token_usage_session ON token_usage(session_id) WH
 CREATE INDEX IF NOT EXISTS idx_token_usage_unreported ON token_usage(stripe_reported) WHERE stripe_reported = FALSE;
 
 -- Partition-friendly: monthly aggregation is the main query pattern
-CREATE INDEX IF NOT EXISTS idx_token_usage_monthly ON token_usage(tenant_id, date_trunc('month', created_at));
+CREATE INDEX IF NOT EXISTS idx_token_usage_monthly ON token_usage(tenant_id, date_trunc('month', created_at AT TIME ZONE 'UTC'));
 
 COMMENT ON TABLE token_usage IS 'Immutable ledger of per-request AI token consumption, scoped per tenant.';
 
