@@ -3002,8 +3002,8 @@ Readiness uses the Service's Ready condition and requires the controller's
 observed generation to match the resource generation. Stale status remains
 pending. This follows the [Knative Serving API](https://github.com/knative/serving/blob/main/docs/serving-api.md).
 It does not infer pod count or scale-to-zero from Ready. The native trigger and
-worker-status endpoints now use these adapters. Python `knative_spawner.py`
-retains only the observations and deletion needed by its garbage collector.
+worker-status endpoints now use these adapters. The superseded Python
+`knative_spawner.py` and its garbage collector have been removed.
 
 The worker-template ConfigMap now emits `service-template.json` and
 `trigger-template.json`. The legacy YAML entries have been removed; both JSON
@@ -3345,217 +3345,99 @@ automatic retries or name-based replacement deletion. Delete the Trigger and
 confirm absence before deleting the Service; persistent workspace volumes are
 outside this adapter. It does not remove finalizers or force deletion.
 
-The native journal and executor described below now use this primitive. The GC
-scheduler and interactive-session coordination remain unfinished, so the Python
-garbage collector remains until those parts are implemented and verified. No cluster resources are changed by
-the local tests.
+The Rust application owns worker cleanup. The Python collector, remaining
+Python Knative spawner, Python startup/shutdown hooks, and `kubernetes_asyncio`
+dependency have been removed. The rest of the Python application migration is
+still in progress. Older deployments running the Python collector must stop it
+before enabling Rust cleanup against the same workers.
 
-Migration 074 adds `knative_cleanup_operations`, retaining the tenant, workspace,
-session, namespace, and exact Service/Trigger UIDs across restarts. Admission
-locks the workspace and checks session ownership, an idle cutoff, unfinished
-workspace tasks, unfinished trigger operations, and existing cleanup. Reusing an
-operation key with changed UIDs or namespace conflicts. A partial unique index
-allows only one unfinished cleanup per tenant/workspace/session.
+Enable cleanup explicitly for a deployment using native execution paths:
 
-Native trigger admission takes the same workspace lock and rejects a session
-with unfinished cleanup. The journal advances in order from admitted, to trigger
-deletion, confirmed trigger absence, service deletion, and completion. An
-uncertain attempt keeps the admission block and cannot advance normally. No
-public uncertainty-clearing API is provided. A retry reads the persisted
-state rather than replacing resource identities. Journal records survive
-session/workspace deletion so that cleanup evidence is not cascaded away.
+```sh
+export CODETETHER_KNATIVE_GC_ENABLED=true
+export CODETETHER_KNATIVE_GC_DISCOVER_LEGACY=true
+export CODETETHER_SERVICE_TOKEN_FILE=/run/secrets/codetether-service-token
+export KUBERNETES_NAMESPACE=a2a-server
+# Configure the actual loopback Kubernetes gateway and its bearer credential:
+# CODETETHER_KNATIVE_KUBE_GATEWAY_ADDR
+# CODETETHER_KNATIVE_KUBE_GATEWAY_TOKEN
+```
 
-This journal is connected to the deletion adapter by the executor below, but
-not yet to a running GC loop. The remaining execution entry points and scheduler
-must be coordinated before the Python collector can be removed. The idle cutoff
-is supplied by trusted scheduler code; there is no public cleanup endpoint.
+The service token must authorize `admin:access`; its verified tenant is the
+cleanup scope. One configured identity does not grant cross-tenant cleanup.
+The gateway address must be an explicit loopback socket address with a nonzero
+port. Startup rejects invalid configuration or denied initial authorization.
+The runtime rechecks identity and OPA permission during each cycle and request;
+authorization loss stops polling. The runtime owns and joins the timer at
+shutdown, interrupting its wait and preventing subsequent gateway requests.
 
-The cleanup admission block now also covers native workspace task creation and
-new worker claims. Both check for unfinished cleanup after locking the workspace
-row; pending-task discovery omits those workspaces too. This is intentionally
-workspace-wide because older tasks may lack a session identifier. Completion
-restores discovery and admission. Already-running lease renewal is preserved;
-cleanup admission rejects running tasks, and its eventual executor must still
-recheck eligibility before deletion. This does not yet cover direct interactive
-session execution or every legacy Python entry point, so GC cutover remains
-unfinished.
+| Setting | Default | Range / meaning |
+| --- | --- | --- |
+| `CODETETHER_KNATIVE_GC_ENABLED` | `false` | Enable the Rust cleanup timer |
+| `CODETETHER_KNATIVE_GC_DISCOVER_LEGACY` | `false` | Also inspect Service inventory and database references |
+| `CODETETHER_KNATIVE_GC_INTERVAL_SECONDS` | `3600` | 1–86400 seconds |
+| `CODETETHER_KNATIVE_GC_INITIAL_DELAY_SECONDS` | `30` | 0–86400 seconds |
+| `CODETETHER_KNATIVE_GC_IDLE_SECONDS` | `86400` | 60–31536000 seconds |
+| `CODETETHER_KNATIVE_GC_BATCH` | `16` | 1–64 candidates per pass |
 
-`postgres::knative_cleanup_execute::execute` performs one resource stage per
-call. It holds the authoritative workspace write lock and session share lock
-through bounded gateway I/O, and rechecks inactivity and unfinished work around
-requests. The committed journal transition to a deleting phase precedes I/O.
-The Trigger must be confirmed absent before the Service stage can begin.
+The former Python `GC_ENABLED`, `GC_INTERVAL_MINUTES`, and `GC_MAX_IDLE_HOURS`
+settings no longer start a collector. Convert minutes/hours to seconds when
+configuring the Rust timer. Running only the Python API no longer runs Knative
+cleanup.
 
-Restarted or uncertain deleting stages perform only GET requests. A pinned
-resource still present reports Pending and retains the block; a replacement UID
-is never deleted. Confirmed absence advances the journal and clears uncertainty.
-If a crash occurred before sending DELETE, a present resource therefore requires
-operator reconciliation rather than an automatic retry. Final Service absence,
-completed journal state, and clearing the session's worker metadata commit in
-one transaction. A lost final commit acknowledgement remains an unknown outcome
-that a subsequent call can inspect. Persistent volumes are never deleted.
+Each cycle first recovers journaled cleanup and native provisioning receipts.
+With discovery enabled it then runs two additional bounded passes: Kubernetes
+Service inventory and stale database session references. These only admit work;
+new admissions execute on a subsequent cycle. Reports retain considered,
+admitted, pending, progressed, completed, failed, discovered, and adopted counts.
+Runtime status retains the cycle count, latest report, and latest error.
 
-The executor is an internal building block, not a running scheduler or public
-endpoint. Native resume coordination is described below. Direct agent clients and legacy
-Python callers still need coordination before automatic cleanup is enabled.
+Inventory uses Knative Serving v1 and verifies namespace, tenant/session labels,
+resource identity, UID, generation, and timestamps. Each page has at most 128
+items; a scan has at most 128 pages / 16,384 workers. Continuation tokens are
+encoded, and duplicate sessions/tokens, changing collection versions, oversized
+responses, and malformed resources fail the scan. HTTP 410 requires a fresh
+snapshot, following Kubernetes [list continuation semantics](https://kubernetes.io/docs/reference/using-api/api-concepts/).
+Inventory admissions use a deterministic key containing tenant, namespace,
+workspace, session, Service UID, and gateway. Reference discovery uses fresh
+operation keys and skips sessions with active cleanup records. It accepts only
+canonical session Service names and observes both resources even when the
+Service is missing from inventory.
 
-Migration 075 adds durable `interactive_session_operations`. The native
-`ResumeEndpoint` authorizes and validates each request, then locks the workspace,
-checks for unfinished cleanup, and records active execution before starting a
-local process, sending a prompt, or creating a remote resume task. Workspace
-follow-up messages use the same endpoint. Cleanup admission and its executor
-reject any active or uncertain interactive operation in that workspace.
+Migrations 074–079 provide the durable cleanup journal, interactive-operation
+exclusion, gateway binding, orphan status, and nullable resource UIDs. The
+journal pins tenant, workspace, session, namespace, gateway, and observed UIDs.
+Reusing an operation key with different resource identity conflicts. NULL UIDs
+mean verified absence; a resource appearing later blocks cleanup and is never
+deleted by that absence record. Older records without a gateway binding require
+explicit reconciliation before execution.
 
-Successful endpoint responses mark the operation completed. Error responses or
-a lost completion write preserve uncertainty; a crashed API leaves an active
-record. Neither state expires automatically, since the agent may still be
-executing. This deliberately favors retaining a worker over deleting it while
-execution is unconfirmed. A reconciliation mechanism is still required for
-these records. Malformed requests rejected during initial validation never
-create an operation. This coordination covers the native resume HTTP path;
-legacy Python and direct agent clients remain outside it, so automatic GC
-cutover is still unfinished.
+Admission serializes with native task/trigger creation using the workspace
+lock. It checks session ownership and idle age and excludes unfinished tasks,
+provisioning, and active/uncertain interactive operations throughout the
+workspace. A terminated session with a recorded Service reference bypasses the
+age requirement, but not these exclusions. Reactivation restores the idle
+requirement. Native resume and follow-up requests record interactive operations
+before execution; failed responses and crashes retain uncertainty until
+reconciled. Direct agent clients outside this admission path are not coordinated
+by the database exclusion.
 
-`postgres::knative_cleanup_cycle::run` provides a bounded cleanup pass for
-workers created by native provisioning. It selects the latest published
-provisioning receipt for each workspace/session, requires its namespace and
-Kubernetes gateway address to match the configured target, and uses the recorded
-Service/Trigger UIDs. It excludes recent sessions, queued/running work,
-unfinished trigger operations, and active/uncertain interactive operations.
-Existing cleanup records are prioritized. The limit is 1–64 candidates and each
-candidate advances at most one resource stage per call. Completed cleanup for
-the same resource UIDs is not admitted again. Selection is advisory: admission
-and execution repeat their locked eligibility checks.
+Cleanup advances through `admitted`, `trigger_deleting`, `trigger_absent`,
+`service_deleting`, and `completed`. A deleting marker commits before external
+I/O. Recovery after that marker is read-only: it observes the pinned resource
+rather than repeating a possibly completed DELETE. An uncertain outcome retains
+the exclusion until confirmed absence. A crash before the DELETE can therefore
+require explicit reconciliation if the resource remains. Both resources must
+be confirmed absent before completion atomically marks the session worker
+terminated and clears its Service reference. Persistent volumes and finalizers
+are not forcibly removed.
 
-The pass reports considered, admitted, pending, progressed, completed, and failed
-counts. An authorization callback must authorize the configured tenant. The runtime-owned timer is described below. Legacy workers without native receipts and
-orphaned resources require separate discovery/reconciliation before the Python
-collector can be removed; this pass does not guess their identities by name.
-
-The Rust application can now own the native cleanup timer. It is disabled by
-default. Set `CODETETHER_KNATIVE_GC_ENABLED=true` only for a deployment using the
-native execution paths. Required configuration:
-
-- `CODETETHER_SERVICE_TOKEN_FILE`: absolute path to a service token with
-  `admin:access`; its verified tenant is the cleanup scope.
-- `CODETETHER_KNATIVE_KUBE_GATEWAY_ADDR` and
-  `CODETETHER_KNATIVE_KUBE_GATEWAY_TOKEN`: explicit loopback Kubernetes gateway.
-- `KUBERNETES_NAMESPACE`: defaults to `a2a-server`.
-
-Optional settings are `CODETETHER_KNATIVE_GC_INTERVAL_SECONDS` (default 3600,
-range 1–86400), `CODETETHER_KNATIVE_GC_INITIAL_DELAY_SECONDS` (default 30,
-range 0–86400), `CODETETHER_KNATIVE_GC_IDLE_SECONDS` (default 86400,
-range 60–31536000), and `CODETETHER_KNATIVE_GC_BATCH` (default 16, range 1–64).
-Invalid settings or failed initial service authorization reject startup.
-
-The runtime owns the timer and joins it at shutdown. Waiting is interruptible;
-shutdown also prevents further authorized gateway operations between bounded
-requests. Each cycle recomputes the idle cutoff and revalidates the service
-identity, tenant, and OPA authorization. Denied authorization halts polling.
-Runtime status retains cycle count, the latest report, and the latest error.
-
-This timer processes native provisioning receipts only. It does not supersede
-legacy/orphan discovery yet, and the Python garbage collector remains pending
-that migration. Do not enable both collectors against the same workers.
-
-`knative_worker::inventory::Pager` adds bounded Service discovery for the
-remaining legacy/orphan cleanup migration. It uses the Knative Serving v1 list
-endpoint with an explicit namespace, tenant/session label selector, and 1–128
-items per page. Continuation tokens are percent-encoded. Each page validates
-resource ownership, Service identity, UID/version, creation/deletion timestamps,
-and the existing readiness observation rules. Duplicate sessions, repeated
-continuation tokens, changed collection versions, malformed responses, and
-oversized pages fail without advancing the cursor.
-
-A pager allows at most 128 pages and 16,384 workers. HTTP 410 reports an expired
-snapshot; callers must explicitly start a new inventory rather than combine
-pages from different snapshots. Other gateway errors are not empty inventories.
-This follows Kubernetes [list continuation semantics](https://kubernetes.io/docs/reference/using-api/api-concepts/).
-These are observations only: database ownership/activity checks, paired Trigger
-UID discovery, and durable cleanup admission are still required before deleting
-legacy or orphan resources. The Python listing path remains until that wiring
-is complete.
-
-`postgres::knative_cleanup_legacy::admit` can adopt an existing Service/Trigger
-pair into the durable cleanup journal without issuing any DELETE. It verifies
-the database workspace owner and session eligibility, re-reads both Kubernetes
-resources through `knative_worker::delete::discover`, and requires the Service
-UID to match the inventory observation. Namespace, kind, resource name, and
-session/tenant/workspace labels are verified on both resources. Authorization
-and database eligibility are rechecked around discovery. Final journal admission
-again checks eligibility under the workspace lock and records the observed UIDs.
-
-A missing Service returns a conflict for reconciliation. Migration 077 allows
-a NULL Trigger UID to record verified absence. Cleanup rechecks that absence
-in both stages; a replacement Trigger blocks cleanup without being deleted. Active sessions are not adopted by this path; orphan handling is described below. Automatic inventory-to-admission wiring is described below. Partial/orphan
-resource cleanup remains unfinished. Existing Python GC therefore remains in place.
-
-Migration 076 binds cleanup records to `kube_address`. Every new admission stores
-an explicit canonical loopback gateway address; replay with a changed address
-conflicts. The executor checks this binding before querying Kubernetes. Older
-unbound records require explicit reconciliation and cannot execute automatically.
-
-The cleanup cycle now selects unfinished bound journal records independently
-of native provisioning history, so an adopted legacy pair can resume after a
-restart. It retains tenant, namespace, gateway, ownership, and idle-work checks.
-Native provisioning receipts are still used to discover new candidates, but are
-not required to resume an already-admitted cleanup. A record for another gateway
-is neither selected nor executed. Automatic legacy inventory scanning and
-partial/orphan resource handling remain unfinished.
-
-Set `CODETETHER_KNATIVE_GC_DISCOVER_LEGACY=true` alongside the cleanup enable flag
-to scan existing Services after each recovery cycle. Discovery is opt-in and
-uses the same verified tenant, namespace, gateway, and authorization callback.
-It reads bounded inventory pages, skips recently created Services and resources
-already represented by cleanup records, then invokes verified pair adoption.
-The adoption key is a deterministic hash of tenant, namespace, workspace,
-session, Service UID, and gateway. At most the configured batch count is adopted
-per pass. Inventory retains its 128-page / 16,384-worker bound.
-
-Discovery records UIDs but issues no deletes. Adopted work is picked up by the
-normal journal recovery pass on a later tick. Runtime reports include observed
-and adopted counts; discovery transport/adoption failures remain visible. The
-scanner still requires an observed Service. Missing-Service cases require
-reconciliation before the Python collector can be fully removed.
-
-Terminated-session cleanup uses the same durable Rust worker. A session marked
-`worker_status=terminated` with a recorded `knative_service_name` need not wait
-for the idle timeout, including when inventory finds a recently created Service.
-Admission, recovery selection, and every execution eligibility check still
-require the owning tenant and exclude unfinished tasks, interactive operations,
-and provisioning. Reactivating a session restores the ordinary idle requirement.
-Both resource-absence checks must succeed before the session's Service reference
-is cleared. Missing-session and missing-workspace handling is described below.
-
-Migration 078 records whether cleanup targets an orphan. Inventory can now
-adopt a worker with no database session, even if its workspace has also been
-removed. Kubernetes tenant/workspace/session labels and observed UIDs remain
-mandatory. An existing workspace owned by another tenant prevents adoption.
-The recovery cycle also promotes unfinished records to orphan cleanup if their
-session disappears, retaining the original UIDs, phase, and uncertainty.
-
-Orphan execution rechecks global session absence and excludes unfinished work
-in the workspace before every Kubernetes request. A recreated session blocks
-cleanup regardless of tenant or activity age. Because absent rows cannot be
-row-locked, orphan admission and each bounded deletion stage acquire PostgreSQL
-`SHARE ROW EXCLUSIVE` locks on `workspaces` and `sessions`, with a five-second
-lock acquisition timeout. These temporarily block writes to both tables while
-the stage runs; ordinary reads continue. Completion updates only the journal,
-without creating or changing a session. Database-reference discovery for missing Services is described below.
-Final Python collector cutover remains pending.
-
-Migration 079 records a verified absent Service as a NULL UID. With legacy
-cleanup discovery enabled, the timer also inspects up to the configured batch
-count of eligible database session references per pass. This handles resources
-missing from Service inventory. Only canonical session Service names are
-accepted; tenant ownership, idle/terminated eligibility, and active-work checks
-apply. Discovery pins any surviving Service/Trigger UIDs and records absence
-explicitly. It never deletes resources.
-
-Each resource stage rechecks any recorded absence. A Service or Trigger that
-appears after discovery blocks the cleanup instead of being deleted. After
-both resources are confirmed absent, completion clears the stale session
-reference atomically with the journal update. Existing active cleanup records
-are excluded from reference discovery; they resume through the normal recovery
-cycle. This adds a separate bounded database-reference pass alongside the
-bounded inventory pass. Python collector removal remains the next cutover step.
+Orphan cleanup requires global absence of the session and rejects a surviving
+workspace owned by another tenant. It retains Kubernetes identity checks and
+excludes unfinished workspace work. Existing journal records can be promoted to
+orphan cleanup when their session disappears, preserving UIDs, phase, and
+uncertainty. A recreated session blocks execution regardless of age or tenant.
+Because absent rows cannot be row-locked, each orphan admission/execution stage
+acquires `SHARE ROW EXCLUSIVE` locks on `workspaces` and `sessions`, with a
+five-second acquisition timeout. Ordinary reads continue; writes to those
+tables wait during the bounded stage. Orphan completion updates only the journal.

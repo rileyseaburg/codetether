@@ -327,27 +327,6 @@ class A2AServer:
             except Exception:
                 pass
 
-        # Start Knative garbage collector for idle session workers
-        @self.app.on_event('startup')
-        async def start_knative_gc():
-            try:
-                from .knative_gc import start_background_gc, GC_ENABLED
-
-                if GC_ENABLED:
-                    start_background_gc()
-                    logger.info('Knative GC started')
-            except Exception as e:
-                logger.warning(f'Failed to start Knative GC: {e}')
-
-        @self.app.on_event('shutdown')
-        async def stop_knative_gc():
-            try:
-                from .knative_gc import stop_background_gc
-
-                stop_background_gc()
-            except Exception:
-                pass
-
         # Start proactive rule engine for event-driven/scheduled agent triggers
         @self.app.on_event('startup')
         async def start_rule_engine():
