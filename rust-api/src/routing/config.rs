@@ -52,6 +52,7 @@ impl Config {
         let personality_agents = map(&mut lookup, "A2A_PERSONALITY_AGENT_MAP", &mut warnings);
         Loaded {
             config: Config {
+                post_clone_jobs: vec![],
                 scoring: Scoring {
                     quick_max_score: quick,
                     deep_min_score: deep,

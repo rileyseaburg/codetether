@@ -30,6 +30,7 @@ pub fn handle<P: crate::execution::store::Publisher>(
     database: &Config,
     now: &Timestamp,
     publisher: &P,
+    job_scopes: &[crate::task_jobs::Scope],
 ) -> Option<Response> {
     if !recognizes(request.path()) {
         return None;
@@ -119,19 +120,14 @@ pub fn handle<P: crate::execution::store::Publisher>(
         Ok(value) => value,
         Err(()) => return Some(failure(422, "invalid_session_id")),
     };
-    let result = if request.path().ends_with("/release") {
-        execution_finish::release_and_publish(
-            database,
-            &worker,
-            &completion,
-            now,
-            &crate::retry::Policy::from_env(),
-            session,
-            publisher,
-        )
-    } else {
-        execution_finish::finish_and_publish(database, &worker, &completion, now, publisher)
+    let policy = crate::retry::Policy::from_env();
+    let release = request.path().ends_with("/release");
+    let options = execution_finish::Options {
+        retry_policy: release.then_some(&policy),
+        session: if release { session } else { None },
+        job_scopes,
     };
+    let result = execution_finish::complete_and_publish(database, &worker, &completion, now, &options, publisher);
     Some(match result {
         Ok(outcome) => {
             let mut response = no_store(Response::json(200, &Value::Object(outcome.receipt)));

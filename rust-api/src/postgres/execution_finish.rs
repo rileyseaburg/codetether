@@ -28,7 +28,7 @@ pub fn finish(
     completion: &Completion<'_>,
     now: &Timestamp,
 ) -> Result<Object, Error> {
-    finish_committed(config, worker, completion, now, None, None).map(|(receipt, _)| receipt)
+    finish_committed(config, worker, completion, now, None, None, &[]).map(|(receipt, _)| receipt)
 }
 
 pub struct Published<E> {
@@ -46,7 +46,7 @@ pub fn finish_and_publish<P: Publisher>(
     now: &Timestamp,
     publisher: &P,
 ) -> Result<Published<P::Error>, Error> {
-    let (receipt, task) = finish_committed(config, worker, completion, now, None, None)?;
+    let (receipt, task) = finish_committed(config, worker, completion, now, None, None, &[])?;
     let loop_feedback_failed =
         super::loop_completion::record(config, &worker.tenant, &task, now).is_err();
     Ok(Published {
@@ -66,7 +66,7 @@ pub fn release_and_publish<P: Publisher>(
     session: Option<&str>,
     publisher: &P,
 ) -> Result<Published<P::Error>, Error> {
-    let (receipt, task) = finish_committed(config, worker, completion, now, Some(policy), session)?;
+    let (receipt, task) = finish_committed(config, worker, completion, now, Some(policy), session, &[])?;
     let loop_feedback_failed =
         super::loop_completion::record(config, &worker.tenant, &task, now).is_err();
     Ok(Published {
@@ -76,6 +76,22 @@ pub fn release_and_publish<P: Publisher>(
     })
 }
 
+pub struct Options<'a> {
+    pub retry_policy: Option<&'a Policy>,
+    pub session: Option<&'a str>,
+    pub job_scopes: &'a [crate::task_jobs::Scope],
+}
+
+pub fn complete_and_publish<P: Publisher>(
+    config: &Config, worker: &WorkerIdentity, completion: &Completion<'_>,
+    now: &Timestamp, options: &Options<'_>, publisher: &P,
+) -> Result<Published<P::Error>, Error> {
+    let (receipt, task) = finish_committed(config, worker, completion, now,
+        options.retry_policy, options.session, options.job_scopes)?;
+    let loop_feedback_failed = super::loop_completion::record(config, &worker.tenant, &task, now).is_err();
+    Ok(Published { receipt, publication: publisher.publish(&task), loop_feedback_failed })
+}
+
 fn finish_committed(
     config: &Config,
     worker: &WorkerIdentity,
@@ -83,6 +99,7 @@ fn finish_committed(
     now: &Timestamp,
     retry_policy: Option<&Policy>,
     session: Option<&str>,
+    job_scopes: &[crate::task_jobs::Scope],
 ) -> Result<(Object, AgentTask), Error> {
     if completion.task.is_empty()
         || completion.run.is_empty()
@@ -141,7 +158,7 @@ fn finish_committed(
     };
     let now = now.isoformat();
     let followup = if completion.status == "completed" {
-        super::post_clone::enqueue(&mut connection, worker, &task, &now)?
+        super::post_clone::enqueue(&mut connection, worker, &task, &now, job_scopes)?
     } else { None };
     let mut receipt = one(
         &mut connection,

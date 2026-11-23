@@ -49,7 +49,7 @@ can report success without completing the owned run. Transcript continuity,
 bounded retry, loop feedback, and completion email persistence use the Rust path.
 
 Successful `clone_repo` completion now admits its stored `post_clone_task` in
-Rust. Parent completion, child task, queued seven-day run, and the parent's
+Rust. Parent completion, child task, queued run, and the parent's
 `post_clone_followup_task_id` commit together. The receipt includes the child ID;
 migration 102 records the tenant, parent, child, run, and workspace in
 `post_clone_admissions` in that same transaction. The journal has one admission
@@ -67,9 +67,20 @@ made under the transaction. Invalid drafts or unavailable authorization leave
 the parent completion uncommitted. Failed/cancelled clones do not queue children.
 
 GitHub App clone workflows remain excluded because they use their own preparation
-and review pipeline. GitHub terminal follow-ups and configured finite-Job routing
-for post-clone children remain integration gaps. The unused Python
-`post_clone_followup.py` helper is removed.
+and review pipeline. GitHub terminal follow-ups remain an integration gap. The
+unused Python `post_clone_followup.py` helper is removed.
+
+Post-clone Job routing uses the `task_jobs` entries from the configured Forgejo
+publication file. Startup installs those scopes before accepting HTTP traffic.
+Only an exact tenant, repository, and workspace match enables Job execution;
+request bodies cannot add scopes. Matching children use the shared Job router:
+its deterministic Job name replaces persistent-worker targeting, required Job
+capabilities are persisted on both task and run, and the run timeout is two
+hours. Review chunks using the plan agent retain read-only Job routing. A valid
+Forgejo work key is required for Job routing. Nonmatching children retain their
+persistent routing and seven-day timeout. The normal Job scheduler discovers
+these committed children; they cannot be claimed by a persistent worker lacking
+the Job target and capabilities.
 
 Configured Forgejo publication bindings now follow post-clone journals as well
 as review/fix admissions. They verify both tasks' tenant, repository, remote-task
@@ -80,8 +91,8 @@ commit, branch, and session fields. Migration 103 stores the acknowledged gatewa
 on the journal. Replays revalidate the linkage and do not repeat an acknowledged
 PATCH; changing the gateway conflicts. A child without a session is linked but
 waits for session creation before transcript publication. These checks apply
-also to bindings without review automation enabled. Finite-Job routing and the
-remaining GitHub workflows still prevent full application cutover.
+also to bindings without review automation enabled. The remaining GitHub
+workflows and other unmigrated services still prevent full application cutover.
 
 ## Completion email handoff
 

@@ -3,6 +3,7 @@ use crate::json::{self, Object, Value};
 use std::collections::BTreeMap;
 #[derive(Clone, Default)]
 pub struct Config {
+    pub post_clone_jobs: Vec<crate::task_jobs::Scope>,
     pub scoring: Scoring,
     pub auto_model: bool,
     pub tier_models: BTreeMap<Tier, String>,

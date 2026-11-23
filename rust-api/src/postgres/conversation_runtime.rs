@@ -668,7 +668,7 @@ impl<A: Authenticate> Runtime<A> {
         }
         if finish {
             return super::execution_finish_http::handle(request, &identity, &self.database, now,
-                &|task: &crate::execution::AgentTask| self.execution_publisher.publish(task));
+                &|task: &crate::execution::AgentTask| self.execution_publisher.publish(task), &self.routing.post_clone_jobs);
         }
         if claim {
             return super::execution_claim_http::handle(request, &identity, &self.database, now);

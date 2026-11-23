@@ -4791,6 +4791,7 @@ fn exercise_transient_release(db: &Database, now: &codetether_api::timestamp::Ti
     assert_eq!(probe.query("SELECT notify_email,notification_status FROM task_runs WHERE id=$1",&[Some(next_run)]).unwrap().rows,vec![vec![Some("release@example.test".into()),Some("none".into())]]);
     exercise_completion_email(db, &config, &worker, &available);
     exercise_post_clone(db, &config, &worker, &available);
+    exercise_post_clone_job_routing(db, &config, &worker, &available);
 
     assert_eq!(probe.query("SELECT outcome FROM autonomous_decisions WHERE id='release-audit'",&[]).unwrap().rows,vec![vec![Some("failed".into())]]);
     assert_eq!(probe.query("SELECT status,metadata->>'transient_retry_attempts' FROM tasks WHERE id='release-task'", &[]).unwrap().rows, vec![vec![Some("failed".into()),Some("1".into())]]);
@@ -4846,6 +4847,51 @@ fn exercise_post_clone(
         let done=Completion{task:id,run,status,result:None,error:None};
         let receipt=execution_finish::finish(config,worker,&done,now).unwrap();
         assert!(receipt.get("post_clone_followup_task_id").is_none());
+    }
+}
+
+fn exercise_post_clone_job_routing(
+    db:&Database, config:&codetether_api::postgres::usage::Config,
+    worker:&codetether_api::conversations::worker_sync::WorkerIdentity,
+    now:&codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{conversations::worker_sync,execution::AgentTask,http::Request,json::{self,Value},postgres::{execution_claim,execution_finish_http,worker_pending},task_jobs::Scope};
+    struct Identity(String,String);
+    impl worker_sync::IdentityVerifier for Identity {
+        fn verify_worker(&self)->Result<worker_sync::WorkerIdentity,worker_sync::Error>{Ok(worker_sync::WorkerIdentity{id:self.0.clone(),tenant:self.1.clone()})}
+    }
+    let identity=Identity(worker.id.clone(),worker.tenant.clone());let mut c=db.connect();
+    for (index,tenant,repo,workspace,readonly,expected) in [
+        (0,"t1","owner/repo","release-own",false,true),
+        (1,"t2","owner/repo","release-own",false,false),
+        (2,"t1","another/repo","release-own",false,false),
+        (3,"t1","owner/repo","other-workspace",false,false),
+        (4,"t1","owner/repo","release-own",true,true),
+    ] {
+        let parent=format!("clone-job-{index}");
+        let agent=if readonly {"plan"} else {"build"};
+        let stage=if readonly {"review_chunk"} else {"code"};
+        let metadata=format!(r#"{{"source":"forgejo-webhook","post_clone_task":{{"title":"Next","prompt":"Work","agent_type":"{agent}","metadata":{{"source":"forgejo-webhook","repo":"owner/repo","forgejo_work_key":"{parent}","workflow_stage":"{stage}","target_agent_name":"Release","target_worker_id":"release-worker"}}}}}}"#);
+        c.query("INSERT INTO tasks(id,title,prompt,agent_type,tenant_id,workspace_id,status,metadata) VALUES($1,'Clone','Prepare','clone_repo','t1','release-own','pending',$2::jsonb)",&[Some(&parent),Some(&metadata)]).unwrap();
+        let claim=execution_claim::claim(config,worker,&parent,60,now).unwrap();
+        let Value::String(run)=&claim["run_id"] else {panic!("run")};
+        let body=format!(r#"{{"task_id":"{parent}","run_id":"{run}","status":"completed","post_clone_jobs":[{{"tenant":"t1","repository":"owner/repo","workspace":"release-own"}}]}}"#);
+        let request=Request{method:"POST".into(),target:"/v1/worker/tasks/release".into(),headers:vec![],body:body.into_bytes(),trailers:vec![]};
+        let scopes=[Scope{tenant:tenant.into(),repository:repo.into(),workspace:workspace.into()}];
+        let response=execution_finish_http::handle(&request,&identity,config,now,&|_:&AgentTask|Ok::<(),()>(()),&scopes).unwrap();
+        assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+        let Value::Object(receipt)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else {panic!("receipt")};
+        let Value::String(child)=&receipt["post_clone_followup_task_id"] else {panic!("child")};
+        let row=c.query("SELECT (metadata->>'job_execution')::boolean::text,metadata->>'job_readonly',metadata->>'target_agent_name',metadata->>'target_worker_id',r.target_agent_name,r.task_timeout_seconds::text,r.required_capabilities::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(child)]).unwrap().rows.remove(0);
+        if expected {
+            assert_eq!(row[0],Some("true".into()));assert_eq!(row[1],Some(readonly.to_string()));
+            assert!(row[2].as_deref().unwrap().starts_with("ct-task-"));assert_eq!(row[2],row[4]);assert_eq!(row[3],None);assert_eq!(row[5],Some("7200".into()));assert!(row[6].as_deref().unwrap().contains("task-job"));
+            assert!(!json::encode(&worker_pending::read(config,worker,now).unwrap()).contains(child));
+            assert!(matches!(execution_claim::claim(config,worker,child,60,now),Err(execution_claim::Error::Forbidden)));
+        } else {
+            assert_eq!(row[0],None);assert_eq!(row[2],Some("Release".into()));assert_eq!(row[5],Some("604800".into()));
+            assert!(json::encode(&worker_pending::read(config,worker,now).unwrap()).contains(child));
+        }
     }
 }
 

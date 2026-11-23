@@ -15,6 +15,7 @@ pub(super) fn enqueue(
     worker: &WorkerIdentity,
     task: &Object,
     date: &str,
+    job_scopes: &[crate::task_jobs::Scope],
 ) -> Result<Option<String>, Error> {
     if text(task, "agent_type")? != Some("clone_repo") {
         return Ok(None);
@@ -92,6 +93,16 @@ pub(super) fn enqueue(
     if let Some(model) = model {
         metadata.insert("model_ref".into(), Value::String(model.into()));
     }
+    let use_job = text(&metadata, "source")? == Some("forgejo-webhook")
+        && job_scopes.iter().any(|scope| scope.tenant == worker.tenant
+            && scope.workspace == workspace
+            && text(&metadata, "repo").ok().flatten() == Some(scope.repository.as_str()));
+    let timeout = if use_job { 7200_u64 } else { 604800_u64 };
+    if use_job {
+        let repo = text(&metadata, "repo")?.ok_or(Error::Invalid)?.to_owned();
+        metadata = crate::task_jobs::route(&metadata, workspace, timeout,
+            &std::collections::BTreeSet::from([repo])).map_err(|_| Error::Invalid)?;
+    }
     let target = text(&metadata, "target_agent_name")?
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
@@ -117,7 +128,7 @@ pub(super) fn enqueue(
         .map_err(|_| Error::Unavailable)?
         .hyphenated();
     one(c,"WITH created AS (INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,agent_type,priority,model,metadata,status,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7::integer,$8,$9::jsonb,'pending',$10::timestamptz,$10::timestamptz) RETURNING id) SELECT to_jsonb(created) FROM created",&[Some(&id),Some(&worker.tenant),Some(workspace),Some(title),Some(prompt),Some(agent),Some(&priority.to_string()),model,Some(&metadata),Some(date)])?.ok_or(Error::Unavailable)?;
-    one(c,"WITH created AS (INSERT INTO task_runs(id,task_id,tenant_id,status,dispatch_mode,task_timeout_seconds,priority,model_ref,target_agent_name,required_capabilities,created_at,updated_at) VALUES($1,$2,$3,'queued','fire_and_forget',604800,$4::integer,$5,$6,$7::jsonb,$8::timestamptz,$8::timestamptz) RETURNING id) SELECT to_jsonb(created) FROM created",&[Some(&run),Some(&id),Some(&worker.tenant),Some(&priority.to_string()),model,target.as_deref(),Some(&json::encode(&caps)),Some(date)])?.ok_or(Error::Unavailable)?;
+    one(c,"WITH created AS (INSERT INTO task_runs(id,task_id,tenant_id,status,dispatch_mode,task_timeout_seconds,priority,model_ref,target_agent_name,required_capabilities,created_at,updated_at) VALUES($1,$2,$3,'queued','fire_and_forget',$9::integer,$4::integer,$5,$6,$7::jsonb,$8::timestamptz,$8::timestamptz) RETURNING id) SELECT to_jsonb(created) FROM created",&[Some(&run),Some(&id),Some(&worker.tenant),Some(&priority.to_string()),model,target.as_deref(),Some(&json::encode(&caps)),Some(date),Some(&timeout.to_string())])?.ok_or(Error::Unavailable)?;
     one(c,"WITH admitted AS (INSERT INTO post_clone_admissions(tenant_id,parent_task_id,task_id,run_id,workspace_id,created_at) VALUES($1,$2,$3,$4,$5,$6::timestamptz) RETURNING task_id) SELECT to_jsonb(admitted) FROM admitted",&[Some(&worker.tenant),Some(parent_id),Some(&id),Some(&run),Some(workspace),Some(date)])?.ok_or(Error::Unavailable)?;
     Ok(Some(id))
 }

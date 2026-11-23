@@ -4,6 +4,15 @@ use crate::json::{Object, Value};
 use std::collections::BTreeSet;
 pub mod manifest;
 
+/// Operator-owned routing scope, never populated from task metadata.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Scope {
+    pub tenant: String,
+    pub repository: String,
+    pub workspace: String,
+}
+
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Invalid,

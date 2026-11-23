@@ -57,7 +57,8 @@ explicitly retired before deleting the shared admission/dispatch module.
 Python release mirroring and the release endpoint are now removed. GitHub
 terminal follow-ups still require Rust implementations. Generic post-clone
 admission now commits with Rust completion, and configured Forgejo bindings follow
-the journaled child. Finite-Job routing for those children remains unfinished. Do not equate
+the journaled child. Post-clone finite-Job routing uses the configured tenant,
+repository, and workspace scopes before committing the child. Do not equate
 removing the release path with completing the worker lifecycle cutover.
 
 ## Persona catalog reads (2026-11-23)
