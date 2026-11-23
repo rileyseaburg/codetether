@@ -30,6 +30,7 @@ pub mod timeout_worker;
 pub mod tenant_http;
 pub mod tenant_admin;
 pub mod user_profile;
+pub mod password_reset;
 pub mod workspace_http;
 pub mod worker_http;
 pub mod worker_heartbeat;

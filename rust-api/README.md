@@ -6978,3 +6978,27 @@ This route reads existing durable users, including those created by native
 signup. It does not adopt a row by email or fabricate a profile from claims.
 The old password login, password reset and user-registration endpoints remain
 separate migration work; removing this profile handler does not retire them.
+
+## Native password-reset storage operation
+
+`postgres::password_reset::confirm` consumes an existing reset token and updates
+the password in one PostgreSQL transaction. It locks the matching row, rejects
+expired or duplicate token matches, clears the token and expiry on success, and
+checks expiry again after hashing and the final authorization callback. A
+second concurrent consumer cannot reuse the token. Revocation and expiry roll
+back the password update; uncertain commits are reported without an automatic
+retry. Resetting a password does not activate a suspended account.
+
+Hashing uses the already-installed PostgreSQL `pgcrypto` extension with
+`crypt(password, gen_salt('bf', 12))`. This adds no Rust package or Python runtime
+dependency. The database remains a trusted credential processor: password and
+token parameters must not be logged by database or gateway configuration. See
+[PostgreSQL password hashing functions](https://www.postgresql.org/docs/16/pgcrypto.html#PGCRYPTO-PASSWORD-HASHING-FUNCS).
+The operation accepts at least eight characters and at most 72 UTF-8 bytes,
+rejecting embedded NULs and inputs that bcrypt would silently truncate.
+
+This repository operation is not yet mounted as the public reset endpoint.
+Admission/rate limiting, token issuance and email delivery remain to be wired;
+the Python reset handlers stay until their complete replacement is verified.
+Tests cover concurrent consumption, replay, expired and ambiguous tokens,
+revocation rollback, expiry during processing and commit failure.

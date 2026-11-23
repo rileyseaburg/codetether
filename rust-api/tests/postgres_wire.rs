@@ -20198,4 +20198,39 @@ fn native_user_profile_checks_owner_tenant_and_live_authority() {
     c.batch("UPDATE users SET tenant_id='profile-tenant' WHERE id='profile-user'").unwrap();
     c.batch("UPDATE users SET status='suspended' WHERE id='profile-user'").unwrap();
     assert_eq!(call("GET",user_profile::PATH,&identity("profile-tenant",false)).status,404);
+    exercise_atomic_password_reset(&db,&config);
+}
+
+fn exercise_atomic_password_reset(db:&Database,config:&codetether_api::postgres::usage::Config) {
+    use codetether_api::postgres::{password_reset,execution_claim::Error};
+    let mut c=db.connect();
+    c.batch("INSERT INTO users(id,email,password_hash,status,password_reset_token,password_reset_expires) VALUES ('reset-user','reset@example.test','old-hash','suspended','synthetic-reset-token',clock_timestamp()+interval '1 hour'),('reset-expired','expired@example.test','old-hash','active','synthetic-expired-token',clock_timestamp()-interval '1 hour')").unwrap();
+    assert_eq!(password_reset::confirm(config,"synthetic-reset-token","new password",||false),Err(Error::Forbidden));
+    assert_eq!(password_reset::confirm(config,"synthetic-expired-token","new password",||true),Err(Error::Invalid));
+    assert_eq!(password_reset::confirm(config,"synthetic-missing-token","new password",||true),Err(Error::Invalid));
+    let mut calls=0;
+    assert_eq!(password_reset::confirm(config,"synthetic-reset-token","new password",||{calls+=1;calls<3}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT password_hash,password_reset_token FROM users WHERE id='reset-user'",&[]).unwrap().rows[0],vec![Some("old-hash".into()),Some("synthetic-reset-token".into())]);
+    c.batch("UPDATE users SET password_reset_expires=clock_timestamp()+interval '2 seconds' WHERE id='reset-user'").unwrap();
+    let mut checks=0;
+    assert_eq!(password_reset::confirm(config,"synthetic-reset-token","new password",||{checks+=1;if checks==3 {std::thread::sleep(Duration::from_secs(2));}true}),Err(Error::Invalid));
+    assert_eq!(c.query("SELECT password_hash FROM users WHERE id='reset-user'",&[]).unwrap().rows[0][0].as_deref(),Some("old-hash"));
+    c.batch("UPDATE users SET password_reset_expires=clock_timestamp()+interval '1 hour' WHERE id='reset-user'").unwrap();
+    let outcomes=std::thread::scope(|threads|{
+        let a=threads.spawn(||password_reset::confirm(config,"synthetic-reset-token","first password",||true));
+        let b=threads.spawn(||password_reset::confirm(config,"synthetic-reset-token","second password",||true));
+        [a.join().unwrap(),b.join().unwrap()]
+    });
+    assert_eq!(outcomes.iter().filter(|r|r.is_ok()).count(),1);
+    assert_eq!(outcomes.iter().filter(|r|**r==Err(Error::Invalid)).count(),1);
+    let winner=if outcomes[0].is_ok(){"first password"}else{"second password"};
+    let stored=c.query("SELECT password_hash=crypt($1,password_hash),password_reset_token IS NULL,password_reset_expires IS NULL,status FROM users WHERE id='reset-user'",&[Some(winner)]).unwrap();
+    assert_eq!(stored.rows[0],vec![Some("t".into()),Some("t".into()),Some("t".into()),Some("suspended".into())]);
+    assert_eq!(password_reset::confirm(config,"synthetic-reset-token","third password",||true),Err(Error::Invalid));
+    c.batch("UPDATE users SET password_reset_token='synthetic-duplicate-token',password_reset_expires=clock_timestamp()+interval '1 hour' WHERE id IN ('reset-user','reset-expired')").unwrap();
+    assert_eq!(password_reset::confirm(config,"synthetic-duplicate-token","new password",||true),Err(Error::Invalid));
+    c.batch("UPDATE users SET password_reset_token='synthetic-reset-token' WHERE id='reset-user'; CREATE FUNCTION reject_password_reset() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected reset failure'; END $$; CREATE CONSTRAINT TRIGGER reject_password_reset AFTER UPDATE ON users DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.id='reset-user') EXECUTE FUNCTION reject_password_reset()").unwrap();
+    assert_eq!(password_reset::confirm(config,"synthetic-reset-token","new password",||true),Err(Error::OutcomeUnknown));
+    assert_eq!(c.query("SELECT password_reset_token FROM users WHERE id='reset-user'",&[]).unwrap().rows[0][0].as_deref(),Some("synthetic-reset-token"));
+    c.batch("DROP TRIGGER reject_password_reset ON users; DROP FUNCTION reject_password_reset()").unwrap();
 }
