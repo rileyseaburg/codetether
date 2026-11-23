@@ -1,0 +1,709 @@
+[
+  {
+    "name": "spotless_generate_creative",
+    "description": "Generate an ad creative image from winning ad copy using Gemini Imagen. Returns asset_id, image_url, and enhanced visual prompt.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "concept": {
+          "type": "string",
+          "description": "The ad copy or concept to visualize"
+        },
+        "aspect_ratio": {
+          "type": "string",
+          "enum": [
+            "1:1",
+            "9:16",
+            "16:9"
+          ],
+          "default": "1:1",
+          "description": "Image aspect ratio (1:1 for feed, 9:16 for stories)"
+        },
+        "initiative_id": {
+          "type": "string",
+          "description": "Optional parent initiative ID"
+        }
+      },
+      "required": [
+        "concept"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_batch_generate_creatives",
+    "description": "Generate multiple ad creatives in batch from a list of concepts. More efficient than individual calls.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "concepts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "List of concepts to generate"
+        },
+        "aspect_ratio": {
+          "type": "string",
+          "default": "1:1"
+        },
+        "initiative_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "concepts"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_get_top_creatives",
+    "description": "Get top performing creative assets ranked by performance score. Use to find winning creatives to scale.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "default": 10,
+          "description": "Number of top creatives to return",
+          "minimum": 1,
+          "maximum": 1000
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_analyze_creative_performance",
+    "description": "Analyze creative concept performance and get AI recommendations for what to generate more of.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_create_campaign",
+    "description": "Create a marketing campaign on Facebook, TikTok, or Google Ads. Supports multi-platform deployment.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Campaign name"
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "facebook",
+              "tiktok",
+              "google"
+            ]
+          },
+          "default": [
+            "facebook"
+          ]
+        },
+        "objective": {
+          "type": "string",
+          "enum": [
+            "CONVERSIONS",
+            "TRAFFIC",
+            "AWARENESS",
+            "LEADS"
+          ],
+          "default": "CONVERSIONS"
+        },
+        "budget": {
+          "type": "number",
+          "description": "Budget amount",
+          "default": 100
+        },
+        "budget_type": {
+          "type": "string",
+          "enum": [
+            "daily",
+            "lifetime"
+          ],
+          "default": "daily"
+        },
+        "targeting": {
+          "type": "object",
+          "description": "Audience targeting config"
+        },
+        "creative_asset_ids": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "Creative asset IDs to use"
+        },
+        "funnel_id": {
+          "type": "string",
+          "description": "Funnel to link for attribution"
+        },
+        "initiative_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_update_campaign_status",
+    "description": "Update a campaign's status (active, paused, archived). Use to pause underperformers.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "campaign_id": {
+          "type": "string",
+          "description": "Campaign ID"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "paused",
+            "archived"
+          ]
+        }
+      },
+      "required": [
+        "campaign_id",
+        "status"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_update_campaign_budget",
+    "description": "Update a campaign's budget. Use to scale successful campaigns.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "campaign_id": {
+          "type": "string"
+        },
+        "budget": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "campaign_id",
+        "budget"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_get_campaign_metrics",
+    "description": "Get performance metrics for a campaign: impressions, clicks, conversions, spend, CTR, CPC, ROAS.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "campaign_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "campaign_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_list_campaigns",
+    "description": "List all campaigns, optionally filtered by status, platform, or initiative.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "active",
+            "paused",
+            "archived"
+          ]
+        },
+        "platform": {
+          "type": "string",
+          "enum": [
+            "facebook",
+            "tiktok",
+            "google"
+          ]
+        },
+        "initiative_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_create_automation",
+    "description": "Create an email/SMS automation workflow. Triggered by form submissions, tags, purchases, or upsell declines.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Automation name"
+        },
+        "trigger_type": {
+          "type": "string",
+          "enum": [
+            "form_submit",
+            "tag_added",
+            "purchase",
+            "decline_upsell"
+          ],
+          "default": "form_submit"
+        },
+        "trigger_config": {
+          "type": "object",
+          "description": "Trigger-specific config (e.g., formId, tagName)"
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Workflow steps like 'welcome_email', 'wait_2_days', 'follow_up_sms'"
+        },
+        "auto_activate": {
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_trigger_automation",
+    "description": "Manually trigger automations of a specific type. Useful for testing.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "trigger_type": {
+          "type": "string"
+        },
+        "lead_id": {
+          "type": "integer"
+        },
+        "customer_id": {
+          "type": "integer"
+        },
+        "email": {
+          "type": "string"
+        },
+        "metadata": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "trigger_type"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_list_automations",
+    "description": "List all automation workflows.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "active",
+            "paused",
+            "archived"
+          ]
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_update_automation_status",
+    "description": "Update an automation's status (draft, active, paused, archived).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "automation_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "active",
+            "paused",
+            "archived"
+          ]
+        }
+      },
+      "required": [
+        "automation_id",
+        "status"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_create_geo_audience",
+    "description": "Create a geographic targeting audience by zip codes. Syncs to ad platforms.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "zip_codes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "facebook",
+            "tiktok"
+          ]
+        },
+        "initiative_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "zip_codes"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_create_lookalike_audience",
+    "description": "Create a lookalike audience from existing customers, high-value customers, or recent converters.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "existing_customers",
+            "high_value_customers",
+            "recent_converters"
+          ],
+          "default": "existing_customers"
+        },
+        "lookalike_percent": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10,
+          "default": 1,
+          "description": "1-10, lower = more similar"
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "facebook",
+            "tiktok"
+          ]
+        },
+        "initiative_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_create_custom_audience",
+    "description": "Create a custom audience from email/phone lists for Customer Match.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "emails": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "phones": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "facebook",
+            "tiktok",
+            "google"
+          ]
+        },
+        "initiative_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_get_trash_zone_zips",
+    "description": "Get zip codes for specified trash zones. Useful for building geo audiences.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "zone_ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "zone_ids"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_get_unified_metrics",
+    "description": "Get unified marketing metrics aggregated across all ad platforms. Returns impressions, clicks, conversions, spend, CTR, CPC, CPM, ROAS.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "start_date": {
+          "type": "string",
+          "description": "ISO date string"
+        },
+        "end_date": {
+          "type": "string",
+          "description": "ISO date string"
+        },
+        "initiative_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "start_date",
+        "end_date"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_get_roi_metrics",
+    "description": "Get ROI metrics combining ad spend with revenue from Stripe. Returns ROAS and profit.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "start_date": {
+          "type": "string"
+        },
+        "end_date": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "start_date",
+        "end_date"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_get_channel_performance",
+    "description": "Get performance metrics for a specific marketing channel (facebook, tiktok, google, email, sms, direct_mail).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "type": "string",
+          "enum": [
+            "facebook",
+            "tiktok",
+            "google",
+            "email",
+            "sms",
+            "direct_mail"
+          ]
+        },
+        "start_date": {
+          "type": "string"
+        },
+        "end_date": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_thompson_sample_budget",
+    "description": "Get optimal budget allocation using Thompson Sampling bandit algorithm. Returns allocation per channel and explore/exploit decision.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "channels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "meta_ads",
+            "tiktok_ads",
+            "door_hangers"
+          ]
+        },
+        "initiative_id": {
+          "type": "string"
+        },
+        "zip_code": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_get_conversion_attribution",
+    "description": "Get multi-touch attribution data showing customer journey from first touch to conversion.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "customer_id": {
+          "type": "integer"
+        },
+        "conversion_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_sync_facebook_metrics",
+    "description": "Sync latest campaign metrics from Facebook Ads.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_sync_tiktok_metrics",
+    "description": "Sync latest campaign metrics from TikTok Ads.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_sync_google_metrics",
+    "description": "Sync latest campaign metrics from Google Ads.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_send_facebook_conversion",
+    "description": "Send a conversion event to Facebook CAPI for server-side tracking.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "event_name": {
+          "type": "string",
+          "default": "Purchase"
+        },
+        "email": {
+          "type": "string"
+        },
+        "phone": {
+          "type": "string"
+        },
+        "value": {
+          "type": "number"
+        },
+        "currency": {
+          "type": "string",
+          "default": "USD"
+        },
+        "event_id": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "spotless_send_tiktok_event",
+    "description": "Send an event to TikTok Events API.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "event_name": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        },
+        "phone": {
+          "type": "string"
+        },
+        "value": {
+          "type": "number"
+        },
+        "event_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "event_name"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

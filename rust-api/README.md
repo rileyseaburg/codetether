@@ -5941,3 +5941,24 @@ while the old route still deleted the workspace record. Rust retains the record
 and returns 409 while runtime resources are recorded. This intentionally changes
 that failure behavior; it does not implement VM teardown. Runtime configuration
 or a Knative service must not be manually cleared to bypass cleanup.
+
+`marketing::spotless` now contains the request planner for all 27 legacy
+Spotless marketing MCP tools, plus a bounded executor over explicit upstream
+clients. The planner retains oRPC field names, defaults, GET request bodies,
+and string-based automation graphs. Its 54 request fixtures were captured from
+`a2a_server/marketing_tools.py` using in-memory upstream stubs (no external
+requests). Inputs follow the advertised schemas, reject unknown keys, bound
+payloads/collections, and percent-encode zone IDs in query strings.
+
+Automation creation and activation are separate outcomes. If activation fails
+or permission is revoked after creation, the created automation response is
+retained and activation is not reported as successful. Transport failures have
+an unknown outcome and are never retried automatically. Credentials and upstream
+addresses belong to configured clients, not tool arguments.
+
+This adapter is not yet registered in the Rust MCP dispatcher. Tenant-to-account
+binding, live OPA authorization, durable mutation admission, configuration, and
+MCP result projection must be connected before replacing the Python marketing
+tools. The existing Python implementation remains until that integration is
+verified. The graph planner currently accepts the catalog's string-step format;
+the Python helper's additional object-step format still needs migration.

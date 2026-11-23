@@ -184,3 +184,5 @@ mod tests {
 pub mod http;
 
 pub mod automation;
+
+pub mod spotless;

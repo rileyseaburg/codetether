@@ -1,0 +1,1271 @@
+[
+  {
+    "name": "spotless_generate_creative",
+    "arguments": {
+      "concept": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "rust",
+        "method": "POST",
+        "path": "/api/creative-assets/generate",
+        "body": {
+          "concept": "sample",
+          "aspect_ratio": "1:1",
+          "initiative_id": null
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_generate_creative",
+    "arguments": {
+      "concept": "sample",
+      "aspect_ratio": "1:1",
+      "initiative_id": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "rust",
+        "method": "POST",
+        "path": "/api/creative-assets/generate",
+        "body": {
+          "concept": "sample",
+          "aspect_ratio": "1:1",
+          "initiative_id": "sample"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_batch_generate_creatives",
+    "arguments": {
+      "concepts": [
+        "sample"
+      ]
+    },
+    "requests": [
+      {
+        "gateway": "rust",
+        "method": "POST",
+        "path": "/api/creative-assets/batch-generate",
+        "body": {
+          "concepts": [
+            "sample"
+          ],
+          "aspect_ratio": "1:1",
+          "initiative_id": null
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_batch_generate_creatives",
+    "arguments": {
+      "concepts": [
+        "sample"
+      ],
+      "aspect_ratio": "1:1",
+      "initiative_id": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "rust",
+        "method": "POST",
+        "path": "/api/creative-assets/batch-generate",
+        "body": {
+          "concepts": [
+            "sample"
+          ],
+          "aspect_ratio": "1:1",
+          "initiative_id": "sample"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_get_top_creatives",
+    "arguments": {},
+    "requests": [
+      {
+        "gateway": "rust",
+        "method": "GET",
+        "path": "/api/creative-assets/top-performers?limit=10",
+        "body": {}
+      }
+    ]
+  },
+  {
+    "name": "spotless_get_top_creatives",
+    "arguments": {
+      "limit": 10
+    },
+    "requests": [
+      {
+        "gateway": "rust",
+        "method": "GET",
+        "path": "/api/creative-assets/top-performers?limit=10",
+        "body": {}
+      }
+    ]
+  },
+  {
+    "name": "spotless_analyze_creative_performance",
+    "arguments": {},
+    "requests": [
+      {
+        "gateway": "rust",
+        "method": "GET",
+        "path": "/api/creative-assets/analyze-concepts",
+        "body": {}
+      }
+    ]
+  },
+  {
+    "name": "spotless_analyze_creative_performance",
+    "arguments": {},
+    "requests": [
+      {
+        "gateway": "rust",
+        "method": "GET",
+        "path": "/api/creative-assets/analyze-concepts",
+        "body": {}
+      }
+    ]
+  },
+  {
+    "name": "spotless_create_campaign",
+    "arguments": {
+      "name": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/campaigns/create",
+        "body": {
+          "name": "sample",
+          "platforms": [
+            "facebook"
+          ],
+          "objective": "CONVERSIONS",
+          "budget": 100,
+          "budgetType": "daily",
+          "targeting": {},
+          "creativeAssetIds": [],
+          "funnelId": null,
+          "initiativeId": null
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_create_campaign",
+    "arguments": {
+      "name": "sample",
+      "platforms": [
+        "facebook"
+      ],
+      "objective": "CONVERSIONS",
+      "budget": 100,
+      "budget_type": "daily",
+      "targeting": {},
+      "creative_asset_ids": [
+        3
+      ],
+      "funnel_id": "sample",
+      "initiative_id": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/campaigns/create",
+        "body": {
+          "name": "sample",
+          "platforms": [
+            "facebook"
+          ],
+          "objective": "CONVERSIONS",
+          "budget": 100,
+          "budgetType": "daily",
+          "targeting": {},
+          "creativeAssetIds": [
+            3
+          ],
+          "funnelId": "sample",
+          "initiativeId": "sample"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_update_campaign_status",
+    "arguments": {
+      "campaign_id": "sample",
+      "status": "active"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/campaigns/updateStatus",
+        "body": {
+          "id": "sample",
+          "status": "active"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_update_campaign_status",
+    "arguments": {
+      "campaign_id": "sample",
+      "status": "active"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/campaigns/updateStatus",
+        "body": {
+          "id": "sample",
+          "status": "active"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_update_campaign_budget",
+    "arguments": {
+      "campaign_id": "sample",
+      "budget": 12.5
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/campaigns/updateBudget",
+        "body": {
+          "id": "sample",
+          "budget": 12.5
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_update_campaign_budget",
+    "arguments": {
+      "campaign_id": "sample",
+      "budget": 12.5
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/campaigns/updateBudget",
+        "body": {
+          "id": "sample",
+          "budget": 12.5
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_get_campaign_metrics",
+    "arguments": {
+      "campaign_id": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/campaigns/getMetrics",
+        "body": {
+          "id": "sample"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_get_campaign_metrics",
+    "arguments": {
+      "campaign_id": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/campaigns/getMetrics",
+        "body": {
+          "id": "sample"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_list_campaigns",
+    "arguments": {},
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/campaigns/list",
+        "body": {}
+      }
+    ]
+  },
+  {
+    "name": "spotless_list_campaigns",
+    "arguments": {
+      "status": "active",
+      "platform": "facebook",
+      "initiative_id": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/campaigns/list",
+        "body": {
+          "status": "active",
+          "initiativeId": "sample",
+          "platform": "facebook"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_create_automation",
+    "arguments": {
+      "name": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/automations/create",
+        "body": {
+          "name": "sample",
+          "nodes": [
+            {
+              "id": "start-1",
+              "type": "trigger",
+              "position": {
+                "x": 100,
+                "y": 100
+              },
+              "data": {
+                "type": "start",
+                "label": "Start",
+                "config": {
+                  "trigger": "form_submit"
+                }
+              }
+            },
+            {
+              "id": "end-1",
+              "type": "end",
+              "position": {
+                "x": 100,
+                "y": 200
+              },
+              "data": {
+                "type": "end",
+                "label": "End",
+                "config": {}
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "edge-start-1-end-1",
+              "source": "start-1",
+              "target": "end-1"
+            }
+          ]
+        }
+      },
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/automations/updateStatus",
+        "body": {
+          "id": "created-automation",
+          "status": "active"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_create_automation",
+    "arguments": {
+      "name": "sample",
+      "trigger_type": "form_submit",
+      "trigger_config": {},
+      "steps": [
+        "welcome_email",
+        "wait_2_days",
+        "follow_up_sms",
+        "call_customer",
+        "tag_new_customer",
+        "custom_action"
+      ],
+      "auto_activate": true
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/automations/create",
+        "body": {
+          "name": "sample",
+          "nodes": [
+            {
+              "id": "start-1",
+              "type": "trigger",
+              "position": {
+                "x": 100,
+                "y": 100
+              },
+              "data": {
+                "type": "start",
+                "label": "Start",
+                "config": {
+                  "trigger": "form_submit"
+                }
+              }
+            },
+            {
+              "id": "node-1",
+              "type": "action",
+              "position": {
+                "x": 100,
+                "y": 200
+              },
+              "data": {
+                "type": "email",
+                "label": "welcome_email",
+                "config": {
+                  "templateName": "welcome_email"
+                }
+              }
+            },
+            {
+              "id": "node-2",
+              "type": "action",
+              "position": {
+                "x": 100,
+                "y": 300
+              },
+              "data": {
+                "type": "wait",
+                "label": "wait_2_days",
+                "config": {
+                  "duration": 2,
+                  "unit": "days"
+                }
+              }
+            },
+            {
+              "id": "node-3",
+              "type": "action",
+              "position": {
+                "x": 100,
+                "y": 400
+              },
+              "data": {
+                "type": "sms",
+                "label": "follow_up_sms",
+                "config": {
+                  "templateName": "follow_up_sms"
+                }
+              }
+            },
+            {
+              "id": "node-4",
+              "type": "action",
+              "position": {
+                "x": 100,
+                "y": 500
+              },
+              "data": {
+                "type": "call",
+                "label": "call_customer",
+                "config": {}
+              }
+            },
+            {
+              "id": "node-5",
+              "type": "action",
+              "position": {
+                "x": 100,
+                "y": 600
+              },
+              "data": {
+                "type": "tag",
+                "label": "tag_new_customer",
+                "config": {
+                  "tagName": "new customer"
+                }
+              }
+            },
+            {
+              "id": "node-6",
+              "type": "action",
+              "position": {
+                "x": 100,
+                "y": 700
+              },
+              "data": {
+                "type": "action",
+                "label": "custom_action",
+                "config": {}
+              }
+            },
+            {
+              "id": "end-1",
+              "type": "end",
+              "position": {
+                "x": 100,
+                "y": 800
+              },
+              "data": {
+                "type": "end",
+                "label": "End",
+                "config": {}
+              }
+            }
+          ],
+          "edges": [
+            {
+              "id": "edge-start-1-node-1",
+              "source": "start-1",
+              "target": "node-1"
+            },
+            {
+              "id": "edge-node-1-node-2",
+              "source": "node-1",
+              "target": "node-2"
+            },
+            {
+              "id": "edge-node-2-node-3",
+              "source": "node-2",
+              "target": "node-3"
+            },
+            {
+              "id": "edge-node-3-node-4",
+              "source": "node-3",
+              "target": "node-4"
+            },
+            {
+              "id": "edge-node-4-node-5",
+              "source": "node-4",
+              "target": "node-5"
+            },
+            {
+              "id": "edge-node-5-node-6",
+              "source": "node-5",
+              "target": "node-6"
+            },
+            {
+              "id": "edge-node-6-end-1",
+              "source": "node-6",
+              "target": "end-1"
+            }
+          ]
+        }
+      },
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/automations/updateStatus",
+        "body": {
+          "id": "created-automation",
+          "status": "active"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_trigger_automation",
+    "arguments": {
+      "trigger_type": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/automations/trigger",
+        "body": {
+          "triggerType": "sample",
+          "leadId": null,
+          "customerId": null,
+          "email": null,
+          "metadata": {}
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_trigger_automation",
+    "arguments": {
+      "trigger_type": "sample",
+      "lead_id": 3,
+      "customer_id": 3,
+      "email": "sample",
+      "metadata": {}
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/automations/trigger",
+        "body": {
+          "triggerType": "sample",
+          "leadId": 3,
+          "customerId": 3,
+          "email": "sample",
+          "metadata": {}
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_list_automations",
+    "arguments": {},
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/automations/list",
+        "body": {}
+      }
+    ]
+  },
+  {
+    "name": "spotless_list_automations",
+    "arguments": {
+      "status": "draft"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/automations/list",
+        "body": {
+          "status": "draft"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_update_automation_status",
+    "arguments": {
+      "automation_id": "sample",
+      "status": "draft"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/automations/updateStatus",
+        "body": {
+          "id": "sample",
+          "status": "draft"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_update_automation_status",
+    "arguments": {
+      "automation_id": "sample",
+      "status": "draft"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/automations/updateStatus",
+        "body": {
+          "id": "sample",
+          "status": "draft"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_create_geo_audience",
+    "arguments": {
+      "name": "sample",
+      "zip_codes": [
+        "sample"
+      ]
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/audiences/create",
+        "body": {
+          "name": "sample",
+          "type": "geo",
+          "initiativeId": null,
+          "targeting": {
+            "zipCodes": [
+              "sample"
+            ]
+          },
+          "platforms": [
+            "facebook",
+            "tiktok"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_create_geo_audience",
+    "arguments": {
+      "name": "sample",
+      "zip_codes": [
+        "sample"
+      ],
+      "platforms": [
+        "facebook",
+        "tiktok"
+      ],
+      "initiative_id": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/audiences/create",
+        "body": {
+          "name": "sample",
+          "type": "geo",
+          "initiativeId": "sample",
+          "targeting": {
+            "zipCodes": [
+              "sample"
+            ]
+          },
+          "platforms": [
+            "facebook",
+            "tiktok"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_create_lookalike_audience",
+    "arguments": {
+      "name": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/audiences/createLookalike",
+        "body": {
+          "name": "sample",
+          "initiativeId": null,
+          "sourceType": "existing_customers",
+          "lookalikePercent": 1,
+          "platforms": [
+            "facebook",
+            "tiktok"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_create_lookalike_audience",
+    "arguments": {
+      "name": "sample",
+      "source": "existing_customers",
+      "lookalike_percent": 1,
+      "platforms": [
+        "facebook",
+        "tiktok"
+      ],
+      "initiative_id": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/audiences/createLookalike",
+        "body": {
+          "name": "sample",
+          "initiativeId": "sample",
+          "sourceType": "existing_customers",
+          "lookalikePercent": 1,
+          "platforms": [
+            "facebook",
+            "tiktok"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_create_custom_audience",
+    "arguments": {
+      "name": "sample",
+      "emails": [
+        "sample@example.test"
+      ]
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/audiences/createCustom",
+        "body": {
+          "name": "sample",
+          "initiativeId": null,
+          "emails": [
+            "sample@example.test"
+          ],
+          "phones": [],
+          "platforms": [
+            "facebook",
+            "tiktok",
+            "google"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_create_custom_audience",
+    "arguments": {
+      "name": "sample",
+      "emails": [
+        "sample@example.test"
+      ],
+      "phones": [
+        "sample"
+      ],
+      "platforms": [
+        "facebook",
+        "tiktok",
+        "google"
+      ],
+      "initiative_id": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/audiences/createCustom",
+        "body": {
+          "name": "sample",
+          "initiativeId": "sample",
+          "emails": [
+            "sample@example.test"
+          ],
+          "phones": [
+            "sample"
+          ],
+          "platforms": [
+            "facebook",
+            "tiktok",
+            "google"
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_get_trash_zone_zips",
+    "arguments": {
+      "zone_ids": [
+        "sample"
+      ]
+    },
+    "requests": [
+      {
+        "gateway": "rust",
+        "method": "GET",
+        "path": "/api/trash-zones/zip-codes?zones=sample",
+        "body": {}
+      }
+    ]
+  },
+  {
+    "name": "spotless_get_trash_zone_zips",
+    "arguments": {
+      "zone_ids": [
+        "sample"
+      ]
+    },
+    "requests": [
+      {
+        "gateway": "rust",
+        "method": "GET",
+        "path": "/api/trash-zones/zip-codes?zones=sample",
+        "body": {}
+      }
+    ]
+  },
+  {
+    "name": "spotless_get_unified_metrics",
+    "arguments": {
+      "start_date": "sample",
+      "end_date": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/analytics/getUnifiedMetrics",
+        "body": {
+          "startDate": "sample",
+          "endDate": "sample",
+          "initiativeId": null
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_get_unified_metrics",
+    "arguments": {
+      "start_date": "sample",
+      "end_date": "sample",
+      "initiative_id": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/analytics/getUnifiedMetrics",
+        "body": {
+          "startDate": "sample",
+          "endDate": "sample",
+          "initiativeId": "sample"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_get_roi_metrics",
+    "arguments": {
+      "start_date": "sample",
+      "end_date": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/analytics/getROIMetrics",
+        "body": {
+          "startDate": "sample",
+          "endDate": "sample"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_get_roi_metrics",
+    "arguments": {
+      "start_date": "sample",
+      "end_date": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/analytics/getROIMetrics",
+        "body": {
+          "startDate": "sample",
+          "endDate": "sample"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_get_channel_performance",
+    "arguments": {
+      "channel": "facebook"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/facebook/getMetrics",
+        "body": {
+          "startDate": null,
+          "endDate": null
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_get_channel_performance",
+    "arguments": {
+      "channel": "facebook",
+      "start_date": "sample",
+      "end_date": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/facebook/getMetrics",
+        "body": {
+          "startDate": "sample",
+          "endDate": "sample"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_thompson_sample_budget",
+    "arguments": {},
+    "requests": [
+      {
+        "gateway": "rust",
+        "method": "POST",
+        "path": "/api/ml/thompson-sample",
+        "body": {
+          "channels": [
+            "meta_ads",
+            "tiktok_ads",
+            "door_hangers"
+          ],
+          "initiative_id": null,
+          "zip_code": null
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_thompson_sample_budget",
+    "arguments": {
+      "channels": [
+        "meta_ads",
+        "tiktok_ads",
+        "door_hangers"
+      ],
+      "initiative_id": "sample",
+      "zip_code": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "rust",
+        "method": "POST",
+        "path": "/api/ml/thompson-sample",
+        "body": {
+          "channels": [
+            "meta_ads",
+            "tiktok_ads",
+            "door_hangers"
+          ],
+          "initiative_id": "sample",
+          "zip_code": "sample"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_get_conversion_attribution",
+    "arguments": {
+      "customer_id": 3
+    },
+    "requests": [
+      {
+        "gateway": "rust",
+        "method": "GET",
+        "path": "/api/attribution/chain",
+        "body": {
+          "customer_id": 3
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_get_conversion_attribution",
+    "arguments": {
+      "customer_id": 3,
+      "conversion_id": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "rust",
+        "method": "GET",
+        "path": "/api/attribution/chain",
+        "body": {
+          "customer_id": 3,
+          "conversion_id": "sample"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_sync_facebook_metrics",
+    "arguments": {},
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/facebook/syncMetrics",
+        "body": {}
+      }
+    ]
+  },
+  {
+    "name": "spotless_sync_facebook_metrics",
+    "arguments": {},
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/facebook/syncMetrics",
+        "body": {}
+      }
+    ]
+  },
+  {
+    "name": "spotless_sync_tiktok_metrics",
+    "arguments": {},
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/tiktok/syncMetrics",
+        "body": {}
+      }
+    ]
+  },
+  {
+    "name": "spotless_sync_tiktok_metrics",
+    "arguments": {},
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/tiktok/syncMetrics",
+        "body": {}
+      }
+    ]
+  },
+  {
+    "name": "spotless_sync_google_metrics",
+    "arguments": {},
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/google/syncMetrics",
+        "body": {}
+      }
+    ]
+  },
+  {
+    "name": "spotless_sync_google_metrics",
+    "arguments": {},
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/google/syncMetrics",
+        "body": {}
+      }
+    ]
+  },
+  {
+    "name": "spotless_send_facebook_conversion",
+    "arguments": {},
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/facebook/sendConversion",
+        "body": {
+          "eventName": "Purchase",
+          "email": null,
+          "phone": null,
+          "value": null,
+          "currency": "USD",
+          "eventId": null
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_send_facebook_conversion",
+    "arguments": {
+      "event_name": "Purchase",
+      "email": "sample",
+      "phone": "sample",
+      "value": 12.5,
+      "currency": "USD",
+      "event_id": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/facebook/sendConversion",
+        "body": {
+          "eventName": "Purchase",
+          "email": "sample",
+          "phone": "sample",
+          "value": 12.5,
+          "currency": "USD",
+          "eventId": "sample"
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_send_tiktok_event",
+    "arguments": {
+      "event_name": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/tiktok/sendEvent",
+        "body": {
+          "eventName": "sample",
+          "email": null,
+          "phone": null,
+          "value": null,
+          "eventId": null
+        }
+      }
+    ]
+  },
+  {
+    "name": "spotless_send_tiktok_event",
+    "arguments": {
+      "event_name": "sample",
+      "email": "sample",
+      "phone": "sample",
+      "value": 12.5,
+      "event_id": "sample"
+    },
+    "requests": [
+      {
+        "gateway": "orpc",
+        "method": "POST",
+        "path": "/orpc/tiktok/sendEvent",
+        "body": {
+          "eventName": "sample",
+          "email": "sample",
+          "phone": "sample",
+          "value": 12.5,
+          "eventId": "sample"
+        }
+      }
+    ]
+  }
+]

@@ -186,6 +186,10 @@ impl LocalClient {
     pub fn strategic_patch_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         self.request_typed("PATCH", path, body, &[], "application/strategic-merge-patch+json")
     }
+    /// Legacy upstream APIs that explicitly require a JSON GET body.
+    pub(crate) fn get_body_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
+        self.request("GET", path, body, &[])
+    }
     pub fn delete_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         self.request("DELETE", path, body, &[])
     }
