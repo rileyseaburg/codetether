@@ -2866,3 +2866,18 @@ endpoint or SQLite-session compatibility. Their `/chat`, `/chat/stream`,
 `/agents`, bundled demo tools and `SESSIONS_DB_PATH` setting are retired. No
 local session database is deleted. The root Python server and its enhanced
 agent variant remain separate migration work.
+
+## Retire enhanced Python agent scaffolding
+
+Removed the empty enhanced-agent registry, broadcast-acknowledgment handler,
+server subclass, associated Python demos and tests, and the old Cypress
+launcher. Their calculator, analysis, memory and media tools already reside
+in native MCP. Named-agent dispatch and session continuity use the native
+workspace-scoped task and session paths. The messaging guides now show the
+existing Rust MCP client rather than Python subclasses.
+
+The remaining Python runner only constructs its legacy echo server;
+`--enhanced` and `--basic` selection flags are removed. Its multi-server demo
+now describes the echo servers it actually constructs. Python process-local
+broadcast subscriptions are deliberately retired, not emulated. This does
+not remove the remaining Python root server, broker or worker implementation.

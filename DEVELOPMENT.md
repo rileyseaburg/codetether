@@ -1,3 +1,7 @@
+> Historical Python guide: enhanced-agent servers and their demo programs have
+> been removed. These examples are not current startup instructions. Use the
+> [native messaging guide](docs/agent-messaging-quickstart.md) and the Rust API documentation.
+
 # CodeTether
 
 [![Apache License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)

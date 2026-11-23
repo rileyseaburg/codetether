@@ -1,3 +1,7 @@
+> Historical Python guide: enhanced-agent servers and their demo programs have
+> been removed. These examples are not current startup instructions. Use the
+> [native messaging guide](agent-messaging-quickstart.md) and the Rust API documentation.
+
 # Claude LLM Integration with Agent-to-Agent Messaging
 
 ## Overview
