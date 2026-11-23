@@ -172,3 +172,5 @@ mod timezone_posix;
 pub mod configuration;
 
 pub mod http;
+
+pub mod cluster_http;

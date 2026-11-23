@@ -1512,3 +1512,16 @@ polling at startup. Jobs outside the configured workspaces are not polled.
 Python app-mode polling, task dispatch, and schedule calculation are removed.
 The remaining Python scheduler only reconciles Knative resources; that path
 and the internal trigger endpoint still require migration.
+
+`cron::cluster_http::LocalCluster` implements the CronJob reconciliation
+transport against an explicitly configured loopback Kubernetes API gateway.
+It uses stable `batch/v1` paths, JSON merge patches, and background-propagation
+deletes. Constructor-supplied namespace grants and body/path checks prevent
+cross-namespace or mismatched-resource writes. Authentication is supplied through
+the existing local HTTP client; no ambient kubeconfig is loaded. Transport errors
+and server errors on writes report an uncertain outcome and are not retried.
+The adapter is available for wiring but is not started by API configuration yet.
+Its upstream TLS/authenticated gateway, durable scheduler metadata, and internal
+trigger integration remain unfinished.
+
+API contract: [Kubernetes CronJob reference](https://kubernetes.io/docs/reference/kubernetes-api/batch/cron-job-v1/).

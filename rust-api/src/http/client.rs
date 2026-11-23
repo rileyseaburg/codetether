@@ -92,12 +92,25 @@ impl LocalClient {
             ],
         )
     }
+    /// Kubernetes and other RFC 7396 merge-patch endpoints.
+    pub fn merge_patch_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
+        self.request_typed("PATCH", path, body, &[], "application/merge-patch+json")
+    }
+    pub fn delete_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
+        self.request("DELETE", path, body, &[])
+    }
     fn request(
         &self,
         method: &str,
         path: &str,
         body: &[u8],
         headers: &[(&str, String)],
+    ) -> Result<ClientResponse, Error> {
+        self.request_typed(method, path, body, headers, "application/json")
+    }
+    fn request_typed(
+        &self, method: &str, path: &str, body: &[u8],
+        headers: &[(&str, String)], content_type: &str,
     ) -> Result<ClientResponse, Error> {
         if !path.starts_with('/')
             || path.starts_with("//")
@@ -115,7 +128,7 @@ impl LocalClient {
         let mut stream = Timed { stream, deadline };
         write!(
             stream,
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Length: {}\r\n",
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nContent-Type: {content_type}\r\nAccept: application/json\r\nAccept-Encoding: identity\r\nConnection: close\r\nContent-Length: {}\r\n",
             self.address,
             body.len()
         )?;
