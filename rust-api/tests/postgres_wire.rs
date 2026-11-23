@@ -14681,6 +14681,32 @@ fn exercise_forgejo_review_intake<A:codetether_api::postgres::conversation_runti
     assert!(matches!(runtime.accept_forgejo_review_event(&foreign,&request,b"synthetic-webhook-secret",&credential),Err(Error::Forbidden)));
     request.body.push(b' ');
     assert!(matches!(runtime.accept_forgejo_review_event(&binding,&request,b"synthetic-webhook-secret",&credential),Err(Error::Forbidden)));
+    request.body.pop();
+    let directory=db.dir.join("forgejo-intake-http");std::fs::create_dir(&directory).unwrap();
+    let secret_path=directory.join("secret");let token_path=directory.join("token");let config_path=directory.join("config.json");
+    std::fs::write(&secret_path,"synthetic-webhook-secret\n").unwrap();
+    std::fs::write(&token_path,"synthetic-test-credential\n").unwrap();
+    let source=format!(r#"{{"signing_secret_file":"{}","service_token_file":"{}","repositories":[{{"tenant_id":"t1","repository":"owner/repo","workspace_id":"w1","worker":"safe-reviewer","model":"provider:model"}}]}}"#,secret_path.display(),token_path.display());
+    std::fs::write(&config_path,&source).unwrap();
+    let config=codetether_api::forgejo::webhook_config::Config::load(&config_path).unwrap();
+    let response=codetether_api::postgres::forgejo_webhook::handle(runtime,&request,&config);
+    assert_eq!(response.status,200);
+    assert!(String::from_utf8(response.body).unwrap().contains("\"duplicate\":true"));
+    std::fs::write(&secret_path,"rotated-secret").unwrap();
+    assert_eq!(codetether_api::postgres::forgejo_webhook::handle(runtime,&request,&config).status,401);
+    std::fs::write(&secret_path,"synthetic-webhook-secret").unwrap();
+    std::fs::write(&token_path,"").unwrap();
+    assert_eq!(codetether_api::postgres::forgejo_webhook::handle(runtime,&request,&config).status,503);
+    std::fs::write(&token_path,"revoked").unwrap();
+    assert_eq!(codetether_api::postgres::forgejo_webhook::handle(runtime,&request,&config).status,403);
+    std::fs::write(&token_path,"synthetic-test-credential").unwrap();
+    std::fs::write(&config_path,source.replace("owner/repo","other/repo")).unwrap();
+    let config=codetether_api::forgejo::webhook_config::Config::load(&config_path).unwrap();
+    assert_eq!(codetether_api::postgres::forgejo_webhook::handle(runtime,&request,&config).status,403);
+    request.method="GET".into();
+    let now=codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
+    assert_eq!(runtime.handle(&request,&now).unwrap().status,405);
+    std::fs::remove_dir_all(directory).unwrap();
     c.batch("DELETE FROM forgejo_review_inbox WHERE tenant_id='t1'; DELETE FROM forgejo_review_enrollments WHERE tenant_id='t1'").unwrap();
     if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
 }

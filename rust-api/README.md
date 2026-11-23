@@ -4049,6 +4049,35 @@ trigger another retry. Replays return the existing receipt; changing the binding
 for an enrolled PR requires explicit reconciliation instead of silently moving
 its work.
 
-This is durable intake infrastructure, not yet the public webhook cutover.
-HTTP route wiring and consumption of these receipts by the review scheduler
-remain necessary; the Python webhook handler remains in place until then.
+The Rust HTTP runtime exposes this intake at `POST /v1/webhooks/forgejo`.
+Consumption of these receipts by the review scheduler remains necessary;
+the Python webhook handler remains in place until that cutover is complete.
+
+Set `CODETETHER_FORGEJO_WEBHOOK_FILE` to an absolute path containing:
+
+```json
+{
+  "signing_secret_file": "/run/secrets/forgejo-webhook",
+  "service_token_file": "/run/secrets/codetether-service",
+  "repositories": [
+    {
+      "tenant_id": "tenant-id",
+      "repository": "owner/repo",
+      "workspace_id": "workspace-id",
+      "worker": "safe-reviewer",
+      "model": "provider:model"
+    }
+  ]
+}
+```
+
+The route reloads configuration and credential files on every request, allowing
+rotation without restarting the process. Configure the matching webhook secret
+in Forgejo. Duplicate repository bindings, relative secret paths, and unknown
+configuration fields are rejected. An absent configuration returns HTTP 503;
+invalid signatures return 401; unenrolled repositories or rejected service
+permissions return 403. HTTP 200 with `accepted: true` means the event was durably
+queued, not that review execution finished. Exact replays return
+`duplicate: true`. Other signed event types are acknowledged as ignored; issue
+mentions, status events, and agent-control routing are not migrated by this
+review-intake endpoint.

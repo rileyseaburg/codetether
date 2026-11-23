@@ -28,3 +28,4 @@ pub mod owner_identity;
 pub mod retry_checks;
 
 pub mod webhook;
+pub mod webhook_config;
