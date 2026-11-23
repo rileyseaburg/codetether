@@ -41,8 +41,14 @@ legacy chunk fails without skipping it. Completed tasks remain readable.
 
 The agent captures the claim's run ID when it creates text and structured-event
 callbacks. Its sender includes that ID, requires a successful durable cursor
-receipt, and reports delivery failures without automatic retries. Output
-callbacks still dispatch asynchronously and are not drained before release.
+receipt, and reports delivery failures without automatic retries. Text and
+structured callbacks share a per-run delivery barrier with terminal release.
+Release closes output admission and waits up to 30 seconds for accepted requests
+to finish. Failed, panicked, timed-out, or overflowed delivery prevents the
+completion request; reconcile durable output and run state before retrying.
+Each output request has a 25-second timeout. There may be at most 64 pending
+output requests per run. Late callbacks are rejected after admission closes. The barrier remains on the task timeline even
+when execution times out.
 Output SSE and Forgejo transcript publication are not connected yet, so the
 Python output implementation remains until those replacements are verified.
 
