@@ -2362,6 +2362,39 @@ fn exercise_conversation_runtime(
     let runtime = Arc::new(runtime);
     {
         let mut database=db.connect();
+        database.batch("INSERT INTO workers(worker_id,name,tenant_id,status) VALUES ('a2a-stream-worker','A2A','t1','active'); INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('a2a-stream-workspace','A2A','/a2a','t1','a2a-stream-worker');").unwrap();
+        let send=|message:&str, workspace:&str, configuration:&str| Request {
+            method:"POST".into(),target:"/v1/a2a".into(),trailers:vec![],
+            headers:[("content-type","application/json"),("a2a-version","1.0"),("authorization","Bearer synthetic-test-credential")].into_iter().map(|(name,value)|http::Header{name:name.into(),value:value.as_bytes().to_vec()}).collect(),
+            body:format!(r#"{{"jsonrpc":"2.0","id":"send-stream-call","method":"SendStreamingMessage","params":{{"message":{{"messageId":"{message}","role":"ROLE_USER","parts":[{{"text":"streamed work"}}]}},"metadata":{{"codetetherWorkspaceId":"{workspace}"}}{configuration}}}}}"#).into_bytes(),
+        };
+        let publications=published.lock().unwrap().len();
+        let http::Outgoing::Buffered(foreign)=runtime.respond_shared(send("foreign-stream","w2",""),now) else {panic!("foreign submission opened")};
+        assert_eq!(foreign.status,403);
+        assert_eq!(published.lock().unwrap().len(),publications);
+        for (message,configuration,history) in [("stream-default","",true),("stream-explicit",r#", "configuration":{"returnImmediately":false,"historyLength":0}"#,false)] {
+            let http::Outgoing::Events(stream)=runtime.respond_shared(send(message,"a2a-stream-workspace",configuration),now) else {panic!("streaming submission did not open")};
+            let id=published.lock().unwrap().last().unwrap().id().to_owned();
+            assert_eq!(database.query("SELECT prompt,status FROM tasks WHERE id=$1",&[Some(&id)]).unwrap().rows[0],vec![Some("streamed work".into()),Some("pending".into())]);
+            database.query("UPDATE tasks SET status='completed',result='streamed result',updated_at=$1 WHERE id=$2",&[Some(&now.isoformat()),Some(&id)]).unwrap();
+            let output=receive_native_resume_stream(stream);
+            assert!(output.contains("send-stream-call"));
+            assert!(output.contains("TASK_STATE_SUBMITTED"));
+            assert!(output.contains("TASK_STATE_COMPLETED"));
+            assert_eq!(output.contains(message),history);
+            assert!(output.find("streamed result").unwrap()<output.find("TASK_STATE_COMPLETED").unwrap());
+            let count=published.lock().unwrap().len();
+            let http::Outgoing::Buffered(replay)=runtime.respond_shared(send(message,"a2a-stream-workspace",configuration),now) else {panic!("duplicate created task")};
+            assert!(String::from_utf8_lossy(&replay.body).contains("Invalid parameters"));
+            assert_eq!(published.lock().unwrap().len(),count);
+            database.query("DELETE FROM tasks WHERE id=$1",&[Some(&id)]).unwrap();
+        }
+        database.batch("DELETE FROM workspaces WHERE id='a2a-stream-workspace'; DELETE FROM workers WHERE worker_id='a2a-stream-worker';").unwrap();
+        published.lock().unwrap().clear();
+    }
+
+    {
+        let mut database=db.connect();
         database.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('a2a-stream-own','t1','Stream','Prompt','pending'),('a2a-stream-revoked','t1','Stream','Prompt','pending'),('a2a-stream-foreign','t2','Foreign','Secret','pending');").unwrap();
         let subscribe=|id:&str| Request {
             method:"POST".into(),target:"/v1/a2a".into(),trailers:vec![],
@@ -7512,4 +7545,23 @@ fn exercise_notification_dispatch(db: &Database, config: &codetether_api::postgr
     allowed.store(false,Ordering::SeqCst);
     assert!(matches!(receive("sender@example.test",to),Err(codetether_api::postgres::email_inbound::Error::Identity(_))));
     assert_eq!(handle(&http_request).status,401);
+}
+
+#[test]
+fn native_a2a_stream_accepts_finished_submission_but_not_finished_subscription() {
+    use codetether_api::{json, protocol::v1::{Task, WireModel, dispatch::Error, polling_subscription, subscription::Start}};
+    let task=Task::from_value(&json::parse(r#"{"id":"fast-task","contextId":"fast-context","status":{"state":"TASK_STATE_COMPLETED"},"history":[{"messageId":"private-history","role":"ROLE_USER","parts":[{"text":"private prompt"}]}],"artifacts":[{"artifactId":"result","parts":[{"text":"fast-result"}]}]}"#).unwrap()).unwrap();
+    let finished=task.clone();
+    assert!(matches!(polling_subscription::open("fast-task",json::Value::Null,move || Ok(finished.clone()),|| true),Err(Error::UnsupportedOperation)));
+    let wrong=task.clone();
+    assert!(matches!(polling_subscription::open_started("fast-task",json::Value::Null,Start::Submitted{context_id:"wrong".into(),history_length:None},move || Ok(wrong.clone()),|| true),Err(Error::InvalidResponse)));
+    for allowed in [true,false] {
+        let finished=task.clone();
+        let stream=polling_subscription::open_started("fast-task",json::Value::String("fast-call".into()),Start::Submitted{context_id:"fast-context".into(),history_length:Some(0)},move || Ok(finished.clone()),move || allowed).unwrap();
+        let output=receive_native_resume_stream(stream);
+        assert_eq!(output.contains("TASK_STATE_COMPLETED"),allowed);
+        assert_eq!(output.contains("fast-result"),allowed);
+        assert!(!output.contains("private-history"));
+        assert!(!output.contains("private prompt"));
+    }
 }

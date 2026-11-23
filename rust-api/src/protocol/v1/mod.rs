@@ -1,7 +1,7 @@
 //! A2A 1.0 wire models, kept distinct from the legacy Python-compatible models.
-//! The PostgreSQL runtime wires task operations and new asynchronous text
-//! submissions and task subscriptions. Continuation and streaming submission
-//! require further integration.
+//! The PostgreSQL runtime wires task operations, new asynchronous/streaming
+//! text submissions, and task subscriptions. Continuation requires further
+//! integration.
 mod card;
 mod message;
 pub use card::AgentCard;

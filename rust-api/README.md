@@ -173,7 +173,7 @@ curl http://127.0.0.1:8003/health/live
 curl -i http://127.0.0.1:8003/health/ready
 ```
 
-Liveness returns 200. Readiness and `/health` remain 503 while application cutover is incomplete. A2A 1.0 task reads, listing, queued-task cancellation, asynchronous text submission, and task subscriptions are connected. Continuation and streaming submission remain unavailable. Non-loopback listeners are rejected.
+Liveness returns 200. Readiness and `/health` remain 503 while application cutover is incomplete. A2A 1.0 task reads, listing, queued-task cancellation, asynchronous and streaming text submission, and task subscriptions are connected. Continuation remains unavailable. Non-loopback listeners are rejected.
 
 Run `make dev` from the repository root to prepare local PostgreSQL, build the Rust API offline, and launch the UI. The root `.env` supplies configuration. `make dev-no-worker` uses an already configured database. The API binds an available loopback port and the UI proxies browser API traffic to it; the launcher prints the UI’s HTTPS LAN URL when Next.js is ready. If either process exits, the other is stopped. There is no Python watcher or automatic SDK generation on this path. Restart after editing Rust. OPA and trusted Keycloak keys must be provisioned separately.
 
@@ -730,7 +730,7 @@ cancellation uses the existing atomic cancellation and post-commit publisher.
 Existing execution IDs have stable task-scoped context IDs, independent of
 worker session changes. Results appear as artifacts; internal routing metadata and non-A2A prompts
 are not exported. Original A2A messages are retained and returned as history.
-Continuation of an existing task/context and `SendStreamingMessage` remain to be wired.
+Continuation of an existing task/context remains to be wired.
 A2A status timestamps and list filtering use the execution row's persisted
 `updated_at`, rather than its start or completion time. Legacy records without
 an update timestamp fall back to their creation time. The timestamp remains
@@ -771,3 +771,12 @@ original credential, pinned principal, tenant ownership, and OPA permission are
 rechecked before each frame; loss of access closes the connection. Connections
 last at most 15 minutes, with a 64 KiB JSON limit per frame. Polling can coalesce
 intermediate states; this is not an event-history replay interface.
+
+`SendStreamingMessage` accepts the same text message and workspace metadata.
+Configuration may be omitted; `returnImmediately` is ignored for streaming,
+while `historyLength` limits the initial task snapshot. Submission uses the
+same authorization, atomic insert, and post-commit publication as `SendMessage`.
+A task that finishes before the stream opens returns its terminal snapshot and
+closes normally. A failed worker notification is logged; the committed task
+remains available to workers and the stream continues to read persisted state.
+The subscription limits above also apply to streaming submissions.

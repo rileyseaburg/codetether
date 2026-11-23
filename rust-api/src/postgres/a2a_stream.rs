@@ -11,7 +11,7 @@ use crate::{
     protocol::{
         rpc::tasks::{AccessError, TaskAccess},
         v1::{
-            GetTaskRequest, Task, WireModel,
+            Task,
             access::RequestPolicy,
             dispatch::{self, Error},
             execution_services::{access_error, project},
@@ -38,60 +38,79 @@ pub fn handle<A: Authenticate + Send + Sync + 'static>(
         Ok(call) => call,
         Err(response) => return response.into(),
     };
-    if call.method != "SubscribeToTask" {
+    if !matches!(
+        call.method.as_str(),
+        "SubscribeToTask" | "SendStreamingMessage"
+    ) {
         return runtime.respond(request, now);
     }
     let result = (|| {
-        let Value::Object(params) = &call.params else {
-            return Err(Error::InvalidParams);
-        };
-        if params
-            .keys()
-            .any(|k| !matches!(k.as_str(), "id" | "tenant"))
-        {
-            return Err(Error::InvalidParams);
-        }
-        let input = GetTaskRequest::from_value(&call.params).map_err(|_| Error::InvalidParams)?;
         let user = runtime
             .authentication
             .authenticate(&request)
             .and_then(|i| i.verify())
             .map_err(access_error)?;
         let bound = principal(&user, &runtime.roles).map_err(access_error)?;
+        let Some(Value::String(owner)) = user.get("tenant_id") else {
+            return Err(Error::Forbidden);
+        };
+        let database = Database::from_config(&runtime.database).map_err(|_| Error::Unavailable)?;
+        let store = Store::new(database, owner, |_: &crate::execution::AgentTask| {
+            Ok::<(), ()>(())
+        })
+        .map_err(|_| Error::Unavailable)?;
+        let identity = Verified(user.clone());
+        let access = RequestPolicy::new(&identity, &store, &runtime.opa, &runtime.roles);
+        let mut authorize =
+            |_: &Request, method: &str, tenant: Option<&str>| access.authorize(method, tenant);
+        let mut submit = |input: &crate::protocol::v1::SendMessageRequest| {
+            let (task, publication_failed) = super::a2a_submit::send(runtime, &user, input, now)?;
+            if publication_failed {
+                eprintln!("A2A task committed; worker notification failed");
+            }
+            Ok(dispatch::Sent::Task(task))
+        };
+        let mut services = crate::protocol::v1::execution_services::ExecutionServices {
+            submit: &mut submit,
+            repository: &store,
+            access: &access,
+            now,
+            authorize_request: &mut authorize,
+        };
         let request = Arc::new(request);
-        let read_runtime = runtime.clone();
-        let read_request = request.clone();
-        let read_bound = bound.clone();
-        let read_id = input.id.clone();
-        let read_tenant = input.tenant.clone();
-        let check_runtime = runtime.clone();
-        let check_id = input.id.clone();
-        polling_subscription::open(
-            &input.id,
-            call.id.clone(),
-            move || {
-                load(
-                    &read_runtime,
-                    &read_request,
-                    &read_bound,
-                    &read_id,
-                    read_tenant.as_deref(),
+        Ok(crate::protocol::v1::http_dispatch::handle(
+            &request,
+            &mut services,
+            |id, rpc_id, start| {
+                let read_runtime = runtime.clone();
+                let read_request = request.clone();
+                let read_bound = bound.clone();
+                let read_id = id.to_owned();
+                let check_runtime = runtime.clone();
+                let check_request = request.clone();
+                let check_bound = bound.clone();
+                let check_id = id.to_owned();
+                polling_subscription::open_started(
+                    id,
+                    rpc_id,
+                    start,
+                    move || load(&read_runtime, &read_request, &read_bound, &read_id, None),
+                    move || {
+                        load(
+                            &check_runtime,
+                            &check_request,
+                            &check_bound,
+                            &check_id,
+                            None,
+                        )
+                        .is_ok()
+                    },
                 )
             },
-            move || {
-                load(
-                    &check_runtime,
-                    &request,
-                    &bound,
-                    &check_id,
-                    input.tenant.as_deref(),
-                )
-                .is_ok()
-            },
-        )
+        ))
     })();
     match result {
-        Ok(stream) => Outgoing::Events(stream),
+        Ok(response) => response,
         Err(error) => {
             let (status, code, message) = error.details();
             dispatch::failure(call.id, status, code, message).into()
