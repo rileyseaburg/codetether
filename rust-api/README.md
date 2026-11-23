@@ -975,8 +975,8 @@ Attribution requires both the identity mapping and its linked event to belong
 to the tenant, choosing the earliest first touch and latest last/conversion
 touch. Missing attribution returns null fields. Legacy records with no tenant
 are excluded. Reports use a read-only snapshot, a 15-second statement timeout,
-and the 1 MiB response budget. Event ingestion and conversion forwarding still
-have Python implementations pending migration.
+and the 1 MiB response budget. Conversion forwarding integrations still have Python implementations pending
+migration.
 
 The native conversion queue exposes `GET /v1/analytics/pending-conversions`
 and `POST /v1/analytics/mark-forwarded/{conversion_id}`. Both require verified
@@ -998,5 +998,19 @@ The existing globally unique anonymous-ID schema is retained: collisions with
 foreign or unowned mappings return 409 rather than taking ownership. Missing
 optional fields preserve existing values. The optional `traits` object is
 accepted but not persisted, matching the previous API. Requests are limited to
-64 KiB, string fields to 1,024 bytes, and unknown fields are rejected. Event
-tracking and page views remain in Python pending their native replacement.
+64 KiB, string fields to 1,024 bytes, and unknown fields are rejected. Event tracking and page views are described below.
+
+Analytics ingestion now runs through native `POST /v1/analytics/track` and
+`POST /v1/analytics/page`, completing the analytics API migration. Both require
+verified tenant identity and OPA `analytics:write`. Events, identity updates,
+first/last/conversion touchpoints, and conversion queue insertion share one
+transaction. A conversion-write failure rolls back all of them. First touch
+is preserved; last and conversion touch are updated on subsequent events.
+Workspace ownership and existing identity/touchpoint ownership are checked
+before ingestion. Foreign or unowned identity collisions return 409.
+Requests are bounded to 64 KiB; malformed fields return 422. Timestamps accept
+the existing ISO/epoch forms and are normalized before database insertion.
+The page endpoint supplies `page_view` and uses its URL as the landing page.
+User-agent metadata is retained; IP addresses remain unset because the native
+request context does not yet provide a verified client address. Untrusted
+forwarding headers are not treated as client identity. The superseded Python analytics module and server registration are removed.

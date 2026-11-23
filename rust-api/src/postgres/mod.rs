@@ -520,3 +520,5 @@ pub mod analytics_reports;
 pub mod analytics_queue;
 
 pub mod analytics_identity;
+
+pub mod analytics_track;

@@ -142,15 +142,6 @@ except ImportError:
     TASK_DISPATCH_AVAILABLE = False
     task_dispatch_router = None
 
-# Import analytics API for first-party event tracking
-try:
-    from .analytics_api import router as analytics_api_router
-
-    ANALYTICS_API_AVAILABLE = True
-except ImportError:
-    ANALYTICS_API_AVAILABLE = False
-    analytics_api_router = None
-
 # OAuth is handled by Keycloak - no custom OAuth server needed
 
 # Import A2A protocol router for standards-compliant agent communication
@@ -728,11 +719,6 @@ class A2AServer:
         if TASK_DISPATCH_AVAILABLE and task_dispatch_router:
             self.app.include_router(task_dispatch_router)
             logger.info('Task dispatch API mounted at /v1/tasks')
-
-        # Include analytics API for first-party event tracking
-        if ANALYTICS_API_AVAILABLE and analytics_api_router:
-            self.app.include_router(analytics_api_router)
-            logger.info('Analytics API router mounted at /v1/analytics')
 
         # Include crash report ingestion API
         try:

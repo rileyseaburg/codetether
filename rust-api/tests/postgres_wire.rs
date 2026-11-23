@@ -7960,10 +7960,58 @@ fn exercise_analytics_reports<A: codetether_api::postgres::conversation_runtime:
     let preserved=connection.query("SELECT user_id,workspace_id,email FROM analytics_identity_map WHERE anonymous_id='report-a'",&[]).unwrap();
     assert_eq!(preserved.rows, saved.rows);
     let isolated = connection.query("SELECT COUNT(*)::text FROM analytics_events WHERE anonymous_id='report-a' AND tenant_id IS DISTINCT FROM 't1' AND user_id IS NULL",&[]).unwrap();
-    assert_eq!(isolated.rows[0][0].as_deref(),Some("2"));
+    assert_eq!(isolated.rows[0][0].as_deref(), Some("2"));
     let existing = connection.query("SELECT COUNT(*)::text FROM analytics_events WHERE anonymous_id='report-a' AND user_id='existing-user'",&[]).unwrap();
-    assert_eq!(existing.rows[0][0].as_deref(),Some("1"));
+    assert_eq!(existing.rows[0][0].as_deref(), Some("1"));
     identify.headers.clear();
     assert_eq!(runtime.handle(&identify, now).unwrap().status, 401);
+    let mut track = request("/v1/analytics/page");
+    track.method = "POST".into();
+    track.body=br#"{"anonymous_id":"report-track","page_url":"https://example.test/first","utm_source":"first"}"#.to_vec();
+    let first = runtime.handle(&track, now).unwrap();
+    assert_eq!(
+        first.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&first.body)
+    );
+    track.target = "/v1/analytics/track".into();
+    track.body=br#"{"anonymous_id":"report-track","event_type":"paid","utm_source":"last","conversion_value":12.50,"properties":{"email":"payer@example.test"},"x_click_id":"click-1"}"#.to_vec();
+    let paid = runtime.handle(&track, now).unwrap();
+    assert_eq!(paid.status, 200, "{}", String::from_utf8_lossy(&paid.body));
+    let touches=connection.query("SELECT touchpoint_type,utm_source FROM analytics_touchpoints WHERE anonymous_id='report-track' ORDER BY touchpoint_type",&[]).unwrap();
+    assert_eq!(
+        touches.rows,
+        vec![
+            vec![Some("conversion_touch".into()), Some("last".into())],
+            vec![Some("first_touch".into()), Some("first".into())],
+            vec![Some("last_touch".into()), Some("last".into())]
+        ]
+    );
+    let conversion=connection.query("SELECT c.email,c.x_click_id,c.conversion_value::text,e.tenant_id FROM analytics_conversions c JOIN analytics_events e ON e.id=c.event_id WHERE e.anonymous_id='report-track'",&[]).unwrap();
+    assert_eq!(
+        conversion.rows,
+        vec![vec![
+            Some("payer@example.test".into()),
+            Some("click-1".into()),
+            Some("12.50".into()),
+            Some("t1".into())
+        ]]
+    );
+    track.body = br#"{"anonymous_id":"report-b","event_type":"paid"}"#.to_vec();
+    assert_eq!(runtime.handle(&track, now).unwrap().status, 409);
+    track.body =
+        br#"{"anonymous_id":"report-invalid-workspace","event_type":"paid","workspace_id":"w2"}"#
+            .to_vec();
+    assert_eq!(runtime.handle(&track, now).unwrap().status, 409);
+    let rejected=connection.query("SELECT COUNT(*)::text FROM analytics_events WHERE anonymous_id='report-invalid-workspace'",&[]).unwrap();
+    assert_eq!(rejected.rows[0][0].as_deref(), Some("0"));
+    // A conversion insert failure must roll back event, identity, and touchpoints.
+    connection.batch("ALTER TABLE analytics_conversions ADD CONSTRAINT reject_test_email CHECK(email IS DISTINCT FROM 'reject@example.test')").unwrap();
+    track.body=br#"{"anonymous_id":"report-rollback","event_type":"paid","properties":{"email":"reject@example.test"}}"#.to_vec();
+    assert_eq!(runtime.handle(&track, now).unwrap().status, 503);
+    let rolled=connection.query("SELECT ((SELECT COUNT(*) FROM analytics_events WHERE anonymous_id='report-rollback')+(SELECT COUNT(*) FROM analytics_identity_map WHERE anonymous_id='report-rollback')+(SELECT COUNT(*) FROM analytics_touchpoints WHERE anonymous_id='report-rollback'))::text",&[]).unwrap();
+    assert_eq!(rolled.rows[0][0].as_deref(), Some("0"));
+    connection.batch("ALTER TABLE analytics_conversions DROP CONSTRAINT reject_test_email; DELETE FROM analytics_conversions WHERE event_id IN (SELECT id FROM analytics_events WHERE anonymous_id='report-track');").unwrap();
     connection.batch("DELETE FROM analytics_touchpoints WHERE anonymous_id LIKE 'report-%'; DELETE FROM analytics_events WHERE anonymous_id LIKE 'report-%'; DELETE FROM analytics_identity_map WHERE anonymous_id LIKE 'report-%'; DELETE FROM analytics_funnels WHERE id LIKE 'report-%';").unwrap();
 }
