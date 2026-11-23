@@ -9567,3 +9567,13 @@ writes are reconciled rather than posted again.
 The remaining Python workspace metadata cache is still used by legacy webhook
 admission and worker-pool code. Its removal is separate from this transcript
 cutover. Original session archives are not modified or deleted.
+
+The unused Python Forgejo event list/append/normalization/publication methods
+are removed. Transcript delivery now has one implementation: Rust normalizes
+stored messages, redacts nested credential fields, preserves declared tool
+call/result types, and publishes with durable message-based event identities.
+Malformed non-object tool records are skipped; identical tool payloads in
+separate positions retain distinct identities. Publication resumes after the
+highest remote sequence, skips known event IDs, and stops on uncertain writes
+until the remote event list can be reconciled. The remaining Python Forgejo
+client supports legacy task admission, reads, and lifecycle calls only.

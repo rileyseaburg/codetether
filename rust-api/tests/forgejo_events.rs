@@ -136,3 +136,90 @@ fn excessive_nesting_and_remote_sequence_conflicts_are_rejected() {
     );
     assert_eq!(remote.requests, 0);
 }
+
+#[test]
+fn typed_tool_events_keep_type_payload_and_distinct_identity() {
+    let row = message(
+        r#"{"id":"typed","role":"assistant","content":"tool activity","tool_calls":[
+        {"codetether_event_type":"tool.call","name":"write","output":""},
+        {"codetether_event_type":"tool.result","name":"read"},
+        {"codetether_event_type":"tool.call","name":"bash"},
+        {"codetether_event_type":"tool.call","name":"bash"},
+        {"name":"legacy","output":"done"},
+        {"name":"legacy"},null,"text",42,[]
+    ]}"#,
+    );
+    let normalized = events::normalize("task", &[row]).unwrap();
+    assert_eq!(
+        normalized.iter().map(Event::kind).collect::<Vec<_>>(),
+        [
+            "agent.message",
+            "tool.call",
+            "tool.result",
+            "tool.call",
+            "tool.call",
+            "tool.result",
+            "tool.call"
+        ]
+    );
+    assert_eq!(
+        normalized[2].payload().get("name"),
+        Some(&Value::String("read".into()))
+    );
+    assert!(
+        normalized
+            .iter()
+            .skip(1)
+            .all(|e| !e.payload().contains_key("codetether_event_type"))
+    );
+    let ids = normalized
+        .iter()
+        .map(Event::external_id)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(ids.len(), normalized.len());
+    let mut remote = Remote {
+        rows: vec![],
+        fail_after_commit: false,
+        requests: 0,
+    };
+    assert_eq!(publisher::publish(&mut remote, &normalized), Ok(7));
+    assert_eq!(
+        remote
+            .rows
+            .iter()
+            .map(|(sequence, _)| *sequence)
+            .collect::<Vec<_>>(),
+        [1, 2, 3, 4, 5, 6, 7]
+    );
+    assert_eq!(publisher::publish(&mut remote, &normalized), Ok(0));
+}
+
+#[test]
+fn publication_continues_after_prior_stages_without_sequence_gaps() {
+    let prior = events::normalize(
+        "prior-stage",
+        &[message(r#"{"id":"prior","role":"system"}"#)],
+    )
+    .unwrap();
+    let next = events::normalize(
+        "next-stage",
+        &[
+            message(r#"{"id":"first","role":"human"}"#),
+            message(r#"{"id":"second","role":"assistant"}"#),
+        ],
+    )
+    .unwrap();
+    let mut remote = Remote {
+        rows: vec![(4, prior[0].clone()), (5, next[0].clone())],
+        fail_after_commit: false,
+        requests: 0,
+    };
+    assert_eq!(publisher::publish(&mut remote, &next), Ok(1));
+    assert_eq!(remote.rows.last().unwrap().0, 6);
+    assert_eq!(
+        remote.rows.last().unwrap().1.external_id(),
+        next[1].external_id()
+    );
+    assert_eq!(remote.requests, 1);
+    assert_eq!(publisher::publish(&mut remote, &next), Ok(0));
+}
