@@ -2055,3 +2055,20 @@ session URLs are sensitive and have no `Debug` implementation.
 This is the transport layer only: authenticated user routes, durable creation
 claims, customer-link persistence, and deployment-specific return-URL allowlists
 still need to be wired before removing Python checkout/portal creation.
+
+`postgres::stripe_creation` adds the durable creation ledger (migration 061).
+The caller supplies a stable operation ID, authenticated user/tenant, operation
+kind, exact request snapshot, and expected customer. Claims commit before remote
+creation; concurrent claims serialize on the user row. Reusing an operation ID
+with different parameters is a conflict. Customer creation permits only one
+ledger entry per user, including uncertain attempts.
+
+Completing customer creation commits its result and the user's customer link
+in one transaction. Completed session results are reusable only while tenant
+ownership and the customer link still match. Running, unknown, and rejected
+attempts never authorize another send. An uncertain remote outcome requires
+explicit reconciliation; generating another customer-operation ID cannot bypass
+that restriction. Session creation claims should retain the same ID across client
+retries. This internal storage API expects authenticated route code to perform
+policy checks and the Stripe adapter to validate remote responses. Those route
+and adapter connections remain to be implemented.

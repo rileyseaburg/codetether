@@ -2325,6 +2325,7 @@ fn exercise_conversation_runtime(
     exercise_conversion_forward(db, &runtime.database, now);
     exercise_conversion_rules(db, &runtime, now);
     exercise_user_subscription(db, &runtime.database, now);
+    exercise_stripe_creation(db, &runtime.database, now);
     exercise_playbook_admission(db, &runtime, now);
     exercise_funnel_state(db, &runtime, now);
     exercise_conversion_stats(db, &runtime, now);
@@ -10386,4 +10387,48 @@ fn exercise_conversion_rules<A>(db:&Database,runtime:&codetether_api::postgres::
     assert_eq!(batch(runtime,&Identity("admin"),now,&mut cursor).unwrap().created,0);
     assert_eq!(conn.query("SELECT rule_id FROM rule_event_receipts WHERE event_id='conversion-rule-event'",&[]).unwrap().rows,vec![vec![Some("conversion-owned".into())]]);
     conn.batch("DELETE FROM autonomous_decisions WHERE task_id IN (SELECT id FROM tasks WHERE metadata->>'rule_id'='conversion-owned'); DELETE FROM tasks WHERE metadata->>'rule_id'='conversion-owned'; DELETE FROM agent_rule_runs WHERE rule_id='conversion-owned'; DELETE FROM rule_event_receipts WHERE event_id='conversion-rule-event'; DELETE FROM agent_rules WHERE id IN ('conversion-owned','conversion-foreign','conversion-mismatch'); DELETE FROM conversion_events WHERE id='conversion-rule-event'; DELETE FROM users WHERE id='conversion-owner'").unwrap();
+}
+
+fn exercise_stripe_creation(db:&Database,config:&codetether_api::postgres::usage::Config,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{self,Object,Value},postgres::{stripe_creation::{self as ops,Operation,Kind,Claim},execution_claim::Error}};
+    fn obj(s:&str)->Object {let Value::Object(o)=json::parse(s).unwrap() else {panic!()};o}
+    let mut c=db.connect();
+    c.batch("INSERT INTO users(id,email,password_hash,tenant_id,status) VALUES ('creation-user','creation@example.invalid','unused','t1','active')").unwrap();
+    let request=obj(r#"{"email":"creation@example.invalid"}"#);
+    let customer=||Operation{id:"creation-customer",user:"creation-user",tenant:"t1",kind:Kind::Customer,expected_customer:None,request:&request};
+    c.batch("CREATE FUNCTION reject_creation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'creation commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_creation AFTER INSERT ON stripe_creation_operations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_creation();").unwrap();
+    assert!(matches!(ops::claim(config,customer(),now),Err(Error::OutcomeUnknown)));
+    assert!(c.query("SELECT id FROM stripe_creation_operations WHERE id='creation-customer'",&[]).unwrap().rows.is_empty());
+    c.batch("DROP TRIGGER reject_creation ON stripe_creation_operations; DROP FUNCTION reject_creation();").unwrap();
+    let count=std::thread::scope(|scope|{
+        let a=scope.spawn(||matches!(ops::claim(config,customer(),now).unwrap(),Claim::Acquired));
+        let b=scope.spawn(||matches!(ops::claim(config,customer(),now).unwrap(),Claim::Acquired));
+        usize::from(a.join().unwrap())+usize::from(b.join().unwrap())
+    });assert_eq!(count,1);
+    let changed=obj(r#"{"email":"changed@example.invalid"}"#);
+    assert!(matches!(ops::claim(config,Operation{request:&changed,..customer()},now),Err(Error::Conflict)));
+    assert!(matches!(ops::claim(config,Operation{id:"creation-second",..customer()},now).unwrap(),Claim::AlreadyAttempted));
+    let result=obj(r#"{"id":"cus_created"}"#);
+    c.batch("CREATE FUNCTION reject_creation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'creation commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_creation AFTER UPDATE ON stripe_creation_operations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_creation();").unwrap();
+    assert_eq!(ops::complete(config,customer(),&result,now),Err(Error::OutcomeUnknown));
+    assert_eq!(c.query("SELECT stripe_customer_id FROM users WHERE id='creation-user'",&[]).unwrap().rows,vec![vec![None]]);
+    c.batch("DROP TRIGGER reject_creation ON stripe_creation_operations; DROP FUNCTION reject_creation();").unwrap();
+    ops::complete(config,customer(),&result,now).unwrap();
+    assert!(matches!(ops::claim(config,customer(),now).unwrap(),Claim::Completed(ref o) if o==&result));
+    assert_eq!(c.query("SELECT stripe_customer_id FROM users WHERE id='creation-user'",&[]).unwrap().rows[0][0].as_deref(),Some("cus_created"));
+    let session_request=obj(r#"{"return_url":"https://app.example/account"}"#);
+    let portal=||Operation{id:"creation-portal",user:"creation-user",tenant:"t1",kind:Kind::Portal,expected_customer:Some("cus_created"),request:&session_request};
+    assert!(matches!(ops::claim(config,portal(),now).unwrap(),Claim::Acquired));
+    ops::failed(config,"creation-portal","creation-user","t1",false,now).unwrap();
+    assert!(matches!(ops::claim(config,portal(),now).unwrap(),Claim::AlreadyAttempted));
+    assert_eq!(ops::complete(config,portal(),&obj(r#"{"id":"bps_one","url":"https://billing.stripe.com/test"}"#),now),Err(Error::Conflict));
+    let completed=||Operation{id:"creation-portal-ok",..portal()};
+    assert!(matches!(ops::claim(config,completed(),now).unwrap(),Claim::Acquired));
+    let result=obj(r#"{"id":"bps_one","url":"https://billing.stripe.com/test"}"#);
+    ops::complete(config,completed(),&result,now).unwrap();
+    c.batch("UPDATE users SET stripe_customer_id='cus_replaced' WHERE id='creation-user'").unwrap();
+    assert!(matches!(ops::claim(config,completed(),now),Err(Error::Conflict)));
+    c.batch("UPDATE users SET tenant_id='t2' WHERE id='creation-user'").unwrap();
+    assert!(matches!(ops::claim(config,completed(),now),Err(Error::Forbidden)));
+    c.batch("DELETE FROM stripe_creation_operations WHERE user_id='creation-user'; DELETE FROM users WHERE id='creation-user'").unwrap();
 }
