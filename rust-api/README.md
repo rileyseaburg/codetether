@@ -1729,9 +1729,8 @@ halts the worker; its next fetch requires restarting it with valid credentials.
 The executable fixture verifies fetching, durable storage, token expiration,
 invalid/viewer credentials and invalid configuration using local test services.
 A production marketing gateway and remote TLS are not provisioned by this change.
-Python retains conversion hooks and a direct snapshot method used by its marketing
-orchestrator playbooks. Its periodic snapshot loop has been deleted; the direct
-method remains until those playbooks migrate.
+Python retains conversion hooks. The old snapshot loop, direct snapshot method
+and marketing orchestrator have been deleted.
 
 `GET /v1/proactive/orchestrator/playbooks` now serves the built-in playbook catalog
 from Rust under `proactive:read`; the Python discovery endpoint is removed. The
@@ -1740,8 +1739,8 @@ public response shape. The native `marketing` module also defines their typed
 actions and sequential execution: rejected steps skip dependent steps, while
 `always` steps still run; uncertain outcomes halt all later steps without retries.
 The executor is responsible for live authorization, durable admission/audit and
-budget controls. The native manual-run endpoint connects those controls; Python
-still owns event-triggered playbooks.
+budget controls. The native manual-run endpoint and trusted event dispatcher
+connect those controls.
 
 `postgres::playbook_admission` requires OPA `admin:access` for global marketing
 runs. Migration 052 stores run admissions and a per-playbook UTC-day counter.
@@ -1791,8 +1790,8 @@ Daily-cap rejection returns a skipped gate without external calls. Uncertain
 storage errors return 503 with `run_id` for inspection, not an automatic retry.
 The direct snapshot action persists a report under a stable run/step snapshot ID.
 Local integration fixtures exercise the full conversion-spike sequence and daily
-cap; no production advertising or video services were invoked. Python event-driven
-orchestration remains until its native event source is connected.
+cap; no production advertising or video services were invoked. Event ingress must
+call the trusted native dispatcher described below.
 
 
 `GET /v1/proactive/orchestrator/status` now reads native durable runs and UTC-day
@@ -1804,3 +1803,21 @@ admissions, not just successful completions. `running:false` with
 record does not prove that a worker is alive. `enabled` reflects the feature flag,
 not gateway connectivity. Oversized results fail with 413, database failures with
 503. The Python status endpoint and process-local health summary are removed.
+
+
+`postgres::playbook_events::dispatch` preserves the legacy event mapping:
+`marketing.roas_low` selects recovery, `marketing.creative_stale` selects creative
+refresh, and positive finite numeric `value_dollars` on `conversion.*` selects
+conversion-spike handling. It requires a verified administrator independently of
+payload claims. A stable source/event-ID pair produces a deterministic run ID;
+repeated admitted events return duplicate without repeating actions. Reserved
+`__event` provenance in the trigger is set by the dispatcher. Disabled/unknown
+signals do not invoke the executor; daily caps and step authorization still apply.
+Errors retain the run ID when available for reconciliation.
+
+The Python event handler had no production callers (only tests). This migration
+provides a native trusted ingress function, not an implicitly trusted Redis
+subscriber: existing broker messages do not authenticate publishers or supply a
+stable event ID. The Python orchestrator, startup hooks, and its last direct
+snapshot helper are now removed. An authenticated event producer still needs to
+be connected to the native dispatcher for automatic event-driven marketing.

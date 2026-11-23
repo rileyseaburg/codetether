@@ -311,29 +311,6 @@ class TestTrackConversion:
         assert call_kwargs['value_dollars'] == DEFAULT_CONVERSION_VALUES['subscription']
 
 
-class TestFunnelStatePersistence:
-    """Test FunnelBrain state snapshots."""
-
-    @pytest.mark.asyncio
-    async def test_snapshot_funnel_state(self):
-        tracker = ConversionTracker()
-        mock_pool, mock_conn = _make_mock_pool()
-
-        report = {
-            'funnelBrain': {'totalVariants': 18, 'variants': []},
-            'adBrain': {'overallRoas': 2.5},
-        }
-        resp = _mock_httpx_response(200, report)
-
-        with patch('a2a_server.http_client.http_request', new_callable=AsyncMock, return_value=resp), \
-             patch('a2a_server.database.get_pool', new_callable=AsyncMock, return_value=mock_pool):
-            await tracker._snapshot_funnel_state()
-
-        assert mock_conn.execute.call_count >= 1
-        insert_call = mock_conn.execute.call_args_list[0]
-        assert 'funnel_state_snapshots' in insert_call[0][0]
-
-
 class TestRuleEngineEvent:
     """Test publishing conversion events to the rule engine."""
 

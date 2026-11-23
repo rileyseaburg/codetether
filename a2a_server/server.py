@@ -474,7 +474,7 @@ class A2AServer:
             except Exception:
                 pass
 
-        # Start conversion tracker + orchestrator + marketing loop
+        # Start conversion tracker + marketing loop
         @self.app.on_event('startup')
         async def start_conversion_and_orchestration():
             try:
@@ -483,12 +483,6 @@ class A2AServer:
                 await start_conversion_tracker()
             except Exception as e:
                 logger.warning(f'Failed to start conversion tracker: {e}')
-            try:
-                from .marketing_orchestrator import start_orchestrator
-
-                await start_orchestrator()
-            except Exception as e:
-                logger.warning(f'Failed to start marketing orchestrator: {e}')
             try:
                 from .marketing_loop import ensure_marketing_loop
 
@@ -502,12 +496,6 @@ class A2AServer:
                 from .conversion_tracker import stop_conversion_tracker
 
                 await stop_conversion_tracker()
-            except Exception:
-                pass
-            try:
-                from .marketing_orchestrator import stop_orchestrator
-
-                await stop_orchestrator()
             except Exception:
                 pass
 

@@ -28,8 +28,6 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 
-import httpx
-
 logger = logging.getLogger(__name__)
 
 # Configuration
@@ -352,56 +350,6 @@ class ConversionTracker:
                 })
         except Exception:
             pass
-
-    # Retained for direct Python orchestrator playbooks until their migration.
-    async def _snapshot_funnel_state(self) -> None:
-        """Export FunnelBrain state from marketing-site and save to DB."""
-        try:
-            from .http_client import http_request, CircuitBreakerOpenError
-
-            resp = await http_request('GET', '/api/optimization/report', timeout=15.0)
-
-            if resp.status_code != 200:
-                return
-
-            report = resp.json()
-            funnel_data = report.get('funnelBrain', {})
-            ad_data = report.get('adBrain', {})
-
-            from . import database as db
-            pool = await db.get_pool()
-            if not pool:
-                return
-
-            snapshot_id = str(uuid.uuid4())
-            async with pool.acquire() as conn:
-                await conn.execute("""
-                    INSERT INTO funnel_state_snapshots
-                        (id, funnel_brain_state, ad_brain_state, created_at)
-                    VALUES ($1, $2::jsonb, $3::jsonb, NOW())
-                """,
-                    snapshot_id,
-                    json.dumps(funnel_data, default=str),
-                    json.dumps(ad_data, default=str),
-                )
-
-                # Prune old snapshots (keep last 100)
-                await conn.execute("""
-                    DELETE FROM funnel_state_snapshots
-                    WHERE id NOT IN (
-                        SELECT id FROM funnel_state_snapshots
-                        ORDER BY created_at DESC LIMIT 100
-                    )
-                """)
-
-            logger.debug('FunnelBrain state snapshot saved: %s', snapshot_id)
-
-        except CircuitBreakerOpenError:
-            logger.debug('FunnelBrain snapshot skipped: marketing-site circuit breaker open')
-        except httpx.RequestError as e:
-            logger.info('FunnelBrain snapshot skipped: marketing-site unavailable (%s)', e)
-        except Exception as e:
-            logger.warning('FunnelBrain snapshot fetch error: %s', e)
 
     def get_health(self) -> Dict[str, Any]:
         return {

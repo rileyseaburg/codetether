@@ -9947,5 +9947,30 @@ fn exercise_playbook_admission<A:codetether_api::postgres::conversation_runtime:
     }
     conn.batch("DELETE FROM marketing_playbook_daily_runs").unwrap();
     stop.store(true,Ordering::SeqCst);gateway.join().unwrap();
+    use codetether_api::postgres::playbook_events::{self,Event,Outcome};
+    struct EventExec(Arc<AtomicUsize>);
+    impl Executor for EventExec{fn execute(&mut self,_:&Step)->Result<Value,Failure>{self.0.fetch_add(1,Ordering::SeqCst);Ok(Value::Null)}}
+    let event_calls=Arc::new(AtomicUsize::new(0));
+    let data=Object::from([("__event".into(),Value::String("forged".into()))]);
+    let event=|source,id|Event{source,id,kind:"marketing.roas_low",data:&data};
+    assert!(matches!(playbook_events::dispatch::<EventExec>(services(),&Identity("admin"),event("test","1"),now,false,|_|panic!("disabled")),Ok(Outcome::Disabled)));
+    assert!(matches!(playbook_events::dispatch::<EventExec>(services(),&Identity("admin"),Event{source:"test",id:"1",kind:"unknown",data:&data},now,true,|_|panic!("ignored")),Ok(Outcome::Ignored)));
+    assert_eq!(playbook_events::dispatch::<EventExec>(services(),&Identity("viewer"),event("test","1"),now,true,|_|panic!("unauthorized")).unwrap_err().cause,Error::Forbidden);
+    let dispatch=|source,id|playbook_events::dispatch(services(),&Identity("admin"),event(source,id),now,true,|_|Ok(EventExec(event_calls.clone()))).unwrap();
+    let mut event_ids=vec![];
+    let Outcome::Completed{run_id,result}=dispatch("test","1")else{panic!()};assert_eq!(event_calls.load(Ordering::SeqCst),4);
+    let Value::Object(result)=result else{panic!()};assert_eq!(result["success"],Value::Bool(true));
+    let row=conn.query("SELECT trigger_data->'__event'->>'source' FROM marketing_playbook_runs WHERE id=$1",&[Some(&run_id)]).unwrap();assert_eq!(row.rows[0][0].as_deref(),Some("test"));
+    event_ids.push(run_id.clone());
+    assert!(matches!(dispatch("test","1"),Outcome::Duplicate{run_id:id} if id==run_id));assert_eq!(event_calls.load(Ordering::SeqCst),4);
+    for (source,id) in [("other-source","1"),("test","2")] {let Outcome::Completed{run_id,..}=dispatch(source,id)else{panic!()};event_ids.push(run_id);}
+    assert_eq!(event_calls.load(Ordering::SeqCst),12);
+    assert!(matches!(dispatch("test","3"),Outcome::DailyCap{..}));assert_eq!(event_calls.load(Ordering::SeqCst),12);
+    for id in event_ids{
+        conn.query("DELETE FROM autonomous_decisions WHERE id=$1 OR id=$2",&[Some(&format!("playbook-start:{id}")),Some(&format!("playbook-finish:{id}"))]).unwrap();
+        conn.query("DELETE FROM marketing_playbook_runs WHERE id=$1",&[Some(&id)]).unwrap();
+    }
+    conn.batch("DELETE FROM marketing_playbook_daily_runs").unwrap();
+
 
 }
