@@ -50,6 +50,9 @@ pub fn handle(
     opa: &Opa,
     settings: Option<&Settings>,
 ) -> Response {
+    handle_with(request,database,settings,||handle_admitted(request,database,opa,settings.unwrap()))
+}
+pub(super) fn handle_with(request:&Request,database:&usage::Config,settings:Option<&Settings>,handler:impl FnOnce()->Response)->Response {
     let Some(s) = settings else {
         return failure(503, "signup_disabled");
     };
@@ -99,7 +102,13 @@ pub fn handle(
             ],
         };
     }
-    let mut response = handle_admitted(request, database, opa, s);
+    let mut response=if request.method=="POST" {
+        match signup_admission::admit(database,s.limit){
+            Ok(true)=>handler(),
+            Ok(false)=>{let mut r=failure(429,"signup_rate_limit_exceeded");r.headers.push(("Retry-After".into(),"60".into()));r},
+            Err(_)=>failure(503,"signup_admission_unavailable"),
+        }
+    }else{handler()};
     response.headers.push(("Vary".into(), "Origin".into()));
     if let Some(origin) = origin {
         response
@@ -114,17 +123,6 @@ fn handle_admitted(
     opa: &Opa,
     s: &Settings,
 ) -> Response {
-    if request.method == "POST" {
-        match signup_admission::admit(database, s.limit) {
-            Ok(true) => (),
-            Ok(false) => {
-                let mut r = failure(429, "signup_rate_limit_exceeded");
-                r.headers.push(("Retry-After".into(), "60".into()));
-                return r;
-            }
-            Err(_) => return failure(503, "signup_admission_unavailable"),
-        }
-    }
     if matches!(request.path(), super::password_reset_http::PATH | super::password_reset_http::REQUEST_PATH) {
         return super::password_reset_http::handle(request, database, opa);
     }

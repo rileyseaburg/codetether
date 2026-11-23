@@ -59,6 +59,7 @@ pub mod spiffe_auth;
 pub mod authentication;
 pub mod auth_session_reads;
 pub mod auth_logout;
+pub mod auth_refresh;
 use std::{
     io::{Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},

@@ -303,3 +303,17 @@ fn provider_revocation_ticket_cannot_remove_a_replacement_session() {
     store.finish_revocation(ticket).unwrap();
     assert!(store.by_token("after",&now()).unwrap().is_none());
 }
+
+#[test]
+fn refresh_lookup_requires_one_session_and_keeps_the_observed_snapshot() {
+    let server=support::Redis::start(None);let store=SessionStore::new(server.client());
+    store.store(&session("one","before"),&now()).unwrap();
+    let ticket=store.begin_refresh_token("synthetic-refresh",&now()).unwrap();
+    assert_eq!(ticket.session().id(),"one");
+    store.delete("one",&now()).unwrap();
+    assert!(matches!(store.finish_refresh(ticket,&session("one","after"),&now()),Err(Error::Conflict)));
+    store.store(&session("one","one-access"),&now()).unwrap();
+    store.store(&session("two","two-access"),&now()).unwrap();
+    assert!(matches!(store.begin_refresh_token("synthetic-refresh",&now()),Err(Error::Conflict)));
+    assert!(matches!(store.begin_refresh_token("unknown",&now()),Err(Error::Conflict)));
+}

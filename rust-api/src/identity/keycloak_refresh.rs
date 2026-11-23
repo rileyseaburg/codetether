@@ -22,6 +22,10 @@ pub struct Candidate {
     deadline: Instant,
 }
 impl Candidate {
+    pub fn remaining(&self) -> Result<Duration, Error> {
+        self.check()?;
+        Ok(self.deadline.saturating_duration_since(Instant::now()))
+    }
     pub fn access_token(&self) -> Result<&str, Error> {
         self.check()?;
         Ok(&self.access)

@@ -22,10 +22,12 @@ pub struct Config {
 }
 impl Config {
     pub fn from_env() -> Result<Self, Error> {
+        Self::from_env_for("CODETETHER_KEYCLOAK_LOGOUT_ADDR")
+    }
+    pub(super) fn from_env_for(address_var: &str) -> Result<Self, Error> {
         let get = |name| std::env::var(name).map_err(|_| Error::Unavailable);
-        let addr: std::net::SocketAddr = get("CODETETHER_KEYCLOAK_LOGOUT_ADDR")?
-            .parse()
-            .map_err(|_| Error::Unavailable)?;
+        let addr: std::net::SocketAddr =
+            get(address_var)?.parse().map_err(|_| Error::Unavailable)?;
         if addr.port() == 0 {
             return Err(Error::Unavailable);
         }

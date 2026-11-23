@@ -73,6 +73,14 @@ impl<A: Authenticate> Runtime<A> {
     /// Known routes fail closed on identity or dependency failures.
     pub fn handle(&self, request: &Request, now: &Timestamp) -> Option<Response> {
         let path = request.path();
+        if path==super::auth_refresh::PATH {
+            return Some(super::signup_runtime::handle_with(request,&self.database,self.signup.as_deref(),||{
+                match (super::auth_session_reads::configured_store(),super::auth_logout::Config::from_env_for("CODETETHER_KEYCLOAK_TOKEN_ADDR")){
+                    (Ok(store),Ok(config))=>super::auth_refresh::handle(request,&self.authentication,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},&store,&config,now),
+                    _=>super::execution_rest::failure(503,"refresh_not_configured"),
+                }
+            }));
+        }
         if path == super::password_reset_http::REQUEST_PATH && request.method == "POST" && !self.loops.password_reset_running() {
             return Some(super::execution_rest::failure(503,"reset_mail_worker_unavailable"));
         }

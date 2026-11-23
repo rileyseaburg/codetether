@@ -13,6 +13,11 @@ pub struct RefreshTicket {
     raw: String,
     old: Session,
 }
+impl RefreshTicket {
+    pub fn session(&self) -> &Session {
+        &self.old
+    }
+}
 /// Exact stored snapshot used across provider revocation. Contains secrets.
 pub struct RevocationTicket {
     raw: String,
@@ -106,13 +111,47 @@ impl SessionStore {
         tenant: &str,
         now: &Timestamp,
     ) -> Result<Vec<Session>, Error> {
+        if user.is_empty() || tenant.is_empty() {
+            return Err(Error::InvalidRecord);
+        }
+        Ok(self
+            .scan(now, |session| {
+                Ok(
+                    session.fields.get("user_id") == Some(&crate::json::Value::String(user.into()))
+                        && session.fields.get("tenant_id")
+                            == Some(&crate::json::Value::String(tenant.into()))
+                        && session.valid_at(now)?,
+                )
+            })?
+            .into_iter()
+            .map(|ticket| ticket.old)
+            .collect())
+    }
+    /// Find the unique durable session holding this refresh secret, including
+    /// sessions with expired access tokens. The exact snapshot is retained.
+    pub fn begin_refresh_token(
+        &self,
+        token: &str,
+        now: &Timestamp,
+    ) -> Result<RefreshTicket, Error> {
+        if token.is_empty() || token.len() > 65536 {
+            return Err(Error::InvalidRecord);
+        }
+        let mut found = self.scan(now, |session| Ok(session.refresh_token() == Some(token)))?;
+        if found.len() != 1 {
+            return Err(Error::Conflict);
+        }
+        Ok(found.remove(0))
+    }
+    fn scan(
+        &self,
+        now: &Timestamp,
+        mut matches: impl FnMut(&Session) -> Result<bool, Error>,
+    ) -> Result<Vec<RefreshTicket>, Error> {
         use std::{
             collections::BTreeMap,
             time::{Duration, Instant},
         };
-        if user.is_empty() || tenant.is_empty() {
-            return Err(Error::InvalidRecord);
-        }
         let deadline = Instant::now() + Duration::from_secs(10);
         let mut cursor = String::from("0");
         let mut found = BTreeMap::new();
@@ -159,12 +198,8 @@ impl SessionStore {
                 if session.id() != id {
                     return Err(Error::InvalidRecord);
                 }
-                if session.fields.get("user_id") == Some(&crate::json::Value::String(user.into()))
-                    && session.fields.get("tenant_id")
-                        == Some(&crate::json::Value::String(tenant.into()))
-                    && session.valid_at(now)?
-                {
-                    found.insert(id.to_owned(), session);
+                if matches(&session)? {
+                    found.insert(id.to_owned(), RefreshTicket { raw, old: session });
                 }
             }
             if cursor == "0" {

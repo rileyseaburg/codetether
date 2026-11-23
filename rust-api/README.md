@@ -7416,7 +7416,7 @@ durable agent-session tracking (`agent_sessions`). It additionally requires the
 workspace read permission and rechecks authority before returning. The legacy
 `active_devices` field counts active login sessions. This is a combined read,
 not an atomic snapshot across Redis and PostgreSQL; concurrent updates can appear
-on the next sync. All responses disable caching. Python login and refresh remain migration work. These reads do not register NextAuth sessions automatically. Native logout is described below.
+on the next sync. All responses disable caching. Python login remains migration work. These reads do not register NextAuth sessions automatically. Native logout is described below.
 
 The superseded Python workspace/agent-session dataclasses, process-local caches,
 association helpers, and in-memory sync implementation have now been deleted.
@@ -7509,14 +7509,13 @@ Redis deletion returns `logout_local_unconfirmed`. Local denial remains in
 force. Provider failure keeps the record so another valid owner credential can
 retry or an operator can reconcile it. There are no automatic retries. These
 operations span PostgreSQL, Keycloak and Redis and are not one atomic transaction.
-No browser SSO logout is implied. Login and token refresh remain separate
-migration work. The Python logout routes, deletion helper and service method
+No browser SSO logout is implied. Login remains separate migration work. The Python logout routes, deletion helper and service method
 have been removed after native integration tests passed.
 
 ## Native rotating refresh exchange
 
 `identity::keycloak_refresh::exchange` implements the provider exchange needed
-for the pending refresh-route migration. It submits a bounded form to the pinned
+for the native refresh route. It submits a bounded form to the pinned
 Keycloak TLS gateway's `/realms/{realm}/protocol/openid-connect/token` endpoint.
 The request uses `grant_type=refresh_token`, the existing refresh token and the
 configured client credentials. It requests no scope expansion, follows no
@@ -7530,8 +7529,8 @@ The candidate lifetime starts before the network exchange, so time spent waiting
 for the provider counts against validity. Candidates deliberately do not expose
 an authenticated identity: the refresh coordinator must still verify the new
 JWT's signature, issuer, audience, subject, tenant, and local revocation status,
-then commit using the existing single-use Redis refresh ticket. That coordinator
-and HTTP route are not yet connected by this change.
+then commit using the existing single-use Redis refresh ticket. The native HTTP
+coordinator described below performs those checks.
 
 Invalid responses, provider rejection and uncertain transport outcomes are
 reported without provider bodies or tokens in diagnostics. Tests use a local
@@ -7539,3 +7538,44 @@ fake provider and cover form encoding, rotation, malformed responses, redirect
 rejection and authorization before transmission. The policy follows
 [OAuth Security BCP, refresh-token protection](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)
 and the [Keycloak token endpoint](https://www.keycloak.org/securing-apps/oidc-layers).
+
+
+## Native session refresh
+
+POST `/v1/auth/refresh` retains JSON `{"refresh_token":"..."}`. It finds the
+unique saved session holding that secret, including when the old access token
+has expired. Unknown or ambiguous secrets are rejected. The bounded Redis scan
+retains the exact observed record for the later conditional write; a successful
+provider response never creates a missing session.
+
+Configure the session Redis endpoint as above, `CODETETHER_KEYCLOAK_TOKEN_ADDR`
+for the loopback Keycloak TLS gateway, `KEYCLOAK_REALM`, `KEYCLOAK_CLIENT_ID`, and
+optionally `CODETETHER_KEYCLOAK_SECRET_FILE`. Refresh uses the same configured
+public-origin allowlist and database admission limit as signup. Missing signup
+settings disable the route; cross-origin preflight is handled by that shared
+admission path. OPA must allow `auth:refresh`.
+
+The saved owner must be active in the saved tenant, and the saved realm must
+match configuration. Locally revoked sessions cannot refresh. The new access
+token passes the runtime's cryptographic authentication and local revocation
+checks, must be a Keycloak token, and must retain the same user, tenant and
+realm. Expiry is bounded by both the verified JWT expiry and the remaining
+provider-reported lifetime. Device information and session identity survive;
+verified profile fields and roles are refreshed.
+
+Before returning credentials, the coordinator rechecks authority and commits the
+new tokens only if the original Redis record is unchanged. Concurrent logout or
+refresh returns 409 (`refresh_session_changed`) and does not recreate or replace
+the session. Provider rejection returns 401; malformed requests return 422;
+identity mismatch returns 403; uncertain storage/provider outcomes return 503.
+No automatic retry occurs. A failed operation after provider rotation may require
+sign-in again; clients must serialize refresh requests and must not blindly
+replay a consumed refresh token.
+
+Successful responses include both snake_case and camelCase token/expiry names,
+plus public session metadata with legacy user/session aliases. Credentials are
+returned only after storage accepts the new record, with `Cache-Control:
+no-store`. The Python refresh routes, models and service implementation are
+removed. Integration coverage uses signed JWT fixtures, real PostgreSQL/Redis
+and a fake Keycloak token endpoint; live provider validation remains a deployment
+check.

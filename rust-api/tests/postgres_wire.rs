@@ -20239,6 +20239,7 @@ fn native_user_profile_checks_owner_tenant_and_live_authority() {
     exercise_user_agent_sessions(&db,&config,&opa);
     exercise_auth_session_reads(&db,&config,&opa);
     exercise_auth_logout(&db,&config,&opa);
+    exercise_auth_refresh(&db,&config,&opa);
     exercise_local_password(&db,&config);
     exercise_local_login(&db,&config,&opa);
     exercise_atomic_password_reset(&db,&config);
@@ -20654,4 +20655,42 @@ fn exercise_auth_logout(db:&Database,config:&codetether_api::postgres::usage::Co
     let success=std::thread::spawn(move||{for token in ["logout-refresh","logout-access"]{let(mut socket,_)=listener.accept().unwrap();let req=http::read_request(&mut BufReader::new(&mut socket)).unwrap();assert_eq!(req.target,"/realms/test/protocol/openid-connect/revoke");assert!(String::from_utf8(req.body).unwrap().contains(&format!("token={token}")));socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();}});
     let request=Request{method:"DELETE".into(),target:"/v1/auth/sessions/logout-one".into(),headers:vec![],trailers:vec![],body:vec![]};
     let response=call(&request,&identity(false),&provider);assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));success.join().unwrap();assert!(store.get("logout-one",&now).unwrap().is_none());
+}
+
+fn exercise_auth_refresh(db:&Database,config:&codetether_api::postgres::usage::Config,opa:&codetether_api::policy::Opa){
+    use codetether_api::{http::{self,Request,Header,client::LocalClient},json::{self,Object,Value},policy::input::RoleConfig,postgres::{auth_refresh,auth_logout,keycloak_auth::KeycloakAuthentication,loop_http::Services},identity::keycloak_verify::TrustedIssuer,sessions::{Session,SessionStore},timestamp::Timestamp};
+    use std::{io::{BufReader,Write},net::TcpListener};
+    let Value::Object(fixture)=json::parse(include_str!("fixtures/keycloak-http.json")).unwrap()else{panic!()};
+    let Value::Object(tokens)=&fixture["tokens"]else{panic!()};
+    let issuer=TrustedIssuer::new("https://keycloak.example/realms/test".into(),"test".into(),["test-api".into()].into(),json::encode(&fixture["jwks"]),4102444800).unwrap();
+    let authentication=KeycloakAuthentication::new(issuer,config.clone());
+    let redis=registry_test_redis::Redis::start(None);let store=SessionStore::new(redis.client());
+    let now=Timestamp::now_naive_utc().unwrap();
+    let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name) VALUES('refresh-tenant','test'); INSERT INTO users(id,email,password_hash,tenant_id,status) VALUES('signed-user','refresh@example.test','unused','refresh-tenant','active'),('wrong-refresh-user','wrong-refresh@example.test','unused','refresh-tenant','active')").unwrap();
+    for mode in ["success","wrong-user","invalid-jwt","logout","provider-rejected"]{
+        let owner=if mode=="wrong-user"{"wrong-refresh-user"}else{"signed-user"};
+        let old=json::parse(&format!(r#"{{"user_id":"{owner}","tenant_id":"refresh-tenant","realm_name":"test","email":"old@example.test","username":"old","name":"Old","session_id":"refresh-one","access_token":"previous-access","refresh_token":"previous-refresh","expires_at":"2020-01-01T00:00:00","device_info":{{"device_id":"persistent-device"}}}}"#)).unwrap();
+        store.store(&Session::from_stored(old,&now).unwrap(),&now).unwrap();
+        let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+        let provider=auth_logout::Config{gateway:LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(3)).unwrap(),realm:"test".into(),client_id:"test-api".into(),secret:None};
+        let access=if mode=="invalid-jwt"{Value::String("not-a-jwt".into())}else{tokens["valid"].clone()};
+        let body=json::encode(&Value::Object(Object::from([("access_token".into(),access),("refresh_token".into(),Value::String("rotated-refresh".into())),("token_type".into(),Value::String("Bearer".into())),("expires_in".into(),Value::from(300u64))])));
+        let client=redis.client();let clock=now.clone();
+        let server=std::thread::spawn(move||{
+            let(mut socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let req=http::read_request(&mut BufReader::new(&mut socket)).unwrap();assert_eq!(req.target,"/realms/test/protocol/openid-connect/token");
+            if mode=="logout"{SessionStore::new(client).delete("refresh-one",&clock).unwrap();}
+            let status=if mode=="provider-rejected"{400}else{200};
+            write!(socket,"HTTP/1.1 {status} Status\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        });
+        let request=Request{method:"POST".into(),target:auth_refresh::PATH.into(),headers:vec![Header{name:"content-type".into(),value:b"application/json".to_vec()}],trailers:vec![],body:br#"{"refresh_token":"previous-refresh"}"#.to_vec()};
+        let response=auth_refresh::handle(&request,&authentication,Services{database:config,opa,roles:&RoleConfig::default()},&store,&provider,&now);
+        let expected=match mode{"success"=>200,"logout"=>409,"provider-rejected"=>401,_=>403};assert_eq!(response.status,expected,"{mode}: {}",String::from_utf8_lossy(&response.body));server.join().unwrap();
+        if mode=="success"{
+            let saved=store.by_token(match &tokens["valid"]{Value::String(s)=>s,_=>panic!()},&now).unwrap().unwrap();assert_eq!(saved.refresh_token(),Some("rotated-refresh"));
+            let Value::Object(metadata)=saved.public_value()else{panic!()};assert_eq!(metadata["device_info"],json::parse(r#"{"device_id":"persistent-device"}"#).unwrap());
+            assert!(store.by_token("previous-access",&now).unwrap().is_none());assert!(store.begin_refresh_token("previous-refresh",&now).is_err());
+        }else if mode=="logout"{assert!(store.begin_refresh_token("previous-refresh",&now).is_err());}else{assert!(store.begin_refresh_token("previous-refresh",&now).is_ok());}
+    }
+    c.batch("DELETE FROM users WHERE tenant_id='refresh-tenant'; DELETE FROM tenants WHERE id='refresh-tenant'").unwrap();
 }

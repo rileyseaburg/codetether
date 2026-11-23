@@ -5898,10 +5898,6 @@ class LoginRequest(BaseModel):
     device_type: Optional[str] = None  # ios, macos, web, linux
 
 
-class RefreshRequest(BaseModel):
-    """Token refresh request model."""
-
-    refresh_token: str
 
 
 @auth_router.post('/login')
@@ -5936,24 +5932,6 @@ async def login(request: LoginRequest, req: Request):
     }
 
 
-@auth_router.post('/refresh')
-async def refresh_token(request: RefreshRequest):
-    """Refresh an expired session."""
-    auth = get_keycloak_auth()
-    if auth is None:
-        raise HTTPException(
-            status_code=503, detail='Authentication service not available'
-        )
-
-    session = await auth.refresh_session(request.refresh_token)
-
-    return {
-        'success': True,
-        'session': session.to_dict(),
-        'access_token': session.access_token,
-        'refresh_token': session.refresh_token,
-        'expires_at': session.expires_at.isoformat(),
-    }
 
 
 

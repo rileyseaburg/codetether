@@ -2,10 +2,7 @@
 Authentication API endpoints for A2A Server.
 
 Provides REST endpoints for:
-- User login/logout
-- Token refresh
-- Session management
-- Cross-device sync
+- User login
 """
 
 import logging
@@ -48,18 +45,8 @@ class LoginResponse(BaseModel):
         populate_by_name = True
 
 
-class RefreshRequest(BaseModel):
-    refresh_token: str
 
 
-class RefreshResponse(BaseModel):
-    access_token: str = Field(..., alias='accessToken')
-    refresh_token: Optional[str] = Field(None, alias='refreshToken')
-    expires_at: str = Field(..., alias='expiresAt')
-    session: Dict[str, Any]
-
-    class Config:
-        populate_by_name = True
 
 
 
@@ -123,30 +110,6 @@ async def login(request: LoginRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.post('/refresh', response_model=RefreshResponse)
-async def refresh_token(request: RefreshRequest):
-    """Refresh an access token using refresh token."""
-    try:
-        session = await keycloak_auth.refresh_session(request.refresh_token)
-
-        return RefreshResponse(
-            accessToken=session.access_token,
-            refreshToken=session.refresh_token,
-            expiresAt=session.expires_at.isoformat(),
-            session={
-                'userId': session.user_id,
-                'sessionId': session.session_id,
-                'email': session.email,
-                'username': session.username,
-                'name': session.name,
-                'roles': session.roles,
-            },
-        )
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error(f'Token refresh error: {e}')
-        raise HTTPException(status_code=500, detail=str(e))
 
 
 
