@@ -85,13 +85,10 @@ pub enum Error {
 pub struct Receipt {
     pub id: u64,
 }
-impl Client {
-    pub fn publish_commit_status(
-        &self,
-        publication: &Publication,
-        authorize: impl FnOnce() -> Result<(), Error>,
-    ) -> Result<Receipt, Error> {
-        let p = publication;
+impl Publication {
+    pub(crate) fn payload(&self, repository: &str) -> Result<Object, Error> {
+        super::checkout::repository(repository).map_err(|_| Error::Invalid)?;
+        let p = self;
         if p.head.len() != 40
             || !p.head.bytes().all(|b| b.is_ascii_hexdigit())
             || p.context.trim().is_empty()
@@ -99,16 +96,26 @@ impl Client {
             || p.description.len() > 140
             || p.context.chars().any(char::is_control)
             || p.description.chars().any(char::is_control)
-            || !super::check_run::details_url(&self.repository, &p.target_url)
+            || !super::check_run::details_url(repository, &p.target_url)
         {
             return Err(Error::Invalid);
         }
-        let payload = Object::from([
+        Ok(Object::from([
             ("state".into(), Value::String(p.state.as_str().into())),
             ("context".into(), Value::String(p.context.clone())),
             ("description".into(), Value::String(p.description.clone())),
             ("target_url".into(), Value::String(p.target_url.clone())),
-        ]);
+        ]))
+    }
+}
+impl Client {
+    pub fn publish_commit_status(
+        &self,
+        publication: &Publication,
+        authorize: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<Receipt, Error> {
+        let p = publication;
+        let payload = p.payload(&self.repository)?;
         let body = json::encode(&Value::Object(payload.clone()));
         let path = format!("{}/statuses/{}", self.path, p.head.to_ascii_lowercase());
         authorize()?;

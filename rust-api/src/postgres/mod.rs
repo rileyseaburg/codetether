@@ -890,3 +890,5 @@ pub mod github_merge_recovery;
 pub mod github_workflow;
 
 pub mod github_session;
+
+pub mod github_statuses;

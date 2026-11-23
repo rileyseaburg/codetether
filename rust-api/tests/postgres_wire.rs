@@ -17289,3 +17289,62 @@ fn exercise_github_session_authorization<A:codetether_api::postgres::conversatio
     assert_eq!(error.phase,"token_refresh");assert_eq!(error.cause,Error::Unavailable);
     assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; GitHub publication fencing"]
+fn github_status_publications_are_durable_and_single_attempt() {
+    use codetether_api::postgres::{github_statuses::{finish,Admission,Outcome},github_inbox::Binding,usage,execution_claim::Error};
+    use codetether_api::github::commit_status::{Publication,Status};
+    fn reserve(config:&usage::Config,binding:&Binding<'_>,operation:&str,number:u64,body:&str,authorize:impl FnMut(&codetether_api::json::Object)->Result<(),Error>)->Result<Admission,Error> {
+        codetether_api::postgres::github_statuses::reserve(config,binding,operation,&Publication{head:"a".repeat(40),state:Status::Success,context:format!("review-{number}"),description:body.into(),target_url:"https://github.com/owner/repo/pull/42".into()},authorize)
+    }
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('github-tenant','github'); INSERT INTO workspaces(id,tenant_id,name,path) VALUES('github-workspace','github-tenant','GitHub','/github')").unwrap();
+    let binding=Binding{tenant:"github-tenant",installation:7,repository:"owner/repo",workspace:"github-workspace",worker:"safe-worker",model:"model"};
+    let mut checks=0;
+    assert!(matches!(reserve(&config,&binding,"denied",42,"result",|_|{checks+=1;if checks==2 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM github_status_publications",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.batch("CREATE FUNCTION reject_status_reservation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER reject_status_reservation AFTER INSERT ON github_status_publications DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_status_reservation();").unwrap();
+    assert!(matches!(reserve(&config,&binding,"uncertain",42,"result",|_|Ok(())),Err(Error::OutcomeUnknown)));
+    assert_eq!(c.query("SELECT count(*)::text FROM github_status_publications",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.batch("DROP TRIGGER reject_status_reservation ON github_status_publications; DROP FUNCTION reject_status_reservation()").unwrap();
+    let attempts=std::thread::scope(|s| {
+        let a=s.spawn(||reserve(&config,&binding,"final:task-1",42,"result",|_|Ok(())).unwrap());
+        let b=s.spawn(||reserve(&config,&binding,"final:task-1",42,"result",|_|Ok(())).unwrap());
+        [a.join().unwrap(),b.join().unwrap()]
+    });
+    let mut sends=0;
+    for attempt in attempts {
+        match attempt {
+            Admission::Send(ticket)=>{sends+=1;finish(&config,&ticket,Outcome::Sent(17)).unwrap();finish(&config,&ticket,Outcome::Sent(17)).unwrap();assert!(matches!(finish(&config,&ticket,Outcome::Sent(18)),Err(Error::Conflict)));},
+            Admission::Existing(state)=>assert_eq!(state,"reserved"),
+        }
+    }
+    assert_eq!(sends,1);
+    let Admission::Send(duplicate)=reserve(&config,&binding,"duplicate-proof",42,"result",|_|Ok(())).unwrap() else {panic!("new")};
+    assert!(matches!(finish(&config,&duplicate,Outcome::Sent(17)),Err(Error::Unavailable)));
+    assert_eq!(c.query("SELECT state FROM github_status_publications WHERE operation='duplicate-proof'",&[]).unwrap().rows,vec![vec![Some("reserved".into())]]);
+    assert!(matches!(reserve(&config,&binding,"final:task-1",42,"result",|_|Ok(())).unwrap(),Admission::Existing(s) if s=="sent"));
+    assert!(matches!(reserve(&config,&binding,"final:task-1",42,"changed",|_|Ok(())),Err(Error::Conflict)));
+    assert!(matches!(reserve(&config,&binding,"final:task-1",43,"result",|_|Ok(())),Err(Error::Conflict)));
+    for (head,state) in [("b".repeat(40),Status::Success),("a".repeat(40),Status::Failure)] {
+        let publication=Publication{head,state,context:"review-42".into(),description:"result".into(),target_url:"https://github.com/owner/repo/pull/42".into()};
+        assert!(matches!(codetether_api::postgres::github_statuses::reserve(&config,&binding,"final:task-1",&publication,|_|Ok(())),Err(Error::Conflict)));
+    }
+    let changed=Binding{model:"changed",..binding};
+    assert!(matches!(reserve(&config,&changed,"final:task-1",42,"result",|_|Ok(())),Err(Error::Conflict)));
+    let foreign=Binding{tenant:"foreign",..binding};
+    assert!(matches!(reserve(&config,&foreign,"final:task-1",42,"result",|_|Ok(())),Err(Error::Forbidden)));
+    assert!(matches!(reserve(&config,&binding,"final:task-1",42,"result",|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    for (key,outcome,expected) in [("lost",Outcome::Unknown,"unknown"),("rejected",Outcome::Rejected(403),"rejected")] {
+        let Admission::Send(ticket)=reserve(&config,&binding,key,42,"result",|_|Ok(())).unwrap() else {panic!("new")};
+        finish(&config,&ticket,outcome).unwrap();
+        assert!(matches!(reserve(&config,&binding,key,42,"result",|_|Ok(())).unwrap(),Admission::Existing(s) if s==expected));
+    }
+    let Admission::Send(_lost_capability)=reserve(&config,&binding,"crashed",42,"result",|_|Ok(())).unwrap() else {panic!("new")};
+    c.batch("UPDATE github_status_publications SET created_at=NOW()-INTERVAL '30 days',updated_at=NOW()-INTERVAL '30 days' WHERE operation='crashed'").unwrap();
+    assert!(matches!(reserve(&config,&binding,"crashed",42,"result",|_|Ok(())).unwrap(),Admission::Existing(s) if s=="reserved"));
+}

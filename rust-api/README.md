@@ -397,8 +397,14 @@ It maps lifecycle outcomes to pending/success/failure/error, bounds and redacts
 single-line descriptions, and validates repository links. A successful receipt
 must match the exact commit URL and submitted fields. Rejections remain distinct
 from uncertain responses; the transport does not retry or automatically fall
-back from Checks. Publisher mode selection and durable write reservation still
-need to connect both transports to workflow execution.
+back from Checks. Publisher mode selection and workflow integration remain pending.
+`postgres::github_statuses` reserves the exact status payload and commit in
+PostgreSQL before a caller may send it. The workspace policy gate runs before
+and after reservation, and a private attempt capability records confirmed,
+rejected, or unknown outcomes. Concurrent duplicate operations yield only one
+sending capability; changed payloads and conflicting receipts fail. Reserved
+and uncertain operations do not expire into automatic retries. The ledger is
+covered by a PostgreSQL integration test; wiring it to the runtime is pending.
 
 ## Agent provenance verifier
 
