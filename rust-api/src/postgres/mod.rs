@@ -918,3 +918,5 @@ pub mod github_issues;
 pub mod github_issue_publish;
 
 pub mod github_incident_reports;
+
+pub mod github_incident_plan;

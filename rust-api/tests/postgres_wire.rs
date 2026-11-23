@@ -17995,4 +17995,44 @@ fn github_incident_admission_pins_report_and_timestamp() {
     changed.insert("extra".into(),Value::String("x".repeat(256*1024)));
     assert!(matches!(admit(&config,&binding,"large",&changed,|_|panic!()),Err(Error::Invalid)));
     assert_eq!(c.query("SELECT count(*)::text FROM github_incident_reports",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+    exercise_github_incident_plan(&config,&binding,&request,&replay.report_id);
+}
+
+fn exercise_github_incident_plan(config:&codetether_api::postgres::usage::Config,binding:&codetether_api::postgres::github_inbox::Binding<'_>,request:&codetether_api::json::Object,report_id:&str) {
+    use codetether_api::{json::{self,Value},github::incident::Action,postgres::{github_incident_plan::resolve,github_incident_reports::admit,github_inbox::Binding,execution_claim::Error}};
+    let Value::Object(empty)=json::parse(r#"{"total_count":0,"incomplete_results":false,"items":[]}"#).unwrap() else{panic!()};
+    let Value::Object(found)=json::parse(r#"{"total_count":1,"incomplete_results":false,"items":[{"state":"open","repository_url":"https://api.github.com/repos/owner/repo","html_url":"https://github.com/owner/repo/issues/42","number":42,"body":"<!-- rudder-log-fingerprint: abc -->"}]}"#).unwrap() else{panic!()};
+    assert!(resolve(config,binding,report_id,None,|_|Ok(())).unwrap().is_none());
+    let mut partial=empty.clone();partial.insert("incomplete_results".into(),Value::Bool(true));
+    assert!(matches!(resolve(config,binding,report_id,Some(&partial),|_|Ok(())),Err(Error::Invalid)));
+    let mut checks=0;
+    assert!(matches!(resolve(config,binding,report_id,Some(&empty),|_|{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert!(resolve(config,binding,report_id,None,|_|Ok(())).unwrap().is_none());
+    let mut c=config.connect().unwrap();
+    c.batch("CREATE FUNCTION fail_incident_plan() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER fail_incident_plan AFTER UPDATE ON github_incident_reports DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_incident_plan()").unwrap();
+    assert!(matches!(resolve(config,binding,report_id,Some(&empty),|_|Ok(())),Err(Error::OutcomeUnknown)));
+    c.batch("DROP TRIGGER fail_incident_plan ON github_incident_reports; DROP FUNCTION fail_incident_plan()").unwrap();
+    assert!(resolve(config,binding,report_id,None,|_|Ok(())).unwrap().is_none());
+    let plans=std::thread::scope(|s|{
+        let a=s.spawn(||resolve(config,binding,report_id,Some(&empty),|_|Ok(())).unwrap().unwrap());
+        let b=s.spawn(||resolve(config,binding,report_id,Some(&found),|_|Ok(())).unwrap().unwrap());
+        [a.join().unwrap(),b.join().unwrap()]
+    });
+    assert_eq!(plans[0],plans[1]);
+    assert_eq!(resolve(config,binding,report_id,None,|_|Ok(())).unwrap().as_ref(),Some(&plans[0]));
+    assert!(matches!(resolve(config,&Binding{worker:"other",..*binding},report_id,None,|_|Ok(())),Err(Error::Forbidden)));
+    assert!(matches!(resolve(config,&Binding{tenant:"foreign",..*binding},report_id,None,|_|Ok(())),Err(Error::Forbidden)));
+    assert!(matches!(resolve(config,binding,report_id,None,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    let comment=admit(config,binding,"comment-plan",request,|_|Ok(())).unwrap();
+    let first=resolve(config,binding,&comment.report_id,Some(&found),|_|Ok(())).unwrap().unwrap();assert_eq!(first.action,Action::Comment{number:42});
+    assert_eq!(resolve(config,binding,&comment.report_id,Some(&empty),|_|Ok(())).unwrap().unwrap(),first);
+    let mut create=request.clone();create.insert("policy".into(),json::parse(r#"{"auto_create":true}"#).unwrap());
+    let created=admit(config,binding,"create-plan",&create,|_|Ok(())).unwrap();
+    let first=resolve(config,binding,&created.report_id,Some(&empty),|_|Ok(())).unwrap().unwrap();assert_eq!(first.action,Action::Create);
+    assert_eq!(resolve(config,binding,&created.report_id,Some(&found),|_|Ok(())).unwrap().unwrap(),first);
+    let drafted=admit(config,binding,"draft-plan",request,|_|Ok(())).unwrap();
+    let first=resolve(config,binding,&drafted.report_id,Some(&empty),|_|Ok(())).unwrap().unwrap();assert_eq!(first.action,Action::Draft);
+    assert_eq!(resolve(config,binding,&drafted.report_id,Some(&found),|_|Ok(())).unwrap().unwrap(),first);
+    c.query("UPDATE github_incident_reports SET plan=jsonb_set(plan,'{existing_issue_url}','\"https://github.com/foreign/repo/issues/42\"') WHERE report_id=$1",&[Some(&comment.report_id)]).unwrap();
+    assert!(matches!(resolve(config,binding,&comment.report_id,None,|_|Ok(())),Err(Error::Invalid)));
 }

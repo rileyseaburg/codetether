@@ -531,9 +531,16 @@ installation and repository, binds the workspace/worker/model, and stores the
 exact request, server-generated report ID and database reporting timestamp.
 A matching retry returns the original ID and time; changed content or binding
 conflicts. Authorization runs before and after admission in one transaction.
-Admission alone does not perform network I/O. The incident orchestrator must
-still persist its selected action and connect admission, search, publication,
-and the authenticated HTTP route.
+Admission alone does not perform network I/O.
+
+`postgres::github_incident_plan::resolve` pins the first valid plan from an
+authenticated search snapshot. Migration 123 stores the exact rendered body,
+title, labels, selected action and target. Concurrent candidates return the
+same committed plan; later search changes cannot turn an existing draft into
+a write or change an issue target. Read-only resolution returns `None` until
+a plan is selected. Permission is rechecked before commit, and malformed stored
+plans fail explicitly. The incident orchestrator still needs to connect
+admission, search, publication and the authenticated HTTP route.
 
 ## Agent provenance verifier
 
