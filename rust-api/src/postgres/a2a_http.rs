@@ -61,17 +61,26 @@ pub fn handle<A: Authenticate>(
     let access = RequestPolicy::new(&identity, &store, &runtime.opa, &runtime.roles);
     let mut authorize =
         |_: &Request, method: &str, tenant: Option<&str>| access.authorize(method, tenant);
+    let failed = std::cell::Cell::new(0_u64);
+    let mut submit = |input: &crate::protocol::v1::SendMessageRequest| {
+        let (task, publication_failed) = super::a2a_submit::send(runtime, &identity.0, input, now)?;
+        if publication_failed {
+            failed.set(failed.get() + 1);
+        }
+        Ok(crate::protocol::v1::dispatch::Sent::Task(task))
+    };
     let mut services = ExecutionServices {
+        submit: &mut submit,
         repository: &store,
         access: &access,
         now,
         authorize_request: &mut authorize,
     };
     let mut response = dispatch::handle_call(request, &mut services, call);
-    if store.publication_status().failed > 0 {
+    if store.publication_status().failed + failed.get() > 0 {
         response.headers.push((
             "X-CodeTether-Publication-Errors".into(),
-            store.publication_status().failed.to_string(),
+            (store.publication_status().failed + failed.get()).to_string(),
         ));
     }
     response

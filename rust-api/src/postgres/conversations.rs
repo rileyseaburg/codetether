@@ -447,3 +447,9 @@ impl Database {
         }
     }
 }
+
+impl crate::protocol::v1::submission::Database for Database {
+    fn commit_a2a_task(&mut self, parameters: &[Value]) -> Result<Vec<String>, crate::conversations::message_write::CommitError> {
+        self.commit_ids(crate::protocol::v1::submission::SQL, parameters, 9, 0, "INSERT ")
+    }
+}

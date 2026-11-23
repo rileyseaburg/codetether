@@ -173,7 +173,7 @@ curl http://127.0.0.1:8003/health/live
 curl -i http://127.0.0.1:8003/health/ready
 ```
 
-Liveness returns 200. Readiness and `/health` remain 503 while application cutover is incomplete. A2A 1.0 task reads, listing, and queued-task cancellation are connected; message submission and streaming remain unavailable. Non-loopback listeners are rejected.
+Liveness returns 200. Readiness and `/health` remain 503 while application cutover is incomplete. A2A 1.0 task reads, listing, and queued-task cancellation are connected; asynchronous text submission is connected, while continuation and streaming remain unavailable. Non-loopback listeners are rejected.
 
 Run `make dev` from the repository root to prepare local PostgreSQL, build the Rust API offline, and launch the UI. The root `.env` supplies configuration. `make dev-no-worker` uses an already configured database. The API binds an available loopback port and the UI proxies browser API traffic to it; the launcher prints the UI’s HTTPS LAN URL when Next.js is ready. If either process exits, the other is stopped. There is no Python watcher or automatic SDK generation on this path. Restart after editing Rust. OPA and trusted Keycloak keys must be provisioned separately.
 
@@ -728,10 +728,37 @@ REST and MCP. Requests require `A2A-Version: 1.0`, JSON-RPC envelopes, and
 verified credentials. Tenant and resource OPA checks apply before access;
 cancellation uses the existing atomic cancellation and post-commit publisher.
 Existing execution IDs have stable task-scoped context IDs, independent of
-worker session changes. Results appear as artifacts; internal routing metadata
-and prompts are not exported. `SendMessage` reports unsupported operation;
-message submission, conversation history, and A2A streaming remain to be wired.
+worker session changes. Results appear as artifacts; internal routing metadata and non-A2A prompts
+are not exported. Original A2A messages are retained and returned as history.
+Continuation of an existing task/context and A2A streaming remain to be wired.
 A2A status timestamps and list filtering use the execution row's persisted
 `updated_at`, rather than its start or completion time. Legacy records without
 an update timestamp fall back to their creation time. The timestamp remains
 internal to the execution model, preserving the existing REST response shape.
+
+For new asynchronous text tasks, send `SendMessage` with
+`configuration.returnImmediately: true` and the application routing metadata
+`codetetherWorkspaceId`. The workspace must belong to the authenticated tenant
+and have an active assigned worker. For example, the JSON-RPC `params` are:
+
+```json
+{
+  "message": {
+    "messageId": "unique-client-message-id",
+    "role": "ROLE_USER",
+    "parts": [{"text": "Review this workspace"}]
+  },
+  "configuration": {"returnImmediately": true},
+  "metadata": {"codetetherWorkspaceId": "workspace-id"}
+}
+```
+
+The original request is stored with the task in the same transaction. Text
+parts are joined with newlines for the worker prompt. Tenant/message identity
+produces a deterministic task ID; while that task exists, repeat submissions
+are rejected without rewriting content or publishing another task. A failed
+notification does not undo a committed task and is reported in the
+`X-CodeTether-Publication-Errors` header. Existing context/task IDs, reference
+tasks, extensions, nontext content, push configuration, and blocking responses
+are rejected before writes. Accepted output modes must be empty or
+`text/plain`. These limitations remain migration work, not full A2A support.

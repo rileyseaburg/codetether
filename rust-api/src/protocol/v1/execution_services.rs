@@ -17,6 +17,7 @@ use crate::{
 
 pub struct ExecutionServices<'a, R, A> {
     pub repository: &'a R,
+    pub submit: &'a mut super::stored_services::Submission<'a>,
     pub access: &'a A,
     pub now: &'a Timestamp,
     pub authorize_request: &'a mut RequestAuthorization<'a>,
@@ -30,8 +31,8 @@ impl<R: Repository, A: TaskAccess> Services for ExecutionServices<'_, R, A> {
     ) -> Result<(), Error> {
         (self.authorize_request)(request, method, tenant)
     }
-    fn send(&mut self, _: &super::SendMessageRequest) -> Result<Sent, Error> {
-        Err(Error::UnsupportedOperation)
+    fn send(&mut self, request: &super::SendMessageRequest) -> Result<Sent, Error> {
+        (self.submit)(request)
     }
     fn get(&mut self, request: &super::GetTaskRequest) -> Result<Task, Error> {
         self.access
@@ -86,7 +87,7 @@ pub(crate) fn access_error(error: AccessError) -> Error {
     }
 }
 /// Expose result content, never internal routing, worker credentials or metadata.
-fn project(record: &AgentTask) -> Result<Task, Error> {
+pub(crate) fn project(record: &AgentTask) -> Result<Task, Error> {
     let Value::Object(row) = record.to_value() else {
         return Err(Error::InvalidResponse);
     };
@@ -121,6 +122,19 @@ fn project(record: &AgentTask) -> Result<Task, Error> {
             extensions: vec![],
         }],
     };
+    let mut history = Vec::new();
+    if let Some(Value::Object(metadata)) = row.get("metadata")
+        && metadata.get("source") == Some(&Value::String("a2a".into()))
+        && let Some(request) = metadata.get("a2a_request")
+    {
+        use super::WireModel;
+        let input =
+            super::SendMessageRequest::from_value(request).map_err(|_| Error::InvalidResponse)?;
+        let mut message = input.message;
+        message.context_id = Some(context_id.clone());
+        message.task_id = Some(record.id().into());
+        history.push(message);
+    }
     Ok(Task {
         id: record.id().into(),
         context_id: Some(context_id),
@@ -130,7 +144,7 @@ fn project(record: &AgentTask) -> Result<Task, Error> {
             timestamp: Some(timestamp),
         },
         artifacts,
-        history: vec![],
+        history,
         metadata: None,
     })
 }

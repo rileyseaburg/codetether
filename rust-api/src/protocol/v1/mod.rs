@@ -1,6 +1,6 @@
 //! A2A 1.0 wire models, kept distinct from the legacy Python-compatible models.
-//! The PostgreSQL runtime wires task reads/listing/cancellation; submission and
-//! streaming require further application integration.
+//! The PostgreSQL runtime wires task operations and new asynchronous text
+//! submissions. Continuation and streaming require further integration.
 mod card;
 mod message;
 pub use card::AgentCard;
@@ -124,3 +124,5 @@ pub mod stream_access;
 pub mod subscription;
 
 pub mod execution_services;
+
+pub mod submission;
