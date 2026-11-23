@@ -974,3 +974,5 @@ mod mcp_send_message;
 mod mcp_send_to_agent;
 
 mod deadline_recovery;
+
+pub mod workspace_remove;

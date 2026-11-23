@@ -5912,3 +5912,18 @@ use tenant-scoped `list_codebases` / `get_codebase` and pass the selected
 working directory or another caller cannot silently change that selection.
 The Python implementations, class-wide default state, unused workspace-read
 adapter, and voice-agent current-workspace wrappers have been removed.
+
+`postgres::workspace_remove` supplies the transactional storage phase for
+workspace removal. It locks the workspace and dependent tasks/sessions, checks
+that tenant ownership agrees, rejects nonterminal tasks/runs, leases, recorded
+agent ports, runtime configuration, Knative services, and unfinished lifecycle
+operations, and rechecks authorization before commit. It explicitly removes
+`task_runs` (which lack a task foreign key), then lets schema cascades remove
+tasks, sessions, messages, outputs, run audits, and workspace watch controls.
+An unconfirmed commit returns `OutcomeUnknown`; the caller must reconcile it.
+
+This storage phase is not yet a public DELETE endpoint. Native orchestration
+still needs to stop owned processes, complete remote/VM cleanup, coordinate
+background producers and registry/cache cleanup, and only then invoke storage
+removal. The Python deletion adapter remains until that lifecycle is connected;
+the storage function alone is not evidence that workspace deletion is migrated.

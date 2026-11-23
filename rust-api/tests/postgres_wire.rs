@@ -2392,6 +2392,7 @@ fn exercise_conversation_runtime(
     exercise_dispatch_post(db,&runtime,now);
     exercise_stuck_recovery(db,&mut runtime,now);
     exercise_deadline_recovery(db,&runtime,now);
+    exercise_workspace_removal(db,&runtime);
     exercise_task_requeue(db,&runtime,now);
     exercise_stuck_tasks(db,&runtime,now);
     exercise_ralph_logs(db,&runtime,now);
@@ -19138,4 +19139,39 @@ fn exercise_deadline_recovery<A>(db:&Database,runtime:&codetether_api::postgres:
     execution_claim::resume(&runtime.database,&worker,"deadline-future",60,&later).unwrap();
     assert!(stuck_recovery::recover(&runtime.database,"t1","deadline-future",&later,&options,||true).unwrap().is_none());
     c.batch("DELETE FROM task_runs WHERE id IN ('deadline-run','deadline-future-run'); DELETE FROM tasks WHERE id IN ('deadline-expired','deadline-future'); DELETE FROM workers WHERE worker_id='deadline-worker'").unwrap();
+}
+
+fn exercise_workspace_removal<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+    use codetether_api::{json::{Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,conversations::access,postgres::{conversations::Database as Store,workspace_remove,execution_claim::Error}};
+    struct Identity;
+    impl IdentityVerifier for Identity { fn verify(&self)->Result<Object,AccessError>{Ok(Object::from([("user_id".into(),Value::String("remove-user".into())),("tenant_id".into(),Value::String("t1".into())),("roles".into(),Value::Array(vec![Value::String("admin".into())]))]))} }
+    let config=&runtime.database;
+    let mut c=db.connect();
+    c.batch("INSERT INTO workspaces(id,name,path,tenant_id) VALUES('remove-workspace','Remove','/remove','t1'); INSERT INTO tasks(id,title,prompt,workspace_id,tenant_id,status) VALUES('remove-task','Remove','Prompt','remove-workspace','t1','completed'); INSERT INTO task_runs(id,task_id,tenant_id,status) VALUES('remove-run','remove-task','t1','completed'); INSERT INTO sessions(id,workspace_id,tenant_id) VALUES('remove-session','remove-workspace','t1'); INSERT INTO session_messages(id,session_id,content) VALUES('remove-message','remove-session','History'); INSERT INTO task_output_chunks(task_id,cursor,worker_id,output,timestamp) VALUES('remove-task',1,'worker','Output','now'); INSERT INTO task_status_audit(task_run_id,old_status,new_status) VALUES('remove-run','running','completed')").unwrap();
+    let store=Store::from_config(config).unwrap();
+    let workspace=access::authorize_workspace("remove-workspace",&Identity,&store,&runtime.opa,&runtime.roles).unwrap();
+    assert_eq!(workspace_remove::remove(config,&workspace,||false),Err(Error::Forbidden));
+    c.batch("UPDATE tasks SET tenant_id='t2' WHERE id='remove-task'").unwrap();
+    assert_eq!(workspace_remove::remove(config,&workspace,||true),Err(Error::Forbidden));
+    c.batch("UPDATE tasks SET tenant_id='t1',status='running' WHERE id='remove-task'").unwrap();
+    assert_eq!(workspace_remove::remove(config,&workspace,||true),Err(Error::Conflict));
+    c.batch("UPDATE tasks SET status='completed' WHERE id='remove-task'; UPDATE task_runs SET tenant_id='t2' WHERE id='remove-run'").unwrap();
+    assert_eq!(workspace_remove::remove(config,&workspace,||true),Err(Error::Forbidden));
+    c.batch("UPDATE task_runs SET tenant_id='t1' WHERE id='remove-run'; UPDATE sessions SET knative_service_name='still-running' WHERE id='remove-session'").unwrap();
+    assert_eq!(workspace_remove::remove(config,&workspace,||true),Err(Error::Conflict));
+    c.batch("UPDATE sessions SET knative_service_name=NULL WHERE id='remove-session'; UPDATE workspaces SET agent_port=9000 WHERE id='remove-workspace'").unwrap();
+    assert_eq!(workspace_remove::remove(config,&workspace,||true),Err(Error::Conflict));
+    c.batch("UPDATE workspaces SET agent_port=NULL WHERE id='remove-workspace'").unwrap();
+    let mut checked=0;
+    assert_eq!(workspace_remove::remove(config,&workspace,||{checked+=1;checked==1}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT count(*)::text FROM task_runs WHERE id='remove-run'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+    c.batch("CREATE FUNCTION reject_workspace_removal() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER reject_workspace_removal AFTER DELETE ON workspaces DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_workspace_removal()").unwrap();
+    assert_eq!(workspace_remove::remove(config,&workspace,||true),Err(Error::OutcomeUnknown));
+    assert_eq!(c.query("SELECT count(*)::text FROM task_runs WHERE id='remove-run'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+    c.batch("DROP TRIGGER reject_workspace_removal ON workspaces; DROP FUNCTION reject_workspace_removal()").unwrap();
+    workspace_remove::remove(config,&workspace,||true).unwrap();
+    for query in ["SELECT count(*)::text FROM workspaces WHERE id='remove-workspace'","SELECT count(*)::text FROM tasks WHERE id='remove-task'","SELECT count(*)::text FROM task_runs WHERE id='remove-run'","SELECT count(*)::text FROM sessions WHERE id='remove-session'","SELECT count(*)::text FROM session_messages WHERE id='remove-message'","SELECT count(*)::text FROM task_output_chunks WHERE task_id='remove-task'","SELECT count(*)::text FROM task_status_audit WHERE task_run_id='remove-run'"] {
+        assert_eq!(c.query(query,&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    }
+    assert_eq!(workspace_remove::remove(config,&workspace,||true),Err(Error::Forbidden));
 }
