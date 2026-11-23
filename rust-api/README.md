@@ -2072,3 +2072,19 @@ that restriction. Session creation claims should retain the same ID across clien
 retries. This internal storage API expects authenticated route code to perform
 policy checks and the Stripe adapter to validate remote responses. Those route
 and adapter connections remain to be implemented.
+
+`postgres::billing_portal::create` now connects the session adapter and durable
+ledger for authenticated user billing. It resolves the active user's customer
+from PostgreSQL, requires an exact configured return origin, and checks live
+identity and OPA authorization before claiming, before sending, and before
+persisting a returned session. The `authz.self_billing` policy allows an owner to
+manage their own subscription; it grants no access to another user's billing.
+API-key scope and provenance checks still apply. Ordinary workload identities
+receive no self-service grant. Cached results are returned only if the operation,
+owner, tenant, request, and customer still match.
+
+The PostgreSQL integration fixture covers a viewer's own billing, durable claim
+visibility before sending, duplicate suppression, invalid origins, uncertain
+responses, identity revocation, and customer replacement during the remote call.
+The service entry point is not yet registered on the public HTTP router; Python
+portal routes remain until that connection and configuration are complete.

@@ -2326,6 +2326,7 @@ fn exercise_conversation_runtime(
     exercise_conversion_rules(db, &runtime, now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
+    exercise_billing_portal(db, &runtime, now);
     exercise_playbook_admission(db, &runtime, now);
     exercise_funnel_state(db, &runtime, now);
     exercise_conversion_stats(db, &runtime, now);
@@ -10431,4 +10432,37 @@ fn exercise_stripe_creation(db:&Database,config:&codetether_api::postgres::usage
     c.batch("UPDATE users SET tenant_id='t2' WHERE id='creation-user'").unwrap();
     assert!(matches!(ops::claim(config,completed(),now),Err(Error::Forbidden)));
     c.batch("DELETE FROM stripe_creation_operations WHERE user_id='creation-user'; DELETE FROM users WHERE id='creation-user'").unwrap();
+}
+
+fn exercise_billing_portal<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{self,Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,billing::stripe_sessions::{Session,Error as RemoteError},postgres::{billing_portal::{create_with,Request},loop_http::Services,execution_claim::Error}};
+    use std::cell::Cell;
+    struct Identity{checks:Cell<usize>,revoke:usize}
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{
+        self.checks.set(self.checks.get()+1);if self.checks.get()==self.revoke{return Err(AccessError::Unauthenticated)}
+        let Value::Object(o)=json::parse(r#"{"user_id":"portal-native","tenant_id":"t1","auth_source":"keycloak","roles":["viewer"],"scopes":[]}"#).unwrap() else{panic!()};Ok(o)
+    }}
+    let services=Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles};
+    let identity=Identity{checks:Cell::new(0),revoke:usize::MAX};
+    let mut c=db.connect();
+    c.batch("INSERT INTO users(id,email,password_hash,tenant_id,status,stripe_customer_id) VALUES ('portal-native','portal@example.invalid','unused','t1','active','cus_portal')").unwrap();
+    let request=|id|Request{operation:id,return_url:"https://app.example/account",allowed_origins:&["https://app.example"]};
+    let sent=Cell::new(0);
+    let response=create_with(&services,&identity,request("portal-native-1"),now,|key,customer,url|{
+        assert_eq!((key,customer,url),("portal-native-1","cus_portal","https://app.example/account"));
+        let mut probe=db.connect();assert_eq!(probe.query("SELECT status FROM stripe_creation_operations WHERE id='portal-native-1'",&[]).unwrap().rows[0][0].as_deref(),Some("running"));
+        sent.set(sent.get()+1);Ok(Session{id:"bps_native".into(),url:"https://billing.stripe.com/test".into()})
+    }).unwrap();assert_eq!(response.id,"bps_native");assert_eq!(sent.get(),1);
+    assert_eq!(create_with(&services,&identity,request("portal-native-1"),now,|_,_,_|panic!("duplicate send")).unwrap().id,"bps_native");
+    assert!(matches!(create_with(&services,&identity,Request{return_url:"https://app.example.evil/account",..request("portal-invalid")},now,|_,_,_|panic!("invalid redirect")),Err(Error::Invalid)));
+    assert!(matches!(create_with(&services,&identity,request("portal-unknown"),now,|_,_,_|Err(RemoteError::OutcomeUnknown)),Err(Error::OutcomeUnknown)));
+    assert!(matches!(create_with(&services,&identity,request("portal-unknown"),now,|_,_,_|panic!("uncertain replay")),Err(Error::Conflict)));
+    let revoked=Identity{checks:Cell::new(0),revoke:2};
+    assert!(matches!(create_with(&services,&revoked,request("portal-revoked"),now,|_,_,_|panic!("revoked before send")),Err(Error::Forbidden)));
+    assert!(matches!(create_with(&services,&identity,request("portal-reassigned"),now,|_,_,_|{
+        let mut probe=db.connect();probe.batch("UPDATE users SET stripe_customer_id='cus_changed' WHERE id='portal-native'").unwrap();
+        Ok(Session{id:"bps_stale".into(),url:"https://billing.stripe.com/stale".into()})
+    }),Err(Error::Conflict)));
+    assert!(matches!(create_with(&services,&identity,request("portal-native-1"),now,|_,_,_|panic!("stale cached result")),Err(Error::Conflict)));
+    c.batch("DELETE FROM stripe_creation_operations WHERE user_id='portal-native'; DELETE FROM users WHERE id='portal-native'").unwrap();
 }
