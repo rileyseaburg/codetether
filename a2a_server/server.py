@@ -720,15 +720,6 @@ class A2AServer:
             self.app.include_router(task_dispatch_router)
             logger.info('Task dispatch API mounted at /v1/tasks')
 
-        # Include crash report ingestion API
-        try:
-            from .crash_reports_api import router as crash_reports_router
-
-            self.app.include_router(crash_reports_router)
-            logger.info('Crash reports API router mounted at /v1/crash-reports')
-        except Exception as e:
-            logger.warning(f'Failed to mount crash reports router: {e}')
-
         # Include cronjobs API for scheduled task management
         try:
             from .cronjobs_api import router as cronjobs_router

@@ -2276,6 +2276,7 @@ fn exercise_conversation_runtime(
     };
     exercise_workflow_monitor(db, &runtime, now);
     exercise_analytics_reports(db, &runtime, now);
+    exercise_crash_reports(db, &runtime, now);
     let loop_identity=Identity(runtime.authentication.user.clone());
     exercise_runtime_loops(db,&mut runtime,&loop_identity,now);
     exercise_runtime_maintenance(db,&mut runtime,&loop_identity);
@@ -8014,4 +8015,59 @@ fn exercise_analytics_reports<A: codetether_api::postgres::conversation_runtime:
     assert_eq!(rolled.rows[0][0].as_deref(), Some("0"));
     connection.batch("ALTER TABLE analytics_conversions DROP CONSTRAINT reject_test_email; DELETE FROM analytics_conversions WHERE event_id IN (SELECT id FROM analytics_events WHERE anonymous_id='report-track');").unwrap();
     connection.batch("DELETE FROM analytics_touchpoints WHERE anonymous_id LIKE 'report-%'; DELETE FROM analytics_events WHERE anonymous_id LIKE 'report-%'; DELETE FROM analytics_identity_map WHERE anonymous_id LIKE 'report-%'; DELETE FROM analytics_funnels WHERE id LIKE 'report-%';").unwrap();
+}
+fn exercise_crash_reports<A: codetether_api::postgres::conversation_runtime::Authenticate>(
+    db: &Database,
+    runtime: &codetether_api::postgres::conversation_runtime::Runtime<A>,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{http::Request, json};
+    let mut request=Request{method:"POST".into(),target:"/v1/crash-reports".into(),headers:vec![],trailers:vec![],body:br#"{"report_id":"native-crash-test","version":"1.0","os":"linux","arch":"x86_64","timestamp":"2026-01-02T03:04:05Z","error":"panic","backtrace":"first\nsecond","context":{"command":"worker"}}"#.to_vec()};
+    let response = runtime.handle(&request, now).unwrap();
+    assert_eq!(response.status, 202);
+    assert_eq!(
+        json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap(),
+        json::parse(r#"{"status":"accepted","persisted":true}"#).unwrap()
+    );
+    let mut connection = db.connect();
+    connection
+        .batch(include_str!("../migrations/045_crash_reports.sql"))
+        .unwrap();
+    let rows=connection.query("SELECT version,os,arch,error,backtrace,context->>'command',(client_ts='2026-01-02T03:04:05Z'::timestamptz)::text FROM crash_reports WHERE report_id='native-crash-test'",&[]).unwrap();
+    assert_eq!(
+        rows.rows,
+        vec![vec![
+            Some("1.0".into()),
+            Some("linux".into()),
+            Some("x86_64".into()),
+            Some("panic".into()),
+            Some("first\nsecond".into()),
+            Some("worker".into()),
+            Some("true".into())
+        ]]
+    );
+    request.body =
+        br#"{"report_id":"native-crash-invalid-time","timestamp":"bad timestamp","context":{}}"#
+            .to_vec();
+    assert_eq!(runtime.handle(&request, now).unwrap().status, 202);
+    let rows=connection.query("SELECT (client_ts IS NULL)::text,(context IS NULL)::text FROM crash_reports WHERE report_id='native-crash-invalid-time'",&[]).unwrap();
+    assert_eq!(
+        rows.rows,
+        vec![vec![Some("true".into()), Some("true".into())]]
+    );
+    // No table creation on requests: unavailability is accurately reported.
+    connection
+        .batch("ALTER TABLE crash_reports RENAME TO crash_reports_test_hidden")
+        .unwrap();
+    let response = runtime.handle(&request, now).unwrap();
+    assert_eq!(response.status, 202);
+    assert_eq!(
+        json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap(),
+        json::parse(r#"{"status":"accepted","persisted":false}"#).unwrap()
+    );
+    connection.batch("ALTER TABLE crash_reports_test_hidden RENAME TO crash_reports; DELETE FROM crash_reports WHERE report_id LIKE 'native-crash-%'").unwrap();
+    request.body = b"[]".to_vec();
+    assert_eq!(runtime.handle(&request, now).unwrap().status, 422);
+    request.method = "GET".into();
+    assert_eq!(runtime.handle(&request, now).unwrap().status, 405);
 }

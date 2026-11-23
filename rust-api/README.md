@@ -1014,3 +1014,14 @@ The page endpoint supplies `page_view` and uses its URL as the landing page.
 User-agent metadata is retained; IP addresses remain unset because the native
 request context does not yet provide a verified client address. Untrusted
 forwarding headers are not treated as client identity. The superseded Python analytics module and server registration are removed.
+
+`POST /v1/crash-reports` now runs in Rust. It remains public best-effort agent
+telemetry: valid reports return HTTP 202 with `status: "accepted"` and an
+accurate `persisted` flag. Storage failure returns `persisted: false`, preserving
+the client contract without exposing database errors. Reports do not grant
+identity or permissions. Migration 045 creates the existing crash-report schema
+at startup and preserves previously stored reports; requests no longer run DDL.
+Payloads are limited to 128 KiB (96 KiB backtraces, 16 KiB error messages,
+1 KiB metadata strings); malformed input returns 422. Invalid client timestamps
+are stored as null, and empty context follows the previous null behavior.
+The Python crash-report module and its server registration have been removed.
