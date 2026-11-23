@@ -2299,6 +2299,7 @@ fn exercise_conversation_runtime(
     };
     exercise_finops_costs(db, &runtime, now);
     exercise_external_ingest(db, &runtime, now);
+    exercise_stripe_meter(db, &runtime.database, now);
     exercise_workflow_monitor(db, &runtime, now);
     exercise_analytics_reports(db, &runtime, now);
     exercise_crash_reports(db, &runtime, now);
@@ -8920,4 +8921,39 @@ fn exercise_external_ingest<A: codetether_api::postgres::conversation_runtime::A
     connection.batch("DELETE FROM tasks WHERE id='signed-view-test'").unwrap();
     assert_eq!(codetether_api::postgres::session_view::handle(&req,&runtime.database,now,Some("test-secret")).status,404);
     connection.batch("DELETE FROM session_messages WHERE session_id IN ('external-ingest-test','other-ingest-test'); DELETE FROM sessions WHERE id IN ('external-ingest-test','other-ingest-test')").unwrap();
+}
+
+fn exercise_stripe_meter(
+    db: &Database,
+    database: &codetether_api::postgres::usage::Config,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::postgres::stripe_meter::{prepare,Error};
+    let mut connection=db.connect();
+    connection.batch("UPDATE tenants SET billing_model='metered',stripe_customer_id='cus_original' WHERE id='t1';").unwrap();
+    connection.query("INSERT INTO token_usage(tenant_id,provider,model,cost_micro_cents,created_at,stripe_reported) VALUES ('t1','meter-test','fractional',12345,$1::timestamptz,FALSE),('t1','meter-test','tiny',1,$1::timestamptz,FALSE),('t1','meter-test','zero',0,$1::timestamptz,FALSE),('t1','meter-test','reported',100,$1::timestamptz,TRUE),('t1','meter-test','old',100,$1::timestamptz-INTERVAL '36 days',FALSE),('t1','meter-test','future',100,$1::timestamptz+INTERVAL '1 hour',FALSE),('t2','meter-test','foreign',100,$1::timestamptz,FALSE)",&[Some(&now.isoformat())]).unwrap();
+    assert_eq!(prepare(database,"t1","tokens",now,0),Err(Error::Invalid));
+    assert_eq!(prepare(database,"t1","",now,100),Err(Error::Invalid));
+    assert_eq!(prepare(database,"missing","tokens",now,100),Err(Error::Invalid));
+    assert_eq!(prepare(database,"t1","tokens",now,1),Ok(1));
+    assert_eq!(prepare(database,"t1","tokens",now,100),Ok(3));
+    let sql="SELECT o.id::text,u.model,o.customer_id,o.event_name,o.micro_cents::text,o.event_timestamp::text,o.state FROM stripe_meter_outbox o JOIN token_usage u ON u.id=o.usage_id WHERE u.provider='meter-test' ORDER BY u.model";
+    let original=connection.query(sql,&[]).unwrap().rows;
+    assert_eq!(original.len(),4);
+    for row in &original {
+        assert_eq!(row[2].as_deref(),Some("cus_original"));
+        assert_eq!(row[3].as_deref(),Some("tokens"));
+        let model=row[1].as_deref().unwrap();
+        assert_eq!(row[6].as_deref(),Some(if model=="old"||model=="future"{"reconcile"}else{"prepared"}));
+        if model=="fractional" { assert_eq!(row[4].as_deref(),Some("12345")); }
+        if model=="tiny" { assert_eq!(row[4].as_deref(),Some("1")); }
+    }
+    connection.batch("UPDATE tenants SET stripe_customer_id='cus_changed' WHERE id='t1';").unwrap();
+    assert_eq!(prepare(database,"t1","changed_meter",now,100),Ok(0));
+    connection.batch(include_str!("../migrations/046_stripe_meter_outbox.sql")).unwrap();
+    assert_eq!(connection.query(sql,&[]).unwrap().rows,original);
+    assert_eq!(connection.query("SELECT count(*)::text FROM token_usage WHERE provider='meter-test' AND stripe_reported=TRUE",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    connection.batch("UPDATE tenants SET billing_model='subscription' WHERE id='t1'; INSERT INTO token_usage(tenant_id,provider,model,cost_micro_cents) VALUES ('t1','meter-test','subscription',100);").unwrap();
+    assert_eq!(prepare(database,"t1","tokens",now,100),Ok(0));
+    connection.batch("DELETE FROM stripe_meter_outbox WHERE usage_id IN (SELECT id FROM token_usage WHERE provider='meter-test'); DELETE FROM token_usage WHERE provider='meter-test'; UPDATE tenants SET billing_model='subscription',stripe_customer_id=NULL WHERE id='t1';").unwrap();
 }

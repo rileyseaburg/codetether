@@ -1297,7 +1297,7 @@ validated. Successful responses must echo the event, identifier, timestamp,
 customer, and value. Acceptance acknowledges ingestion, not final invoicing.
 There are no internal retries; uncertain results require caller reconciliation.
 
-This module is not yet a live reporter. Durable batch allocation, customer/meter
+This module is not yet a live reporter. Customer/meter
 configuration, bounded retry/reconciliation policy, scheduling, and verified
 TLS transport remain to wire. The legacy Python Stripe reporter remains until
 that replacement is complete. Do not assume indefinite deduplication: Stripe
@@ -1307,3 +1307,11 @@ Verified against Stripe's official documentation on 2026-11-23:
 - [Create meter event](https://docs.stripe.com/api/billing/meter-event/create)
 - [Record usage, including decimal values and asynchronous processing](https://docs.stripe.com/billing/subscriptions/usage-based/recording-usage-api)
 - [Removal of legacy UsageRecords APIs](https://docs.stripe.com/changelog/basil/2025-03-31/deprecate-legacy-usage-based-billing)
+
+`postgres::stripe_meter::prepare` now persists one immutable outbox event per
+positive, unreported usage record for a metered tenant. Migration 046 gives each
+event a stable UUID and freezes its customer, meter name, exact micro-cent value,
+and usage timestamp. Repeated preparation skips existing events, even if customer
+or meter configuration changes. Records outside the submission timestamp window
+are retained for reconciliation. Preparation does not call Stripe or mark usage
+reported; dispatch and acceptance handling remain to implement.
