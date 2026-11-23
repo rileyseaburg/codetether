@@ -72,8 +72,17 @@ uncertain writes; retrying relists before appending. This is the publication
 core. `forgejo::client::Client` supplies a fixed loopback HTTP transport with
 explicit token authentication, encoded repository paths, bounded responses, and
 validated append receipts. Redirects and visibly partial event lists fail. It
-does not read destinations or credentials from task metadata. Remote HTTPS and
-runtime wiring remain unfinished.
+does not read destinations or credentials from task metadata.
+`Runtime::publish_forgejo_transcript` accepts a trusted task/repository binding
+and signed service credential, verifies tenant ownership, and rechecks identity
+and OPA task/session read permissions before each remote request. It publishes
+a consistent database snapshot in pages of up to 100 messages and 512 KiB,
+rejecting oversized messages without skipping them. Snapshot reads do not block
+workers; current task/session ownership is rechecked before every remote call.
+A 30-second job budget is checked between requests; each in-flight request
+retains its own 30-second transport deadline.
+Automatic scheduling, trusted binding provisioning, remote HTTPS, and task
+lifecycle updates remain unfinished.
 Remote Forgejo transcript publication is not connected yet, so the Python
 output implementation remains until that replacement is verified.
 

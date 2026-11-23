@@ -112,3 +112,32 @@ fn application_host_rejects_public_cleartext_listener() {
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
     assert!(dropped.load(Ordering::SeqCst));
 }
+
+#[test]
+fn forgejo_publication_authenticates_before_storage_or_remote_access() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let runtime = runtime(calls.clone(), Arc::new(AtomicBool::new(false)));
+    let request = Request {
+        method: "POST".into(),
+        target: "/internal".into(),
+        headers: vec![],
+        trailers: vec![],
+        body: vec![],
+    };
+    let binding = codetether_api::postgres::forgejo_transcript::Binding {
+        tenant: "tenant",
+        task: "task",
+        repository: "owner/repo",
+        remote_task: 1,
+    };
+    assert_eq!(
+        runtime.publish_forgejo_transcript(
+            &binding,
+            "127.0.0.1:1".parse().unwrap(),
+            "synthetic-token",
+            &request
+        ),
+        Err(codetether_api::postgres::forgejo_transcript::Error::Forbidden)
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}

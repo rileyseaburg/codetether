@@ -482,3 +482,5 @@ pub mod task_output_http;
 pub mod task_output_stream;
 
 mod output_transcript;
+pub mod forgejo_transcript;
+mod forgejo_runtime;

@@ -6838,3 +6838,58 @@ fn output_transcripts_are_atomic_and_tenant_bound() {
     append("ordinary",None).unwrap();
     assert_eq!(setup.query("SELECT count(*)::text FROM session_messages",&[]).unwrap().rows[0][0].as_deref(),Some("8"));
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; authorized Forgejo publication"]
+fn forgejo_publication_pages_and_rechecks_authority() {
+    use codetether_api::{forgejo::{events::Event,publisher::{self,Existing,Transport}},postgres::{forgejo_transcript::{self,Binding,Error},usage}};
+    struct Remote { events:Vec<Event>, calls:usize, mutator:Option<Session> }
+    impl Transport for Remote {
+        fn list(&mut self)->Result<Vec<Existing>,publisher::Error> {
+            self.calls+=1;
+            Ok(self.events.iter().enumerate().map(|(i,e)|Existing{sequence:i as u64+1,external_id:e.external_id().into()}).collect())
+        }
+        fn append(&mut self,_:u64,e:&Event)->Result<(),publisher::Error> {self.calls+=1;self.events.push(e.clone());
+            if let Some(mut conn)=self.mutator.take() {conn.batch(r#"UPDATE tasks SET metadata=jsonb_set(metadata,'{session_id}','"other"') WHERE id='task';"#).unwrap();}
+            Ok(())}
+    }
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut setup=db.connect();
+    setup.batch(r#"INSERT INTO tenants(id,realm_name) VALUES ('t','test'),('foreign','foreign');
+        INSERT INTO sessions(id,tenant_id) VALUES ('session','t'),('other','foreign');
+        INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES ('task','t','Publish','Prompt','completed','{"source":"forgejo-webhook","repo":"owner/repo","forgejo_agent_task_id":7,"session_id":"session"}');
+        INSERT INTO session_messages(id,session_id,role,content,created_at)
+        SELECT lpad(n::text,3,'0'),'session','assistant','message '||n::text,'2026-01-01'::timestamptz FROM generate_series(1,105) n;"#).unwrap();
+    let binding=Binding{tenant:"t",task:"task",repository:"owner/repo",remote_task:7};
+    let mut remote=Remote{events:vec![],calls:0,mutator:None};
+    let wrong=Binding{tenant:"t",task:"task",repository:"wrong/repo",remote_task:7};
+    assert_eq!(forgejo_transcript::publish(&config,&wrong,&mut remote,|_,_|Ok(())),Err(Error::Forbidden));
+    assert_eq!(remote.calls,0);
+    let foreign=Binding{tenant:"foreign",task:"task",repository:"owner/repo",remote_task:7};
+    assert_eq!(forgejo_transcript::publish(&config,&foreign,&mut remote,|_,_|Ok(())),Err(Error::Forbidden));
+    assert_eq!(remote.calls,0);
+    let mut checks=0;
+    assert_eq!(forgejo_transcript::publish(&config,&binding,&mut remote,|action,resource| {
+        assert!(matches!(action,"tasks:read"|"sessions:read"));
+        assert_eq!(resource.get("tenant_id"),Some(&codetether_api::json::Value::String("t".into())));
+        checks+=1;if checks>6 {Err(Error::Forbidden)}else{Ok(())}
+    }),Err(Error::Forbidden));
+    assert_eq!(remote.events.len(),1);
+    assert_eq!(forgejo_transcript::publish(&config,&binding,&mut remote,|_,_|Ok(())),Ok(104));
+    assert_eq!(remote.events.len(),105);
+    assert_eq!(forgejo_transcript::publish(&config,&binding,&mut remote,|_,_|Ok(())),Ok(0));
+    // A concurrent ownership change is not blocked by snapshot reads and is
+    // observed before the next remote append, rather than hidden by the snapshot.
+    let mut moved=Remote{events:vec![],calls:0,mutator:Some(db.connect())};
+    assert_eq!(forgejo_transcript::publish(&config,&binding,&mut moved,|_,_|Ok(())),Err(Error::Forbidden));
+    assert_eq!(moved.events.len(),1);
+    setup.batch("UPDATE tasks SET metadata=jsonb_set(metadata,'{session_id}','\"other\"') WHERE id='task';").unwrap();
+    let calls=remote.calls;
+    assert_eq!(forgejo_transcript::publish(&config,&binding,&mut remote,|_,_|Ok(())),Err(Error::Forbidden));
+    assert_eq!(remote.calls,calls);
+    setup.batch("UPDATE tasks SET metadata=jsonb_set(metadata,'{session_id}','\"session\"') WHERE id='task'; INSERT INTO session_messages(id,session_id,content,created_at) VALUES ('huge','session',repeat('x',600000),'2026-02-01');").unwrap();
+    assert_eq!(forgejo_transcript::publish(&config,&binding,&mut remote,|_,_|Ok(())),Err(Error::Invalid));
+    assert_eq!(remote.events.len(),105);
+}
