@@ -25,15 +25,17 @@ pub fn handle(
     request: &Request,
     identity: &impl IdentityVerifier,
     services: Services<'_>,
+    now: &crate::timestamp::Timestamp,
 ) -> Option<Response> {
     let id = route(request.path())?;
-    Some(read(request, identity, services, id.as_deref()))
+    Some(read(request, identity, services, id.as_deref(), now))
 }
 fn read(
     request: &Request,
     identity: &impl IdentityVerifier,
     services: Services<'_>,
     id: Option<&str>,
+    now: &crate::timestamp::Timestamp,
 ) -> Response {
     let user = match identity.verify() {
         Ok(user) => user,
@@ -47,7 +49,11 @@ fn read(
     };
     let input = match build_input(
         &user,
-        "workers:read",
+        match request.method.as_str() {
+            "GET" => "workers:read",
+            "DELETE" => "workers:delete",
+            _ => "workers:write",
+        },
         &Object::from([
             ("tenant_id".into(), Value::String(tenant.clone())),
             ("type".into(), Value::String("worker_profile".into())),
@@ -62,9 +68,22 @@ fn read(
         Ok(false) => return failure(403, "forbidden"),
         Err(_) => return failure(503, "policy_unavailable"),
     }
+    if (request.method == "POST" && id.is_none())
+        || (matches!(request.method.as_str(), "PATCH" | "DELETE") && id.is_some())
+    {
+        return super::profile_mutation::handle(request, &user, services, id, now);
+    }
     if request.method != "GET" {
         let mut response = failure(405, "method_not_allowed");
-        response.headers.push(("Allow".into(), "GET".into()));
+        response.headers.push((
+            "Allow".into(),
+            if id.is_some() {
+                "GET, PATCH, DELETE"
+            } else {
+                "GET, POST"
+            }
+            .into(),
+        ));
         return response;
     }
     let filter = match Filter::parse(request, id.is_some()) {

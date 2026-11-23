@@ -143,7 +143,7 @@ impl<A: Authenticate> Runtime<A> {
         if profiles {
             return super::profile_http::handle(request, &identity, super::loop_http::Services {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
-            });
+            }, now);
         }
         if rules {
             return super::rule_http::handle(request,&identity,super::loop_http::Services {

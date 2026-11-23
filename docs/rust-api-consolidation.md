@@ -32,8 +32,23 @@ capabilities and allowed tools remain typed. SQL caps each selected page at
 oversized profiles/pages return 413 rather than being truncated.
 
 PostgreSQL HTTP coverage checks anonymous access, tenant visibility, ID/slug
-lookup, pagination, filter validation, and response bounds. Profile creation,
-editing, deletion, worker assignment, and standalone startup remain unfinished.
+lookup, pagination, filter validation, and response bounds.
+
+Persona writes now support POST collection, PATCH by ID, and DELETE by ID.
+They require workers:write or workers:delete; ownership comes from the verified
+identity and builtins cannot be edited or deleted. IDs, tenant/user ownership,
+and builtin flags cannot be set through the request body. Slugs are bounded
+lowercase letters/digits/dashes/underscores. Capabilities and access-scope fields
+accept bounded string arrays; nullable model references and access scopes can
+be explicitly cleared. Existing database defaults initialize omitted fields.
+
+Writes use bound values and whitelisted column names, lock existing custom
+profiles by tenant, and confirm commit before returning success. Global slug
+conflicts return 409. Uncertain commits retain the profile ID. Response limits
+are checked before commit so an oversized updated profile is rolled back.
+The integration test covers creation defaults, field validation, protected
+profiles, slug conflicts, nullable patches, and deferred create/update/delete
+failures. Worker assignment and standalone startup remain unfinished.
 
 ## Measured health metrics (2026-11-23)
 

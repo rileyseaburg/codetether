@@ -4506,6 +4506,7 @@ fn exercise_loop_http(db: &Database, address: std::net::SocketAddr) {
     exercise_rule_reads(db,address);
     exercise_rule_mutations(db,address);
     exercise_profile_reads(db,address);
+    exercise_profile_writes(db,address);
 
 }
 
@@ -5528,7 +5529,7 @@ fn exercise_profile_reads(db:&Database,address:std::net::SocketAddr) {
         ('catalog-foreign','catalog-foreign-slug','000 Foreign builtin','t2',true,'[]','[]'),
         ('catalog-orphan','catalog-orphan-slug','Orphan',NULL,false,'[]','[]');"#).unwrap();
     assert_eq!(LocalClient::new(address,Duration::from_secs(5)).unwrap().get_json(path).unwrap().status,401);
-    assert_eq!(client.post_json(path,b"{}").unwrap().status,405);
+    assert_eq!(client.post_json(path,b"{}").unwrap().status,422);
     for query in ["tenant_id=t2","user_id=other","limit=0","limit=201","offset=-1","offset=2147483648","builtin_only=yes","builtin_only=true&builtin_only=false"] {
         assert_eq!(client.get_json(&format!("{path}?{query}")).unwrap().status,422,"{query}");
     }
@@ -5568,4 +5569,70 @@ fn exercise_profile_reads(db:&Database,address:std::net::SocketAddr) {
     assert_eq!(client.get_json(path).unwrap().status,413);
     assert_eq!(client.get_json(&format!("{path}?limit=1")).unwrap().status,200);
     probe.batch("DELETE FROM worker_profiles WHERE id LIKE 'catalog-%';").unwrap();
+}
+
+fn exercise_profile_writes(db:&Database,address:std::net::SocketAddr) {
+    use codetether_api::{http::client::read_response,json::{self,Value}};
+    use std::io::{Write,BufReader};
+    let path="/v1/agent/worker-profiles";
+    let send=|method:&str,path:&str,body:&str| {
+        let mut socket=std::net::TcpStream::connect(address).unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(socket,"{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer synthetic-test-credential\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        read_response(&mut BufReader::new(socket)).unwrap()
+    };
+    for body in [r#"{}"#,r#"{"slug":"test"}"#,r#"{"slug":"Bad Slug","name":"Test"}"#,
+        r#"{"slug":"test","name":"Test","tenant_id":"t2"}"#,r#"{"slug":"test","name":"Test","is_builtin":true}"#,
+        r#"{"slug":"test","name":"Test","default_capabilities":[1]}"#,r#"{"slug":"test","name":"Test","default_model_tier":"unknown"}"#] {
+        assert_eq!(send("POST",path,body).status,422,"{body}");
+    }
+    let body=r#"{"slug":"write-custom","name":"Custom","default_model_ref":"provider:model","allowed_tools":["read"],"allowed_paths":["/test"],"allowed_namespaces":["dev"]}"#;
+    let created=send("POST",path,body);
+    assert_eq!(created.status,201);
+    let Value::Object(created)=json::parse(std::str::from_utf8(&created.body).unwrap()).unwrap() else {panic!("profile");};
+    let Value::String(id)=&created["id"] else {panic!("id");};
+    let detail=format!("{path}/{id}");
+    assert_eq!(created["tenant_id"],Value::String("t1".into()));
+    assert!(matches!(&created["user_id"],Value::String(s) if !s.is_empty()));
+    assert_eq!(created["is_builtin"],Value::Bool(false));
+    assert_eq!(created["default_capabilities"],Value::Array(vec![]));
+    assert_eq!(send("POST",path,body).status,409);
+    let mut probe=db.connect();
+    probe.batch("INSERT INTO worker_profiles(id,slug,name,tenant_id,is_builtin) VALUES ('write-builtin','write-builtin','Builtin',NULL,true),('write-foreign','write-foreign','Foreign','t2',false);").unwrap();
+    for protected in ["write-builtin","write-foreign","missing"] {
+        assert_eq!(send("PATCH",&format!("{path}/{protected}"),r#"{"name":"Changed"}"#).status,404);
+        assert_eq!(send("DELETE",&format!("{path}/{protected}"),"").status,404);
+    }
+    assert_eq!(send("PATCH",&detail,r#"{"slug":"write-builtin"}"#).status,409);
+    assert_eq!(send("PATCH",&detail,r#"{"is_builtin":true}"#).status,422);
+    assert_eq!(send("PATCH",&detail,r#"{}"#).status,422);
+    assert_eq!(send("PATCH",&detail,r#"{"allowed_tools":"*"}"#).status,422);
+    let patched=send("PATCH",&detail,r##"{"slug":"write-renamed","name":"Renamed","description":"Description","system_prompt":"Instructions","default_capabilities":["build"],"default_model_tier":"heavy","default_model_ref":null,"allowed_tools":[],"allowed_paths":null,"allowed_namespaces":["test"],"default_agent_type":"plan","icon":"X","color":"#123456"}"##);
+    assert_eq!(patched.status,200);
+    let Value::Object(patched)=json::parse(std::str::from_utf8(&patched.body).unwrap()).unwrap() else {panic!("profile");};
+    assert_eq!(patched["name"],Value::String("Renamed".into()));
+    assert_eq!(patched["default_model_ref"],Value::Null);
+    assert_eq!(patched["allowed_paths"],Value::Null);
+    assert_eq!(patched["allowed_tools"],Value::Array(vec![]));
+    assert_eq!(send("GET",&format!("{path}/write-renamed"),"").status,200);
+    probe.query("UPDATE worker_profiles SET system_prompt=repeat('x',1100000) WHERE id=$1",&[Some(id)]).unwrap();
+    assert_eq!(send("PATCH",&detail,r#"{"name":"Oversized rollback"}"#).status,413);
+    assert_eq!(probe.query("SELECT name FROM worker_profiles WHERE id=$1",&[Some(id)]).unwrap().rows,vec![vec![Some("Renamed".into())]]);
+    probe.query("UPDATE worker_profiles SET system_prompt='Reset' WHERE id=$1",&[Some(id)]).unwrap();
+    probe.batch("CREATE FUNCTION reject_profile_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER reject_profile_write AFTER INSERT OR UPDATE OR DELETE ON worker_profiles DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_profile_write();").unwrap();
+    let failed=send("PATCH",&detail,r#"{"name":"Rollback"}"#);
+    assert_eq!(failed.status,503);
+    let Value::Object(failed)=json::parse(std::str::from_utf8(&failed.body).unwrap()).unwrap() else {panic!("error");};
+    assert_eq!(failed["profile_id"],Value::String(id.clone()));
+    assert_eq!(send("DELETE",&detail,"").status,503);
+    let failed=send("POST",path,r#"{"slug":"write-rollback","name":"Rollback"}"#);
+    assert_eq!(failed.status,503);
+    assert_eq!(probe.query("SELECT name FROM worker_profiles WHERE id=$1",&[Some(id)]).unwrap().rows,vec![vec![Some("Renamed".into())]]);
+    assert_eq!(probe.query("SELECT count(*)::text FROM worker_profiles WHERE slug='write-rollback'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    probe.batch("DROP TRIGGER reject_profile_write ON worker_profiles; DROP FUNCTION reject_profile_write();").unwrap();
+    probe.query("UPDATE worker_profiles SET system_prompt=repeat('x',1100000) WHERE id=$1",&[Some(id)]).unwrap();
+    assert_eq!(send("DELETE",&detail,"").status,200);
+    assert_eq!(send("GET",&detail,"").status,404);
+    assert_eq!(send("DELETE",&detail,"").status,404);
+    probe.batch("DELETE FROM worker_profiles WHERE id IN ('write-builtin','write-foreign');").unwrap();
 }
