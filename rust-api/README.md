@@ -385,6 +385,12 @@ sections retain their display limits, with byte-bounded UTF-8 output accepted
 by the transport. Malformed object-valued display fields are omitted rather
 than stringified into public output. The caller must supply trusted routing
 metadata and persist/authorize the publication separately.
+`github::check_plan` maps task lifecycle states and trusted admission metadata
+into publication values, including validated commit precedence, canonical
+repository/PR/issue links, and UTC timestamps. It connects the output renderer
+to the transport without reading task-embedded routing metadata. The transport
+accepts these lifecycle fields and rejects malformed timestamps or links outside
+the configured repository. Durable scheduling and publication hooks remain pending.
 
 ## Agent provenance verifier
 

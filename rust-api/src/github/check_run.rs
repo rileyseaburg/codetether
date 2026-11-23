@@ -55,6 +55,9 @@ pub struct Check<'a> {
     pub title: &'a str,
     pub summary: &'a str,
     pub text: &'a str,
+    pub details_url: Option<&'a str>,
+    pub started_at: Option<&'a str>,
+    pub completed_at: Option<&'a str>,
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -93,6 +96,30 @@ impl Client {
                 .all(|b| b.is_ascii_alphanumeric() || b == b'-')
             || existing.is_some_and(|id| id == 0 || id > i64::MAX as u64)
         {
+            return Err(Error::Invalid);
+        }
+        for time in [check.started_at, check.completed_at].into_iter().flatten() {
+            if crate::timestamp::ProtoTimestamp::parse(time).is_err() {
+                return Err(Error::Invalid);
+            }
+        }
+        if check.completed_at.is_some() && !matches!(check.state, State::Completed(_)) {
+            return Err(Error::Invalid);
+        }
+        if check.details_url.is_some_and(|url| {
+            let root = format!("https://github.com/{}", self.repository);
+            url != root
+                && !["/pull/", "/issues/"].iter().any(|path| {
+                    url.strip_prefix(&format!("{root}{path}"))
+                        .is_some_and(|number| {
+                            !number.is_empty()
+                                && number.bytes().all(|b| b.is_ascii_digit())
+                                && number
+                                    .parse::<u64>()
+                                    .is_ok_and(|n| n > 0 && n <= i64::MAX as u64)
+                        })
+                })
+        }) {
             return Err(Error::Invalid);
         }
         let path = existing.map_or_else(
@@ -140,6 +167,15 @@ impl Client {
         }
         if matches!(check.state, State::Completed(_)) {
             payload.insert("conclusion".into(), check.state.conclusion());
+        }
+        for (key, value) in [
+            ("details_url", check.details_url),
+            ("started_at", check.started_at),
+            ("completed_at", check.completed_at),
+        ] {
+            if let Some(value) = value {
+                payload.insert(key.into(), Value::String(value.into()));
+            }
         }
         let body = json::encode(&Value::Object(payload));
         authorize()?;
@@ -226,6 +262,9 @@ mod tests {
             title: "Review",
             summary: "Validated café",
             text: "Evidence",
+            details_url: Some("https://github.com/owner/repo/pull/42"),
+            started_at: None,
+            completed_at: matches!(state, State::Completed(_)).then_some("2026-11-23T00:00:00Z"),
         }
     }
     fn response(state: State) -> String {
@@ -306,6 +345,20 @@ mod tests {
                     else {
                         panic!()
                     };
+                    assert_eq!(
+                        payload["details_url"],
+                        Value::String("https://github.com/owner/repo/pull/42".into())
+                    );
+                    assert_eq!(
+                        payload
+                            .get("completed_at")
+                            .and_then(|v| if let Value::String(s) = v {
+                                Some(s.as_str())
+                            } else {
+                                None
+                            }),
+                        matches!(state, State::Completed(_)).then_some("2026-11-23T00:00:00Z")
+                    );
                     assert_eq!(payload.contains_key("head_sha"), method == "POST");
                     assert_eq!(payload["external_id"], Value::String("task-1".into()));
                     assert_eq!(payload["status"], Value::String(state.status().into()));
