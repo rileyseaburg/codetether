@@ -5723,3 +5723,15 @@ worker reads retain their 4,096-row bound and the combined encoded result is
 limited to 900,000 bytes. Missing configuration, unavailable dependencies, and
 oversized results fail explicitly rather than returning a partial list. The
 Python combined-discovery adapter and tool registration are removed.
+
+MCP task reads and cancellation now use the native `get_task`, `list_tasks`,
+and `cancel_task` handlers exclusively; the Python tool definitions and
+dispatch branches are removed. Native results expose execution records under
+`structuredContent.task` or `structuredContent.tasks`. Reads enforce tenant
+and resource authorization; cancellation accepts pending or assigned tasks and
+rejects running or terminal tasks. Listing validates filters, orders by priority
+and creation time, and reports truncation at 1,000 authorized records.
+
+The Python REST read aliases under `/mcp/v1/tasks` still depend on the
+remaining private read helpers. Those helpers stay until the REST aliases are
+replaced; the unused Python cancellation helper is deleted.

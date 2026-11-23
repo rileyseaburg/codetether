@@ -343,58 +343,6 @@ class MCPHTTPServer:
                 },
             },
             {
-                'name': 'get_task',
-                'description': 'Get the current status and details of a specific task by its ID. Returns: task_id, title, description, status (pending/working/completed/failed/cancelled), created_at, and updated_at timestamps.',
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'task_id': {
-                            'type': 'string',
-                            'description': 'The ID of the task to retrieve',
-                        }
-                    },
-                    'required': ['task_id'],
-                },
-            },
-            {
-                'name': 'list_tasks',
-                'description': 'List all tasks in the queue, optionally filtered by status. Returns an array of tasks with their IDs, titles, statuses, and timestamps. Use to monitor queue state or find pending tasks to work on.',
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'status': {
-                            'type': 'string',
-                            'enum': [
-                                'pending',
-                                'working',
-                                'completed',
-                                'failed',
-                                'cancelled',
-                            ],
-                            'description': 'Filter tasks by status',
-                        },
-                        'codebase_id': {
-                            'type': 'string',
-                            'description': 'Filter by codebase ID',
-                        },
-                    },
-                },
-            },
-            {
-                'name': 'cancel_task',
-                'description': "Cancel a task by its ID. Only pending or working tasks can be cancelled. Returns the updated task with status set to 'cancelled'.",
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'task_id': {
-                            'type': 'string',
-                            'description': 'The ID of the task to cancel',
-                        }
-                    },
-                    'required': ['task_id'],
-                },
-            },
-            {
                 'name': 'get_messages',
                 'description': 'Retrieve conversation history from the monitoring system. Filter by conversation_id to get a specific thread. Returns messages with: id, timestamp, type (human/agent), agent_name, content, and metadata. Use to review past interactions.',
                 'inputSchema': {
@@ -888,20 +836,6 @@ class MCPHTTPServer:
 
             elif tool_name == 'create_task':
                 return await self._create_task(arguments)
-
-            elif tool_name == 'get_task':
-                return await self._get_task(arguments)
-
-            elif tool_name == 'list_tasks':
-                return await self._list_tasks(arguments)
-
-            elif tool_name == 'cancel_task':
-                return await self._cancel_task(arguments)
-
-
-
-
-
 
             elif tool_name == 'get_messages':
                 return await self._get_messages(arguments)
@@ -1754,25 +1688,6 @@ class MCPHTTPServer:
                 for task in tasks
             ],
             'count': len(tasks),
-        }
-
-    async def _cancel_task(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """Cancel a task."""
-        task_id = args.get('task_id')
-
-        bridge = get_agent_bridge()
-        if bridge is None:
-            return {'error': 'Agent bridge not available'}
-
-        success = await bridge.cancel_task(task_id)
-        if not success:
-            return {'error': f'Task {task_id} not found or cannot be cancelled'}
-
-        task = await bridge.get_task(task_id)
-        return {
-            'success': True,
-            'task_id': task_id,
-            'status': 'cancelled',
         }
 
     async def _get_current_codebase(self) -> Dict[str, Any]:
