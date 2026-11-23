@@ -1362,3 +1362,13 @@ workspace and health-check references, event/cron/threshold configuration, and
 cron time zones. PostgreSQL integration coverage exercises these HTTP routes,
 foreign-tenant denial, pagination, validation, and transaction rollback. Python
 proactive status, loop, marketing, and audit endpoints still remain to retire.
+
+The Python perpetual-loop CRUD, iteration-history, and autonomous-decision
+listing routes and their model-only tests have now been retired. Rust owns these
+seven routes, including tenant-scoped history, pause/resume/stop, configuration
+updates, and transactional deletion of iterations while preserving their tasks.
+Creating a loop requires an accessible workspace (`workspace_id` or the legacy
+`codebase_id` alias) and an accessible persona; unscoped loop creation is rejected.
+The existing PostgreSQL HTTP integration suite covers these operations, ownership
+checks, stable pagination, payload limits, and rollback on commit failures.
+Python's remaining proactive module contains only status and marketing routes.
