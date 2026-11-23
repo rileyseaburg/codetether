@@ -799,3 +799,4 @@ pub mod forgejo_review_inbox;
 pub mod forgejo_webhook;
 pub mod forgejo_enrollments;
 pub mod forgejo_review_consume;
+pub mod forgejo_execution_ownership;

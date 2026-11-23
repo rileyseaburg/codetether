@@ -14749,3 +14749,49 @@ fn forgejo_review_events_signal_retry_atomically() {
         assert_eq!(c.query("SELECT count(*)::text FROM forgejo_owner_retries",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     }
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; native issue ownership"]
+fn forgejo_issue_ownership_coordinates_legacy_locks_and_supersession() {
+    use codetether_api::postgres::{forgejo_execution_ownership::{self as ownership,Scope},usage,execution_claim::Error};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch("CREATE TABLE ownership_effects(value TEXT)").unwrap();
+    let scope=Scope{repository:"org/repo",issue:3,native_task:7,api_base:"https://forgejo.example/",attempt:2};
+    // The Python path holds a session lock. Native transaction locks must conflict
+    // with that exact key, including canonical trailing-slash handling.
+    let mut legacy=db.connect();
+    legacy.query("SELECT pg_advisory_lock(hashtextextended($1,0))",&[Some("forgejo-inbox:https://forgejo.example:org/repo:3")]).unwrap();
+    assert!(matches!(ownership::run(&config,&scope,||Ok(()),|_|Ok(())),Err(Error::Conflict)));
+    let independent=Scope{issue:4,..scope};
+    ownership::run(&config,&independent,||Ok(()),|_|Ok(())).unwrap();
+    drop(legacy);
+    let mut checks=0;
+    assert!(matches!(ownership::run(&config,&scope,||{checks+=1;if checks==3 {Err(Error::Forbidden)}else{Ok(())}},|tx|{
+        tx.query("INSERT INTO ownership_effects VALUES('rollback')",&[]).map_err(|_|Error::Unavailable)?;
+        Ok(())
+    }),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM ownership_effects",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    ownership::run(&config,&scope,||Ok(()),|tx|{
+        tx.query("INSERT INTO ownership_effects VALUES('committed')",&[]).map_err(|_|Error::Unavailable)?;
+        Ok(())
+    }).unwrap();
+    assert_eq!(c.query("SELECT value FROM ownership_effects",&[]).unwrap().rows,vec![vec![Some("committed".into())]]);
+    c.batch(r#"INSERT INTO forgejo_webhook_inbox(delivery_id,event,context,api_base,native_task_id,received_at) VALUES
+        ('a','issue_comment','{"repo":"org/repo","number":3,"actionable":true}','https://forgejo.example',7,'2026-01-01T00:00:00Z'),
+        ('other-issue','issue_comment','{"repo":"org/repo","number":4,"actionable":true}','https://forgejo.example',8,'2026-01-02T00:00:00Z'),
+        ('not-actionable','issue_comment','{"repo":"org/repo","number":3,"actionable":false}','https://forgejo.example',9,'2026-01-02T00:00:00Z');"#).unwrap();
+    ownership::run(&config,&scope,||Ok(()),|_|Ok(())).unwrap();
+    c.batch(r#"INSERT INTO forgejo_webhook_inbox(delivery_id,event,context,api_base,native_task_id,received_at) VALUES
+        ('z','issue_comment','{"repo":"org/repo","number":3,"actionable":true}','https://forgejo.example',10,'2026-01-01T00:00:00Z')"#).unwrap();
+    assert!(matches!(ownership::run(&config,&scope,||Ok(()),|_|Ok(())),Err(Error::Conflict)));
+    let first=Scope{attempt:1,..scope};
+    ownership::run(&config,&first,||Ok(()),|_|Ok(())).unwrap();
+    // Missing own receipt cannot bypass an already queued actionable request.
+    let missing=Scope{native_task:11,..scope};
+    assert!(matches!(ownership::run(&config,&missing,||Ok(()),|_|Ok(())),Err(Error::Conflict)));
+    c.batch("DELETE FROM forgejo_webhook_inbox WHERE delivery_id='z'").unwrap();
+    ownership::run(&config,&scope,||Ok(()),|_|Ok(())).unwrap();
+}

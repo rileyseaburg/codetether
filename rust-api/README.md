@@ -4149,3 +4149,20 @@ checks its managed source and tenant binding.
 This observation does not acquire native execution ownership and is not a
 dispatch receipt. Recovery admission must still acquire ownership and revalidate
 the observations before committing a coding task.
+
+Native recovery admission now has a transactional issue-ownership helper,
+`forgejo_execution_ownership::run`. It uses the existing
+`forgejo-inbox:{api_base}:{repository}:{issue}` PostgreSQL advisory-lock key.
+The transaction lock conflicts with the Python inbox's session lock, and is
+released by commit, rollback, or connection loss. Admission effects must use
+the supplied connection; external dispatch happens only after confirmed commit.
+
+For retries after the first attempt, the helper rejects requests superseded by
+a newer actionable native inbox receipt. Ordering retains the existing
+`received_at, delivery_id` tie-break, and an absent own receipt cannot bypass a
+newer actionable request. Authorization and pause checks remain mandatory
+callbacks before locking, before admission, and before commit.
+
+Migration 098 preserves the native issue inbox schema previously created lazily
+by Python. This helper does not yet connect the recovery planner to task/run
+admission or replace the Python ownership call sites.
