@@ -524,3 +524,5 @@ pub mod analytics_identity;
 pub mod analytics_track;
 
 pub mod crash_reports;
+
+pub mod finops_costs;

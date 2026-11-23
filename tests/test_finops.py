@@ -489,50 +489,6 @@ async def test_build_snapshots_no_pool():
 
 
 # =========================================================================
-# Async Tests: Cost Breakdown & Trend
-# =========================================================================
-
-
-@pytest.mark.asyncio
-async def test_cost_breakdown_no_pool():
-    """Should return empty list when DB pool unavailable."""
-    with patch('a2a_server.finops.get_pool', return_value=None):
-        svc = FinOpsService()
-        result = await svc.get_cost_breakdown('tenant-1')
-        assert result == []
-
-
-@pytest.mark.asyncio
-async def test_cost_trend_no_pool():
-    """Should return empty list when DB pool unavailable."""
-    with patch('a2a_server.finops.get_pool', return_value=None):
-        svc = FinOpsService()
-        result = await svc.get_cost_trend('tenant-1')
-        assert result == []
-
-
-@pytest.mark.asyncio
-async def test_cost_breakdown_with_data():
-    """Should return breakdown rows."""
-    async with _mock_pool() as (pool, conn):
-        conn.fetch.return_value = [
-            {
-                'dimension': 'anthropic/claude-sonnet-4',
-                'request_count': 100,
-                'input_tokens': 50000,
-                'output_tokens': 25000,
-                'cost_micro_cents': 15000000,
-                'cost_dollars': 15.0,
-            }
-        ]
-        with patch('a2a_server.finops.get_pool', return_value=pool):
-            svc = FinOpsService()
-            result = await svc.get_cost_breakdown('tenant-1', group_by='model')
-            assert len(result) == 1
-            assert result[0]['dimension'] == 'anthropic/claude-sonnet-4'
-
-
-# =========================================================================
 # Async Tests: Recommendations Management
 # =========================================================================
 

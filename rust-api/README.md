@@ -1025,3 +1025,17 @@ Payloads are limited to 128 KiB (96 KiB backtraces, 16 KiB error messages,
 1 KiB metadata strings); malformed input returns 422. Invalid client timestamps
 are stored as null, and empty context follows the previous null behavior.
 The Python crash-report module and its server registration have been removed.
+
+FinOps `GET /v1/finops/cost-breakdown` and `GET /v1/finops/cost-trend`
+now run in Rust with verified tenant identity and OPA `billing:read`.
+Both accept `days` (default 30, range 1–365). Breakdowns additionally accept
+`group_by=model|user|project|environment|day`, defaulting to model. Costs use
+PostgreSQL decimal aggregation and the existing 1,000,000 micro-cents per dollar
+scale, rounding breakdowns to two decimals and trends to four. Date grouping
+uses UTC, and future-dated usage is excluded. Trends use historical snapshots
+before today and live usage for today, avoiding duplicate rows when a snapshot
+for today already exists. Empty data returns an empty array; database failures
+return 503 rather than silently appearing as zero spending. Each report uses a
+read-only snapshot, a 15-second statement timeout, and the native JSON budget.
+Python forecast, anomaly, budget, alert, and recommendation services remain
+pending migration; the two superseded report routes and methods are removed.

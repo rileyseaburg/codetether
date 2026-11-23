@@ -119,23 +119,6 @@ class DismissRecommendationRequest(BaseModel):
     reason: str = ''
 
 
-class CostBreakdownResponse(BaseModel):
-    dimension: str
-    request_count: int
-    input_tokens: int
-    output_tokens: int
-    cost_micro_cents: int
-    cost_dollars: float
-
-
-class CostTrendResponse(BaseModel):
-    date: str
-    requests: int
-    cost_micro_cents: int
-    cost_dollars: float
-    tokens: int
-
-
 class EnforceBudgetResponse(BaseModel):
     allowed: bool
     reason: Optional[str] = None
@@ -169,31 +152,6 @@ async def get_cost_forecast(
     if not forecast:
         raise HTTPException(status_code=404, detail='Not enough data for forecast')
     return forecast
-
-
-@router.get('/cost-breakdown', response_model=List[CostBreakdownResponse])
-async def get_cost_breakdown(
-    group_by: str = Query(default='model', description='model, user, project, environment, or day'),
-    days: int = Query(default=30, ge=1, le=365),
-    user: UserSession = Depends(require_auth),
-    finops: FinOpsService = Depends(get_finops_service),
-):
-    """Get cost breakdown grouped by dimension (model, user, project, etc.)."""
-    tenant_id = _get_tenant_id(user)
-    if group_by not in ('model', 'user', 'project', 'environment', 'day'):
-        raise HTTPException(status_code=400, detail='Invalid group_by value')
-    return await finops.get_cost_breakdown(tenant_id, group_by=group_by, days=days)
-
-
-@router.get('/cost-trend', response_model=List[CostTrendResponse])
-async def get_cost_trend(
-    days: int = Query(default=30, ge=1, le=365),
-    user: UserSession = Depends(require_auth),
-    finops: FinOpsService = Depends(get_finops_service),
-):
-    """Get daily cost trend for charting."""
-    tenant_id = _get_tenant_id(user)
-    return await finops.get_cost_trend(tenant_id, days=days)
 
 
 # ========================================

@@ -135,6 +135,7 @@ impl<A: Authenticate> Runtime<A> {
         let queue_summary = path == super::queue_summary::PATH;
         let queue_admin = path == super::queue_admin::PATH;
         let workflow_monitor = path == super::workflow_monitor::PATH;
+        let finops_costs = super::finops_costs::matches(path);
         let analytics_track = super::analytics_track::matches(path);
         let analytics_identity = path == super::analytics_identity::PATH;
         let analytics_queue = super::analytics_queue::matches(path);
@@ -169,6 +170,7 @@ impl<A: Authenticate> Runtime<A> {
             && !queue_summary
             && !queue_runs
             && !workflow_monitor
+            && !finops_costs
             && !analytics_track
             && !analytics_identity
             && !analytics_queue
@@ -182,6 +184,11 @@ impl<A: Authenticate> Runtime<A> {
         };
         if workflow_monitor {
             return Some(super::workflow_monitor::handle(request, &identity, super::loop_http::Services {
+                database: &self.database, opa: &self.opa, roles: &self.roles,
+            }, now));
+        }
+        if finops_costs {
+            return Some(super::finops_costs::handle(request, &identity, super::loop_http::Services {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
             }, now));
         }

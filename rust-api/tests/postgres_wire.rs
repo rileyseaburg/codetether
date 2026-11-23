@@ -2274,6 +2274,7 @@ fn exercise_conversation_runtime(
         local_bearer: None,
         local_runtime: None,
     };
+    exercise_finops_costs(db, &runtime, now);
     exercise_workflow_monitor(db, &runtime, now);
     exercise_analytics_reports(db, &runtime, now);
     exercise_crash_reports(db, &runtime, now);
@@ -8070,4 +8071,82 @@ fn exercise_crash_reports<A: codetether_api::postgres::conversation_runtime::Aut
     assert_eq!(runtime.handle(&request, now).unwrap().status, 422);
     request.method = "GET".into();
     assert_eq!(runtime.handle(&request, now).unwrap().status, 405);
+}
+fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Authenticate>(
+    db: &Database,
+    runtime: &codetether_api::postgres::conversation_runtime::Runtime<A>,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{
+        http::{Header, Request},
+        json::{self, Value},
+    };
+    let mut connection = db.connect();
+    connection.query("INSERT INTO token_usage(tenant_id,provider,model,input_tokens,output_tokens,cost_micro_cents,created_at,project_id) VALUES ('t1','finops-test','model',10,20,1234500,$1::timestamptz,'cost-project'),('t1','finops-test','model',5,10,1000000,$1::timestamptz,NULL),('t2','finops-test','foreign',1000,1000,90000000,$1::timestamptz,NULL),('t1','finops-test','old',1,1,99999999,$1::timestamptz-INTERVAL '60 days',NULL),('t1','finops-test','future',1,1,99999999,$1::timestamptz+INTERVAL '1 day',NULL)",&[Some(&now.isoformat())]).unwrap();
+    connection.query("INSERT INTO daily_cost_snapshots(tenant_id,snapshot_date,provider,model,request_count,total_input_tokens,total_output_tokens,total_cost_micro_cents) VALUES ('t1',($1::timestamptz AT TIME ZONE 'UTC')::date-1,'finops-test','model',3,30,60,3456700),('t1',($1::timestamptz AT TIME ZONE 'UTC')::date,'finops-test','model',99,999,999,99999999),('t2',($1::timestamptz AT TIME ZONE 'UTC')::date-1,'finops-test','model',99,999,999,99999999)",&[Some(&now.isoformat())]).unwrap();
+    let request = |target: &str| Request {
+        method: "GET".into(),
+        target: target.into(),
+        body: vec![],
+        trailers: vec![],
+        headers: vec![
+            Header {
+                name: "authorization".into(),
+                value: b"Bearer synthetic-test-credential".to_vec(),
+            },
+            Header {
+                name: "x-tenant-id".into(),
+                value: b"t2".to_vec(),
+            },
+        ],
+    };
+    let read = |target: &str| {
+        let r = runtime.handle(&request(target), now).unwrap();
+        assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+        let Value::Array(rows) = json::parse(std::str::from_utf8(&r.body).unwrap()).unwrap() else {
+            panic!()
+        };
+        rows
+    };
+    let breakdown = read("/v1/finops/cost-breakdown");
+    assert_eq!(breakdown.len(), 1);
+    let Value::Object(row) = &breakdown[0] else {
+        panic!()
+    };
+    assert_eq!(row["dimension"], Value::String("finops-test/model".into()));
+    assert_eq!(row["cost_micro_cents"], Value::from(2234500_u64));
+    assert_eq!(json::encode(&row["cost_dollars"]), "2.23");
+    assert_eq!(row["input_tokens"], Value::from(15_u64));
+    assert_eq!(read("/v1/finops/cost-breakdown?group_by=project").len(), 2);
+    for group in ["user", "environment", "day"] {
+        assert_eq!(
+            read(&format!("/v1/finops/cost-breakdown?group_by={group}")).len(),
+            1
+        );
+    }
+    let trend = read("/v1/finops/cost-trend");
+    assert_eq!(trend.len(), 2);
+    let Value::Object(yesterday) = &trend[0] else {
+        panic!()
+    };
+    let Value::Object(today) = &trend[1] else {
+        panic!()
+    };
+    assert_eq!(yesterday["cost_micro_cents"], Value::from(3456700_u64));
+    assert_eq!(today["cost_micro_cents"], Value::from(2234500_u64));
+    assert_eq!(json::encode(&today["cost_dollars"]), "2.2345");
+    assert_eq!(today["tokens"], Value::from(45_u64));
+    let mut denied = request("/v1/finops/cost-trend");
+    denied.headers.clear();
+    assert_eq!(runtime.handle(&denied, now).unwrap().status, 401);
+    assert_eq!(
+        runtime
+            .handle(&request("/v1/finops/cost-trend?days=366"), now)
+            .unwrap()
+            .status,
+        422
+    );
+    connection.batch("DELETE FROM token_usage WHERE provider='finops-test'; DELETE FROM daily_cost_snapshots WHERE provider='finops-test';").unwrap();
+    assert!(read("/v1/finops/cost-breakdown").is_empty());
+    assert!(read("/v1/finops/cost-trend").is_empty());
 }
