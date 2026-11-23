@@ -3373,6 +3373,21 @@ fn exercise_conversation_runtime(
     assert_eq!(observed["run_id"], codetether_api::json::Value::String(run_id.clone()));
     assert_eq!(heartbeat_probe.query("SELECT checkpoint_seq::text,checkpoint->>'cursor' FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, vec![vec![Some("2".into()),Some("9".into())]]);
     assert_eq!(heartbeat_probe.query("SELECT (lease_expires_at-last_heartbeat_at = interval '600 seconds')::text FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, vec![vec![Some("true".into())]]);
+    let resume_path="/v1/worker/tasks/resume";
+    let body=br#"{"task_id":"http-claim","worker_id":"worker-two","lease_seconds":600}"#;
+    assert_eq!(anonymous.post_json(resume_path,body).unwrap().status,401);
+    assert_eq!(client.get_json(resume_path).unwrap().status,405);
+    assert_eq!(client.post_json(resume_path,br#"{"task_id":"http-claim","worker_id":"forged"}"#).unwrap().status,403);
+    assert_eq!(client.post_json(resume_path,br#"{"task_id":"http-claim-foreign"}"#).unwrap().status,403);
+    for _ in 0..2 {
+        let receipt=client.post_json(resume_path,body).unwrap();
+        assert_eq!(receipt.status,200,"{}",String::from_utf8_lossy(&receipt.body));
+        let codetether_api::json::Value::Object(receipt)=codetether_api::json::parse(std::str::from_utf8(&receipt.body).unwrap()).unwrap() else {panic!("resume receipt")};
+        assert_eq!(receipt["success"],codetether_api::json::Value::Bool(true));
+        assert_eq!(receipt["run_id"],codetether_api::json::Value::String(run_id.clone()));
+        assert_eq!(receipt["checkpoint_seq"],codetether_api::json::Value::from(2_u64));
+        assert_eq!(receipt["resume_attempt"],codetether_api::json::Value::from(0_u64));
+    }
     assert_eq!(anonymous.post_json(finish_path, completion.as_bytes()).unwrap().status, 401);
     assert_eq!(client.get_json(finish_path).unwrap().status, 405);
     assert_eq!(client.post_json(finish_path, br#"{"worker_id":"worker-one"}"#).unwrap().status, 403);
@@ -4159,6 +4174,9 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
         claim(&config, &b, "claim-first", 600, now),
         Err(Error::Conflict)
     );
+    use codetether_api::postgres::execution_claim::resume;
+    assert_eq!(resume(&config,&a,"claim-race",600,now),Err(Error::Conflict));
+    assert_eq!(probe.query("SELECT count(*)::text FROM task_runs WHERE task_id='claim-race'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     let checkpoint = claim(&config, &a, "claim-checkpoint", 600, now).unwrap();
     assert_eq!(checkpoint["checkpoint_seq"], Value::from(3_u64));
     assert_eq!(checkpoint["tenant_id"], Value::String("t1".into()));
@@ -4166,6 +4184,7 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
         matches!(&checkpoint["checkpoint"],Value::Object(v) if v["cursor"]==Value::from(7_u64))
     );
     let Value::String(checkpoint_run) = &checkpoint["run_id"] else { panic!("run id"); };
+    assert_eq!(resume(&config,&b,"claim-checkpoint",600,now),Err(Error::Conflict));
     let saved_progress = codetether_api::json::Object::from([("cursor".into(), Value::from(8_u64))]);
     let save = codetether_api::postgres::execution_renew::Checkpoint { sequence: 4, data: &saved_progress };
     use codetether_api::postgres::execution_renew::{Progress,Update,renew_with_update};
@@ -4207,10 +4226,14 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
         )
         .unwrap();
     assert_eq!(
-        claim(&config, &b, "claim-checkpoint", 600, now).unwrap()["run_id"],
+        resume(&config, &b, "claim-checkpoint", 600, now).unwrap()["run_id"],
         checkpoint["run_id"]
     );
     let reclaimed = claim(&config, &b, "claim-checkpoint", 600, now).unwrap();
+    let repeated=resume(&config,&b,"claim-checkpoint",600,now).unwrap();
+    assert_eq!(repeated["resume_attempt"],Value::from(1_u64));
+    assert_eq!(repeated["execution_deadline"],checkpoint["execution_deadline"]);
+
     assert_eq!(reclaimed["checkpoint_seq"], Value::from(4_u64));
     assert_eq!(reclaimed["checkpoint"], Value::Object(saved_progress));
     let barrier = std::sync::Barrier::new(2);
@@ -4326,6 +4349,7 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
     assert_eq!(renewed["lease_expires_at"], short["execution_deadline"]);
     assert_eq!(renew(&config, &a, "deadline-short", "run-short", 3600, &boundary), Err(Error::Conflict));
     assert_eq!(claim(&config, &a, "deadline-short", 3600, &boundary), Err(Error::Conflict));
+    assert_eq!(resume(&config, &a, "deadline-short", 3600, &boundary), Err(Error::Conflict));
     completion.task = "deadline-short";
     completion.run = "run-short";
     assert_eq!(finish(&config, &a, &completion, &boundary), Err(Error::Conflict));

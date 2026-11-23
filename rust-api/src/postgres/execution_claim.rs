@@ -24,6 +24,28 @@ pub fn claim(
     lease_seconds: u32,
     now: &Timestamp,
 ) -> Result<Object, Error> {
+    claim_inner(config, worker, task_id, lease_seconds, now, false)
+}
+
+/// Resume an existing execution only; never create a run as a side effect.
+pub fn resume(
+    config: &Config,
+    worker: &WorkerIdentity,
+    task_id: &str,
+    lease_seconds: u32,
+    now: &Timestamp,
+) -> Result<Object, Error> {
+    claim_inner(config, worker, task_id, lease_seconds, now, true)
+}
+
+fn claim_inner(
+    config: &Config,
+    worker: &WorkerIdentity,
+    task_id: &str,
+    lease_seconds: u32,
+    now: &Timestamp,
+    resume: bool,
+) -> Result<Object, Error> {
     if task_id.is_empty()
         || task_id.len() > 1024
         || worker.id.is_empty()
@@ -32,8 +54,7 @@ pub fn claim(
     {
         return Err(Error::Invalid);
     }
-    let mut connection = config.connect()
-    .map_err(|_| Error::Unavailable)?;
+    let mut connection = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     // Lock ordering is worker, task, workspace, then runs. Registration/removal
     // cannot change the verified worker's durable tenant during a claim.
@@ -49,9 +70,14 @@ pub fn claim(
         &[Some(task_id), Some(&worker.tenant)],
     )?
     .ok_or(Error::Forbidden)?;
-    if let Some(value) = task.get("retry_available_at").filter(|v| **v != Value::Null) {
+    if let Some(value) = task
+        .get("retry_available_at")
+        .filter(|v| **v != Value::Null)
+    {
         let available = Timestamp::from_value(value).map_err(|_| Error::Unavailable)?;
-        if now.elapsed_utc_micros(&available) < 0 { return Err(Error::Conflict); }
+        if now.elapsed_utc_micros(&available) < 0 {
+            return Err(Error::Conflict);
+        }
     }
     let status = text(&task, "status")?.ok_or(Error::Unavailable)?;
     if !matches!(status, "pending" | "assigned" | "running") {
@@ -68,22 +94,23 @@ pub fn claim(
     }
     let capabilities = caps(registered.get("capabilities"))?;
     let workspace = text(&task, "workspace_id")?;
-    let owns =
-        if let Some(id) = workspace.filter(|id| !matches!(*id, "" | "global" | "__pending__")) {
-            let bound = one(
-                &mut connection,
-                "SELECT to_jsonb(w) FROM workspaces w WHERE id=$1 AND tenant_id=$2 FOR SHARE",
-                &[Some(id), Some(&worker.tenant)],
-            )?
-            .ok_or(Error::Forbidden)?;
-            if status!="running" && one(&mut connection,"SELECT jsonb_build_object('paused',true) FROM workspace_watch_controls WHERE workspace_id=$1 AND tenant_id=$2 AND NOT enabled",&[Some(id),Some(&worker.tenant)])?.is_some(){return Err(Error::Conflict);}
-            if status != "running" {
-                super::knative_cleanup::check_new_work(&mut connection, &worker.tenant, id)?;
-            }
-            text(&bound, "worker_id")? == Some(worker.id.as_str())
-        } else {
-            true
-        };
+    let owns = if let Some(id) =
+        workspace.filter(|id| !matches!(*id, "" | "global" | "__pending__"))
+    {
+        let bound = one(
+            &mut connection,
+            "SELECT to_jsonb(w) FROM workspaces w WHERE id=$1 AND tenant_id=$2 FOR SHARE",
+            &[Some(id), Some(&worker.tenant)],
+        )?
+        .ok_or(Error::Forbidden)?;
+        if status!="running" && one(&mut connection,"SELECT jsonb_build_object('paused',true) FROM workspace_watch_controls WHERE workspace_id=$1 AND tenant_id=$2 AND NOT enabled",&[Some(id),Some(&worker.tenant)])?.is_some(){return Err(Error::Conflict);}
+        if status != "running" {
+            super::knative_cleanup::check_new_work(&mut connection, &worker.tenant, id)?;
+        }
+        text(&bound, "worker_id")? == Some(worker.id.as_str())
+    } else {
+        true
+    };
     let runs = rows(
         &mut connection,
         "SELECT to_jsonb(r) FROM task_runs r WHERE task_id=$1 AND status IN ('queued','running') ORDER BY created_at DESC,id DESC LIMIT 2 FOR UPDATE",
@@ -93,6 +120,9 @@ pub fn claim(
         return Err(Error::Conflict);
     }
     let run = runs.into_iter().next();
+    if resume && run.is_none() {
+        return Err(Error::Conflict);
+    }
     if let Some(run) = &run
         && text(run, "tenant_id")?.is_some_and(|tenant| tenant != worker.tenant)
     {
@@ -184,6 +214,7 @@ pub fn claim(
             Some(&now),
             Some(&lease),
             Some(&worker.tenant),
+            Some(if resume { "true" } else { "false" }),
         ],
     )?
     .ok_or(Error::Conflict)?;
@@ -194,14 +225,22 @@ pub fn claim(
     command(&mut connection, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(receipt)
 }
-pub(super) fn command(connection: &mut Session, sql: &str, state: Transaction) -> Result<(), Error> {
+pub(super) fn command(
+    connection: &mut Session,
+    sql: &str,
+    state: Transaction,
+) -> Result<(), Error> {
     let result = connection.query(sql, &[]).map_err(|_| Error::Unavailable)?;
     if result.command != sql || result.transaction != state {
         return Err(Error::Unavailable);
     }
     Ok(())
 }
-pub(super) fn rows(connection: &mut Session, sql: &str, args: &[Option<&str>]) -> Result<Vec<Object>, Error> {
+pub(super) fn rows(
+    connection: &mut Session,
+    sql: &str,
+    args: &[Option<&str>],
+) -> Result<Vec<Object>, Error> {
     let result = connection
         .query(sql, args)
         .map_err(|_| Error::Unavailable)?;

@@ -39,6 +39,19 @@ alongside the lease and checkpoint fields. Null checkpoint and sequence values
 mean no checkpoint update; an actual checkpoint requires both fields.
 The Python heartbeat routes and helper have been removed.
 
+## Resume existing executions
+
+`POST /v1/worker/tasks/resume` accepts `task_id`, an optional matching
+`worker_id` assertion, and `lease_seconds` (1–3600, default 3600).
+It uses the verified workload identity and the same tenant, workspace,
+capability, target-worker, and deadline checks as claiming. An existing queued
+or running run is required. Another worker's live lease cannot be stolen.
+An expired lease can be acquired without resetting the original deadline or
+checkpoint; the resume count increases once per acquisition. Repeating the
+request while holding the live lease returns the same run and count.
+Completed, cancelled, timed-out, and runless tasks cannot be resumed.
+The Python resume endpoint has been removed.
+
 ## Task progress
 
 `GET /v1/worker/tasks/{id}/progress` and

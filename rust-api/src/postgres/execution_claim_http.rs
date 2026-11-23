@@ -9,9 +9,10 @@ use crate::{
     json::{self, Object, Value},
     timestamp::Timestamp,
 };
+pub const RESUME_PATH: &str = "/v1/worker/tasks/resume";
 pub const WORKER_PATH: &str = "/v1/worker/tasks/claim";
 pub fn recognizes(path: &str) -> bool {
-    path == WORKER_PATH || route(path).is_some()
+    matches!(path, WORKER_PATH | RESUME_PATH) || route(path).is_some()
 }
 pub fn route(path: &str) -> Option<String> {
     crate::conversations::worker_sync_http::segment(
@@ -28,6 +29,7 @@ pub fn handle(
     if !recognizes(request.path()) {
         return None;
     }
+    let resume = request.path() == RESUME_PATH;
     let path_task = route(request.path());
     let worker = match identity.verify_worker() {
         Ok(worker) if !worker.id.is_empty() && !worker.tenant.is_empty() => worker,
@@ -107,26 +109,42 @@ pub fn handle(
         return Some(failure(403, "worker_mismatch"));
     }
     let lease = match body.get("lease_seconds") {
-        None => 600,
+        None => {
+            if resume {
+                3600
+            } else {
+                600
+            }
+        }
         Some(Value::Number(raw)) => match raw.as_str().parse::<u32>() {
             Ok(seconds) if (1..=3600).contains(&seconds) => seconds,
             _ => return Some(failure(422, "invalid_lease")),
         },
         _ => return Some(failure(422, "invalid_lease")),
     };
-    Some(
-        match execution_claim::claim(database, &worker, task, lease, now) {
-            Ok(mut receipt) => {
-                receipt.insert("worker_id".into(), Value::String(worker.id));
-                no_store(Response::json(200, &Value::Object(receipt)))
+    let operation = if resume {
+        execution_claim::resume
+    } else {
+        execution_claim::claim
+    };
+    Some(match operation(database, &worker, task, lease, now) {
+        Ok(mut receipt) => {
+            if resume {
+                receipt.insert("success".into(), Value::Bool(true));
+                receipt.insert(
+                    "message".into(),
+                    Value::String("Task resumed from checkpoint".into()),
+                );
             }
-            Err(Error::Invalid) => failure(422, "invalid_claim"),
-            Err(Error::Forbidden) => failure(403, "forbidden"),
-            Err(Error::Conflict) => failure(409, "claim_conflict"),
-            Err(Error::Unavailable) => failure(503, "claim_unavailable"),
-            Err(Error::OutcomeUnknown) => failure(503, "claim_outcome_unknown"),
-        },
-    )
+            receipt.insert("worker_id".into(), Value::String(worker.id));
+            no_store(Response::json(200, &Value::Object(receipt)))
+        }
+        Err(Error::Invalid) => failure(422, "invalid_claim"),
+        Err(Error::Forbidden) => failure(403, "forbidden"),
+        Err(Error::Conflict) => failure(409, "claim_conflict"),
+        Err(Error::Unavailable) => failure(503, "claim_unavailable"),
+        Err(Error::OutcomeUnknown) => failure(503, "claim_outcome_unknown"),
+    })
 }
 fn failure(status: u16, detail: &str) -> Response {
     no_store(Response::json(

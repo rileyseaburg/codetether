@@ -1,6 +1,5 @@
-"""Remaining legacy worker resume and durable-claim routes."""
+"""Remaining legacy durable-claim routes."""
 
-import json
 import logging
 from typing import Any, Dict, List, Optional
 
@@ -12,27 +11,6 @@ from .worker_auth import verify_auth
 logger = logging.getLogger(__name__)
 
 worker_progress_router = APIRouter()
-
-
-class TaskResumeRequest(BaseModel):
-    """Request to resume a task from checkpoint."""
-
-    task_id: str
-    worker_id: str
-
-
-class TaskResumeResponse(BaseModel):
-    """Response with checkpoint data for resumption."""
-
-    success: bool
-    run_id: Optional[str] = None
-    checkpoint: Optional[Dict[str, Any]] = None
-    checkpoint_seq: int = 0
-    resume_attempt: int = 0
-    task_timeout_seconds: int = 604800
-    github_issue_url: Optional[str] = None
-    elapsed_seconds: int = 0
-    message: str = 'Task resumed from checkpoint'
 
 
 class ExtendedClaimRequest(BaseModel):
@@ -108,56 +86,6 @@ async def claim_extended_task_endpoint(
         'github_issue_url': result.get('github_issue_url'),
         'model_ref': result.get('model_ref'),
     }
-
-
-@worker_progress_router.post('/tasks/resume')
-async def resume_task_from_checkpoint(
-    request: Request,
-    resume: TaskResumeRequest,
-):
-    """Resume a task from its last checkpoint."""
-    verify_auth(request)
-
-    from . import database as db
-
-    pool = await db.get_pool()
-    if not pool:
-        raise HTTPException(status_code=503, detail='Database not available')
-
-    try:
-        async with pool.acquire() as conn:
-            row = await conn.fetchrow(
-                'SELECT * FROM resume_task_from_checkpoint($1, $2, $3)',
-                resume.task_id,
-                resume.worker_id,
-                3600,
-            )
-
-        if not row:
-            return TaskResumeResponse(
-                success=False,
-                message='No resumable task found',
-            )
-
-        checkpoint = row['checkpoint']
-        if isinstance(checkpoint, str):
-            checkpoint = json.loads(checkpoint)
-
-        return TaskResumeResponse(
-            success=True,
-            run_id=row['run_id'],
-            checkpoint=checkpoint,
-            checkpoint_seq=row['checkpoint_seq'] or 0,
-            resume_attempt=row['resume_attempt'] or 0,
-            task_timeout_seconds=row['task_timeout_seconds'] or 604800,
-            github_issue_url=row['github_issue_url'],
-            elapsed_seconds=row['elapsed_seconds'] or 0,
-        )
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f'Failed to resume task: {e}',
-        )
 
 
 @worker_progress_router.post('/tasks/claim-extended')
