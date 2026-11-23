@@ -4441,6 +4441,14 @@ run atomically. Both use a timeout capped at 7,200 seconds. Retries return the
 existing admission; a changed routing configuration conflicts with an existing
 admission rather than silently retargeting its task.
 
+Review-owner chunks also use an exact configured tenant, repository, and
+workspace match, including owners discovered through repository enrollment.
+Their Jobs carry both `review-readonly` and `task-job` capabilities, a unique
+work-key-derived target, and the existing 1,800-second timeout. They use the
+read-only Job pool and do not require a persistent reviewer to be registered.
+The two-active-chunk limit, immutable snapshot checks, authorization,
+cancellation, and atomic task/run admission still apply.
+
 Enable scheduling through `CODETETHER_FORGEJO_PUBLICATION_FILE`. The legacy
 `HARVESTER_JOB_REPOS` setting still controls Python dispatch routing, but no
 longer starts a Python controller. Configure matching Rust scheduler scopes:

@@ -33,6 +33,7 @@ pub struct StartOptions<'a> {
     pub head: &'a str,
 }
 pub struct StepOptions<'a> {
+    pub job_execution: bool,
     pub workspace: &'a str,
     pub worker: &'a str,
     pub model: &'a str,
@@ -549,6 +550,7 @@ impl<A: Authenticate> Runtime<A> {
                                 model: options.model,
                                 attempt: options.attempt,
                                 index: *index,
+                                job_execution: options.job_execution,
                             },
                             credential,
                         )?;

@@ -13843,7 +13843,7 @@ fn forgejo_review_snapshots_are_atomic_scoped_and_complete() {
     // Admit only prepared chunks to an explicitly capable tenant worker.
     use codetether_api::{postgres::forgejo_chunk_admission::{self as chunks,Options},timestamp::Timestamp};
     c.batch("UPDATE tenants SET billing_model='subscription' WHERE id='snapshot-tenant'; INSERT INTO users(id,email,password_hash,tenant_id) VALUES('chunk-user','chunks@example.test','unused','snapshot-tenant'); INSERT INTO workspaces(id,name,path,tenant_id) VALUES('chunk-workspace','Review','/review','snapshot-tenant'); INSERT INTO workers(worker_id,name,tenant_id,capabilities) VALUES('chunk-worker','safe-reviewer','snapshot-tenant','[]'); UPDATE tasks SET metadata=metadata || jsonb_build_object('review_attempt',1,'review_safe_worker','safe-reviewer','review_context',(SELECT context FROM forgejo_review_snapshots WHERE owner_task_id='owner')) WHERE id='owner'").unwrap();
-    let options=Options{user:"chunk-user",workspace:"chunk-workspace",model:"provider:model",attempt:1,index:1};
+    let options=Options{user:"chunk-user",workspace:"chunk-workspace",model:"provider:model",attempt:1,index:1,job_execution:false};
     let now=Timestamp::now_naive_utc().unwrap();
     assert!(matches!(chunks::admit(&config,&scope,&options,&now,|_,_|Ok(())),Err(Error::Forbidden)));
     c.batch("UPDATE workers SET capabilities='[\"review-readonly\"]'::jsonb WHERE worker_id='chunk-worker'").unwrap();
@@ -13863,10 +13863,23 @@ fn forgejo_review_snapshots_are_atomic_scoped_and_complete() {
     assert!(matches!(chunks::admit(&config,&scope,&second,&now,|_,_|Ok(())),Err(Error::Conflict)));
     c.batch("UPDATE tasks SET metadata=metadata - 'review_chunks_cancelled_attempt' WHERE id='owner'").unwrap();
     assert!(chunks::admit(&config,&scope,&second,&now,|_,_|Ok(())).unwrap().created);
-    let third=Options{index:3,..options};
+    let third=Options{index:3,job_execution:true,..options};
     assert!(matches!(chunks::admit(&config,&scope,&third,&now,|_,_|Ok(())),Err(Error::Conflict)));
     c.query("UPDATE tasks SET status='completed' WHERE id=$1",&[Some(admitted[0].task.id())]).unwrap();
-    assert!(chunks::admit(&config,&scope,&third,&now,|_,_|Ok(())).unwrap().created);
+    // Read-only Jobs do not require a registered persistent reviewer.
+    c.batch("UPDATE workers SET capabilities='[]'::jsonb WHERE worker_id='chunk-worker'").unwrap();
+    let calls=std::cell::Cell::new(0);
+    assert!(matches!(chunks::admit(&config,&scope,&third,&now,|_,_|{let n=calls.get();calls.set(n+1);if n==0 {Ok(())}else{Err(Error::Forbidden)}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_review_chunk_admissions WHERE chunk_index=3",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    let job=chunks::admit(&config,&scope,&third,&now,|_,_|Ok(())).unwrap();
+    assert!(job.created);
+    assert_eq!(c.query("SELECT t.metadata->>'job_readonly',t.metadata->>'job_workspace_id',(t.metadata ? 'target_worker_id')::text,(t.metadata->>'job_name'=r.target_agent_name)::text,r.required_capabilities::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(job.task.id())]).unwrap().rows,vec![vec![Some("true".into()),Some("chunk-workspace".into()),Some("false".into()),Some("true".into()),Some("[\"review-readonly\", \"task-job\"]".into())]]);
+    let replay=chunks::admit(&config,&scope,&third,&now,|_,_|Ok(())).unwrap();
+    assert!(!replay.created);
+    assert_eq!(replay.task.id(),job.task.id());
+    let reroute=Options{job_execution:false,..third};
+    assert!(matches!(chunks::admit(&config,&scope,&reroute,&now,|_,_|Ok(())),Err(Error::Conflict)));
+    c.batch("UPDATE workers SET capabilities='[\"review-readonly\"]'::jsonb WHERE worker_id='chunk-worker'").unwrap();
     let stale=Options{attempt:2,..options};
     assert!(matches!(chunks::admit(&config,&scope,&stale,&now,|_,_|Ok(())),Err(Error::Conflict)));
     use codetether_api::postgres::forgejo_review_aggregate as aggregate;
@@ -13986,7 +13999,7 @@ fn exercise_forgejo_review_owner<A: codetether_api::postgres::conversation_runti
         }
     });
     assert_eq!(runtime.prepare_forgejo_owner(&scope,"w1",&client,&options,&credential).unwrap(),Outcome::Prepared{chunks:1,reused:false});
-    let chunk=forgejo_chunk_admission::Options{user:"test",workspace:"w1",model:"provider:model",attempt:1,index:1};
+    let chunk=forgejo_chunk_admission::Options{user:"test",workspace:"w1",model:"provider:model",attempt:1,index:1,job_execution:false};
     let wrong_user=forgejo_chunk_admission::Options{user:"someone-else",..chunk};
     assert!(matches!(runtime.dispatch_forgejo_chunk(&scope,&client,&wrong_user,&credential),Err(Error::Forbidden)));
     let first=runtime.dispatch_forgejo_chunk(&scope,&client,&chunk,&credential).unwrap();
@@ -14278,8 +14291,9 @@ fn exercise_forgejo_owner_progress<A: codetether_api::postgres::conversation_run
     });
     let credential=Request{method:"POST".into(),target:"/internal/review-owner".into(),headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}],trailers:vec![],body:vec![]};
     let invalid=Request{method:"POST".into(),target:"/internal/review-owner".into(),headers:vec![],trailers:vec![],body:vec![]};
-    let options=StepOptions{workspace:"w1",worker:"progress-worker",model:"provider:model",attempt:1};
+    let options=StepOptions{job_execution:false,workspace:"w1",worker:"progress-worker",model:"provider:model",attempt:1};
     for verdict in ["APPROVED","CHANGES_REQUESTED","BLOCKED","EXPIRED"] {
+        let options=StepOptions{job_execution:verdict=="APPROVED",..options};
         let start=StartOptions{tenant:"t1",workspace:"w1",number:9,head:"1234567890123456789012345678901234567890"};
         assert!(matches!(runtime.ensure_forgejo_owner(&client,&start,&invalid),Err(Error::Forbidden)));
         let created=runtime.ensure_forgejo_owner(&client,&start,&credential).unwrap();
@@ -14293,6 +14307,9 @@ fn exercise_forgejo_owner_progress<A: codetether_api::postgres::conversation_run
             assert_eq!(runtime.advance_forgejo_owner(&scope,&client,&options,&credential).unwrap(),Step::Reviewing{completed:0,total:1,active:1});
         }
         assert_eq!(c.query("SELECT count(*)::text FROM forgejo_review_chunk_admissions WHERE owner_task_id=$1",&[Some(&owner)]).unwrap().rows,vec![vec![Some("1".into())]]);
+        if options.job_execution {
+            assert_eq!(c.query("SELECT t.metadata->>'job_readonly',(t.metadata->>'job_name'=r.target_agent_name)::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.metadata->>'review_owner_id'=$1",&[Some(&owner)]).unwrap().rows,vec![vec![Some("true".into()),Some("true".into())]]);
+        }
         if verdict=="EXPIRED" {
             c.query("UPDATE forgejo_owner_deadlines SET execution_started_at=execution_started_at-INTERVAL '181 minutes' WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
             assert_eq!(runtime.advance_forgejo_owner(&scope,&client,&options,&credential).unwrap(),Step::Cancelled);

@@ -19,6 +19,8 @@ pub struct Options<'a> {
     pub model: &'a str,
     pub attempt: u64,
     pub index: usize,
+    /// Enabled only by an operator-configured tenant/repository/workspace scope.
+    pub job_execution: bool,
 }
 pub fn admit(
     config: &Config,
@@ -98,13 +100,17 @@ pub fn admit(
     if prompt.len() > 240000 {
         return Err(Error::Invalid);
     }
-    let request = Value::Object(Object::from([
+    let mut request_fields = Object::from([
         ("prompt".into(), Value::String(prompt.clone())),
         ("model".into(), Value::String(options.model.into())),
         ("workspace".into(), Value::String(options.workspace.into())),
         ("worker".into(), Value::String(worker.into())),
         ("user".into(), Value::String(options.user.into())),
-    ]));
+    ]);
+    if options.job_execution {
+        request_fields.insert("job_execution".into(), Value::Bool(true));
+    }
+    let request = Value::Object(request_fields);
     let args = [Some(scope.tenant), Some(scope.owner)];
     let attempt = options.attempt.to_string();
     let index = options.index.to_string();
@@ -163,9 +169,16 @@ pub fn admit(
     {
         return Err(Error::Forbidden);
     }
-    let target=one(&mut c,"SELECT to_jsonb(w) FROM workers w WHERE tenant_id=$1 AND name=$2 AND capabilities @> '[\"review-readonly\"]'::jsonb FOR SHARE",&[Some(scope.tenant),Some(worker)])?.ok_or(Error::Forbidden)?;
-    let worker_id = text(&target, "worker_id")?.ok_or(Error::Forbidden)?;
-    let metadata = Value::Object(Object::from([
+    let target = if options.job_execution {
+        None
+    } else {
+        Some(one(&mut c,"SELECT to_jsonb(w) FROM workers w WHERE tenant_id=$1 AND name=$2 AND capabilities @> '[\"review-readonly\"]'::jsonb FOR SHARE",&[Some(scope.tenant),Some(worker)])?.ok_or(Error::Forbidden)?)
+    };
+    let worker_id = target
+        .as_ref()
+        .map(|t| text(t, "worker_id")?.ok_or(Error::Forbidden))
+        .transpose()?;
+    let mut fields = Object::from([
         ("source".into(), Value::String("forgejo-webhook".into())),
         (
             "workflow_stage".into(),
@@ -183,13 +196,30 @@ pub fn admit(
         ),
         ("review_chunk_index".into(), (options.index as u64).into()),
         ("target_agent_name".into(), Value::String(worker.into())),
-        ("target_worker_id".into(), Value::String(worker_id.into())),
         (
             "required_capabilities".into(),
             Value::Array(vec![Value::String("review-readonly".into())]),
         ),
         ("max_steps".into(), 4u64.into()),
-    ]));
+    ]);
+    if let Some(worker_id) = worker_id {
+        fields.insert("target_worker_id".into(), Value::String(worker_id.into()));
+    }
+    if options.job_execution {
+        fields.insert("agent_type".into(), Value::String("plan".into()));
+        fields = crate::task_jobs::route(
+            &fields,
+            options.workspace,
+            1800,
+            &std::collections::BTreeSet::from([scope.repository.to_owned()]),
+        )
+        .map_err(|_| Error::Invalid)?;
+    }
+    let target_name = text(&fields, "target_agent_name")?
+        .ok_or(Error::Invalid)?
+        .to_owned();
+    let capabilities = json::encode(fields.get("required_capabilities").ok_or(Error::Invalid)?);
+    let metadata = Value::Object(fields);
     let id = Uuid::generate()
         .map_err(|_| Error::Unavailable)?
         .hyphenated();
@@ -199,7 +229,7 @@ pub fn admit(
     let date = now.isoformat();
     let title = format!("PR #{} review chunk {}", scope.number, options.index);
     let task=one(&mut c,"WITH t AS (INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,agent_type,model,metadata,status,created_at,updated_at) VALUES($1,$2,$3,$4,$5,'plan',$6,$7::jsonb,'pending',$8::timestamptz,$8::timestamptz) RETURNING *) SELECT to_jsonb(t) FROM t",&[Some(&id),Some(scope.tenant),Some(options.workspace),Some(&title),Some(&prompt),Some(options.model),Some(&json::encode(&metadata)),Some(&date)])?.ok_or(Error::Unavailable)?;
-    c.query("INSERT INTO task_runs(id,task_id,tenant_id,user_id,status,model_ref,task_timeout_seconds,target_agent_name,required_capabilities,created_at,updated_at) VALUES($1,$2,$3,$4,'queued',$5,1800,$6,'[\"review-readonly\"]'::jsonb,$7::timestamptz,$7::timestamptz)",&[Some(&run_id),Some(&id),Some(scope.tenant),Some(options.user),Some(options.model),Some(worker),Some(&date)]).map_err(|_|Error::Unavailable)?;
+    c.query("INSERT INTO task_runs(id,task_id,tenant_id,user_id,status,model_ref,task_timeout_seconds,target_agent_name,required_capabilities,created_at,updated_at) VALUES($1,$2,$3,$4,'queued',$5,1800,$6,$8::jsonb,$7::timestamptz,$7::timestamptz)",&[Some(&run_id),Some(&id),Some(scope.tenant),Some(options.user),Some(options.model),Some(&target_name),Some(&date),Some(&capabilities)]).map_err(|_|Error::Unavailable)?;
     c.query("INSERT INTO forgejo_review_chunk_admissions(tenant_id,owner_task_id,attempt,chunk_index,task_id,run_id,request) VALUES($1,$2,$3::bigint,$4::integer,$5,$6,$7::jsonb)",&[args[0],args[1],Some(&attempt),Some(&index),Some(&id),Some(&run_id),Some(&json::encode(&request))]).map_err(|_|Error::Unavailable)?;
     authorize(&owner, &workspace)?;
     let task = AgentTask::from_row(&task, now).map_err(|_| Error::Unavailable)?;

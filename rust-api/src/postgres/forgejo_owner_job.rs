@@ -16,6 +16,7 @@ impl<A: Authenticate> Runtime<A> {
     pub(crate) fn tick_forgejo_owner(
         &self,
         job: &OwnerReview,
+        job_execution: bool,
         client: &Client,
         credential: &Request,
     ) -> Result<Step, Error> {
@@ -150,6 +151,7 @@ impl<A: Authenticate> Runtime<A> {
             &scope,
             client,
             &StepOptions {
+                job_execution,
                 workspace: &job.workspace,
                 worker: &job.worker,
                 model: &job.model,

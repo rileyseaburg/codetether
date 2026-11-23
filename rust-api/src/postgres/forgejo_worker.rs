@@ -178,7 +178,7 @@ impl Worker {
                         if user.get("user_id")!=Some(subject) {eprintln!("Forgejo owner worker halted: identity changed");return;}
                         let Ok(token)=token(&config) else {eprintln!("Forgejo owner worker halted: token unavailable");return;};
                         let Ok(client)=crate::forgejo::client::Client::new(config.address,&token,&job.repository,1) else {return;};
-                        if let Err(error)=host.tick_forgejo_owner(job,&client,&request) {
+                        if let Err(error)=host.tick_forgejo_owner(job,config.task_jobs.iter().any(|j| j.tenant == job.tenant && j.repository == job.repository && j.workspace == job.workspace),&client,&request) {
                             eprintln!("Forgejo owner tick deferred: {error:?}");
                         }
                         if let Some(base)=&config.recovery_api_base {
@@ -204,7 +204,7 @@ impl Worker {
                         for job in jobs {
                             if stopped(&signal) {return;}
                             *cursor=job.number;
-                            if let Err(error)=host.tick_forgejo_owner(&job,&client,&request) {
+                            if let Err(error)=host.tick_forgejo_owner(&job,config.task_jobs.iter().any(|j| j.tenant == job.tenant && j.repository == job.repository && j.workspace == job.workspace),&client,&request) {
                                 eprintln!("Forgejo enrolled review deferred: {error:?}");
                             }
                             if let Some(base)=&config.recovery_api_base {
