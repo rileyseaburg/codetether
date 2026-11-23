@@ -953,6 +953,19 @@ fn exercise_runtime_authentication(tcp: bool, scram: bool) {
         assert_eq!(setup.query("SELECT agent_port::text FROM workspaces WHERE id='w1'",&[]).unwrap().rows,vec![vec![Some(port.to_string())]]);
         stop_request.target="/v1/agent/workspaces/w1/stop".into();let stopped=stop(&stop_request);assert_eq!(stopped.status,200);assert!(String::from_utf8(stopped.body).unwrap().contains("\"success\":true"));
         let repeated=stop(&stop_request);assert_eq!(repeated.status,200);assert!(String::from_utf8(repeated.body).unwrap().contains("\"process_stopped\":false"));
+        assert_eq!(endpoint.handle(&request,&now).unwrap().status,200);
+        stop_request.target="/v1/agent/workspaces/w2/interrupt".into();assert_eq!(stop(&stop_request).status,403);
+        let blocked=db.dir.join("prompt-blocked");
+        let pending=std::thread::spawn(move || {
+            codetether_api::http::client::LocalClient::new(([127,0,0,1],port).into(),Duration::from_secs(10)).unwrap().with_bearer("synthetic-process-token").unwrap().post_json("/api/session/s1/prompt",br#"{"message":"Block until interrupted"}"#)
+        });
+        let deadline=std::time::Instant::now()+Duration::from_secs(5);
+        while !blocked.exists(){assert!(std::time::Instant::now()<deadline,"prompt did not start");std::thread::sleep(Duration::from_millis(10));}
+        stop_request.target="/v1/agent/workspaces/w1/interrupt".into();let interrupted=stop(&stop_request);assert_eq!(interrupted.status,200);assert!(String::from_utf8(interrupted.body).unwrap().contains("owned_process_termination"));
+        assert!(pending.join().unwrap().is_err(),"interrupt must release the in-flight prompt connection");
+        assert_eq!(stop(&stop_request).status,501);
+        assert_eq!(setup.query("SELECT count(*)::text FROM session_messages WHERE session_id='s1' AND content='Native followup'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+
 
         assert_eq!(
             setup

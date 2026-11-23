@@ -1409,30 +1409,6 @@ class AgentBridge:
         return []
 
 
-    async def interrupt_agent(self, codebase_id: str) -> bool:
-        """Interrupt the current agent task."""
-        codebase = self._codebases.get(codebase_id)
-        if not codebase or not codebase.session_id or not codebase.agent_port:
-            return False
-
-        try:
-            session = await self._get_session()
-            base_url = self._get_agent_base_url(codebase.agent_port)
-
-            async with session.post(
-                f'{base_url}/session/{codebase.session_id}/interrupt'
-            ) as resp:
-                if resp.status == 200:
-                    await self._update_codebase_status(
-                        codebase, AgentStatus.RUNNING
-                    )
-                    logger.info(f'Interrupted agent for {codebase.name}')
-                    return True
-
-        except Exception as e:
-            logger.error(f'Failed to interrupt agent: {e}')
-
-        return False
 
     def on_status_change(self, callback: Callable):
         """Register a callback for status changes."""

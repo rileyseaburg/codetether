@@ -12,10 +12,11 @@ use crate::{
     policy::access::IdentityVerifier,
 };
 pub fn route(path: &str) -> Option<String> {
-    crate::conversations::worker_sync_http::segment(
-        path.strip_prefix("/v1/agent/workspaces/")?
-            .strip_suffix("/stop")?,
-    )
+    let tail = path.strip_prefix("/v1/agent/workspaces/")?;
+    let id = tail
+        .strip_suffix("/stop")
+        .or_else(|| tail.strip_suffix("/interrupt"))?;
+    crate::conversations::worker_sync_http::segment(id)
 }
 pub fn handle(
     request: &Request,
@@ -50,14 +51,35 @@ pub fn handle(
     let Some(runtime) = runtime else {
         return failure(503, "local_agent_runtime_unavailable");
     };
+    let interrupt = request.path().ends_with("/interrupt");
     match runtime.stop(&workspace) {
+        Ok(None) if interrupt => failure(501, "interrupt_requires_owned_local_process"),
         Ok(stopped) => no_store(Response::json(
             200,
             &Value::Object(Object::from([
                 ("success".into(), Value::Bool(stopped == Some(true))),
                 ("process_stopped".into(), Value::Bool(stopped.is_some())),
+                (
+                    "mechanism".into(),
+                    Value::String("owned_process_termination".into()),
+                ),
             ])),
         )),
         Err(_) => failure(503, "local_agent_stop_unconfirmed"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn stop_and_interrupt_share_one_workspace_boundary() {
+        assert_eq!(route("/v1/agent/workspaces/w/stop").as_deref(), Some("w"));
+        assert_eq!(
+            route("/v1/agent/workspaces/w/interrupt").as_deref(),
+            Some("w")
+        );
+        assert!(route("/v1/agent/workspaces/w/other/interrupt").is_none());
+        assert!(route("/v1/agent/workspaces//interrupt").is_none());
     }
 }

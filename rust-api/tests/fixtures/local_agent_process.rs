@@ -76,6 +76,18 @@ fn main() {
                 let body = String::from_utf8(body).unwrap();
                 assert!(body.starts_with("{\"message\":"));
                 assert!(!body.contains("\"content\":"));
+                if body.contains("Block until interrupted") {
+                    let directory = std::env::var("EXPECTED_DIRECTORY").unwrap();
+                    std::fs::write(
+                        std::path::Path::new(&directory).join("prompt-blocked"),
+                        "ready",
+                    )
+                    .unwrap();
+                    loop {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
+
                 (
                     200,
                     r#"{"session_id":"s1","text":"done","budget_exhausted":false}"#.into(),

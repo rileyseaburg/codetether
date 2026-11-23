@@ -3373,27 +3373,6 @@ async def unregister_workspace(workspace_id: str):
 
 
 
-@agent_router_alias.post('/workspaces/{workspace_id}/interrupt')
-async def interrupt_agent(workspace_id: str):
-    """Interrupt the current agent task."""
-    bridge = get_agent_bridge()
-    if bridge is None:
-        raise HTTPException(
-            status_code=503, detail='Agent bridge not available'
-        )
-
-    success = await bridge.interrupt_agent(workspace_id)
-
-    if success:
-        workspace = bridge.get_workspace(workspace_id)
-        await monitoring_service.log_message(
-            agent_name='CodeTether Agent',
-            content=f'Interrupted agent on {workspace.name if workspace else workspace_id}',
-            message_type='system',
-            metadata={'workspace_id': workspace_id},
-        )
-
-    return {'success': success}
 
 
 

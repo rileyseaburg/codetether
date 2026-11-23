@@ -3282,3 +3282,23 @@ resume handler's delivery/error details and include both `workspace_id` and
 local delivery is not automatically resent.
 The Python workspace-message route, request model, and bridge send method have
 been removed.
+
+`POST /v1/agent/workspaces/{workspace_id}/interrupt` performs a hard interrupt of
+this API runtime's owned local-agent process. It uses the same authorized
+stop-and-reap path as `/stop`, clears the owned port reservation, and reports
+`mechanism:"owned_process_termination"`. Persisted conversation history remains;
+a subsequent resume can start the configured agent again. In-flight requests to
+the killed process lose their connection and retain the existing uncertain-result
+handling rather than being automatically replayed.
+
+This operation does not claim to cancel a remote worker. When the runtime owns
+no local process for the workspace, interrupt returns 501; when local supervision
+is disabled, it returns 503. The current native session HTTP API has no interrupt
+endpoint, and worker lease-renewal errors are not execution-stop acknowledgments.
+Remote interruption still needs an execution-side cancellation/acknowledgment path.
+The integration fixture includes a blocked native prompt to verify that the hard
+interrupt actually terminates execution and releases the waiting connection.
+The acknowledgment covers the directly owned agent process. It is not a
+process-group or remote-worker termination acknowledgment; independently spawned
+tool processes require their own lifecycle handling.
+The Python workspace interrupt route and bridge interrupt method have been removed.
