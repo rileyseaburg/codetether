@@ -4545,3 +4545,18 @@ and are never retried by this method. Callers must persist terminal evidence
 and cleanup eligibility first; runtime persistence and scheduler wiring remain
 outstanding. Tests exercise Pod pagination/ownership, expired snapshots,
 conditional patch contents, replacement identities and uncertain outcomes.
+
+`Journal::record_terminal` now commits terminal evidence, the observed resource
+version and cleanup eligibility under the task row lock. If the current task
+is still active, its controller failure and active run termination commit in
+the same transaction. A terminal task outcome is preserved. The observation
+must match the confirmed launch UID, destination and saved manifest; a Job
+with the same name but a different UID cannot supply evidence.
+
+`Journal::confirm_cleanup` records the cleanup checkpoint only for a matching
+Job with the requested TTL and a previously committed eligible observation.
+Both operations recheck authorization before commit, so revoked authority
+rolls back evidence, task/run changes and cleanup checkpoints. These journal
+operations are covered by the Docker PostgreSQL integration test. Runtime
+orchestration still needs to connect Pod reads, remote proof, these commits
+and conditional TTL patches before scheduler cutover.

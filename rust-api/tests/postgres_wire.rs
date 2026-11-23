@@ -15456,6 +15456,32 @@ fn task_job_launch_intent_is_atomic_and_restart_safe() {
     assert_eq!(c.query("SELECT updated_at::text FROM tasks WHERE id='job-task'",&[]).unwrap().rows,saved);
     let Value::Object(other)=json::parse(&json::encode(&Value::Object(observed.clone())).replace("uid-1","uid-2")).unwrap() else{panic!()};
     assert!(matches!(journal.confirm(&other,|_|Ok(())),Err(Error::Conflict)));
+    // Terminal evidence, task failure and run failure commit together.
+    let mut terminal=observed.clone();
+    terminal.insert("status".into(),json::parse(r#"{"conditions":[{"type":"Failed","status":"True"}]}"#).unwrap());
+    c.batch("INSERT INTO task_runs(id,task_id,tenant_id,status) VALUES('job-run','job-task','job-tenant','running')").unwrap();
+    let mut checks=0;
+    assert!(matches!(journal.record_terminal(&terminal,&[],|_|Ok(false),|_|{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT status,metadata->>'job_terminal_observed' FROM tasks WHERE id='job-task'",&[]).unwrap().rows,vec![vec![Some("pending".into()),None]]);
+    assert_eq!(c.query("SELECT status FROM task_runs WHERE id='job-run'",&[]).unwrap().rows,vec![vec![Some("running".into())]]);
+    let observation=journal.record_terminal(&terminal,&[],|_|Ok(false),|_|Ok(())).unwrap().unwrap();
+    assert_eq!(observation.failure.as_deref(),Some("kubernetes_job_terminated"));
+    assert!(!observation.cleanup);
+    assert_eq!(c.query("SELECT status FROM task_runs WHERE id='job-run'",&[]).unwrap().rows,vec![vec![Some("failed".into())]]);
+    let mut cleaned=terminal.clone();
+    cleaned.insert("spec".into(),json::parse(r#"{"backoffLimit":0,"ttlSecondsAfterFinished":900}"#).unwrap());
+    assert!(matches!(journal.confirm_cleanup(&cleaned,900,|_|Ok(())),Err(Error::Conflict)),"cleanup requires committed eligibility");
+    // A later observation sees the terminal task; absent Pods cannot hold work.
+    assert!(journal.record_terminal(&terminal,&[],|_|Ok(false),|_|Ok(())).unwrap().unwrap().cleanup);
+    let mut checks=0;
+    assert!(matches!(journal.confirm_cleanup(&cleaned,900,|_|{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT metadata->>'job_cleanup_scheduled' FROM tasks WHERE id='job-task'",&[]).unwrap().rows,vec![vec![None]]);
+    journal.confirm_cleanup(&cleaned,900,|_|Ok(())).unwrap();
+    assert_eq!(c.query("SELECT metadata->>'job_cleanup_scheduled' FROM tasks WHERE id='job-task'",&[]).unwrap().rows,vec![vec![Some("true".into())]]);
+    assert!(matches!(journal.record_terminal(&other,&[],|_|Ok(false),|_|Ok(())),Err(Error::Conflict)));
+    c.batch("UPDATE tasks SET status='completed' WHERE id='job-task'").unwrap();
+    assert!(journal.record_terminal(&terminal,&[],|_|Ok(false),|_|Ok(())).unwrap().unwrap().failure.is_none());
+    assert_eq!(c.query("SELECT status FROM tasks WHERE id='job-task'",&[]).unwrap().rows,vec![vec![Some("completed".into())]]);
     c.batch("UPDATE tasks SET tenant_id='job-other' WHERE id='job-task'").unwrap();
     assert!(matches!(journal.read(|_|Ok(())),Err(Error::Forbidden)));
     c.batch("UPDATE tasks SET tenant_id='job-tenant' WHERE id='job-task'").unwrap();

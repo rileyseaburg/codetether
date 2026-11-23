@@ -355,3 +355,86 @@ impl Journal {
         })
     }
 }
+
+impl Journal {
+    fn confirmed_job(&mut self, task: &Object, job: &Object) -> Result<(), Error> {
+        let row = self.row()?.ok_or(Error::Conflict)?;
+        let meta = object(job, "metadata")?;
+        let uid = text(meta, "uid")?
+            .filter(|s| opaque(s))
+            .ok_or(Error::Invalid)?;
+        if text(meta, "namespace")? != Some(&self.namespace)
+            || text(&row, "state")? != Some("created")
+            || text(&row, "job_uid")? != Some(uid)
+            || text(object(task, "metadata")?, "job_uid")? != Some(uid)
+            || !crate::task_jobs::kubernetes::includes(
+                &Value::Object(job.clone()),
+                &Value::Object(object(&row, "manifest")?.clone()),
+            )
+        {
+            return Err(Error::Conflict);
+        }
+        Ok(())
+    }
+    /// Persist evidence, any controller failure, and run termination atomically.
+    /// The caller supplies a complete ownership-checked Pod snapshot. Remote
+    /// audit errors abort; they can never grant cleanup eligibility.
+    pub fn record_terminal(
+        &mut self,
+        job: &Object,
+        pods: &[Object],
+        remote_audit: impl FnMut(&Object) -> Result<bool, crate::task_jobs::Error>,
+        mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+    ) -> Result<Option<crate::task_jobs::terminal::Observation>, Error> {
+        self.transaction(true, |j| {
+            let task = j.task()?;
+            authorize(&task)?;
+            j.confirmed_job(&task, job)?;
+            let observation = crate::task_jobs::terminal::observe(&task, job, pods, remote_audit).map_err(|_| Error::Unavailable)?;
+            let Some(observation) = observation else { authorize(&task)?; return Ok(None) };
+            let rv = text(object(job, "metadata")?, "resourceVersion")?.filter(|s| opaque(s)).ok_or(Error::Invalid)?;
+            let mut metadata = Object::from([
+                ("job_terminal_observed".into(), Value::Bool(true)),
+                ("job_terminal_evidence".into(), Value::Array(observation.evidence.clone())),
+                ("job_pods_absent".into(), Value::Bool(observation.pods_absent)),
+                ("job_cleanup_eligible".into(), Value::Bool(observation.cleanup)),
+                ("job_terminal_resource_version".into(), Value::String(rv.into())),
+            ]);
+            if observation.failure.is_some() { metadata.insert("job_controller_failed".into(), Value::Bool(true)); }
+            let metadata = json::encode(&Value::Object(metadata));
+            if metadata.len() > 900_000 { return Err(Error::Invalid) }
+            let updated = one(&mut j.connection,
+                "WITH updated AS (UPDATE tasks SET metadata=metadata || $3::jsonb, status=CASE WHEN $4::text IS NULL THEN status ELSE 'failed' END, error=CASE WHEN $4::text IS NULL THEN error ELSE $4 END, completed_at=CASE WHEN $4::text IS NULL THEN completed_at ELSE NOW() END,updated_at=NOW() WHERE id=$1 AND tenant_id=$2 RETURNING *) SELECT to_jsonb(updated) FROM updated",
+                &[Some(&j.task),Some(&j.tenant),Some(&metadata),observation.failure.as_deref()])?.ok_or(Error::Conflict)?;
+            if observation.failure.is_some() {
+                j.connection.query("UPDATE task_runs SET status='failed',completed_at=NOW(),lease_expires_at=NOW() WHERE task_id=$1 AND tenant_id=$2 AND status IN ('queued','running')", &[Some(&j.task),Some(&j.tenant)]).map_err(|_|Error::Unavailable)?;
+            }
+            authorize(&updated)?;
+            Ok(Some(observation))
+        })
+    }
+    /// Record a successful TTL patch only after a committed eligible observation.
+    pub fn confirm_cleanup(
+        &mut self,
+        job: &Object,
+        ttl: u32,
+        mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.transaction(true, |j| {
+            let task = j.task()?;
+            authorize(&task)?;
+            j.confirmed_job(&task, job)?;
+            let metadata = object(&task, "metadata")?;
+            if metadata.get("job_cleanup_eligible") != Some(&Value::Bool(true))
+                || !matches!(text(&task,"status")?,Some("completed"|"failed"|"cancelled"))
+                || object(job,"spec")?.get("ttlSecondsAfterFinished") != Some(&Value::from(u64::from(ttl))) {
+                return Err(Error::Conflict)
+            }
+            let updated = one(&mut j.connection,
+                "WITH updated AS (UPDATE tasks SET metadata=metadata || jsonb_build_object('job_cleanup_scheduled',true),updated_at=NOW() WHERE id=$1 AND tenant_id=$2 RETURNING *) SELECT to_jsonb(updated) FROM updated",
+                &[Some(&j.task),Some(&j.tenant)])?.ok_or(Error::Conflict)?;
+            authorize(&updated)?;
+            Ok(())
+        })
+    }
+}
