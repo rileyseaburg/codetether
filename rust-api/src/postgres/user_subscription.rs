@@ -1,7 +1,7 @@
 //! Consumer subscription synchronization for already verified Stripe events.
 //! This module does not authenticate webhooks or fetch current Stripe state.
 use super::{
-    Transaction,
+    Session, Transaction,
     execution_claim::{Error, command, one, rows, text},
     usage::Config,
 };
@@ -150,8 +150,22 @@ impl Event {
 pub fn apply_verified(config: &Config, event: &Event, now: &Timestamp) -> Result<Applied, Error> {
     let mut conn = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut conn, "BEGIN", Transaction::InTransaction)?;
+    let result = apply_in_transaction(&mut conn, event, now)?;
+    if matches!(result, Applied::UnknownCustomer) {
+        return Ok(result); // Drop rolls back the speculative receipt.
+    }
+    command(&mut conn, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+    Ok(result)
+}
+/// Caller owns BEGIN/COMMIT and must roll back on UnknownCustomer or error.
+/// This allows inbox stage completion and billing effects to commit together.
+pub(super) fn apply_in_transaction(
+    conn: &mut Session,
+    event: &Event,
+    now: &Timestamp,
+) -> Result<Applied, Error> {
     let receipt = one(
-        &mut conn,
+        conn,
         "WITH added AS (INSERT INTO stripe_events(event_id,event_type,customer_id,subscription_id,processed_at) VALUES ($1,$2,$3,$4,$5::timestamptz) ON CONFLICT DO NOTHING RETURNING event_id) SELECT to_jsonb(added) FROM added",
         &[
             Some(&event.id),
@@ -165,7 +179,7 @@ pub fn apply_verified(config: &Config, event: &Event, now: &Timestamp) -> Result
         return Ok(Applied::Duplicate);
     }
     let users = rows(
-        &mut conn,
+        conn,
         "SELECT jsonb_build_object('id',id,'email',email) FROM users WHERE stripe_customer_id=$1 ORDER BY id LIMIT 2 FOR UPDATE",
         &[Some(&event.customer)],
     )?;
@@ -175,20 +189,19 @@ pub fn apply_verified(config: &Config, event: &Event, now: &Timestamp) -> Result
         _ => return Err(Error::Conflict),
     };
     let user_id = text(user, "id")?.ok_or(Error::Unavailable)?;
-    one(&mut conn,"SELECT jsonb_build_object('sync',sync_user_tier_from_stripe($1,$2,$3,$4,$5,$6::timestamptz,$7::timestamptz))",&[Some(user_id),Some(&event.customer),event.subscription.as_deref(),event.price.as_deref(),Some(&event.status),event.start.as_deref(),event.end.as_deref()])?.ok_or(Error::Unavailable)?;
-    one(&mut conn,"WITH changed AS (UPDATE stripe_events SET user_id=$2 WHERE event_id=$1 RETURNING event_id) SELECT to_jsonb(changed) FROM changed",&[Some(&event.id),Some(user_id)])?.ok_or(Error::Unavailable)?;
+    one(conn,"SELECT jsonb_build_object('sync',sync_user_tier_from_stripe($1,$2,$3,$4,$5,$6::timestamptz,$7::timestamptz))",&[Some(user_id),Some(&event.customer),event.subscription.as_deref(),event.price.as_deref(),Some(&event.status),event.start.as_deref(),event.end.as_deref()])?.ok_or(Error::Unavailable)?;
+    one(conn,"WITH changed AS (UPDATE stripe_events SET user_id=$2 WHERE event_id=$1 RETURNING event_id) SELECT to_jsonb(changed) FROM changed",&[Some(&event.id),Some(user_id)])?.ok_or(Error::Unavailable)?;
     let conversion_id = if event.kind != "customer.subscription.deleted" {
         let digest: String = crate::hash::sha256(event.id.as_bytes())
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect();
         let id = format!("stripe-{digest}");
-        one(&mut conn,"WITH added AS (INSERT INTO conversion_events(id,event_type,email,user_id,value_dollars,order_id,metadata,created_at) VALUES ($1,'subscription',$2,$3,29.00,$4,jsonb_build_object('stripe_event_id',$5::text),$6::timestamptz) RETURNING id) SELECT to_jsonb(added) FROM added",&[Some(&id),text(user,"email")?,Some(user_id),event.subscription.as_deref(),Some(&event.id),Some(&now.isoformat())])?.ok_or(Error::Unavailable)?;
+        one(conn,"WITH added AS (INSERT INTO conversion_events(id,event_type,email,user_id,value_dollars,order_id,metadata,created_at) VALUES ($1,'subscription',$2,$3,29.00,$4,jsonb_build_object('stripe_event_id',$5::text),$6::timestamptz) RETURNING id) SELECT to_jsonb(added) FROM added",&[Some(&id),text(user,"email")?,Some(user_id),event.subscription.as_deref(),Some(&event.id),Some(&now.isoformat())])?.ok_or(Error::Unavailable)?;
         Some(id)
     } else {
         None
     };
-    command(&mut conn, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(Applied::Updated {
         user_id: user_id.into(),
         conversion_id,

@@ -2315,6 +2315,7 @@ fn exercise_conversation_runtime(
         request.headers.clear();assert_eq!(runtime.handle(&request,now).unwrap().status,401);
     }
     exercise_stripe_inbox(db, &runtime.database);
+    exercise_stripe_user_stage(db, &runtime.database, now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_playbook_admission(db, &runtime, now);
     exercise_funnel_state(db, &runtime, now);
@@ -10033,4 +10034,32 @@ fn exercise_stripe_inbox(db:&Database,config:&codetether_api::postgres::usage::C
     assert_eq!(row.rows,vec![vec![Some("evt_inbox".into()),Some("pending".into()),Some("sub_test".into())]]);
     assert!(conn.query("SELECT event_id FROM stripe_events WHERE event_id='evt_inbox'",&[]).unwrap().rows.is_empty());
     conn.batch("DELETE FROM stripe_webhook_inbox").unwrap();
+}
+
+fn exercise_stripe_user_stage(db:&Database,config:&codetether_api::postgres::usage::Config,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::postgres::{stripe_processing::{process_user,UserStage},execution_claim::Error};
+    let mut conn=db.connect();
+    conn.batch("INSERT INTO users(id,email,password_hash,tenant_id,status,stripe_customer_id,tasks_used_this_month) VALUES ('billing-stage','billing-stage@example.invalid','unused','t1','active','cus_stage',7); INSERT INTO stripe_webhook_inbox(event_id,event_type,payload,received_at,signing_timestamp) VALUES ('evt_stage','customer.subscription.created','{\"id\":\"evt_stage\",\"type\":\"customer.subscription.created\",\"object\":\"event\",\"data\":{\"object\":{\"id\":\"sub_stage\",\"customer\":\"cus_stage\",\"status\":\"active\",\"items\":{\"data\":[{\"price\":{\"id\":\"price_pro_monthly\"},\"current_period_start\":100,\"current_period_end\":200}]}}}}',now(),1700000000)").unwrap();
+    conn.batch("CREATE FUNCTION reject_stage_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'stage commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_stage_commit AFTER UPDATE ON stripe_webhook_inbox DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_stage_commit();").unwrap();
+    assert_eq!(process_user(config,"evt_stage",now),Err(Error::OutcomeUnknown));
+    assert!(conn.query("SELECT event_id FROM stripe_events WHERE event_id='evt_stage'",&[]).unwrap().rows.is_empty());
+    assert!(conn.query("SELECT id FROM conversion_events WHERE user_id='billing-stage'",&[]).unwrap().rows.is_empty());
+    assert_eq!(conn.query("SELECT tasks_used_this_month::text FROM users WHERE id='billing-stage'",&[]).unwrap().rows[0][0].as_deref(),Some("7"));
+    conn.batch("DROP TRIGGER reject_stage_commit ON stripe_webhook_inbox; DROP FUNCTION reject_stage_commit();").unwrap();
+    std::thread::scope(|scope|{
+        let a=scope.spawn(||process_user(config,"evt_stage",now));
+        let b=scope.spawn(||process_user(config,"evt_stage",now));
+        let results=[a.join().unwrap().unwrap(),b.join().unwrap().unwrap()];
+        assert_eq!(results.iter().filter(|s|**s==UserStage::Applied).count(),1);
+        assert_eq!(results.iter().filter(|s|**s==UserStage::AlreadyApplied).count(),1);
+    });
+    assert_eq!(conn.query("SELECT status,user_processed_at IS NOT NULL FROM stripe_webhook_inbox WHERE event_id='evt_stage'",&[]).unwrap().rows[0],vec![Some("pending".into()),Some("t".into())]);
+    assert_eq!(conn.query("SELECT tier_id,tasks_used_this_month::text FROM users WHERE id='billing-stage'",&[]).unwrap().rows[0],vec![Some("pro".into()),Some("0".into())]);
+    assert_eq!(conn.query("SELECT count(*)::text FROM conversion_events WHERE user_id='billing-stage'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+    assert_eq!(process_user(config,"evt_stage_missing",now),Ok(UserStage::Missing));
+    conn.batch("INSERT INTO stripe_webhook_inbox(event_id,event_type,payload,received_at,signing_timestamp) SELECT 'evt_stage_unlinked',event_type,jsonb_set(jsonb_set(payload,'{id}','\"evt_stage_unlinked\"'),'{data,object,customer}','\"cus_unlinked\"'),received_at,signing_timestamp FROM stripe_webhook_inbox WHERE event_id='evt_stage'").unwrap();
+    assert_eq!(process_user(config,"evt_stage_unlinked",now),Ok(UserStage::UnknownCustomer));
+    assert!(conn.query("SELECT event_id FROM stripe_events WHERE event_id='evt_stage_unlinked'",&[]).unwrap().rows.is_empty());
+    assert_eq!(conn.query("SELECT user_processed_at IS NULL FROM stripe_webhook_inbox WHERE event_id='evt_stage_unlinked'",&[]).unwrap().rows[0][0].as_deref(),Some("t"));
+    conn.batch("DELETE FROM stripe_webhook_inbox WHERE event_id LIKE 'evt_stage%'; DELETE FROM stripe_events WHERE user_id='billing-stage'; DELETE FROM conversion_events WHERE user_id='billing-stage'; DELETE FROM users WHERE id='billing-stage'").unwrap();
 }

@@ -1865,3 +1865,15 @@ switch production billing delivery to this route until tenant, user, invoice,
 and checkout processors are connected. Secrets must be supplied by the deployment;
 this route does not fetch them from Vault. The Python billing webhook remains
 until processing has moved over.
+
+`postgres::stripe_processing::process_user` processes the user-billing stage of
+an authenticated inbox event. It locks the inbox row, applies subscription and
+conversion changes through the existing transaction, and records
+`user_processed_at` (migration 055) in the same commit. A crash or failed commit
+cannot leave a completed user stage without its billing effects. Competing
+consumers serialize on the inbox row and completed stages do not run again.
+Unknown customers leave the stage and receipt unchanged so account linking can
+be followed by a retry. Missing events and non-subscription events are explicit
+outcomes. This is an internal entry point, not an unauthenticated processing API.
+Overall inbox status remains pending: tenant, invoice, checkout, event-ordering,
+and background dispatch work are still required before enabling billing cutover.
