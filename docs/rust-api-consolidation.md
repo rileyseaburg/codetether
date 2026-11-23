@@ -2719,3 +2719,28 @@ native GitHub admission. No task/run data was deleted. Legacy metadata-only
 runs are not automatically trusted or enrolled; explicit migration for those
 runs is still outstanding. The lift-and-shift removes the duplicate publisher
 now, with this gap tracked rather than silently retaining Python execution.
+
+## Python event-rule engine retired
+
+Removed `a2a_server/rule_engine.py`, its server lifecycle callbacks, and the
+fire-and-forget rule evaluation in both Python message brokers. Cron and
+threshold evaluation already run in Rust; caller-produced events now use the
+native MCP `publish_event` tool. The Rust path checks the authenticated tenant,
+producer, workspace and OPA grants, persists the candidate rules and cursor,
+and uses durable receipts to prevent duplicate task creation after retries.
+
+This is a caller cutover: publishing on the old Python broker no longer
+executes rules. It still delivers broker notifications. Clients that need
+rules must call the native tool with `event_id`, `codebase_id`, `event_type`,
+and `data`, repeating the same arguments while the returned status is
+`pending`. `CODETETHER_EVENT_WORKSPACES` plus `CODETETHER_SERVICE_TOKEN_FILE`
+enable restart recovery for events owned by that service identity. Recovery
+never impersonates a different producer. The removed `RULE_ENGINE_ENABLED`
+and `RULE_CHECK_INTERVAL_SECONDS` settings have no effect.
+
+No rules, task rows, or audit history were deleted. `cron_dispatch.py` remains
+because the Python perpetual-loop manager still uses it. Retired the Python
+filter/health tests with the engine; native coverage lives in
+`tests/support/rule_events.rs`, the rule-dispatch tests, and executable event
+recovery tests. The remaining Python publishers and perpetual loops are still
+part of the larger migration.

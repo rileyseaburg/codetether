@@ -198,24 +198,7 @@ class A2AServer:
 
         # GitHub progress publication runs in the native Rust workflow host.
 
-        # Start proactive rule engine for event-driven/scheduled agent triggers
-        @self.app.on_event('startup')
-        async def start_rule_engine():
-            try:
-                from .rule_engine import start_rule_engine
-
-                await start_rule_engine()
-            except Exception as e:
-                logger.warning(f'Failed to start proactive rule engine: {e}')
-
-        @self.app.on_event('shutdown')
-        async def stop_rule_engine():
-            try:
-                from .rule_engine import stop_rule_engine
-
-                await stop_rule_engine()
-            except Exception:
-                pass
+        # Cron, threshold, and event rules run in the native Rust API.
 
         # Start perpetual cognition manager for persistent thought loops
         @self.app.on_event('startup')

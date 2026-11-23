@@ -10111,3 +10111,16 @@ can be malformed or untrusted, and admission presence alone does not prove
 current policy authorization or configuration readiness. No runs are enrolled,
 no migrations are applied, and no comments are sent. Explicit legacy enrollment
 remains outstanding.
+
+### Event-rule producer cutover
+
+The Python message brokers no longer evaluate proactive rules. To trigger
+rules, call the native MCP `publish_event` tool with a stable `event_id`,
+`codebase_id` (workspace), `event_type`, and `data`. Retry identical arguments
+while the response is `pending`; changed contents under the same producer and
+ID conflict. Ordinary broker notifications continue independently.
+
+`CODETETHER_EVENT_WORKSPACES` and `CODETETHER_SERVICE_TOKEN_FILE` configure
+recovery of pending events belonging to that service identity. Python's
+`RULE_ENGINE_ENABLED` and `RULE_CHECK_INTERVAL_SECONDS` are retired. Stored
+rules and their history are preserved.
