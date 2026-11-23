@@ -826,3 +826,5 @@ pub mod silent_runs;
 pub mod extended_claim;
 
 pub mod worker_discovery;
+
+mod post_clone;

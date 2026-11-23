@@ -140,6 +140,9 @@ fn finish_committed(
         None
     };
     let now = now.isoformat();
+    let followup = if completion.status == "completed" {
+        super::post_clone::enqueue(&mut connection, worker, &task, &now)?
+    } else { None };
     let mut receipt = one(
         &mut connection,
         include_str!("../../sql/finish_execution_run.sql"),
@@ -215,6 +218,10 @@ fn finish_committed(
         if retry_policy.is_some() {
             receipt.insert("requeued".into(), Value::Bool(false));
         }
+    }
+    if let Some(id) = followup {
+        one(&mut connection,"WITH changed AS (UPDATE tasks SET metadata=COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('post_clone_followup_task_id',$3::text) WHERE id=$1 AND tenant_id=$2 RETURNING id) SELECT to_jsonb(changed) FROM changed",&[Some(completion.task),Some(&worker.tenant),Some(&id)])?.ok_or(Error::Unavailable)?;
+        receipt.insert("post_clone_followup_task_id".into(), Value::String(id));
     }
     let row = one(
         &mut connection,

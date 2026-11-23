@@ -48,11 +48,25 @@ verified worker lease are required; there is no separate best-effort write that
 can report success without completing the owned run. Transcript continuity,
 bounded retry, loop feedback, and completion email persistence use the Rust path.
 
-GitHub App terminal follow-ups and generic `post_clone_task` scheduling still
-need Rust implementations. Removing the Python release route removes its calls
-to those hooks. The remaining Python post-clone helper is migration reference
-code, not an active Rust integration. The application cutover is incomplete
-until required follow-ups execute through Rust and are verified end to end.
+Successful `clone_repo` completion now admits its stored `post_clone_task` in
+Rust. Parent completion, child task, queued seven-day run, and the parent's
+`post_clone_followup_task_id` commit together. The receipt includes the child ID;
+a repeated completion cannot create another child. An uncertain commit must be
+reconciled by reading the parent rather than submitting a new clone.
+
+The child inherits the verified tenant and the parent's currently worker-owned
+workspace. Draft ownership fields cannot redirect it. Admission checks workspace
+cleanup and tenant spending permission. Title, prompt, agent, priority, model,
+metadata, target agent, and required capabilities are validated before insertion.
+Normal durable worker discovery delivers the queued child; no external call is
+made under the transaction. Invalid drafts or unavailable authorization leave
+the parent completion uncommitted. Failed/cancelled clones do not queue children.
+
+GitHub App clone workflows remain excluded because they use their own preparation
+and review pipeline. GitHub terminal follow-ups, Forgejo remote-task linkage to
+the new child, and configured finite-Job routing for post-clone children remain
+integration gaps. The unused Python `post_clone_followup.py` helper is removed.
+This local admission does not complete the application cutover.
 
 ## Completion email handoff
 

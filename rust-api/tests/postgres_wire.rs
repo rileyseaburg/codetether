@@ -4790,9 +4790,50 @@ fn exercise_transient_release(db: &Database, now: &codetether_api::timestamp::Ti
     assert_eq!(done.receipt["requeued"],Value::Bool(false));
     assert_eq!(probe.query("SELECT notify_email,notification_status FROM task_runs WHERE id=$1",&[Some(next_run)]).unwrap().rows,vec![vec![Some("release@example.test".into()),Some("none".into())]]);
     exercise_completion_email(db, &config, &worker, &available);
+    exercise_post_clone(db, &config, &worker, &available);
 
     assert_eq!(probe.query("SELECT outcome FROM autonomous_decisions WHERE id='release-audit'",&[]).unwrap().rows,vec![vec![Some("failed".into())]]);
     assert_eq!(probe.query("SELECT status,metadata->>'transient_retry_attempts' FROM tasks WHERE id='release-task'", &[]).unwrap().rows, vec![vec![Some("failed".into()),Some("1".into())]]);
+}
+
+fn exercise_post_clone(
+    db: &Database,
+    config: &codetether_api::postgres::usage::Config,
+    worker: &codetether_api::conversations::worker_sync::WorkerIdentity,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{json::Value, postgres::{execution_claim, execution_finish::{self, Completion}, worker_pending}};
+    let mut c=db.connect();
+    let metadata=r#"{"source":"forgejo-webhook","post_clone_task":{"title":"Implement after clone","prompt":"Apply the fix","agent_type":"build","priority":17,"model_ref":"test/model","metadata":{"source":"forgejo-webhook","repo":"owner/repo","tenant_id":"t2","workspace_id":"w2","required_capabilities":[],"target_agent_name":"Release"}}}"#;
+    c.query("INSERT INTO tasks(id,title,prompt,agent_type,tenant_id,workspace_id,status,metadata) VALUES('clone-parent','Clone','Prepare','clone_repo','t1','release-own','pending',$1::jsonb)",&[Some(metadata)]).unwrap();
+    let claimed=execution_claim::claim(config,worker,"clone-parent",60,now).unwrap();
+    let Value::String(run)=&claimed["run_id"] else { panic!("run") };
+    let done=Completion{task:"clone-parent",run,status:"completed",result:Some("Cloned"),error:None};
+    c.batch("CREATE FUNCTION reject_clone_completion() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='clone-parent' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_clone_completion AFTER UPDATE ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_clone_completion();").unwrap();
+    assert!(matches!(execution_finish::finish(config,worker,&done,now),Err(execution_claim::Error::OutcomeUnknown)));
+    assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE metadata->>'post_clone_parent_task_id'='clone-parent'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(c.query("SELECT status FROM task_runs WHERE id=$1",&[Some(run)]).unwrap().rows,vec![vec![Some("running".into())]]);
+    c.batch("DROP TRIGGER reject_clone_completion ON tasks; DROP FUNCTION reject_clone_completion();").unwrap();
+    // Neither a forged workspace nor malformed stored input can admit a child.
+    c.batch("UPDATE tasks SET workspace_id='w2' WHERE id='clone-parent'").unwrap();
+    assert!(matches!(execution_finish::finish(config,worker,&done,now),Err(execution_claim::Error::Forbidden)));
+    c.batch(r#"UPDATE tasks SET workspace_id='release-own',metadata=jsonb_set(metadata,'{post_clone_task,priority}','"bad"'::jsonb) WHERE id='clone-parent'"#).unwrap();
+    assert!(matches!(execution_finish::finish(config,worker,&done,now),Err(execution_claim::Error::Invalid)));
+    c.query("UPDATE tasks SET metadata=$1::jsonb WHERE id='clone-parent'",&[Some(metadata)]).unwrap();
+    let receipt=execution_finish::finish(config,worker,&done,now).unwrap();
+    let Value::String(child)=&receipt["post_clone_followup_task_id"] else {panic!("child")};
+    assert_eq!(c.query("SELECT t.tenant_id,t.workspace_id,t.status,t.priority::text,t.model,t.metadata->>'tenant_id',t.metadata->>'workspace_id',r.status,r.task_timeout_seconds::text,r.target_agent_name FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(child)]).unwrap().rows,vec![vec![Some("t1".into()),Some("release-own".into()),Some("pending".into()),Some("17".into()),Some("test/model".into()),None,Some("release-own".into()),Some("queued".into()),Some("604800".into()),Some("Release".into())]]);
+    assert!(codetether_api::json::encode(&worker_pending::read(config,worker,now).unwrap()).contains(child));
+    assert!(matches!(execution_finish::finish(config,worker,&done,now),Err(execution_claim::Error::Conflict)));
+    assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE metadata->>'post_clone_parent_task_id'='clone-parent'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    for (id,status,source) in [("clone-failed","failed","forgejo-webhook"),("clone-github","completed","github-app")] {
+        c.query("INSERT INTO tasks(id,title,prompt,agent_type,tenant_id,workspace_id,status,metadata) VALUES($1,'Clone','Prepare','clone_repo','t1','release-own','pending',jsonb_set($2::jsonb,'{source}',to_jsonb($3::text)))",&[Some(id),Some(metadata),Some(source)]).unwrap();
+        let claimed=execution_claim::claim(config,worker,id,60,now).unwrap();
+        let Value::String(run)=&claimed["run_id"] else {panic!("run")};
+        let done=Completion{task:id,run,status,result:None,error:None};
+        let receipt=execution_finish::finish(config,worker,&done,now).unwrap();
+        assert!(receipt.get("post_clone_followup_task_id").is_none());
+    }
 }
 
 fn exercise_completion_email(

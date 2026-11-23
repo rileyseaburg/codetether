@@ -55,8 +55,9 @@ GitHub App and comment workflows, and Temporal activities. GitHub App automation
 has no corresponding Rust implementation yet. These callers must be ported or
 explicitly retired before deleting the shared admission/dispatch module.
 Python release mirroring and the release endpoint are now removed. GitHub
-terminal follow-ups and generic post-clone scheduling still require Rust
-implementations; those old release-time hooks no longer run. Do not equate
+terminal follow-ups still require Rust implementations. Generic post-clone
+admission now commits with Rust completion; remote Forgejo linkage and finite-Job
+routing for those children remain unfinished. Do not equate
 removing the release path with completing the worker lifecycle cutover.
 
 ## Persona catalog reads (2026-11-23)
