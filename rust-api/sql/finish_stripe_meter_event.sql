@@ -4,7 +4,7 @@ WITH changed AS (
     WHERE id=$1::uuid AND tenant_id=$2 AND state='sending'
     RETURNING usage_id,tenant_id,state
 ), reported AS (
-    UPDATE token_usage u SET stripe_reported=TRUE
+    UPDATE token_usage u SET stripe_reported=TRUE, stripe_reported_at=NOW()
     FROM changed c
     WHERE c.state='accepted' AND u.id=c.usage_id AND u.tenant_id=c.tenant_id
     RETURNING u.id

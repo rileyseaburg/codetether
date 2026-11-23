@@ -98,6 +98,11 @@ impl Event {
         let response = transport
             .post(self.request())
             .map_err(|_| Error::OutcomeUnknown)?;
+        self.acknowledge(response)
+    }
+    /// Validate an acknowledgement obtained from the configured Stripe account.
+    /// This performs no I/O and may be used to reconcile a previously sent event.
+    pub fn acknowledge(&self, response: Response) -> Result<Accepted, Error> {
         if !(200..300).contains(&response.status) {
             return Err(Error::Rejected(response.status));
         }

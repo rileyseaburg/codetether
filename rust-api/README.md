@@ -1320,4 +1320,12 @@ acknowledgement atomically marks that event accepted and only its usage record
 reported. Rejected or uncertain sends require reconciliation and block further
 sends for that tenant; a crash leaves the sending marker with the same effect.
 There is no automatic replay. The live TLS transport and operator reconciliation
-workflow remain to implement.
+command remain to implement.
+
+`reconcile_accepted` provides the internal recovery operation for an interrupted
+send. A trusted caller must supply the acknowledgement obtained from the
+configured Stripe account. The operation checks the tenant, prior send attempt,
+and complete frozen payload before atomically accepting the event and updating
+`stripe_reported` and `stripe_reported_at`. Repeating that same recovery preserves
+the original timestamps and performs no network submission. This does not
+provide a public endpoint or authorize untrusted acknowledgement bodies.
