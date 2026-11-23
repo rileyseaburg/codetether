@@ -4611,7 +4611,8 @@ credential paths, zero capacity and invalid template/namespace names. The
 worker pins the verified service identity and reloads credentials between
 scope scans. Missing or rejected service credentials stop the worker.
 
-Each scope has separate cleanup, read-only and coding scan cursors, with at most
+Each scope has separate cleanup, read-only, coding and failure-notification
+scan cursors, with at most
 40 tasks per lane per pass. Cursors advance before task processing, so a
 malformed task does not starve later tasks. Discovery is tenant/workspace/repo
 scoped; each launch and cleanup rechecks task permissions. The worker launches
@@ -4647,3 +4648,19 @@ failures. Tests cover rejection classification, atomic task/run rollback,
 existing-intent protection and runtime rejection without a Kubernetes POST.
 Completion-notification integration remains outstanding before the Python
 finite-Job controller can be removed.
+
+The Job scheduler now scans controller-failed tasks for standalone completion
+notifications, independently of cleanup status. For `code`, `fix` and `review`
+stages, it publishes native lifecycle failure and the durable terminal issue
+comment, then records `job_failure_notified` after a fresh authorization and
+snapshot check. Lost comment responses are recovered from the existing
+terminal-delivery journal rather than by posting another comment.
+
+Failures before a worker session exists omit `external_session_id` from the
+native task update. This preserves remote links and avoids manufacturing a
+session. Tasks with sessions use the existing transcript/lifecycle publisher.
+The pre-session update verifies the returned native ID, local task ID, status
+and error. Scope credentials and task permissions are rechecked throughout.
+Temporal-owned stages and child review chunks do not use this standalone
+lifecycle path; their workflow-specific notification integration is still
+outstanding before removal of the Python controller.

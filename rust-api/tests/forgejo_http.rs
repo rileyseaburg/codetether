@@ -265,3 +265,51 @@ fn handoff_checks_task_head_branch_and_state_receipt() {
         server.join().unwrap();
     }
 }
+
+#[test]
+fn pre_session_failure_preserves_links_and_checks_exact_receipt() {
+    for valid in [true, false] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client =
+            Client::new(listener.local_addr().unwrap(), "synthetic", "org/repo", 7).unwrap();
+        let server = thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+                .unwrap();
+            let mut reader = BufReader::new(socket);
+            let request = http::read_request(&mut reader).unwrap();
+            assert_eq!(request.method, "PATCH");
+            assert_eq!(request.target, "/api/v1/repos/org/repo/agent/tasks/7");
+            let Value::Object(mut payload) =
+                json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap()
+            else {
+                panic!()
+            };
+            assert!(!payload.contains_key("external_session_id"));
+            assert_eq!(
+                payload.get("error"),
+                Some(&Value::String("job_pr_closed".into()))
+            );
+            payload.insert("id".into(), Value::from(7_u64));
+            if !valid {
+                payload.insert("error".into(), Value::String("wrong".into()));
+            }
+            let body = json::encode(&Value::Object(payload));
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let mut checks = 0;
+        let result = client.fail_without_session("task", "job_pr_closed", || {
+            checks += 1;
+            Ok(())
+        });
+        assert_eq!(checks, 2);
+        assert_eq!(result.is_ok(), valid);
+        server.join().unwrap();
+    }
+}

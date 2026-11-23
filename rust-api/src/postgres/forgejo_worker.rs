@@ -54,7 +54,7 @@ impl Worker {
             let user=verified(&host,&request,&job.tenant).map_err(|_|"Job scheduler credential rejected")?;
             job_subjects.push(user.get("user_id").cloned().ok_or("Job scheduler identity missing")?);
         }
-        let mut job_cursors=vec![[String::new(),String::new(),String::new()];config.task_jobs.len()];
+        let mut job_cursors=vec![[String::new(),String::new(),String::new(),String::new()];config.task_jobs.len()];
         let mut merge_cursors=vec![String::new();config.merges.len()];
         let mut cursors=vec![0_u64;config.repositories.len()];
         token(&config).map_err(|_| "Forgejo token unavailable")?;
@@ -246,7 +246,8 @@ impl Worker {
                             for source in sources {
                                 if stopped(&signal){return;}
                                 if let Some(crate::json::Value::String(id))=source.get("id"){*cursor=id.clone();}
-                                if let Err(error)=host.tick_task_job(job,&source,config.address,(kube_token.trim(),&forgejo_token),&request){eprintln!("Job reconciliation deferred: {error:?}");}
+                                let result=if lane==3 {host.notify_task_job_failure(job,&source,config.address,&forgejo_token,&request)}else{host.tick_task_job(job,&source,config.address,(kube_token.trim(),&forgejo_token),&request)};
+                                if let Err(error)=result{eprintln!("Job reconciliation deferred: {error:?}");}
                             }
                         }
                     }

@@ -143,3 +143,45 @@ impl Client {
         Ok(())
     }
 }
+
+impl Client {
+    /// A trusted standalone workflow owner can report a failure before any
+    /// worker session exists. Omit the session field so existing links survive.
+    pub fn fail_without_session(
+        &self,
+        task: &str,
+        error: &str,
+        mut authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        if task.is_empty()
+            || task.len() > 2048
+            || task.chars().any(char::is_control)
+            || error.is_empty()
+            || error.len() > 256 * 1024
+        {
+            return Err(Error::Invalid);
+        }
+        let fields = Object::from([
+            ("external_task_id".into(), Value::String(task.into())),
+            ("status".into(), Value::String("failed".into())),
+            ("error".into(), Value::String(error.into())),
+        ]);
+        let path = self.path.strip_suffix("/events").ok_or(Error::Invalid)?;
+        authorize()?;
+        let response = self
+            .http
+            .patch_json(
+                path,
+                json::encode(&Value::Object(fields.clone())).as_bytes(),
+            )
+            .map_err(|_| Error::OutcomeUnknown)?;
+        authorize().map_err(|_| Error::OutcomeUnknown)?;
+        let receipt = object(response).map_err(|_| Error::OutcomeUnknown)?;
+        if receipt.get("id").and_then(number) != Some(self.task)
+            || fields.iter().any(|(k, v)| receipt.get(k) != Some(v))
+        {
+            return Err(Error::OutcomeUnknown);
+        }
+        Ok(())
+    }
+}

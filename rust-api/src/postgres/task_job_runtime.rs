@@ -78,7 +78,7 @@ fn mapped<T>(result: Result<T, RemoteError>, denied: Option<Error>) -> Result<T,
     })
 }
 impl<A: Authenticate> Runtime<A> {
-    fn authorize_job(
+    pub(super) fn authorize_job(
         &self,
         scope: &Scope<'_>,
         target: &Target<'_>,

@@ -15602,6 +15602,8 @@ fn exercise_task_job_runtime<A:codetether_api::postgres::conversation_runtime::A
     let deployed:Arc<Mutex<Option<Object>>>=Arc::new(Mutex::new(None));let remote_job=deployed.clone();
     let remote_name=name.clone();
     let patches=Arc::new(AtomicUsize::new(0));let patch_count=patches.clone();
+    let comment_posts=Arc::new(AtomicUsize::new(0));let comment_count=comment_posts.clone();
+    let comments:Arc<Mutex<Vec<Value>>>=Arc::new(Mutex::new(vec![]));let remote_comments=comments.clone();
     let server=std::thread::spawn(move||{
         let deadline=std::time::Instant::now()+Duration::from_secs(90);
         while !stopped.load(Ordering::SeqCst){
@@ -15609,7 +15611,22 @@ fn exercise_task_job_runtime<A:codetether_api::postgres::conversation_runtime::A
             let socket=match listener.accept(){Ok((s,_))=>s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{std::thread::sleep(Duration::from_millis(2));continue},Err(e)=>panic!("{e}")};
             socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();calls.fetch_add(1,Ordering::SeqCst);
-            let (status,body)=if request.method=="PATCH"{
+            let (status,body)=if request.target=="/api/v1/repos/org/job/agent/tasks/7" {
+                assert_eq!(request.method,"PATCH");
+                let Value::Object(mut body)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else{panic!()};
+                assert!(!body.contains_key("external_session_id"));assert_eq!(body.get("status"),Some(&Value::String("failed".into())));
+                body.insert("id".into(),Value::from(7_u64));(200,json::encode(&Value::Object(body)))
+            }else if request.target.starts_with("/api/v1/repos/org/job/issues/9/comments"){
+                if request.method=="POST" {
+                    let Value::Object(mut body)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else{panic!()};
+                    body.insert("id".into(),Value::from(42_u64));remote_comments.lock().unwrap().push(Value::Object(body.clone()));comment_count.fetch_add(1,Ordering::SeqCst);
+                    if lose_response.load(Ordering::SeqCst){continue;}
+                    (201,json::encode(&Value::Object(body)))
+                }else{
+                    let items=if request.target.contains("page=1&"){remote_comments.lock().unwrap().clone()}else{vec![]};
+                    (200,json::encode(&Value::Array(items)))
+                }
+            }else if request.method=="PATCH"{
                 assert_eq!(request.target,format!("/apis/batch/v1/namespaces/jobs/jobs/{remote_name}"));
                 let Value::Object(patch)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else{panic!()};
                 let mut lock=remote_job.lock().unwrap();let job=lock.as_mut().unwrap();
@@ -15719,6 +15736,12 @@ fn exercise_task_job_runtime<A:codetether_api::postgres::conversation_runtime::A
     while c.query("SELECT metadata->>'job_cleanup_scheduled' FROM tasks WHERE id='runtime-job'",&[]).unwrap().rows!=vec![vec![Some("true".into())]] {assert!(!worker.is_finished());assert!(std::time::Instant::now()<deadline,"scheduler cleanup timed out");std::thread::sleep(Duration::from_millis(20));}
     assert_eq!(posts.load(Ordering::SeqCst),3);
     assert_eq!(c.query("SELECT metadata->>'job_uid' FROM tasks WHERE id='foreign-job'",&[]).unwrap().rows,vec![vec![None]]);
+    // Notification scan remains active after cleanup; recover a lost comment
+    // response without another comment POST or an invented session link.
+    lost.store(true,Ordering::SeqCst);
+    c.batch(r#"UPDATE tasks SET status='failed',error='job_pr_closed',metadata=metadata || '{"job_controller_failed":true,"forgejo_agent_task_id":7}'::jsonb WHERE id='runtime-job'"#).unwrap();
+    while c.query("SELECT metadata->>'job_failure_notified' FROM tasks WHERE id='runtime-job'",&[]).unwrap().rows!=vec![vec![Some("true".into())]] {assert!(!worker.is_finished());assert!(std::time::Instant::now()<deadline,"notification timed out");std::thread::sleep(Duration::from_millis(20));}
+    assert_eq!(comment_posts.load(Ordering::SeqCst),1);
     fs::write(&service,"revoked").unwrap();
     while !worker.is_finished(){assert!(std::time::Instant::now()<deadline);std::thread::sleep(Duration::from_millis(20));}
     worker.shutdown();fs::remove_dir_all(folder).unwrap();
