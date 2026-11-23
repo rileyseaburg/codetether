@@ -1161,20 +1161,6 @@ async def check_usage_limit(
 # ========================================
 
 
-class CheckoutRequest(BaseModel):
-    """Request for creating checkout session."""
-
-    tier: str = Field(..., description='Target tier: pro or agency')
-    success_url: str = Field(..., description='URL to redirect on success')
-    cancel_url: str = Field(..., description='URL to redirect on cancel')
-
-
-class CheckoutResponse(BaseModel):
-    """Checkout session response."""
-
-    checkout_url: str
-
-
 class BillingStatusResponse(BaseModel):
     """User's billing status."""
 
@@ -1233,45 +1219,3 @@ async def get_billing_status(user: Dict[str, Any] = Depends(require_user)):
         concurrency_limit=row['concurrency_limit'] or 1,
         max_runtime_seconds=row['max_runtime_seconds'] or 600,
     )
-
-
-@router.post('/billing/checkout', response_model=CheckoutResponse)
-async def create_checkout(
-    request: CheckoutRequest,
-    user: Dict[str, Any] = Depends(require_user),
-):
-    """
-    Create a Stripe Checkout session to upgrade tier.
-
-    Valid tiers: pro, agency
-    """
-    if request.tier not in ('pro', 'agency'):
-        raise HTTPException(
-            status_code=400,
-            detail='Invalid tier. Must be "pro" or "agency".',
-        )
-
-    try:
-        from .user_billing import create_user_checkout_session
-
-        checkout_url = await create_user_checkout_session(
-            user_id=user['id'],
-            tier_id=request.tier,
-            success_url=request.success_url,
-            cancel_url=request.cancel_url,
-        )
-
-        if not checkout_url:
-            raise HTTPException(
-                status_code=500, detail='Failed to create checkout session'
-            )
-
-        return CheckoutResponse(checkout_url=checkout_url)
-
-    except ImportError:
-        raise HTTPException(
-            status_code=503, detail='Billing module not available'
-        )
-    except Exception as e:
-        logger.error(f'Checkout error: {e}')
-        raise HTTPException(status_code=500, detail=str(e))

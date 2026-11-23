@@ -162,7 +162,7 @@ impl<A: Authenticate> Runtime<A> {
         let token_config = path == super::token_config::PATH;
         let token_pricing = path == super::token_pricing::PATH;
         let token_credits = path == super::token_credits::PATH;
-        let billing_portal = path == super::billing_portal_http::PATH;
+        let billing_portal = matches!(path, super::billing_portal_http::PATH | super::billing_portal_http::CHECKOUT_PATH);
         let billing_usage = path == super::billing_usage::PATH;
         let token_budget = path == super::token_budget::PATH;
         let transcript_ingest = super::transcript_ingest::route(path).is_some();

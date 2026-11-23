@@ -1,6 +1,6 @@
-//! HTTP adapter for self-service billing portal sessions.
+//! HTTP adapter for self-service billing portal and checkout sessions.
 use super::{
-    billing_portal,
+    billing_checkout, billing_portal,
     execution_claim::Error,
     execution_rest::{failure, no_store},
     loop_http::Services,
@@ -13,10 +13,13 @@ use crate::{
     timestamp::Timestamp,
 };
 pub const PATH: &str = "/v1/users/billing/portal";
+pub const CHECKOUT_PATH: &str = "/v1/users/billing/checkout";
 #[derive(Clone)]
 pub struct Config {
     client: LocalClient,
     origins: Vec<String>,
+    portal_enabled: bool,
+    checkout_enabled: bool,
 }
 impl Config {
     pub fn new(client: LocalClient, origins: Vec<String>) -> Result<Self, Error> {
@@ -26,7 +29,17 @@ impl Config {
         {
             return Err(Error::Invalid);
         }
-        Ok(Self { client, origins })
+        Ok(Self {
+            client,
+            origins,
+            portal_enabled: true,
+            checkout_enabled: false,
+        })
+    }
+    pub fn with_routes(mut self, portal: bool, checkout: bool) -> Self {
+        self.portal_enabled = portal;
+        self.checkout_enabled = checkout;
+        self
     }
 }
 pub fn handle(
@@ -41,7 +54,9 @@ pub fn handle(
         r.headers.push(("Allow".into(), "POST".into()));
         return r;
     }
-    if request.target != PATH || request.body.len() > 8192 {
+    let checkout = request.path() == CHECKOUT_PATH;
+    let path = if checkout { CHECKOUT_PATH } else { PATH };
+    if request.target != path || request.body.len() > 16384 {
         return failure(422, "invalid_portal_request");
     }
     let Some(config) = config else {
@@ -53,11 +68,27 @@ pub fn handle(
     else {
         return failure(422, "invalid_portal_request");
     };
-    let Some(Value::String(url)) = body.get("return_url") else {
-        return failure(422, "return_url_required");
+    if (checkout && !config.checkout_enabled) || (!checkout && !config.portal_enabled) {
+        return failure(503, "billing_route_not_configured");
+    }
+    let fields = if checkout {
+        &["tier", "success_url", "cancel_url"][..]
+    } else {
+        &["return_url"][..]
     };
-    if body.len() != 1 {
-        return failure(422, "invalid_portal_request");
+    if body.len() != fields.len()
+        || fields
+            .iter()
+            .any(|name| !matches!(body.get(*name), Some(Value::String(_))))
+    {
+        return failure(422, "invalid_billing_request");
+    }
+    let value = |name: &str| match body.get(name) {
+        Some(Value::String(s)) => s.as_str(),
+        _ => unreachable!(),
+    };
+    if checkout && !matches!(value("tier"), "pro" | "agency") {
+        return failure(400, "invalid_tier");
     }
     let keys = request.header_values("idempotency-key").collect::<Vec<_>>();
     let key = match keys.as_slice() {
@@ -83,22 +114,43 @@ pub fn handle(
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let result = billing_portal::create(
-        &services,
-        identity,
-        billing_portal::Request {
-            operation: &key,
-            return_url: url,
-            allowed_origins: &origins,
-        },
-        now,
-        &config.client,
-    );
+    let result = if checkout {
+        billing_checkout::create(
+            &services,
+            identity,
+            billing_checkout::Request {
+                operation: &key,
+                tier: value("tier"),
+                success_url: value("success_url"),
+                cancel_url: value("cancel_url"),
+                allowed_origins: &origins,
+            },
+            now,
+            &config.client,
+        )
+    } else {
+        billing_portal::create(
+            &services,
+            identity,
+            billing_portal::Request {
+                operation: &key,
+                return_url: value("return_url"),
+                allowed_origins: &origins,
+            },
+            now,
+            &config.client,
+        )
+    };
     let mut response = match result {
         Ok(session) => Response::json(
             200,
             &Value::Object(crate::json::Object::from([(
-                "portal_url".into(),
+                (if checkout {
+                    "checkout_url"
+                } else {
+                    "portal_url"
+                })
+                .into(),
                 Value::String(session.url),
             )])),
         ),

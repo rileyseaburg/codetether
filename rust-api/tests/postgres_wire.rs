@@ -2333,6 +2333,8 @@ fn exercise_conversation_runtime(
         assert_eq!(runtime.handle(&request,now).unwrap().status,401);
         let mut request=request;request.headers.push(codetether_api::http::Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()});
         assert_eq!(runtime.handle(&request,now).unwrap().status,503);
+        request.target=codetether_api::postgres::billing_portal_http::CHECKOUT_PATH.into();
+        assert_eq!(runtime.handle(&request,now).unwrap().status,503);
     }
 
     exercise_playbook_admission(db, &runtime, now);
@@ -10533,5 +10535,28 @@ fn exercise_billing_checkout<A>(db:&Database,runtime:&codetether_api::postgres::
     assert!(matches!(create_with(&services,&Revoked(std::cell::Cell::new(0)),request(),now,&mut sender),Err(Error::Forbidden)));
     assert_eq!((sender.customers,sender.sessions),(3,1));
     assert_eq!(c.query("SELECT stripe_customer_id FROM users WHERE id='checkout-native'",&[]).unwrap().rows,vec![vec![None]]);
+    c.batch("DELETE FROM stripe_creation_operations WHERE user_id='checkout-native'").unwrap();
+    {
+        use codetether_api::{http::{self,Header,client::LocalClient},postgres::billing_portal_http::{self,Config}};
+        use std::io::{BufReader,Write};
+        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let config=Config::new(LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(5)).unwrap().with_bearer("test-gateway").unwrap(),vec!["https://app.example".into()]).unwrap().with_routes(false,true);
+        let gateway=std::thread::spawn(move||{
+            for (path,body) in [
+                ("/v1/customers",r#"{"id":"cus_http_checkout","object":"customer","email":"checkout-native@example.invalid","metadata":{"user_id":"checkout-native"}}"#),
+                ("/v1/checkout/sessions",r#"{"id":"cs_http_checkout","object":"checkout.session","customer":"cus_http_checkout","client_reference_id":"checkout-native","mode":"subscription","url":"https://checkout.stripe.com/session/http"}"#)
+            ] {
+                let (mut socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let req=http::read_request(&mut BufReader::new(&mut socket)).unwrap();assert_eq!(req.target,path);
+                write!(socket,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        let mut req=http::Request{method:"POST".into(),target:billing_portal_http::CHECKOUT_PATH.into(),headers:vec![Header{name:"Idempotency-Key".into(),value:b"checkout-http".to_vec()}],trailers:vec![],body:br#"{"tier":"pro","success_url":"https://app.example/success","cancel_url":"https://app.example/cancel"}"#.to_vec()};
+        let run=|req:&http::Request|billing_portal_http::handle(req,&identity,Services{database:services.database,opa:services.opa,roles:services.roles},now,Some(&config));
+        let first=run(&req);assert_eq!(first.status,200);assert_eq!(json::parse(std::str::from_utf8(&first.body).unwrap()).unwrap(),json::parse(r#"{"checkout_url":"https://checkout.stripe.com/session/http"}"#).unwrap());
+        gateway.join().unwrap();assert_eq!(run(&req).status,200);
+        req.body=br#"{"tier":"invalid","success_url":"https://app.example/success","cancel_url":"https://app.example/cancel"}"#.to_vec();assert_eq!(run(&req).status,400);
+        req.target=billing_portal_http::PATH.into();req.body=br#"{"return_url":"https://app.example/account"}"#.to_vec();assert_eq!(run(&req).status,503);
+    }
     c.batch("DELETE FROM stripe_creation_operations WHERE user_id='checkout-native'; DELETE FROM users WHERE id='checkout-native'").unwrap();
 }

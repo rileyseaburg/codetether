@@ -2010,8 +2010,8 @@ the worker and expose the conversion ID through `conversion_halted`;
 independently of inbox processing. The superseded Python webhook router, user
 webhook handlers, conversion tracker, and their startup hooks are removed. Route
 `/v1/webhooks/stripe` to the native listener and enable its inbox and billing worker.
-Checkout creation and tenant billing portal endpoints still reside in Python;
-the user billing portal now runs in Rust.
+Tenant billing endpoints still reside in Python; user checkout creation and
+the user billing portal now run in Rust.
 `CONVERSION_TRACKING_ENABLED=false` retains the legacy opt-out: automatic billing
 conversion recording and the worker conversion pass are disabled. The newer
 `CODETETHER_BILLING_CONVERSIONS_ENABLED=false` disables only the worker pass.
@@ -2123,4 +2123,20 @@ stage rechecks live authorization and user/customer state. Completed checkout
 requests return their stored result; mismatched parameters conflict. The
 PostgreSQL fixture verifies customer linkage before checkout, replay suppression,
 unknown outcomes, and revocation after remote customer creation. Public checkout
-routing and removal of its Python endpoint are still pending.
+routing is now registered as described below; its Python endpoint is removed.
+
+
+`POST /v1/users/billing/checkout` now runs through the same native HTTP adapter.
+Enable it with `CODETETHER_BILLING_CHECKOUT_ENABLED=true`; it shares the explicit
+Stripe gateway and `CODETETHER_BILLING_RETURN_ORIGINS` configuration with the user
+portal, but either route can be enabled independently. The request fields remain
+`tier`, `success_url`, and `cancel_url`; the response field remains `checkout_url`.
+Both URLs must match an allowed origin. Invalid tiers return 400. Idempotency-key,
+conflict, unknown-outcome, and no-store behavior match the portal route.
+
+The Python user checkout route and its request/response models are removed.
+`a2a_server/user_billing.py` is removed after its last caller migrated; its two
+unused task-limit helpers had no remaining callers. Active task-limit enforcement
+still uses the database functions. The user billing-status route and separate
+tenant billing API remain to be migrated. Route both native user billing paths
+to the Rust listener when deploying these changes.

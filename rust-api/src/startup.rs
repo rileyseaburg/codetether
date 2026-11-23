@@ -123,17 +123,16 @@ impl Application {
         let health_scope = optional("CODETETHER_HEALTH_WORKSPACES")?;
         let loop_scope = optional("CODETETHER_LOOP_WORKSPACES")?;
         let token = optional("CODETETHER_SERVICE_TOKEN_FILE")?;
-        let billing_portal=match optional("CODETETHER_BILLING_PORTAL_ENABLED")?.as_deref(){
-            None|Some("false")=>None,
-            Some("true")=>{
-                let address=required("CODETETHER_STRIPE_GATEWAY_ADDR")?.parse::<std::net::SocketAddr>().map_err(|_|"invalid CODETETHER_STRIPE_GATEWAY_ADDR")?;
-                if address.port()==0{return Err("Stripe gateway port must be nonzero".into())}
-                let client=codetether_api::http::client::LocalClient::new(address,std::time::Duration::from_secs(15)).map_err(|_|"Stripe gateway must be loopback")?.with_bearer(&required("CODETETHER_STRIPE_GATEWAY_TOKEN")?).map_err(|_|"invalid Stripe gateway token")?;
-                let origins=required("CODETETHER_BILLING_RETURN_ORIGINS")?.split(',').map(|s|s.trim().to_owned()).collect();
-                Some(codetether_api::postgres::billing_portal_http::Config::new(client,origins).map_err(|_|"invalid CODETETHER_BILLING_RETURN_ORIGINS")?)
-            },
-            _=>return Err("CODETETHER_BILLING_PORTAL_ENABLED must be true or false".into())
-        };
+        let enabled=|name:&str|->Result<bool,String>{match optional(name)?.as_deref(){None|Some("false")=>Ok(false),Some("true")=>Ok(true),_=>Err(format!("{name} must be true or false"))}};
+        let portal_enabled=enabled("CODETETHER_BILLING_PORTAL_ENABLED")?;
+        let checkout_enabled=enabled("CODETETHER_BILLING_CHECKOUT_ENABLED")?;
+        let billing_portal=if portal_enabled || checkout_enabled {
+            let address=required("CODETETHER_STRIPE_GATEWAY_ADDR")?.parse::<std::net::SocketAddr>().map_err(|_|"invalid CODETETHER_STRIPE_GATEWAY_ADDR")?;
+            if address.port()==0{return Err("Stripe gateway port must be nonzero".into())}
+            let client=codetether_api::http::client::LocalClient::new(address,std::time::Duration::from_secs(15)).map_err(|_|"Stripe gateway must be loopback")?.with_bearer(&required("CODETETHER_STRIPE_GATEWAY_TOKEN")?).map_err(|_|"invalid Stripe gateway token")?;
+            let origins=required("CODETETHER_BILLING_RETURN_ORIGINS")?.split(',').map(|s|s.trim().to_owned()).collect();
+            Some(codetether_api::postgres::billing_portal_http::Config::new(client,origins).map_err(|_|"invalid CODETETHER_BILLING_RETURN_ORIGINS")?.with_routes(portal_enabled,checkout_enabled))
+        }else{None};
         let billing = match optional("CODETETHER_BILLING_WORKER_ENABLED")?.as_deref() {
             None | Some("false") => None,
             Some("true") => {
