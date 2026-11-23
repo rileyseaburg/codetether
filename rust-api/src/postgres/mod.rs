@@ -666,3 +666,5 @@ pub mod admin_directory;
 pub mod admin_email;
 
 pub mod admin_metrics;
+
+pub mod admin_health;

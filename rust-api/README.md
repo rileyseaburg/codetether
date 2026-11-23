@@ -2462,3 +2462,41 @@ The complete admin dashboard and live external-service health checks remain
 under migration. The Python dashboard still uses its existing internal metrics
 helpers until that route is replaced; the standalone Python alerts route is
 removed.
+
+### Admin service health
+
+Rust serves `GET /v1/admin/health` under global OPA `admin:access`.
+It checks PostgreSQL with a query and probes configured dependencies concurrently.
+The response contains only the existing five status fields; upstream bodies and
+credentials are not returned. A database outage reports `down` rather than a
+fabricated healthy status.
+
+HTTP probes use explicit loopback gateway address/token pairs:
+
+- `CODETETHER_KEYCLOAK_ADMIN_GATEWAY_ADDR` and
+  `CODETETHER_KEYCLOAK_ADMIN_GATEWAY_TOKEN`, plus `KEYCLOAK_REALM`:
+  reads the authenticated realm representation and checks its realm name.
+- `CODETETHER_KUBE_GATEWAY_ADDR` and `CODETETHER_KUBE_GATEWAY_TOKEN`:
+  reads the Kubernetes API server version.
+- `CODETETHER_STRIPE_GATEWAY_ADDR` and `CODETETHER_STRIPE_GATEWAY_TOKEN`:
+  retrieves the gateway's authenticated Stripe account.
+
+The gateways retain responsibility for upstream TLS and service credentials.
+HTTP checks have five-second deadlines, validate response shape, and do not
+follow redirects or retry. Missing Keycloak/Stripe bindings return
+`not_configured`; missing Kubernetes returns `disabled`. Partially configured
+or invalid bindings return 503.
+
+Redis uses `CODETETHER_ADMIN_REDIS_ADDR` (loopback socket address), with optional
+`CODETETHER_ADMIN_REDIS_PASSWORD` and `CODETETHER_ADMIN_REDIS_USERNAME`.
+The native RESP client sends `PING` and requires `PONG`; no Redis binding reports
+`disabled`. Credentials use the client's existing ACL authentication support.
+A remote Redis server requires a secured local transport endpoint.
+
+Protocol references: [Keycloak Admin REST](https://www.keycloak.org/docs-api/latest/rest-api/),
+[Kubernetes version route](https://github.com/kubernetes/kubernetes/blob/master/staging/src/k8s.io/apiserver/pkg/server/routes/version.go),
+and [Stripe account retrieval](https://docs.stripe.com/api/accounts/retrieve).
+The protocol tests exercise healthy and malformed responses through real local
+sockets. PostgreSQL/OPA integration checks access denial, database failure,
+and the response contract. The standalone Python health route is removed;
+its internal helper remains until the complete dashboard is migrated.

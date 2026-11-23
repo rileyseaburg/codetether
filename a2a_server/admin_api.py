@@ -1299,12 +1299,6 @@ async def delete_instance(
         )
 
 
-@router.get('/health')
-async def get_health(admin: UserSession = Depends(require_admin)):
-    """Get detailed system health status."""
-    return await get_system_health()
-
-
 # ========================================
 # OPA Policy Management Endpoints
 # ========================================

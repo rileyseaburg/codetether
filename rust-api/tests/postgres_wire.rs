@@ -2332,6 +2332,7 @@ fn exercise_conversation_runtime(
     exercise_admin_directory(db, &runtime);
     exercise_admin_email(db, &runtime);
     exercise_admin_metrics(db, &runtime);
+    exercise_admin_health(&runtime);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -11041,4 +11042,27 @@ fn exercise_admin_metrics<A>(db:&Database,runtime:&codetether_api::postgres::con
  let response=alerts(&request,&Identity("admin"),services(),&now);assert_eq!(response.status,200);assert!(!String::from_utf8(response.body).unwrap().contains("tasks failed in the last hour"));
  let mut bad=request;bad.target.push_str("?unexpected=true");assert_eq!(alerts(&bad,&Identity("admin"),services(),&now).status,422);
  c.batch("DELETE FROM tasks WHERE id LIKE 'metrics-failure-%'; DELETE FROM users WHERE id IN ('metrics-pro','metrics-free','metrics-agency'); DELETE FROM tenants WHERE id='metrics-tenant'").unwrap();
+}
+
+fn exercise_admin_health<A>(runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+ use codetether_api::{json::{self,Object,Value},http::Request,policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{admin_health::{handle,snapshot,Config,PATH},loop_http::Services,usage::Endpoint}};
+ struct Identity(&'static str);
+ impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{
+  let Value::Object(mut o)=json::parse(r#"{"user_id":"health-admin","tenant_id":"t1","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap()else{panic!()};
+  o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)
+ }}
+ let services=||Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles};
+ let config=Config::default();
+ let mut request=Request{method:"GET".into(),target:PATH.into(),headers:vec![],trailers:vec![],body:vec![]};
+ let response=handle(&request,&Identity("admin"),services(),&config);assert_eq!(response.status,200);
+ let Value::Object(data)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};
+ for (key,value) in [("database","healthy"),("keycloak","not_configured"),("stripe","not_configured"),("kubernetes","disabled"),("redis","disabled")]{
+  assert_eq!(data.get(key),Some(&Value::String(value.into())));
+ }
+ assert_eq!(handle(&request,&Identity("viewer"),services(),&config).status,403);
+ request.method="POST".into();assert_eq!(handle(&request,&Identity("admin"),services(),&config).status,405);
+ request.method="GET".into();request.target.push_str("?unexpected=1");assert_eq!(handle(&request,&Identity("admin"),services(),&config).status,422);
+ let mut missing=runtime.database.clone();missing.endpoint=Endpoint::Unix("/nonexistent/codetether-test-health".into());
+ let data=snapshot(&Identity("admin"),Services{database:&missing,opa:&runtime.opa,roles:&runtime.roles},&config).unwrap();
+ assert_eq!(data.get("database"),Some(&Value::String("down".into())));
 }
