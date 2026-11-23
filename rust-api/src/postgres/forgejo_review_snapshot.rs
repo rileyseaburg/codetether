@@ -90,7 +90,7 @@ fn chunk_value(c: &Chunk) -> Value {
         ("text".into(), Value::String(c.text.clone())),
     ]))
 }
-fn stored(c: &mut Session, s: &Scope<'_>) -> Result<Option<Snapshot>, Error> {
+pub(super) fn stored(c: &mut Session, s: &Scope<'_>) -> Result<Option<Snapshot>, Error> {
     let Some(header) = one(
         c,
         "SELECT jsonb_build_object('tenant',tenant_id,'context',context,'count',jsonb_array_length(chunks)) FROM forgejo_review_snapshots WHERE owner_task_id=$1",

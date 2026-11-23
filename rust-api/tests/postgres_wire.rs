@@ -13814,6 +13814,32 @@ fn forgejo_review_snapshots_are_atomic_scoped_and_complete() {
     let loaded=snapshots::load(&config,&scope,|_|Ok(())).unwrap().unwrap();
     assert_eq!(loaded.context,snapshot.context);
     assert_eq!(loaded.chunks.iter().map(|c|c.text.as_str()).collect::<String>(),data);
+    // Admit only prepared chunks to an explicitly capable tenant worker.
+    use codetether_api::{postgres::forgejo_chunk_admission::{self as chunks,Options},timestamp::Timestamp};
+    c.batch("UPDATE tenants SET billing_model='subscription' WHERE id='snapshot-tenant'; INSERT INTO users(id,email,password_hash,tenant_id) VALUES('chunk-user','chunks@example.test','unused','snapshot-tenant'); INSERT INTO workspaces(id,name,path,tenant_id) VALUES('chunk-workspace','Review','/review','snapshot-tenant'); INSERT INTO workers(worker_id,name,tenant_id,capabilities) VALUES('chunk-worker','safe-reviewer','snapshot-tenant','[]'); UPDATE tasks SET metadata=metadata || jsonb_build_object('review_attempt',1,'review_safe_worker','safe-reviewer','review_context',(SELECT context FROM forgejo_review_snapshots WHERE owner_task_id='owner')) WHERE id='owner'").unwrap();
+    let options=Options{user:"chunk-user",workspace:"chunk-workspace",model:"provider:model",attempt:1,index:1};
+    let now=Timestamp::now_naive_utc().unwrap();
+    assert!(matches!(chunks::admit(&config,&scope,&options,&now,|_,_|Ok(())),Err(Error::Forbidden)));
+    c.batch("UPDATE workers SET capabilities='[\"review-readonly\"]'::jsonb WHERE worker_id='chunk-worker'").unwrap();
+    let calls=std::cell::Cell::new(0);
+    assert!(matches!(chunks::admit(&config,&scope,&options,&now,|_,_|{let n=calls.get();calls.set(n+1);if n==0 {Ok(())}else{Err(Error::Forbidden)}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_review_chunk_admissions",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    let admitted=std::thread::scope(|threads|{
+        let a=threads.spawn(||chunks::admit(&config,&scope,&options,&now,|_,_|Ok(())).unwrap());
+        let b=threads.spawn(||chunks::admit(&config,&scope,&options,&now,|_,_|Ok(())).unwrap());
+        [a.join().unwrap(),b.join().unwrap()]
+    });
+    assert_eq!(admitted.iter().filter(|a|a.created).count(),1);
+    assert_eq!(admitted[0].task.id(),admitted[1].task.id());
+    assert_eq!(c.query("SELECT t.agent_type,t.metadata->>'target_worker_id',r.status,r.task_timeout_seconds::text,r.required_capabilities::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(admitted[0].task.id())]).unwrap().rows,vec![vec![Some("plan".into()),Some("chunk-worker".into()),Some("queued".into()),Some("1800".into()),Some("[\"review-readonly\"]".into())]]);
+    let second=Options{index:2,..options};
+    assert!(chunks::admit(&config,&scope,&second,&now,|_,_|Ok(())).unwrap().created);
+    let third=Options{index:3,..options};
+    assert!(matches!(chunks::admit(&config,&scope,&third,&now,|_,_|Ok(())),Err(Error::Conflict)));
+    c.query("UPDATE tasks SET status='completed' WHERE id=$1",&[Some(admitted[0].task.id())]).unwrap();
+    assert!(chunks::admit(&config,&scope,&third,&now,|_,_|Ok(())).unwrap().created);
+    let stale=Options{attempt:2,..options};
+    assert!(matches!(chunks::admit(&config,&scope,&stale,&now,|_,_|Ok(())),Err(Error::Conflict)));
     let foreign=Scope{tenant:"foreign",..scope};
     assert!(matches!(snapshots::load(&config,&foreign,|_|Ok(())),Err(Error::Forbidden)));
     let mut altered=loaded;

@@ -3795,3 +3795,13 @@ owner metadata. Tenant admission locking protects the final active-work check
 and checkpoint; stale attempt numbers are rejected. The service requires a caller
 that supplies verified authorization and pause checks. Runtime activity wiring,
 chunk dispatch, and aggregate completion are still pending.
+
+Native chunk admission now creates a prepared review task, queued run, and
+migration-087 deduplication record atomically. The admission identity is the
+owner, attempt, chunk index, and immutable chunk hash. It checks the stored
+snapshot and prepared context, tenant/user/workspace ownership, billing, quota,
+and the configured worker's `review-readonly` capability. Tasks use the existing
+`plan` agent type, four-step metadata limit, and 1,800-second timeout. At most two
+chunk tasks may remain active per owner. Concurrent retries return the same
+committed task/run; changed request details conflict. Post-commit wakeup and
+runtime activity wiring remain separate work.

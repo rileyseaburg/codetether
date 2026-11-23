@@ -766,3 +766,5 @@ pub mod forgejo_review_delivery;
 pub mod forgejo_review_snapshot;
 
 pub mod forgejo_review_prepare;
+
+pub mod forgejo_chunk_admission;
