@@ -2099,3 +2099,39 @@ passed. Real SCRAM/PostgreSQL integration passed with URL-driven migrations
 over TCP and Unix sockets, empty-primary fallback, explicit-option precedence,
 and idempotent reruns (4.58 seconds). Strict all-target Clippy and scoped
 whitespace checks passed.
+
+## Native RS256 signature verification (2026-11-23)
+
+`UnverifiedToken::verify_signature` now verifies RSASSA-PKCS1-v1_5/SHA-256
+against an explicitly supplied, validated issuer-trusted RSA public key. It
+uses the exact original compact-JWS signing input, rejects signature integers
+outside the modulus, and compares the complete encoded message including
+padding, DER SHA-256 DigestInfo, and digest. It does not scan for a matching
+hash suffix or accept shortened padding/trailing bytes. Existing parser and
+key-selection restrictions still reject algorithm confusion, embedded keys,
+duplicate key IDs, weak keys, and malformed encodings.
+
+The implementation follows [RFC 8017](https://www.rfc-editor.org/rfc/rfc8017.txt)
+and the [RS256 definition in RFC 7518](https://www.rfc-editor.org/rfc/rfc7518.txt).
+Public modular arithmetic uses bounded standard-library vectors. It is only
+for public-key verification, not private RSA operations. SHA-256 is shared
+with the SCRAM implementation; no Rust dependency or runtime subprocess was
+added. Accepted key bounds remain 2048–8192 bits with bounded public exponents.
+
+Independent OpenSSL/Node fixtures cover valid 2048-, 4096-, and 8192-bit keys,
+public exponents 3 and 65537, invalid padding/type/DER/hash/trailing bytes,
+signatures equal to the modulus, and changed payloads. Arithmetic is also
+checked against wide-integer reference calculations across carry boundaries.
+Private fixture keys were not retained. These checks do not constitute an
+independent cryptographic audit.
+
+This supplies signature verification, not a complete authenticated request
+pipeline. Trusted issuer-bound key retrieval, claims policy, identity mapping,
+and runtime integration must still be completed; parsing or a valid signature
+alone must never authorize a user or worker.
+
+Validation: five JWT tests passed, including independent signature vectors
+(8.02 seconds). `./rust-api/check.sh check` passed the dependency guard,
+strict all-target Clippy, and 329 regular tests (16 integration tests excluded).
+The real PostgreSQL SCRAM/migration regression passed with the shared hash
+implementation (7.12 seconds). Scoped whitespace checks passed.

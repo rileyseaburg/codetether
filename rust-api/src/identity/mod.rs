@@ -1,4 +1,5 @@
-//! Identity policy helpers, not credential verification. Nothing here validates
-//! JWT signatures or produces an authenticated application identity.
+//! JWT signature and claims-policy primitives. Callers must provide trusted
+//! issuer keys and enforce claims policy before establishing an identity.
 pub mod jwt;
 pub mod keycloak;
+mod rsa;

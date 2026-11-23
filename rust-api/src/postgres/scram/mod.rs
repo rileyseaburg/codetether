@@ -2,7 +2,7 @@
 //! Passwords are restricted to printable ASCII until SASLprep is implemented.
 //! No Debug implementation: transcripts and derived keys are credential material.
 mod base64;
-mod hash;
+use crate::hash;
 use super::Error;
 use std::{io::Read, time::Instant};
 pub(super) struct Scram {

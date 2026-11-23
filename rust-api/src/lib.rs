@@ -11,6 +11,7 @@ pub mod cron;
 pub mod dispatch;
 pub mod execution;
 pub mod http;
+mod hash;
 pub mod identity;
 pub mod ids;
 pub mod json;

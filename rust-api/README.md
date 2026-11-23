@@ -114,6 +114,12 @@ These are shared runtime capabilities, not routes served by the probe command. P
 
 Production user/workload credential verification, TLS transport, and the permitted system-service/tool boundary remain unresolved. Keycloak user login and SPIFFE/SPIRE workload identity must both be preserved.
 
+The native JWT primitives now verify RS256 signatures against explicitly supplied
+issuer-trusted RSA keys, in addition to parsing and claims-policy checks.
+Signature verification alone does not authenticate an API request: trusted key
+retrieval, issuer/audience/expiry enforcement, and user/workload identity mapping
+still need to be connected to the application runtime.
+
 The executable must construct the application runtime, route HTTP/SSE traffic, own background services, and expose dependency-based readiness. Remaining Python endpoints, integrations, and services still need implementation and wiring; HTTP/database health probes are among those gaps. Development commands and UI/worker callers need end-to-end verification against the Rust executable before their Python paths are removed.
 
 See the [consolidation record](../docs/rust-api-consolidation.md), [worker execution contract](../docs/rust-worker-execution.md), and [agent/server protocol boundary](../docs/rust-agent-protocol-boundary.md) for detailed status and remaining integration work.

@@ -130,7 +130,18 @@ malformed-value rejection is covered separately as a stricter native behavior.
 claims, and public JWKS. A temporary 2048-bit RSA key was generated with OpenSSL;
 the token was signed and independently verified with `openssl dgst -sha256`
 before capture. The private key was discarded and is not in the fixture. These
-tests verify parsing and key selection only, not a native signature verifier.
+tests now verify parsing, key selection, and the native RS256 signature check.
+
+`rs256-verification.json` was generated with Node's built-in OpenSSL-backed
+crypto module using temporary 2048-bit (exponent 3), 4096-bit, and 8192-bit
+(exponent 65537) RSA keys. Only public keys and synthetic signed messages are
+retained. Valid signatures use `crypto.sign` with SHA-256 and PKCS#1 v1.5.
+Malformed padding, block-type, digest-identifier, digest, and trailing-octet
+cases use a raw private RSA operation on deliberately invalid encoded messages;
+the generator independently checked that `crypto.verify` rejected them.
+Each key also includes a signature equal to its modulus, which must be rejected
+before modular exponentiation. These are interoperability and rejection tests,
+not an independent audit of the native cryptographic implementation.
 
 `resume.json` captures 55 `stream_epoch.decide_resume` decisions for canonical
 unsigned cursor IDs and empty/invalid inputs, against five replay-window states.

@@ -1,4 +1,5 @@
-//! Strict RS256 compact-JWS parsing. All decoded claims remain UNVERIFIED.
+//! Strict RS256 compact-JWS parsing and explicit signature verification.
+//! Parsing never authenticates claims; signature and claims policy are separate.
 use crate::json::{self, Object, Value};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
@@ -7,6 +8,7 @@ pub enum Error {
     Claims,
     Key,
     Limit,
+    Signature,
 }
 
 /// Intentionally no Debug/Display: compact tokens and claims can contain secrets.
@@ -71,6 +73,11 @@ impl<'a> UnverifiedToken<'a> {
     pub fn signature(&self) -> &[u8] {
         &self.signature
     }
+    /// Verify RS256 against an issuer-trusted key. This checks the signature
+    /// only: callers still must validate issuer, audience, expiry, and purpose.
+    pub fn verify_signature(&self, key: &RsaPublicKey) -> Result<(), Error> {
+        super::rsa::verify(key, self.signing_input(), self.signature())
+    }
     /// Select from an issuer-trusted JWKS, never from a token-provided URL/key.
     /// This validates key shape and purpose, not the token's signature.
     pub fn select_key(&self, jwks: &str) -> Result<RsaPublicKey, Error> {
@@ -103,7 +110,7 @@ impl<'a> UnverifiedToken<'a> {
         Ok(key)
     }
 }
-/// Public parameters prepared for a future vetted cryptographic adapter.
+/// Validated public parameters for RS256 signature verification.
 pub struct RsaPublicKey {
     modulus: Vec<u8>,
     exponent: Vec<u8>,

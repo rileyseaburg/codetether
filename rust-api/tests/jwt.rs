@@ -51,6 +51,7 @@ fn parses_openssl_fixture_preserving_exact_signature_input() {
     let key = token.select_key(&json::encode(&fixture["jwks"])).unwrap();
     assert_eq!(key.modulus().len(), 256);
     assert_eq!(key.exponent(), &[1, 0, 1]);
+    token.verify_signature(&key).unwrap();
 }
 #[test]
 fn rejects_algorithm_confusion_embedded_keys_and_duplicate_fields() {
@@ -132,5 +133,27 @@ fn trusted_jwks_selection_rejects_ambiguous_or_wrong_purpose_keys() {
                 .is_err(),
             "{field}"
         );
+    }
+}
+
+#[test]
+fn verifies_independent_rsa_signatures_and_rejects_malformed_padding() {
+    let Value::Array(fixtures) = json::parse(include_str!("fixtures/rs256-verification.json")).unwrap() else {panic!("fixtures");};
+    for fixture in fixtures {
+        let Value::Object(fixture) = fixture else {panic!("fixture");};
+        let label=string(&fixture["label"]);
+        let source=string(&fixture["token"]);
+        let valid=UnverifiedToken::parse(source).unwrap();
+        let key=valid.select_key(&json::encode(&fixture["jwks"])).unwrap();
+        assert_eq!(valid.verify_signature(&key),Ok(()),"{label}");
+        let Value::Array(invalid)=&fixture["invalid"] else {panic!("invalid fixtures");};
+        for entry in invalid {
+            let Value::Object(entry)=entry else {panic!("invalid fixture");};
+            let token=UnverifiedToken::parse(string(&entry["token"])).unwrap();
+            assert_eq!(token.verify_signature(&key),Err(Error::Signature),"{label}: {}",string(&entry["name"]));
+        }
+        let parts:Vec<_>=source.split('.').collect();
+        let tampered=format!("{}.{}.{}",parts[0],b64(br#"{"sub":"different-user"}"#),parts[2]);
+        assert_eq!(UnverifiedToken::parse(&tampered).unwrap().verify_signature(&key),Err(Error::Signature));
     }
 }
