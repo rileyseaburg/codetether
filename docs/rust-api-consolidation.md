@@ -1996,3 +1996,41 @@ unsigned identity, remove Python endpoints, or establish complete API cutover.
 Validation: application host listener tests 2 passed; the real PostgreSQL
 conversation/runtime integration test passed (21.75 seconds); strict all-target
 Clippy passed with warnings denied. Scoped whitespace checks passed.
+
+## Native PostgreSQL SCRAM authentication (2026-11-23)
+
+The native wire client now supports explicit SCRAM-SHA-256 password connections
+on Unix sockets and literal loopback TCP addresses. Startup validates the server
+nonce, bounds the iteration count (4096–1,000,000), derives the client proof,
+verifies the server signature, and requires AuthenticationOk only after that
+verification. Nonces use 24 bytes from OS entropy. The connection deadline also
+bounds password derivation. Password methods reject trust fallback, cleartext
+password authentication, MD5, and channel-binding-only offers.
+
+This follows PostgreSQL's existing [SASL authentication protocol](https://www.postgresql.org/docs/current/sasl-authentication.html)
+and [RFC 7677](https://www.rfc-editor.org/rfc/rfc7677.txt); no new protocol is
+needed. SHA-256, HMAC, PBKDF2 and canonical Base64 are implemented in Rust with
+no external crates or subprocesses. The password subset is deliberately
+explicit: printable ASCII, 1–1024 bytes. Unicode SASLprep, remote database TLS,
+and SCRAM-SHA-256-PLUS remain unimplemented. This is not an independent
+cryptographic audit or a claim of full PostgreSQL authentication coverage.
+
+The executable accepts `--postgres-password-env NAME` for startup migrations,
+reading only that named environment variable. Passwords are not command-line
+arguments or diagnostic text. Missing credentials and failed authentication
+exit unsuccessfully. Existing callers without a password retain peer/trust
+behavior and still refuse password challenges. Shared application connection
+configuration still needs the new credential option propagated before the
+application can use password-protected databases.
+
+Validation covers published digest/HMAC and RFC 7677 exchange vectors,
+malformed challenges, nonce/iteration limits, invalid server signatures,
+timeouts, authentication downgrade rejection, and actual PostgreSQL over both
+local transports. The database test also verifies wrong-password rejection,
+missing environment credentials, executable schema migration and idempotent
+migration reruns.
+
+Results: SCRAM unit tests 4 passed; regular wire tests 5 passed (10 integration
+tests intentionally excluded from that run); SCRAM/PostgreSQL/migration test
+passed; existing trust/TCP/migration regression passed; strict all-target
+Clippy and scoped whitespace checks passed.

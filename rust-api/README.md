@@ -57,12 +57,19 @@ works with --migrate-only. Supplying both connection options is rejected.
 
 The executable does not start PostgreSQL or read DATABASE_URL. Its database
 transport supports local Unix sockets with peer/trust authentication and
-loopback TCP with trust authentication. Password authentication, remote TCP,
-and TLS are not implemented; password challenges fail without sending
-credentials. The shared application runtime accepts the same transport choice
+loopback TCP with trust authentication. For password-protected local PostgreSQL,
+add `--postgres-password-env NAME` to read the password from an explicitly named
+environment variable. This requires SCRAM-SHA-256, including verification of the
+server signature; cleartext passwords, MD5, and trust fallback are rejected.
+Passwords currently must be printable ASCII (1–1024 bytes); Unicode SASLprep,
+remote TCP, TLS, and SCRAM channel binding are not implemented. Without this
+option, password challenges still fail without sending credentials.
+The shared application runtime accepts the same transport choice
 through postgres::usage::Config.endpoint (Endpoint::Unix or Endpoint::Tcp).
 Handlers, billing transactions, background services, and local-agent
 reservations open connections through that configuration.
+Password configuration for those shared runtime connections is not yet wired;
+the password option currently covers executable startup migrations only.
 
 ## Shared application runtime
 

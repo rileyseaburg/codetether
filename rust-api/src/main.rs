@@ -29,7 +29,7 @@ fn run() -> Result<(), String> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Usage: codetether-api [--listen IP:PORT] (--postgres-socket PATH | --postgres-address IP:PORT) --postgres-user USER --postgres-database DB [--migrations DIR] [--migrate-only]\n       codetether-api --probe-only [--listen IP:PORT]\n\nApplies bundled migrations (or --migrations DIR) before opening the loopback listener. PostgreSQL uses local peer/trust authentication. TCP addresses must be loopback and support trust authentication; no TLS or passwords. --migrate-only exits after migrations. --probe-only skips database setup for transport diagnostics.\n/health/live is liveness; /health and /health/ready remain 503 until services are wired."
+                    "Usage: codetether-api [--listen IP:PORT] (--postgres-socket PATH | --postgres-address IP:PORT) --postgres-user USER --postgres-database DB [--postgres-password-env NAME] [--migrations DIR] [--migrate-only]\n       codetether-api --probe-only [--listen IP:PORT]\n\nApplies bundled migrations (or --migrations DIR) before opening the loopback listener. PostgreSQL uses local peer/trust authentication unless --postgres-password-env NAME explicitly requires SCRAM-SHA-256 with the password from that environment variable (printable ASCII only). TCP addresses must be loopback; no TLS. --migrate-only exits after migrations. --probe-only skips database setup for transport diagnostics.\n/health/live is liveness; /health and /health/ready remain 503 until services are wired."
                 );
                 return Ok(());
             }
@@ -46,6 +46,7 @@ fn run() -> Result<(), String> {
             | "--postgres-address"
             | "--postgres-user"
             | "--postgres-database"
+            | "--postgres-password-env"
             | "--migrations" => {
                 let value = args.next().ok_or("database option requires a value")?;
                 if value.is_empty()
@@ -115,13 +116,30 @@ fn migrate(settings: &BTreeMap<String, String>) -> Result<(), String> {
     }
     let user = get("--postgres-user")?;
     let database = get("--postgres-database")?;
+    let password = settings.get("--postgres-password-env").map(|name| {
+        if name.is_empty() || name.len()>128
+            || !name.bytes().enumerate().all(|(i,b)| b==b'_' || b.is_ascii_alphabetic() || (i>0 && b.is_ascii_digit())) {
+            return Err("invalid PostgreSQL password environment variable name");
+        }
+        std::env::var(name).map_err(|_| "PostgreSQL password environment variable is unset or not UTF-8")
+    }).transpose()?;
     // Validate and load the entire plan before connecting or mutating the database.
     let plan = match settings.get("--migrations") {
         Some(directory) => migrations::discover(Path::new(directory))
             .map_err(|error| format!("migration discovery failed: {error:?}"))?,
         None => migrations::bundled(),
     };
-    let connection = if let Some(address) = address {
+    let connection = if let Some(password) = password.as_deref() {
+        if let Some(address) = address {
+            postgres::migrations::Database::connect_tcp_password(
+                address, user, database, password, Duration::from_secs(60),
+            )
+        } else {
+            postgres::migrations::Database::connect_password(
+                Path::new(socket.expect("validated socket")), user, database, password, Duration::from_secs(60),
+            )
+        }
+    } else if let Some(address) = address {
         postgres::migrations::Database::connect_tcp(
             address,
             user,

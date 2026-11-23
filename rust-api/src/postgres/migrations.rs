@@ -8,6 +8,24 @@ pub struct Database {
     locked: bool,
 }
 impl Database {
+    pub fn connect_password(
+        path: &Path, user: &str, database: &str, password: &str, timeout: Duration,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            connection: Some(Connection::connect_password(path, user, database, password, timeout)
+                .map_err(|_| Error::SessionUnavailable)?),
+            locked: false,
+        })
+    }
+    pub fn connect_tcp_password(
+        address: std::net::SocketAddr, user: &str, database: &str, password: &str, timeout: Duration,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            connection: Some(Connection::connect_tcp_password(address, user, database, password, timeout)
+                .map_err(|_| Error::SessionUnavailable)?),
+            locked: false,
+        })
+    }
     pub fn connect(
         path: &Path,
         user: &str,

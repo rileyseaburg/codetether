@@ -1,5 +1,6 @@
 //! PostgreSQL protocol over explicit local transports, std only. Peer/trust
-//! authentication only: no passwords, TLS, subprocesses or auto-reconnect.
+//! authentication or explicit SCRAM passwords; no TLS, subprocesses or auto-reconnect.
+mod scram;
 mod transport;
 use transport::Transport;
 mod wire;
@@ -80,7 +81,7 @@ impl Session {
         timeout: Duration,
     ) -> Result<Self, Error> {
         if !path.is_absolute() { return Err(Error::InvalidInput); }
-        Self::connect_with(user, database, timeout, || {
+        Self::connect_with(user, database, None, timeout, || {
             UnixStream::connect(path).map(Transport::Unix).map_err(|_| Error::Io)
         })
     }
@@ -93,13 +94,34 @@ impl Session {
         timeout: Duration,
     ) -> Result<Self, Error> {
         if !address.ip().is_loopback() || address.port()==0 { return Err(Error::InvalidInput); }
-        Self::connect_with(user, database, timeout, || {
+        Self::connect_with(user, database, None, timeout, || {
+            TcpStream::connect_timeout(&address, timeout).map(Transport::Tcp).map_err(|_| Error::Io)
+        })
+    }
+    /// Require SCRAM-SHA-256 over an explicit local socket. Only printable
+    /// ASCII passwords are accepted until full SASLprep support is available.
+    pub fn connect_password(
+        path: &Path, user: &str, database: &str, password: &str, timeout: Duration,
+    ) -> Result<Self, Error> {
+        if !path.is_absolute() { return Err(Error::InvalidInput); }
+        Self::connect_with(user, database, Some(password), timeout, || {
+            UnixStream::connect(path).map(Transport::Unix).map_err(|_| Error::Io)
+        })
+    }
+    /// Require SCRAM-SHA-256 on loopback TCP. No cleartext-password, MD5,
+    /// trust-authentication fallback, DNS resolution or TLS is performed.
+    pub fn connect_tcp_password(
+        address: SocketAddr, user: &str, database: &str, password: &str, timeout: Duration,
+    ) -> Result<Self, Error> {
+        if !address.ip().is_loopback() || address.port()==0 { return Err(Error::InvalidInput); }
+        Self::connect_with(user, database, Some(password), timeout, || {
             TcpStream::connect_timeout(&address, timeout).map(Transport::Tcp).map_err(|_| Error::Io)
         })
     }
     fn connect_with(
         user: &str,
         database: &str,
+        password: Option<&str>,
         timeout: Duration,
         open: impl FnOnce() -> Result<Transport, Error>,
     ) -> Result<Self, Error> {
@@ -109,6 +131,7 @@ impl Session {
             || database.len() > 1024
             || timeout.is_zero()
             || timeout > Duration::from_secs(60)
+            || password.is_some_and(|p| !scram::valid_password(p))
         {
             return Err(Error::InvalidInput);
         }
@@ -137,6 +160,8 @@ impl Session {
         };
         session.send(&startup, deadline)?;
         let (mut authenticated, mut utf8, mut negotiated) = (false, false, false);
+        let mut scram = None;
+        let mut scram_verified = false;
         let mut budget = 0;
         loop {
             let (tag, body) = session.receive(deadline, &mut budget)?;
@@ -144,11 +169,43 @@ impl Session {
                 b'R' if !authenticated => {
                     let mut f = Fields(&body);
                     let auth = f.i32()?;
-                    if auth != 0 {
-                        return Err(Error::UnsupportedAuth);
+                    match auth {
+                        0 => {
+                            f.end()?;
+                            if password.is_some() && !scram_verified { return Err(Error::Protocol); }
+                            authenticated = true;
+                        }
+                        10 if password.is_some() && scram.is_none() && !scram_verified => {
+                            if body.len()>4096 { return Err(Error::Limit); }
+                            let mut supported = false;
+                            loop {
+                                let mechanism = f.string()?;
+                                if mechanism.is_empty() { break; }
+                                supported |= mechanism == "SCRAM-SHA-256";
+                            }
+                            f.end()?;
+                            if !supported { return Err(Error::UnsupportedAuth); }
+                            let (state, first) = scram::Scram::start()?;
+                            let mut response = b"SCRAM-SHA-256\0".to_vec();
+                            response.extend_from_slice(&(first.len() as u32).to_be_bytes());
+                            response.extend_from_slice(first.as_bytes());
+                            let mut packet = Vec::new();
+                            wire::packet(&mut packet, b'p', &response)?;
+                            session.send(&packet, deadline)?;
+                            scram = Some(state);
+                        }
+                        11 if password.is_some() && scram.is_some() && !scram_verified => {
+                            let response = scram.as_mut().unwrap().challenge(f.0, password.unwrap(), deadline)?;
+                            let mut packet = Vec::new();
+                            wire::packet(&mut packet, b'p', response.as_bytes())?;
+                            session.send(&packet, deadline)?;
+                        }
+                        12 if scram.is_some() && !scram_verified => {
+                            scram.take().unwrap().finish(f.0)?;
+                            scram_verified = true;
+                        }
+                        _ => return Err(Error::UnsupportedAuth),
                     }
-                    f.end()?;
-                    authenticated = true;
                 }
                 b'v' if !negotiated => {
                     let mut f = Fields(&body);

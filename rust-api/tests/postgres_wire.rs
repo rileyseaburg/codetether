@@ -6027,3 +6027,96 @@ fn exercise_workspace_requests(db:&Database,address:std::net::SocketAddr){
     }
     probe.batch("DELETE FROM tasks WHERE workspace_id='request-own'; DELETE FROM workspaces WHERE id='request-own'; UPDATE workers SET advertised_workspaces=advertised_workspaces-'request-own' WHERE worker_id='worker-two';").unwrap();
 }
+
+#[test]
+fn scram_password_connection_rejects_downgrades_and_invalid_settings() {
+    use std::net::TcpListener;
+    for address in ["192.0.2.1:5432", "127.0.0.1:0"] {
+        assert!(matches!(Session::connect_tcp_password(address.parse().unwrap(), "u", "d", "password", Duration::from_secs(1)), Err(Error::InvalidInput)));
+    }
+    for password in ["", "pässword", "a\nb", "a\0b"] {
+        assert!(matches!(Session::connect_tcp_password("127.0.0.1:1".parse().unwrap(), "u", "d", password, Duration::from_secs(1)), Err(Error::InvalidInput)));
+    }
+    // Explicit password authentication must not silently accept AuthenticationOk,
+    // cleartext password, MD5, or a channel-binding-only offer on cleartext TCP.
+    for body in [
+        0i32.to_be_bytes().to_vec(),
+        3i32.to_be_bytes().to_vec(),
+        [5i32.to_be_bytes().as_slice(), b"salt"].concat(),
+        [10i32.to_be_bytes().as_slice(), b"SCRAM-SHA-256-PLUS\0\0"].concat(),
+        [10i32.to_be_bytes().as_slice(), b"SCRAM-SHA-256\0"].concat(),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let mut length = [0; 4];
+            socket.read_exact(&mut length).unwrap();
+            let mut startup = vec![0; u32::from_be_bytes(length) as usize - 4];
+            socket.read_exact(&mut startup).unwrap();
+            socket.write_all(b"R").unwrap();
+            socket.write_all(&((body.len()+4) as u32).to_be_bytes()).unwrap();
+            socket.write_all(&body).unwrap();
+            assert_eq!(socket.read(&mut [0]).unwrap(), 0, "must not send password data");
+        });
+        assert!(Session::connect_tcp_password(address, "u", "d", "password", Duration::from_secs(2)).is_err());
+        server.join().unwrap();
+    }
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated SCRAM database"]
+fn scram_authenticates_real_postgres_over_unix_and_tcp() {
+    let db = Database::start_transport(true);
+    let mut admin = db.connect();
+    admin.query("SET password_encryption = 'scram-sha-256'", &[]).unwrap();
+    // This is a synthetic fixture password, never an application credential.
+    admin.query("CREATE ROLE scram_test LOGIN PASSWORD 'synthetic =, SCRAM password'", &[]).unwrap();
+    let changed = Command::new("docker").args([
+        "exec", &db.id, "sh", "-c",
+        "printf '%s\n' 'local all scram_test scram-sha-256' 'host all scram_test 0.0.0.0/0 scram-sha-256' 'host all scram_test ::0/0 scram-sha-256' 'local all all trust' 'host all all all trust' > /var/lib/postgresql/data/pg_hba.conf",
+    ]).output().unwrap();
+    assert!(changed.status.success());
+    assert_eq!(admin.query("SELECT count(*)::text FROM pg_hba_file_rules WHERE error IS NOT NULL", &[]).unwrap().rows[0][0].as_deref(), Some("0"));
+    admin.query("SELECT pg_reload_conf()", &[]).unwrap();
+    let address = db.tcp.unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    // Reload is asynchronous. Trust authentication fails the explicit SCRAM
+    // connector, so only a verified SCRAM exchange can finish this wait.
+    let mut tcp = loop {
+        match Session::connect_tcp_password(address, "scram_test", "postgres", "synthetic =, SCRAM password", Duration::from_secs(2)) {
+            Ok(session) => break session,
+            Err(error) => {
+                assert!(Instant::now()<deadline, "SCRAM startup failed: {error:?}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+    };
+    assert_eq!(tcp.query("SELECT current_user::text, $1::text", &[Some("bound value")]).unwrap().rows,
+        vec![vec![Some("scram_test".into()), Some("bound value".into())]]);
+    let mut unix = Session::connect_password(&db.dir.join(".s.PGSQL.5432"), "scram_test", "postgres", "synthetic =, SCRAM password", Duration::from_secs(5)).unwrap();
+    assert_eq!(unix.query("SELECT current_user::text", &[]).unwrap().rows[0][0].as_deref(), Some("scram_test"));
+    assert!(matches!(Session::connect_tcp_password(address, "scram_test", "postgres", "wrong", Duration::from_secs(5)), Err(Error::Server(code)) if &code==b"28P01"));
+    assert!(matches!(Session::connect_tcp(address, "scram_test", "postgres", Duration::from_secs(5)), Err(Error::UnsupportedAuth)));
+    admin.query("ALTER ROLE scram_test SUPERUSER", &[]).unwrap();
+    let migrate = |password: Option<&str>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_codetether-api"));
+        command.args(["--postgres-address", &address.to_string(), "--postgres-user", "scram_test",
+            "--postgres-database", "postgres", "--postgres-password-env", "CODETETHER_TEST_SCRAM_PASSWORD", "--migrate-only"]);
+        if let Some(password) = password { command.env("CODETETHER_TEST_SCRAM_PASSWORD", password); }
+        else { command.env_remove("CODETETHER_TEST_SCRAM_PASSWORD"); }
+        command.output().unwrap()
+    };
+    for password in [None, Some("invalid-synthetic-password")] {
+        let output = migrate(password);
+        assert!(!output.status.success());
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("invalid-synthetic-password"));
+    }
+    let first = migrate(Some("synthetic =, SCRAM password"));
+    assert!(first.status.success(), "{}", String::from_utf8_lossy(&first.stderr));
+    assert!(tcp.query("SELECT id FROM workspaces LIMIT 1", &[]).is_ok());
+    let second = migrate(Some("synthetic =, SCRAM password"));
+    assert!(second.status.success());
+    assert!(String::from_utf8_lossy(&second.stderr).contains("0 applied"));
+}
