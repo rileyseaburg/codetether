@@ -1272,3 +1272,16 @@ cover queued tasks, worker notification isolation, local prompt persistence,
 active-session updates, and cross-tenant rejection. Native contract tests cover
 request defaults and uncertain task commits. The unused Python session snapshot
 map and its Redis-key helper are also removed.
+
+Signed task transcript pages now run in Rust at `/sessions/tasks/{task}`.
+The existing HMAC-SHA-256 `expires`/`signature` format is preserved, using
+`CODETETHER_SESSION_VIEW_SECRET` or the existing `FORGEJO_WEBHOOK_SECRET`
+fallback. Links grant access to one task without a separate login; the database
+read additionally requires matching task, workspace, and session tenants.
+Expired links return 410, forged links 403, and missing signing configuration
+503. `limit` defaults to 1000 and accepts 1–5000. HTML is escaped, nested tool
+credential fields are redacted, and private/no-store, CSP, no-referrer, and
+nosniff headers are sent. The HTML response is bounded to 4 MiB. Reads use a
+repeatable-read snapshot and a 15-second statement timeout.
+The Python page renderer, route, and verifier are removed. The Python URL
+builder and transcript helpers remain for legacy Forgejo callers.

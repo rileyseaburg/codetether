@@ -66,6 +66,11 @@ impl<A: Authenticate> Runtime<A> {
     /// Known routes fail closed on identity or dependency failures.
     pub fn handle(&self, request: &Request, now: &Timestamp) -> Option<Response> {
         let path = request.path();
+        if super::session_view::route(path).is_some() {
+            let secret = std::env::var("CODETETHER_SESSION_VIEW_SECRET").ok().filter(|s| !s.is_empty())
+                .or_else(|| std::env::var("FORGEJO_WEBHOOK_SECRET").ok());
+            return Some(super::session_view::handle(request, &self.database, now, secret.as_deref()));
+        }
         if path == super::crash_reports::PATH {
             return Some(super::crash_reports::handle(request, &self.database));
         }

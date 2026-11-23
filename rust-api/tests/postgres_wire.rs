@@ -8899,5 +8899,25 @@ fn exercise_external_ingest<A: codetether_api::postgres::conversation_runtime::A
     assert_eq!(runtime.handle(&request(path,r#"{"messages":[{"session_id":"foreign"}]}"#),now).unwrap().status,422);
     let mut anonymous=request(path,body);anonymous.headers.clear();
     assert_eq!(runtime.handle(&anonymous,now).unwrap().status,401);
+    connection.batch("INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES ('signed-view-test','t1','w1','View','View','completed','{\"session_id\":\"external-ingest-test\"}'); UPDATE session_messages SET content='<script>alert(1)</script>',tool_calls='[{\"name\":\"bash\",\"input\":{\"token\":\"do-not-display\",\"command\":\"echo ok\"}}]' WHERE id='external-message-test'").unwrap();
+    let signed_request=|task:&str,expires:i64| {
+        let signature=codetether_api::postgres::session_view::signature(task,expires,"test-secret");
+        let mut req=request(&format!("/sessions/tasks/{task}?expires={expires}&signature={signature}"),"");req.method="GET".into();req.headers.clear();req
+    };
+    let mut missing_signature=request("/sessions/tasks/signed-view-test", "");missing_signature.method="GET".into();missing_signature.headers.clear();
+    assert_eq!(runtime.handle(&missing_signature,now).unwrap().status,422);
+    let req=signed_request("signed-view-test",2000000000);
+    let response=codetether_api::postgres::session_view::handle(&req,&runtime.database,now,Some("test-secret"));
+    assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+    let html=String::from_utf8(response.body).unwrap();
+    assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));assert!(!html.contains("<script>"));assert!(!html.contains("do-not-display"));assert!(html.contains("[REDACTED]"));assert!(html.contains("echo ok"));
+    assert!(response.headers.contains(&("Referrer-Policy".into(),"no-referrer".into())));
+    assert_eq!(codetether_api::postgres::session_view::handle(&req,&runtime.database,now,Some("wrong-secret")).status,403);
+    assert_eq!(codetether_api::postgres::session_view::handle(&req,&runtime.database,now,None).status,503);
+    assert_eq!(codetether_api::postgres::session_view::handle(&signed_request("signed-view-test",0),&runtime.database,now,Some("test-secret")).status,410);
+    connection.batch("UPDATE tasks SET tenant_id='t2' WHERE id='signed-view-test'").unwrap();
+    assert_eq!(codetether_api::postgres::session_view::handle(&req,&runtime.database,now,Some("test-secret")).status,403);
+    connection.batch("DELETE FROM tasks WHERE id='signed-view-test'").unwrap();
+    assert_eq!(codetether_api::postgres::session_view::handle(&req,&runtime.database,now,Some("test-secret")).status,404);
     connection.batch("DELETE FROM session_messages WHERE session_id IN ('external-ingest-test','other-ingest-test'); DELETE FROM sessions WHERE id IN ('external-ingest-test','other-ingest-test')").unwrap();
 }

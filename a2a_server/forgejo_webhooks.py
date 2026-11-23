@@ -23,7 +23,6 @@ from a2a_server.github_app.mention import is_fix_request, mentions_bot
 from a2a_server.github_app.routing import resolve_task_target
 from a2a_server.github_app.settings import MODEL_REF, TASK_PRIORITY
 from a2a_server.github_app.workspace import workspace_id
-from a2a_server.session_view import session_view_router
 
 
 @asynccontextmanager
@@ -39,7 +38,6 @@ async def _inbox_lifespan(app) -> AsyncIterator[None]:
 
 
 forgejo_webhook_router = APIRouter(tags=['forgejo'], lifespan=_inbox_lifespan)
-forgejo_webhook_router.include_router(session_view_router)
 
 
 def _setting(name: str, default: str = '') -> str:

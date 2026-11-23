@@ -562,3 +562,5 @@ pub mod token_credits;
 pub mod token_budget;
 
 pub mod transcript_ingest;
+
+pub mod session_view;
