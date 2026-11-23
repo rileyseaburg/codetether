@@ -548,3 +548,5 @@ pub mod finops_anomalies;
 pub mod token_recent;
 
 pub mod token_summary;
+
+pub mod token_limit;

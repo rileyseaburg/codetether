@@ -1162,3 +1162,11 @@ months return zero totals and an empty model list. A zero-dollar spending limit
 is reported as zero, and only a null limit is unlimited. Invalid months return
 400; database failures return 503. The Python summary route and service method
 are removed.
+
+`PUT /v1/token-billing/config/spending-limit` is native. It requires
+`billing:write` and atomically updates only the verified tenant's monthly limit
+and alert threshold. Both fields accept nonnegative 32-bit integer cents;
+omitted or null fields clear the corresponding setting, matching the original
+PUT behavior. Zero remains an explicit zero-dollar limit in the response.
+Invalid input returns 422 and database errors return 503. The Python route and
+request model are removed.

@@ -8162,6 +8162,30 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
         assert_eq!(runtime.handle(&request(&format!("/v1/token-billing/usage/summary?{query}")), now).unwrap().status, 400);
     }
     connection.batch("DELETE FROM token_usage WHERE provider='summary-test'; UPDATE tenants SET token_balance_micro_cents=0,monthly_spend_limit_cents=NULL WHERE id='t1';").unwrap();
+    connection.batch("UPDATE tenants SET monthly_spend_limit_cents=9876,monthly_spend_alert_cents=1234 WHERE id='t2'").unwrap();
+    let set_limit = |body: &str| {
+        let mut r = request("/v1/token-billing/config/spending-limit");
+        r.method = "PUT".into();
+        r.body = body.as_bytes().to_vec();
+        runtime.handle(&r, now).unwrap()
+    };
+    for (body, expected) in [(r#"{"monthly_limit_cents":0,"monthly_alert_cents":0}"#, Some(0.0)), (r#"{"monthly_limit_cents":1234,"monthly_alert_cents":1000}"#, Some(12.34)), (r#"{"monthly_limit_cents":2147483647}"#, Some(21474836.47)), ("{}", None)] {
+        let response = set_limit(body);
+        assert_eq!(response.status, 200, "{}", String::from_utf8_lossy(&response.body));
+        let Value::Object(result) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else { panic!() };
+        match expected {
+            Some(value) => assert_eq!(json::encode(&result["monthly_limit_dollars"]).parse::<f64>().unwrap(), value),
+            None => assert_eq!(result["monthly_limit_dollars"], Value::Null),
+        }
+    }
+    for body in [r#"{"monthly_limit_cents":-1}"#, r#"{"monthly_limit_cents":2147483648}"#, r#"{"monthly_limit_cents":1.2}"#, r#"{"monthly_alert_cents":true}"#, r#"{"tenant_id":"t2"}"#] {
+        assert_eq!(set_limit(body).status, 422);
+    }
+    let values = connection.query("SELECT monthly_spend_limit_cents::text,monthly_spend_alert_cents::text FROM tenants WHERE id='t2'", &[]).unwrap();
+    assert_eq!(values.rows[0], vec![Some("9876".into()),Some("1234".into())]);
+    let values = connection.query("SELECT monthly_spend_limit_cents::text,monthly_spend_alert_cents::text FROM tenants WHERE id='t1'", &[]).unwrap();
+    assert_eq!(values.rows[0], vec![None,None]);
+    connection.batch("UPDATE tenants SET monthly_spend_limit_cents=NULL,monthly_spend_alert_cents=NULL WHERE id='t2'").unwrap();
     let breakdown = read("/v1/finops/cost-breakdown");
     assert_eq!(breakdown.len(), 1);
     let Value::Object(row) = &breakdown[0] else {

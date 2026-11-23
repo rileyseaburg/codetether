@@ -52,11 +52,6 @@ class SetBillingModelRequest(BaseModel):
     markup_percent: float = Field(default=0, ge=0, le=100, description='Markup percentage (0-100)')
 
 
-class SetSpendingLimitRequest(BaseModel):
-    monthly_limit_cents: Optional[int] = Field(None, ge=0, description='Monthly limit in cents (null = unlimited)')
-    monthly_alert_cents: Optional[int] = Field(None, ge=0, description='Alert threshold in cents')
-
-
 class ModelPricingResponse(BaseModel):
     id: int
     provider: str
@@ -153,41 +148,6 @@ async def set_billing_model(
         raise HTTPException(status_code=500, detail='Failed to update billing model')
 
     return {'status': 'ok', 'billing_model': request.billing_model}
-
-
-@router.put('/config/spending-limit')
-async def set_spending_limit(
-    request: SetSpendingLimitRequest,
-    user: UserSession = Depends(require_auth),
-    billing: TokenBillingService = Depends(get_token_billing_service),
-):
-    """Set monthly spending limit for the tenant."""
-    tenant_id = getattr(user, 'tenant_id', None)
-    if not tenant_id:
-        raise HTTPException(status_code=400, detail='No tenant associated')
-
-    from .database import get_pool
-    pool = await get_pool()
-    if not pool:
-        raise HTTPException(status_code=500, detail='Database unavailable')
-
-    async with pool.acquire() as conn:
-        await conn.execute(
-            """
-            UPDATE tenants SET
-                monthly_spend_limit_cents = $2,
-                monthly_spend_alert_cents = $3
-            WHERE id = $1
-            """,
-            tenant_id,
-            request.monthly_limit_cents,
-            request.monthly_alert_cents,
-        )
-
-    return {
-        'status': 'ok',
-        'monthly_limit_dollars': request.monthly_limit_cents / 100 if request.monthly_limit_cents else None,
-    }
 
 
 # ========================================
