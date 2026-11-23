@@ -12,7 +12,7 @@ use crate::{
     timestamp::Timestamp,
 };
 
-fn authorize(
+pub(super) fn authorize(
     services: &Services<'_>,
     identity: &impl IdentityVerifier,
 ) -> Result<(String, String), Error> {

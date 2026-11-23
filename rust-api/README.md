@@ -1740,8 +1740,8 @@ public response shape. The native `marketing` module also defines their typed
 actions and sequential execution: rejected steps skip dependent steps, while
 `always` steps still run; uncertain outcomes halt all later steps without retries.
 The executor is responsible for live authorization, durable admission/audit and
-budget controls. This sequence engine is not yet attached to the run endpoint;
-Python still owns playbook execution until those adapters and controls migrate.
+budget controls. The native manual-run endpoint connects those controls; Python
+still owns event-triggered playbooks.
 
 `postgres::playbook_admission` requires OPA `admin:access` for global marketing
 runs. Migration 052 stores run admissions and a per-playbook UTC-day counter.
@@ -1750,8 +1750,7 @@ The default three-run daily cap is reserved atomically with the run and its
 the same cap across tenants and processes. Duplicate run IDs fail without taking
 another slot; uncertain commits retain the caller's ID for reconciliation.
 Admitted/interrupted runs consume capacity, so restarts cannot reset the cap.
-This admission primitive still needs connecting to native action execution before
-the Python run endpoint can be retired.
+The native manual-run endpoint reserves admission before executing any step.
 
 `marketing::http::Actions` implements the existing report, Google Ads sync and
 video-launch HTTP contracts through an explicit loopback client. It sends the
@@ -1762,8 +1761,8 @@ contain both report objects. Sync acknowledgements must match the requested mode
 confirm optimization and contain no per-decision errors. Video acknowledgement
 must identify a completed pipeline, YouTube video and Google campaign. Pending,
 partial, malformed or failed mutation responses are uncertain and are not retried.
-These adapters are not yet exposed through the playbook run endpoint: durable
-step records, live authorization and final run completion still need connecting.
+The native manual-run endpoint wraps these adapters with durable step records,
+live authorization and atomic final run completion.
 
 `postgres::playbook_execution::run` claims an admitted run once for its original
 actor. It rechecks that actor's current global administrator access before every
@@ -1773,5 +1772,25 @@ adapter results or failed step-completion persistence halt subsequent actions.
 Running/finished runs cannot be replayed through this entry point. Final results
 and completion audit records commit atomically; uncertain final commits leave the
 run ID available for reconciliation. Step output is bounded to 200,000 bytes.
-The injected executor still needs wiring to HTTP/snapshot adapters and the public
-run endpoint; no live marketing actions are enabled by this primitive alone.
+The native manual-run endpoint supplies the HTTP and snapshot adapters. Explicit
+credentials and gateway configuration are required to enable external actions.
+
+
+`POST /v1/proactive/orchestrator/run/{playbook}` now uses the native admission,
+step runner and local action adapters; the Python manual-run endpoint is removed.
+It requires a verified administrator, accepts no body or query parameters, and
+uses the fixed manual trigger context. Configure `CODETETHER_MARKETING_GATEWAY_ADDR`,
+`CODETETHER_MARKETING_GATEWAY_TOKEN`, and `GOOGLE_ADS_INTERNAL_API_KEY` explicitly.
+`MARKETING_DAILY_BUDGET_DOLLARS` defaults to 50 and must be a positive integer;
+video actions cap it at 25. `MARKETING_ORCHESTRATOR_ENABLED=false` disables runs
+with 503; missing/invalid executor configuration also fails before admission.
+Requests use a bounded 300-second local HTTP client for long video operations.
+
+The response retains legacy run fields and adds `halted` for uncertain results.
+Daily-cap rejection returns a skipped gate without external calls. Uncertain
+storage errors return 503 with `run_id` for inspection, not an automatic retry.
+The direct snapshot action persists a report under a stable run/step snapshot ID.
+Local integration fixtures exercise the full conversion-spike sequence and daily
+cap; no production advertising or video services were invoked. Python event-driven
+orchestration and its status endpoint remain until their native replacements are
+connected.

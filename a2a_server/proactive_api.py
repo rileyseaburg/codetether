@@ -7,7 +7,7 @@ Provides marketing integration endpoints during the migration.
 
 import logging
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 
 
 logger = logging.getLogger(__name__)
@@ -53,17 +53,3 @@ async def get_orchestrator_status():
         return orch.get_health()
     except Exception:
         return {'running': False, 'enabled': False}
-
-
-@router.post('/orchestrator/run/{playbook_name}')
-async def run_playbook(playbook_name: str):
-    """Manually trigger a marketing orchestration playbook."""
-    from .marketing_orchestrator import get_orchestrator, PLAYBOOKS
-    orch = get_orchestrator()
-    if not orch:
-        raise HTTPException(503, 'Orchestrator not running')
-    if playbook_name not in PLAYBOOKS:
-        raise HTTPException(404, f'Unknown playbook: {playbook_name}')
-
-    result = await orch.run_playbook(playbook_name, trigger_data={'source': 'manual'})
-    return result.to_dict()

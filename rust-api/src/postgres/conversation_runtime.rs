@@ -127,6 +127,7 @@ impl<A: Authenticate> Runtime<A> {
         let cronjob_read = super::cronjob_read::route(path).is_some();
         let cronjob_history = super::cronjob_history::route(path).is_some();
         let marketing_playbooks = path == super::marketing_playbooks::PATH;
+        let playbook_run = path.starts_with(super::playbook_http::PREFIX);
         let conversion_stats = path == super::conversion_stats::PATH;
         let conversion_retry = path == super::conversion_retry::PATH;
         let funnel_state = path == super::funnel_state::PATH;
@@ -187,6 +188,7 @@ impl<A: Authenticate> Runtime<A> {
             && !cronjob_mutation
             && !cronjob_read
             && !cronjob_history
+            && !playbook_run
             && !marketing_playbooks
             && !conversion_stats
             && !conversion_retry
@@ -425,6 +427,11 @@ impl<A: Authenticate> Runtime<A> {
         }
         if conversion_retry {
             return Some(super::conversion_retry::handle(request,&identity,super::loop_http::Services {
+                database:&self.database,opa:&self.opa,roles:&self.roles,
+            },now));
+        }
+        if playbook_run {
+            return Some(super::playbook_http::handle(request,&identity,super::loop_http::Services {
                 database:&self.database,opa:&self.opa,roles:&self.roles,
             },now));
         }

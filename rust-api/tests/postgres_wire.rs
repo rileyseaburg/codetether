@@ -9892,4 +9892,47 @@ fn exercise_playbook_admission<A:codetether_api::postgres::conversation_runtime:
     assert!(conn.query("SELECT id FROM marketing_playbook_runs WHERE id='admission-uncertain'",&[]).unwrap().rows.is_empty());
     assert!(conn.query("SELECT playbook FROM marketing_playbook_daily_runs WHERE playbook='creative_refresh'",&[]).unwrap().rows.is_empty());
     conn.batch("DROP TRIGGER reject_playbook_commit ON autonomous_decisions; DROP FUNCTION reject_playbook_commit(); DELETE FROM autonomous_decisions WHERE id LIKE 'playbook-start:admission-%' OR id LIKE 'playbook-finish:admission-%'; DELETE FROM marketing_playbook_runs WHERE id LIKE 'admission-%'; DELETE FROM marketing_playbook_daily_runs;").unwrap();
+    use codetether_api::{http::{self,Request as HttpRequest},postgres::playbook_http};
+    use std::sync::atomic::AtomicUsize;
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    let stop=Arc::new(AtomicBool::new(false));let shutdown=stop.clone();let calls=Arc::new(AtomicUsize::new(0));let count=calls.clone();
+    let gateway=std::thread::spawn(move||http::serve(listener,Default::default(),shutdown,move|request|{
+        assert_eq!(request.headers.iter().find(|h|h.name.eq_ignore_ascii_case("authorization")).map(|h|h.value.as_slice()),Some(b"Bearer gateway-token".as_slice()));
+        count.fetch_add(1,Ordering::SeqCst);
+        let body=match (request.method.as_str(),request.path()){
+            ("GET","/api/optimization/report")=>r#"{"funnelBrain":{"allVariants":[]},"adBrain":{"roas":3}}"#,
+            ("POST","/api/google/sync")=>{
+                assert_eq!(request.headers.iter().find(|h|h.name.eq_ignore_ascii_case("x-api-key")).map(|h|h.value.as_slice()),Some(b"service-key".as_slice()));
+                assert_eq!(json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap(),json::parse(r#"{"dailyBudgetDollars":50,"dryRun":false}"#).unwrap());
+                r#"{"mode":"applied","optimizationRun":true,"decisions":[]}"#
+            },_=>panic!("unexpected action"),
+        };
+        http::Response::json(200,&json::parse(body).unwrap())
+    }).unwrap());
+    let mut request=HttpRequest{method:"POST".into(),target:format!("{}conversion_spike",playbook_http::PREFIX),headers:vec![],body:vec![],trailers:vec![]};
+    assert_eq!(runtime.handle(&request,now).unwrap().status,401);
+    assert_eq!(playbook_http::handle_with::<playbook_http::LocalExecutor>(&request,&Identity("viewer"),services(),now,|_|panic!("unauthorized factory")).status,403);
+    request.method="GET".into();assert_eq!(playbook_http::handle_with::<playbook_http::LocalExecutor>(&request,&Identity("admin"),services(),now,|_|panic!("invalid method factory")).status,405);request.method="POST".into();
+    assert_eq!(playbook_http::handle_with::<playbook_http::LocalExecutor>(&request,&Identity("admin"),services(),now,|_|Err(Error::Unavailable)).status,503);
+    let client=http::client::LocalClient::new(address,Duration::from_secs(3)).unwrap().with_bearer("gateway-token").unwrap();
+    let mut ids=vec![];
+    for n in 0..4 {
+        let response=playbook_http::handle_with(&request,&Identity("admin"),services(),now,|id|playbook_http::LocalExecutor::new(runtime.database.clone(),client.clone(),"service-key".into(),50,id.into()));
+        assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+        let Value::Object(body)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};
+        assert_eq!(body["success"],Value::Bool(n<3));
+        if n<3 {assert_eq!(body["steps_completed"],Value::from(3_u64));let Value::String(id)=&body["id"]else{panic!()};ids.push(id.clone());}
+    }
+    assert_eq!(calls.load(Ordering::SeqCst),9);
+    assert_eq!(conn.query("SELECT count(*)::text FROM marketing_playbook_runs WHERE playbook='conversion_spike' AND status='completed'",&[]).unwrap().rows[0][0].as_deref(),Some("3"));
+    for id in ids{
+        let snapshot=format!("playbook:{id}:snapshot_funnel");
+        assert_eq!(conn.query("SELECT id FROM funnel_state_snapshots WHERE id=$1",&[Some(&snapshot)]).unwrap().rows.len(),1);
+        conn.query("DELETE FROM funnel_state_snapshots WHERE id=$1",&[Some(&snapshot)]).unwrap();
+        conn.query("DELETE FROM autonomous_decisions WHERE id=$1 OR id=$2",&[Some(&format!("playbook-start:{id}")),Some(&format!("playbook-finish:{id}"))]).unwrap();
+        conn.query("DELETE FROM marketing_playbook_runs WHERE id=$1",&[Some(&id)]).unwrap();
+    }
+    conn.batch("DELETE FROM marketing_playbook_daily_runs").unwrap();
+    stop.store(true,Ordering::SeqCst);gateway.join().unwrap();
+
 }
