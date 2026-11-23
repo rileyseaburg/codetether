@@ -3890,8 +3890,8 @@ owners are not overwritten.
 The authenticated runtime checks permissions on the owner, workspace, and every
 chunk. An automation pause does not prevent an authorized cancellation. Task
 notifications happen after commit, and retries can re-send them if publication
-failed. Remote cancellation-status publication and workflow scheduling still
-need integration; local cancellation does not claim a remote status was posted.
+failed. Local cancellation does not claim a remote status was posted; the
+owner progression worker publishes and reconciles that status separately.
 
 Native `advance_forgejo_owner` now connects the owner activities into one
 restartable progression tick. It derives progress from the immutable snapshot,
@@ -3930,8 +3930,7 @@ Its intent, bound gateway/head/target, and receipt are durable per attempt.
 Uncertain writes are reconciled against the current combined status; an absent
 receipt never authorizes a blind second POST. Replays verify the live PR head,
 then reuse the recorded receipt. Cancelled attempts and staged decisions reject
-pending publication. This does not yet add scheduler ticks or remote
-cancellation-status publication.
+pending publication. The application worker schedules these progression ticks.
 
 Owner progression now persists preparation and execution start times per attempt.
 Repeated ticks and process restarts do not extend the 30-minute preparation/wait
@@ -3942,9 +3941,8 @@ path never accepts arbitrary error text or creates an approval. Timestamps begin
 when the native progression first handles the attempt. Staged publication is
 allowed to finish independently of these execution budgets.
 
-The deadline records are now enforced by progression, but an automatic scheduler,
-retry-signal handling, older-head cleanup, and cancellation-status publication
-remain unfinished.
+The application worker enforces deadlines, activates retry signals, cancels
+older heads, and publishes cancellation status for the current open head.
 
 Native retry requests now persist a monotonically increasing requested epoch.
 Activation consumes that epoch once and starts the next attempt only after the
@@ -3956,8 +3954,8 @@ new chunks are admitted.
 
 Both retry runtime entry points verify the current PR head and permissions.
 The progression integration covers a second attempt reusing the original diff.
-Automatic retry signaling from settled CI checks, retry-window scheduling,
-older-head cleanup, and remote cancellation-status publication still remain.
+The scheduler also handles settled CI retries, the retry window, older-head
+cleanup, and current-head cancellation status.
 
 The application-owned Forgejo worker can now schedule review owners directly.
 Add `review_owners` to the file selected by
@@ -3996,9 +3994,8 @@ PRs from receiving ticks. Shutdown uses the existing worker wakeup and join.
 The existing application startup loads this configuration after migrations.
 
 This supplies background scheduling for explicitly enrolled PRs. Webhook-driven
-enrollment, CI-triggered retries, recovery coding workflows, and remote
-cancellation-status publication still require migration before removing the
-Python review-owner integration.
+enrollment and recovery coding workflows still require migration before
+removing the Python review-owner integration.
 
 Scheduled owner reviews now use the existing
 `FORGEJO_AUTO_MERGE_REQUIRED_CHECKS` repository mapping to trigger CI-based
@@ -4014,8 +4011,7 @@ together, preventing a crash between deduplication and enqueueing from losing
 the retry. A previously signaled result is not signaled again. Live PR binding
 and authorization are rechecked around the complete status scan.
 
-Webhook enrollment, recovery coding workflows, retry-window policy, and remote
-cancellation-status publication remain to be migrated.
+Webhook enrollment and recovery coding workflows remain to be migrated.
 
 Review retry eligibility now expires seven days after the owner's recorded
 completion time. Finalization records that time atomically with the result;
@@ -4027,3 +4023,12 @@ completion time.
 The migration fills missing completion timestamps only for existing terminal
 review owners, using their last update/creation time. Existing completion times
 are preserved; records with no usable time are not treated as freshly completed.
+
+The native owner worker now publishes an error check after full owner cancellation,
+including execution timeout: "Review cancelled; no approval issued". Pending and
+cancelled checks have separate durable receipts for each attempt. An uncertain
+POST is reconciled by reading Forgejo and is never blindly repeated. Publication
+requires the same open, ready PR head, current attempt, cancellation fence, and
+current authorization; completed reviews cannot be overwritten through this path.
+Cancelling chunks while keeping their owner active does not publish cancellation:
+that owner still proceeds to its blocked review result.

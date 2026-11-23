@@ -255,6 +255,31 @@ impl<A: Authenticate> Runtime<A> {
             auth.check(owner, &auth.workspace()?)
         })
     }
+    pub fn publish_forgejo_cancelled(
+        &self,
+        scope: &Scope<'_>,
+        client: &Client,
+        workspace: &str,
+        attempt: u64,
+        credential: &Request,
+    ) -> Result<u64, Error> {
+        let user = verified(self, credential, scope.tenant).map_err(|_| Error::Forbidden)?;
+        let subject = text(&user, "user_id")?.ok_or(Error::Forbidden)?.to_owned();
+        let auth = Authorization {
+            runtime: self,
+            scope,
+            workspace,
+            request: credential,
+            subject,
+        };
+        super::forgejo_owner_pending::publish_cancelled(
+            &self.database,
+            scope,
+            attempt,
+            client,
+            |owner| auth.check(owner, &auth.workspace()?),
+        )
+    }
     /// Establish the current PR-head owner without starting a process-local workflow.
     pub fn ensure_forgejo_owner(
         &self,
@@ -384,7 +409,16 @@ impl<A: Authenticate> Runtime<A> {
             progress = load()?;
         }
         match progress {
-            Progress::Cancelled => return Ok(Step::Cancelled),
+            Progress::Cancelled => {
+                self.publish_forgejo_cancelled(
+                    scope,
+                    client,
+                    options.workspace,
+                    options.attempt,
+                    credential,
+                )?;
+                return Ok(Step::Cancelled);
+            }
             Progress::Published(verdict) => return Ok(Step::Finished { verdict }),
             Progress::Staged(_) => (),
             Progress::Ready {
@@ -400,6 +434,13 @@ impl<A: Authenticate> Runtime<A> {
                             options.workspace,
                             options.attempt,
                             false,
+                            credential,
+                        )?;
+                        self.publish_forgejo_cancelled(
+                            scope,
+                            client,
+                            options.workspace,
+                            options.attempt,
                             credential,
                         )?;
                         return Ok(Step::Cancelled);

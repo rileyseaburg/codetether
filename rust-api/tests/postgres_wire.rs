@@ -14312,7 +14312,7 @@ fn exercise_forgejo_owner_progress<A: codetether_api::postgres::conversation_run
         c.query("DELETE FROM tasks WHERE id=$1",&[Some(&owner)]).unwrap();
     }
     stop.store(true,Ordering::SeqCst);
-    assert_eq!(server.join().unwrap(),(4,3,8));
+    assert_eq!(server.join().unwrap(),(4,3,9));
     c.batch("DELETE FROM workers WHERE worker_id='progress-worker'").unwrap();
     if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
 }
@@ -14350,7 +14350,13 @@ fn forgejo_owner_creation_is_idempotent_and_scoped() {
 
 #[test]
 #[ignore = "requires Docker and local postgres:16-alpine image; pending check reconciliation"]
-fn forgejo_pending_check_reconciles_without_reposting() {
+fn forgejo_pending_check_reconciles_without_reposting() { exercise_owner_notice(false); }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; cancellation check reconciliation"]
+fn forgejo_cancelled_check_reconciles_without_reposting() { exercise_owner_notice(true); }
+
+fn exercise_owner_notice(cancelled: bool) {
     use codetether_api::{postgres::{forgejo_owner_pending as pending,forgejo_review_snapshot::Scope,usage,execution_claim::Error},forgejo::{client::Client,commit_status::CONTEXT},json::{self,Value,Object}};
     let db=Database::start_transport(true);
     let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
@@ -14358,10 +14364,19 @@ fn forgejo_pending_check_reconciles_without_reposting() {
     let mut c=db.connect();
     c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('pending-tenant','pending');
       INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES('pending-owner','pending-tenant','T','P','working','{"source":"forgejo-review-owner","review_owner":true,"repo":"owner/repo","pr_number":9,"pr_head_sha":"1234567890123456789012345678901234567890","review_attempt":1}');"#).unwrap();
+    if cancelled {
+        c.batch("UPDATE tasks SET status='cancelled', metadata=metadata || '{\"review_chunks_cancelled_attempt\":1}'::jsonb WHERE id='pending-owner'").unwrap();
+    }
+    if cancelled {
+        c.batch("INSERT INTO forgejo_owner_pending(tenant_id,owner_task_id,attempt,repository,pr_number,head_sha,gateway,target_url,state,status_id) VALUES('pending-tenant','pending-owner',1,'owner/repo',9,'1234567890123456789012345678901234567890','old-gateway','https://forgejo.example/pr/9','delivered',98)").unwrap();
+    }
+    let publish = |config: &usage::Config, scope: &Scope<'_>, attempt, client: &Client, authorize: fn(&Object) -> Result<(), Error>| { if cancelled { pending::publish_cancelled(config,scope,attempt,client,authorize) } else { pending::publish(config,scope,attempt,client,authorize) } };
+    let status = if cancelled { "error" } else { "pending" };
+    let description = if cancelled { "Review cancelled; no approval issued" } else { "Complete diff review in progress" };
     let scope=Scope{tenant:"pending-tenant",owner:"pending-owner",repository:"owner/repo",number:9,head:"1234567890123456789012345678901234567890"};
     let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let client=Client::new(listener.local_addr().unwrap(),"synthetic","owner/repo",1).unwrap();
-    assert!(matches!(pending::publish(&config,&scope,1,&client,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    assert!(matches!(publish(&config,&scope,1,&client,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
     let server=std::thread::spawn(move || {
         for kind in ["head","head","empty","head","post","head","head","empty","head","head","found","head","end","head"] {
             let (socket,_)=listener.accept().unwrap();
@@ -14379,15 +14394,15 @@ fn forgejo_pending_check_reconciles_without_reposting() {
                 "head"=>(200,r#"{"number":9,"state":"open","head":{"sha":"1234567890123456789012345678901234567890","ref":"work"},"base":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"title":"Change","body":"Details","html_url":"https://forgejo.example/pr/9"}"#.to_owned()),
                 "post"=>{
                     let Value::Object(p)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
-                    assert_eq!(p["state"],Value::String("pending".into()));
-                    assert_eq!(p["description"],Value::String("Complete diff review in progress".into()));
+                    assert_eq!(p["state"],Value::String(status.into()));
+                    assert_eq!(p["description"],Value::String(description.into()));
                     (500,"{}".into())
                 },
                 _=>{
                     let receipt=Value::Object(Object::from([
                         ("id".into(),99_u64.into()),("context".into(),Value::String(CONTEXT.into())),
-                        ("status".into(),Value::String("pending".into())),
-                        ("description".into(),Value::String("Complete diff review in progress".into())),
+                        ("status".into(),Value::String(status.into())),
+                        ("description".into(),Value::String(description.into())),
                         ("target_url".into(),Value::String("https://forgejo.example/pr/9".into())),
                     ]));
                     (200,json::encode(&Value::Object(Object::from([
@@ -14400,13 +14415,13 @@ fn forgejo_pending_check_reconciles_without_reposting() {
             write!(reader.get_mut(),"HTTP/1.1 {code} Response\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
         }
     });
-    for _ in 0..2 {assert!(matches!(pending::publish(&config,&scope,1,&client,|_|Ok(())),Err(Error::OutcomeUnknown)));}
-    assert_eq!(pending::publish(&config,&scope,1,&client,|_|Ok(())).unwrap(),99);
-    assert_eq!(pending::publish(&config,&scope,1,&client,|_|Ok(())).unwrap(),99);
+    for _ in 0..2 {assert!(matches!(publish(&config,&scope,1,&client,|_|Ok(())),Err(Error::OutcomeUnknown)));}
+    assert_eq!(publish(&config,&scope,1,&client,|_|Ok(())).unwrap(),99);
+    assert_eq!(publish(&config,&scope,1,&client,|_|Ok(())).unwrap(),99);
     server.join().unwrap();
-    assert_eq!(c.query("SELECT state,status_id::text FROM forgejo_owner_pending",&[]).unwrap().rows,vec![vec![Some("delivered".into()),Some("99".into())]]);
-    c.batch("UPDATE tasks SET status='cancelled' WHERE id='pending-owner'").unwrap();
-    assert!(matches!(pending::publish(&config,&scope,1,&client,|_|Ok(())),Err(Error::Conflict)));
+    assert_eq!(c.query("SELECT state,status_id::text FROM forgejo_owner_pending WHERE phase=$1",&[Some(if cancelled {"cancelled"}else{"pending"})]).unwrap().rows,vec![vec![Some("delivered".into()),Some("99".into())]]);
+    c.batch("UPDATE tasks SET status='completed' WHERE id='pending-owner'").unwrap();
+    assert!(matches!(publish(&config,&scope,1,&client,|_|Ok(())),Err(Error::Conflict)));
 }
 
 #[test]
