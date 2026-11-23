@@ -20266,6 +20266,17 @@ fn exercise_password_reset_http(db:&Database,config:&codetether_api::postgres::u
     assert!(!String::from_utf8_lossy(&success.body).contains("synthetic-reset-token"));
     assert_eq!(call(&make()).status,400);
     c.batch("UPDATE signup_admission SET requests=10").unwrap();let limited=call(&make());assert_eq!(limited.status,429);assert!(limited.headers.iter().any(|(k,v)|k=="Retry-After"&&v=="60"));
+    c.batch("DELETE FROM signup_admission").unwrap();
+    let mut request=make();request.target=password_reset_http::REQUEST_PATH.into();
+    request.body=br#"{"email":"RESET@EXAMPLE.TEST"}"#.to_vec();
+    let issued=call(&request);assert_eq!(issued.status,200);
+    assert!(issued.headers.iter().any(|(k,v)|k=="Access-Control-Allow-Origin"&&v=="https://app.example.test"));
+    assert_eq!(c.query("SELECT count(*) FROM password_reset_deliveries WHERE phase='queued'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+    request.body=br#"{"email":"missing@example.test"}"#.to_vec();
+    let missing=call(&request);assert_eq!(missing.status,200);assert_eq!(missing.body,issued.body);
+    request.body=br#"{"email":"bad"}"#.to_vec();assert_eq!(call(&request).status,422);
+    request.body=br#"{"email":"reset@example.test","role":"admin"}"#.to_vec();assert_eq!(call(&request).status,422);
+    c.batch("DELETE FROM password_reset_deliveries").unwrap();
     fs::remove_dir_all(dir).unwrap();
 }
 

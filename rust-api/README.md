@@ -7047,9 +7047,8 @@ queue insertion failure rolls back both token rotation and queue changes.
 Commit uncertainty is reported without retry. Issuance does not change account
 status or activate suspended users.
 
-The configured reset-email worker below drains the queue. This issuance
-operation is not yet exposed by the public request-reset endpoint; the Python
-request handler remains until that wiring and the reset UI are complete.
+The configured reset-email worker below drains the queue. The native public
+request endpoint and `/reset-password` web page expose this operation.
 
 ## Reset-email provider adapter
 
@@ -7071,7 +7070,7 @@ an automatic retry or redirect. See the
 
 The durable executor below claims queued attempts before calling this adapter
 and verifies the current token digest, recipient and expiry under live
-authorization. Reset UI and public token-issuance wiring remain unfinished.
+authorization. The web reset page supports both requesting and consuming links.
 
 ## Durable reset-email delivery executor
 
@@ -7099,8 +7098,7 @@ blind retry.
 
 Integration tests cover exclusive claims, superseded tokens, rejection, lost
 replies, receipt-commit failure and a separate connection verifying that the
-user row remains locked during sending. Startup polling is configured below;
-reset UI and public issuance remain to be integrated.
+user row remains locked during sending. Startup polling is configured below.
 
 ## Managed password-reset mail worker
 
@@ -7140,5 +7138,31 @@ The runtime owns the worker, wakes it on shutdown, and joins its thread; a
 shutdown during sending cannot turn an uncertain delivery into a success.
 
 Tests cover actual binary startup with JWT-SVID verification, configured polling,
-real OPA role revocation, gateway delivery, and managed shutdown. Reset UI and
-public issuance wiring remain unfinished.
+real OPA role revocation, gateway delivery, and managed shutdown.
+
+
+## Public password reset and web page
+
+`POST /v1/users/password-reset/request` accepts exactly `{"email":"user@example.test"}`.
+It uses the configured signup origin allowlist and shared public-account quota,
+plus the public OPA action `auth:password_reset_request`. Existing and unknown
+emails receive the same response. The application rejects issuance with 503 if
+its configured mail worker is not running. Configure the signup boundary and
+mail worker before enabling this flow; provider acceptance does not guarantee
+inbox delivery.
+
+The login page links to `/reset-password`. That page requests links or consumes
+`?token=...` using `POST /v1/users/password-reset/confirm`. It removes the token
+from the browser address bar after mounting, keeps it only in component memory,
+and submits with no credentials, cache or referrer. Reloading after removal
+requires reopening the email link. Configure `reset_url` to this page and
+`NEXT_PUBLIC_API_URL` to the native API. These reset credentials update the local
+account password; they do not change a Keycloak-managed password.
+
+The superseded Python request handler is removed. Focused verification:
+
+```sh
+cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test postgres_wire native_user_profile_checks_owner_tenant_and_live_authority -- --ignored --exact
+cd web
+npx jest --config jest.reset-password.config.cjs --runInBand
+```

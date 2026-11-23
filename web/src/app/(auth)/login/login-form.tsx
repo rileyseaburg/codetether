@@ -222,6 +222,7 @@ function LoginForm() {
           {loading ? 'Signing in...' : 'Sign in to account'}
         </Button>
       </form>
+      <Link href="/reset-password" className="mt-6 block text-center text-sm text-cyan-700">Forgot your password?</Link>
     </AuthLayout>
   )
 }

@@ -44,6 +44,7 @@ pub struct Status {
     pub delivery: Delivery,
 }
 impl Services {
+    pub fn password_reset_running(&self)->bool{self.password_reset.as_ref().is_some_and(|worker|worker.is_running())}
     pub fn password_reset_status(&self)->Result<Option<super::password_reset_worker::Status>,Error>{self.password_reset.as_ref().map(|w|w.status()).transpose()}
     pub fn stop_password_reset(&mut self)->Result<(),Error>{if let Some(mut worker)=self.password_reset.take(){worker.shutdown()?;}Ok(())}
     pub fn tenant_reconciliation_status(&self)->Result<Option<super::signup_runtime::worker::Status>,Error>{self.tenant_reconciliation.as_ref().map(|w|w.status()).transpose()}

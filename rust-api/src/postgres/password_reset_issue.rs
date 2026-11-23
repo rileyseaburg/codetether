@@ -48,7 +48,7 @@ pub fn issue(
     }
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)
 }
-fn normalize(email: &str) -> Result<String, Error> {
+pub(super) fn normalize(email: &str) -> Result<String, Error> {
     let Some((local, domain)) = email.split_once('@') else {
         return Err(Error::Invalid);
     };

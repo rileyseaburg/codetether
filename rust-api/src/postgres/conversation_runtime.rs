@@ -73,7 +73,10 @@ impl<A: Authenticate> Runtime<A> {
     /// Known routes fail closed on identity or dependency failures.
     pub fn handle(&self, request: &Request, now: &Timestamp) -> Option<Response> {
         let path = request.path();
-        if path == super::tenant_signup_http::PATH || path == super::password_reset_http::PATH {
+        if path == super::password_reset_http::REQUEST_PATH && request.method == "POST" && !self.loops.password_reset_running() {
+            return Some(super::execution_rest::failure(503,"reset_mail_worker_unavailable"));
+        }
+        if matches!(path, super::tenant_signup_http::PATH | super::password_reset_http::PATH | super::password_reset_http::REQUEST_PATH) {
             return Some(super::signup_runtime::handle(request, &self.database, &self.opa, self.signup.as_deref()));
         }
         if path==super::prd_chat::PATH {

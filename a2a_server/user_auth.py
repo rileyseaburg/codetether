@@ -100,12 +100,6 @@ class LoginResponse(BaseModel):
     user: Dict[str, Any]
 
 
-class PasswordResetRequest(BaseModel):
-    """Request password reset."""
-
-    email: EmailStr
-
-
 class CreateApiKeyRequest(BaseModel):
     """Create API key request."""
 
@@ -897,44 +891,6 @@ async def login(request: LoginRequest):
             'tasks_limit': user['tasks_limit'],
         },
     )
-
-
-@router.post('/password-reset/request')
-async def request_password_reset(
-    request: PasswordResetRequest, background_tasks: BackgroundTasks
-):
-    """
-    Request a password reset email.
-
-    Always returns success to prevent email enumeration.
-    """
-    user = await get_user_by_email(request.email)
-
-    if user:
-        pool = await get_pool()
-        if pool:
-            reset_token = secrets.token_urlsafe(32)
-            reset_expires = datetime.utcnow() + timedelta(hours=1)
-
-            async with pool.acquire() as conn:
-                await conn.execute(
-                    """
-                    UPDATE users
-                    SET password_reset_token = $1, password_reset_expires = $2
-                    WHERE id = $3
-                """,
-                    reset_token,
-                    reset_expires,
-                    user['id'],
-                )
-
-            # TODO: Send password reset email
-            # background_tasks.add_task(send_password_reset_email, user['email'], reset_token)
-            logger.info(f'Password reset requested for: {user["email"]}')
-
-    return {
-        'message': 'If that email exists, a password reset link has been sent.'
-    }
 
 
 @router.post('/api-keys', response_model=ApiKeyResponse)

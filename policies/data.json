@@ -208,6 +208,7 @@
         "health",
         "agent_card",
         "auth:password_reset_confirm",
+        "auth:password_reset_request",
         "auth:login",
         "auth:register",
         "auth:refresh"

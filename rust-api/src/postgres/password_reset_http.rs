@@ -11,12 +11,10 @@ use crate::{
     policy::{Opa, Rule},
 };
 pub const PATH: &str = "/v1/users/password-reset/confirm";
-fn allowed(opa: &Opa) -> bool {
+pub const REQUEST_PATH: &str = "/v1/users/password-reset/request";
+fn allowed(opa: &Opa, action: &str) -> bool {
     let input = Object::from([
-        (
-            "action".into(),
-            Value::String("auth:password_reset_confirm".into()),
-        ),
+        ("action".into(), Value::String(action.into())),
         (
             "user".into(),
             Value::Object(Object::from([
@@ -37,7 +35,7 @@ fn allowed(opa: &Opa) -> bool {
 }
 /// Caller must enforce the configured origin and shared public-account quota.
 pub fn handle(request: &Request, database: &Config, opa: &Opa) -> Response {
-    if request.target != PATH {
+    if request.target != PATH && request.target != REQUEST_PATH {
         return failure(404, "not_found");
     }
     if request.method != "POST" {
@@ -58,10 +56,32 @@ pub fn handle(request: &Request, database: &Config, opa: &Opa) -> Response {
     {
         return failure(415, "application_json_required");
     }
+    if request.target == REQUEST_PATH {
+        let Some(email) = email_input(&request.body) else {
+            return failure(422, "invalid_reset_input");
+        };
+        return match super::password_reset_issue::issue(database, &email, || {
+            allowed(opa, "auth:password_reset_request")
+        }) {
+            Ok(()) => no_store(Response::json(
+                200,
+                &Value::Object(Object::from([(
+                    "message".into(),
+                    Value::String(
+                        "If that email exists, a password reset link has been queued.".into(),
+                    ),
+                )])),
+            )),
+            Err(Error::Forbidden) => failure(403, "reset_request_denied"),
+            Err(_) => failure(503, "reset_request_unavailable"),
+        };
+    }
     let Some((token, password)) = input(&request.body) else {
         return failure(422, "invalid_reset_input");
     };
-    match password_reset::confirm(database, &token, &password, || allowed(opa)) {
+    match password_reset::confirm(database, &token, &password, || {
+        allowed(opa, "auth:password_reset_confirm")
+    }) {
         Ok(()) => no_store(Response::json(
             200,
             &Value::Object(Object::from([(
@@ -90,6 +110,19 @@ fn input(body: &[u8]) -> Option<(String, String)> {
     super::password_reset::validate(token, password).ok()?;
     Some((token.clone(), password.clone()))
 }
+fn email_input(body: &[u8]) -> Option<String> {
+    let Value::Object(o) = json::parse(std::str::from_utf8(body).ok()?).ok()? else {
+        return None;
+    };
+    if o.len() != 1 {
+        return None;
+    }
+    let Some(Value::String(email)) = o.get("email") else {
+        return None;
+    };
+    super::password_reset_issue::normalize(email).ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
