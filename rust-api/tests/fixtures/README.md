@@ -347,3 +347,11 @@ A second public key with the same key ID tests signature rejection without
 confounding key lookup. Test timestamps are explicit and deliberately unrelated
 to the machine clock. These fixtures exercise the combined verifier; they do
 not establish live Keycloak login, refresh, or tenant authorization.
+
+`keycloak-http.json` contains synthetic RSA-signed bearer tokens for the actual
+HTTP authenticator. Node's built-in crypto generated the signatures; private
+keys were discarded. The valid fixture deliberately carries forged top-level
+tenant, role, workload and authentication-source fields in addition to its
+signed realm role, testing that only the explicit normalized fields and database
+mapping establish context. Its distant expiry allows real server-clock tests;
+it is not a credential for any live identity provider.

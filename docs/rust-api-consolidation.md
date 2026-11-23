@@ -2165,3 +2165,33 @@ Validation: all 11 tests across JWT signatures, Keycloak claims policy, and
 combined verification passed. Strict all-target Clippy and scoped whitespace
 checks passed. The new tests use independent synthetic signatures and do not
 contact a live identity provider.
+
+## Keycloak HTTP authentication and tenant resolution (2026-11-23)
+
+The shared runtime now accepts `KeycloakAuthentication` as its actual HTTP
+credential verifier. It extracts one unambiguous Authorization Bearer value,
+verifies the issuer-bound access token against the server clock, validates role,
+scope and user-profile field types, and resolves tenant ID by the signed realm
+in PostgreSQL on every request. No request header/body or token-supplied tenant
+ID, authentication-source override, root role array, API-key scope, or SPIFFE
+claim can replace that context.
+
+The adapter returns a private, request-scoped user identity and never returns
+worker identity from a user token. Both worker claims and worker streams deny
+such users. Unknown tenants retain a verified user with no tenant, allowing
+`/v1/tenants/me` to return its existing 404. Lookup failure yields 503 rather
+than substituting a caller-selected tenant. Invalid credentials and malformed
+identity fields fail before database access; expired key snapshots yield
+unavailable rather than bypassing verification.
+
+The real HTTP/PG integration uses independently signed tokens with the actual
+server clock, not a synthetic authenticator. It verifies tenant reads, spoofed
+identity rejection, worker-operation denial, fresh tenant mapping after a
+realm change, and database-failure handling. The default binary still needs
+application construction and provider configuration; trusted-key refresh and
+SPIFFE/SPIRE verification remain separate unfinished work.
+
+Validation: the real signed-token HTTP/PostgreSQL integration passed in 4.06
+seconds, including worker-stream denial. The bearer-header ambiguity unit test,
+strict all-target Clippy, and scoped whitespace checks passed. These tests use
+synthetic issuer keys; no live Keycloak login is claimed.

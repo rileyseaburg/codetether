@@ -6180,3 +6180,79 @@ fn scram_authenticates_real_postgres_over_unix_and_tcp() {
         assert!(!String::from_utf8_lossy(&output.stderr).contains("synthetic"));
     }
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; real signed Keycloak HTTP authentication"]
+fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersonation() {
+    use codetether_api::{
+        http::{Header,Request,ServerConfig,client::LocalClient},
+        identity::keycloak_verify::TrustedIssuer,
+        json::{self,Value},
+        policy::{Opa,access::IdentityVerifier},
+        postgres::{conversation_runtime::{Authenticate,Runtime},keycloak_auth::KeycloakAuthentication,usage},
+        conversations::worker_sync,
+        protocol::rpc::tasks::AccessError,
+    };
+    use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+    let db=Database::start_transport(true);
+    let config=usage::Config {endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    let migration=codetether_api::postgres::migrations::Database::from_config(&config).unwrap();
+    codetether_api::migrations::run(migration,&codetether_api::migrations::bundled()).unwrap();
+    let mut setup=db.connect();
+    setup.query("INSERT INTO tenants(id,realm_name) VALUES ('verified-tenant','test'),('foreign','foreign')",&[]).unwrap();
+    let Value::Object(fixture)=json::parse(include_str!("fixtures/keycloak-http.json")).unwrap() else {panic!();};
+    let Value::Object(tokens)=&fixture["tokens"] else {panic!();};
+    let token=|name:&str| {let Value::String(value)=&tokens[name] else {panic!();};value.as_str()};
+    let issuer=||TrustedIssuer::new("https://keycloak.example/realms/test".into(),"test".into(),["test-api".into()].into(),json::encode(&fixture["jwks"]),4102444800).unwrap();
+    let auth=KeycloakAuthentication::new(issuer(),config.clone());
+    let request=|value:&str|Request {method:"GET".into(),target:"/v1/tenants/me".into(),headers:vec![
+        Header{name:"authorization".into(),value:format!("bEaReR  {value}").into_bytes()},
+        Header{name:"x-tenant-id".into(),value:b"foreign".to_vec()},
+        Header{name:"x-worker-id".into(),value:b"forged-worker".to_vec()},
+    ],trailers:vec![],body:br#"{"tenant_id":"foreign","roles":["admin"]}"#.to_vec()};
+    let identity=auth.authenticate(&request(token("valid"))).unwrap();
+    let context=identity.verify().unwrap();
+    assert_eq!(context["tenant_id"],Value::String("verified-tenant".into()));
+    assert_eq!(context["user_id"],Value::String("signed-user".into()));
+    assert_eq!(context["auth_source"],Value::String("keycloak".into()));
+    assert_eq!(context["roles"],Value::Array(vec![Value::String("viewer".into())]));
+    assert!(!context.contains_key("spiffe_id"));
+    assert!(!context.contains_key("api_key_scopes"));
+    assert!(!context.contains_key("access_token"));
+    assert!(matches!(worker_sync::IdentityVerifier::verify_worker(&identity),Err(worker_sync::Error::Forbidden)));
+    let unavailable=KeycloakAuthentication::new(issuer(),usage::Config {endpoint:usage::Endpoint::Unix(db.dir.join("missing")),..config.clone()});
+    for name in ["expired","bad_roles","bad_scope","bad_email"] {
+        assert!(matches!(unavailable.authenticate(&request(token(name))),Err(AccessError::Unauthenticated)),"{name}");
+    }
+    assert!(matches!(unavailable.authenticate(&request(token("valid"))),Err(AccessError::Unavailable)));
+    let mut duplicate=request(token("valid"));duplicate.headers.push(duplicate.headers[0].clone());
+    assert!(matches!(unavailable.authenticate(&duplicate),Err(AccessError::Unauthenticated)));
+    let runtime=Runtime {
+        authentication:auth,database:config,opa:Opa::new("127.0.0.1:1".parse().unwrap()).unwrap(),roles:Default::default(),loops:Default::default(),
+        execution_publisher:Arc::new(|_:&codetether_api::execution::AgentTask|Err(())),mcp:None,
+        workers:codetether_api::workers::ConnectedRegistry::new(3,8).unwrap(),routing:Default::default(),local_bearer:None,local_runtime:None,
+    };
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address=listener.local_addr().unwrap();
+    let stop=Arc::new(AtomicBool::new(false));let shutdown=stop.clone();
+    let thread=std::thread::spawn(move||runtime.serve(listener,ServerConfig::default(),shutdown).unwrap());
+    struct Server(Arc<AtomicBool>,Option<std::thread::JoinHandle<()>>);
+    impl Drop for Server {fn drop(&mut self){self.0.store(true,Ordering::Release);let _=self.1.take().unwrap().join();}}
+    let _server=Server(stop,Some(thread));
+    let client=LocalClient::new(address,Duration::from_secs(5)).unwrap();
+    assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,401);
+    assert_eq!(client.clone().with_bearer(token("expired")).unwrap().get_json("/v1/tenants/me").unwrap().status,401);
+    let client=client.with_bearer(token("valid")).unwrap();
+    let response=client.get_json("/v1/tenants/me").unwrap();
+    assert_eq!(response.status,200);
+    let Value::Object(tenant)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else {panic!();};
+    assert_eq!(tenant["id"],Value::String("verified-tenant".into()));
+    assert_eq!(client.post_json("/v1/worker/tasks/claim",br#"{"task_id":"forged"}"#).unwrap().status,403);
+    assert_eq!(client.get_json("/v1/worker/tasks/stream").unwrap().status,403);
+    setup.query("UPDATE tenants SET realm_name='detached' WHERE id='verified-tenant'",&[]).unwrap();
+    assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,404);
+    setup.query("UPDATE tenants SET realm_name='test' WHERE id='verified-tenant'",&[]).unwrap();
+    assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,200);
+    setup.query("ALTER TABLE tenants RENAME TO unavailable_tenants",&[]).unwrap();
+    assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,503);
+}

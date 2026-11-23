@@ -38,6 +38,7 @@ pub mod conversations;
 pub mod conversation_http;
 pub mod conversation_runtime;
 mod application_server;
+pub mod keycloak_auth;
 use std::{
     io::{Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},
