@@ -599,7 +599,12 @@ then checks session-write and task-write permissions through OPA. It binds the
 session to authoritative workspace ownership before the atomic receipt/task
 write. Keycloak authentication now retains the verified-email boolean from the
 validated token. Local mailbox spelling is case-sensitive; domains ignore case.
-Recipients must include the workspace for this entry point.
+Recipients may include the workspace or use the legacy session-only form.
+For a session-only address, the runtime checks session-write permission before
+resolving the session within the authenticated tenant. A missing or conflicting
+record is rejected; it never falls back to a global workspace. Legacy sessions
+with no tenant field inherit only their authoritative workspace ownership.
+The subsequent authorization and atomic insert recheck ownership.
 
 The Rust HTTP host exposes the authenticated JSON form at `/v1/email/inbound`.
 This is not a direct SendGrid multipart webhook adapter. Provider ingress must verify

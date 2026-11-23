@@ -7340,7 +7340,7 @@ fn exercise_notification_dispatch(db: &Database, config: &codetether_api::postgr
     // Authenticated ingress binds the sender to the verified user before any write.
     setup.batch("INSERT INTO workers(worker_id,name,tenant_id) VALUES ('email-worker','Email worker','nt');
         INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('email-ws','Email workspace','/email','nt','email-worker'),('foreign-email-ws','Foreign workspace','/foreign-email','foreign',NULL);
-        INSERT INTO sessions(id,workspace_id,tenant_id) VALUES ('email-session','email-ws','nt'),('foreign-email-session','foreign-email-ws','foreign');").unwrap();
+        INSERT INTO sessions(id,workspace_id,tenant_id) VALUES ('email-session','email-ws','nt'),('legacy-email-session','email-ws',NULL),('conflicting-email-session','email-ws','foreign'),('foreign-email-session','foreign-email-ws','foreign');").unwrap();
     let routing=codetether_api::notifications::reply::Routing::new("inbound.example.test","task").unwrap();
     let now=codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
     let receive=|from,to|runtime.receive_email_reply(&request,codetether_api::postgres::email_inbound::Message {
@@ -7350,10 +7350,18 @@ fn exercise_notification_dispatch(db: &Database, config: &codetether_api::postgr
     assert!(matches!(receive("impostor@example.test",to),Err(codetether_api::postgres::email_inbound::Error::Forbidden)));
     assert!(matches!(receive("sender@example.test","task+foreign-email-session+foreign-email-ws@inbound.example.test"),Err(codetether_api::postgres::email_inbound::Error::Access(_))));
     assert_eq!(setup.query("SELECT count(*)::text FROM email_delivery_receipts",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
-    let created=receive("sender@example.test",to).unwrap();
+    for recipient in ["task+foreign-email-session@inbound.example.test","task+missing-email-session@inbound.example.test","task+conflicting-email-session@inbound.example.test"] {
+        assert!(matches!(receive("sender@example.test",recipient),Err(codetether_api::postgres::email_inbound::Error::Access(codetether_api::conversations::access::Error::NotFound))));
+    }
+    let created=receive("sender@example.test","task+email-session@inbound.example.test").unwrap();
     assert!(created.publication.is_err()); // The durable task survives a publication failure.
     assert_eq!(setup.query("SELECT tenant_id,metadata->>'resume_session_id' FROM tasks WHERE id=$1",&[Some(created.task.id())]).unwrap().rows,vec![vec![Some("nt".into()),Some("email-session".into())]]);
     assert!(matches!(receive("sender@example.test",to),Err(codetether_api::postgres::email_inbound::Error::Commit(_))));
+
+    let legacy=runtime.receive_email_reply(&request,codetether_api::postgres::email_inbound::Message {
+        delivery_id:"legacy-session-email",from:"sender@example.test",to:"task+legacy-email-session@inbound.example.test",subject:"Re: continue",text:"Please continue",
+    },&routing,&std::collections::BTreeMap::new(),&now).unwrap();
+    assert_eq!(setup.query("SELECT workspace_id,tenant_id,metadata->>'resume_session_id' FROM tasks WHERE id=$1",&[Some(legacy.task.id())]).unwrap().rows,vec![vec![Some("email-ws".into()),Some("nt".into()),Some("legacy-email-session".into())]]);
 
     let body=br#"{"delivery_id":"http-email-one","from":"sender@example.test","to":"task+email-session+email-ws@inbound.example.test","subject":"Re: continue","text":"Please continue"}"#;
     let mut wire=format!("POST /v1/email/inbound HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",body.len()).into_bytes();

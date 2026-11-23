@@ -59,10 +59,33 @@ impl<A: Authenticate> Runtime<A> {
         let reply = routing
             .prepare(message.to, message.subject, message.text, aliases)
             .map_err(|_| Error::Invalid)?;
-        // No global fallback or unscoped session scan. A provider adapter can
-        // resolve legacy session-only recipients before calling this boundary.
-        let workspace = reply.target.workspace.as_deref().ok_or(Error::Invalid)?;
         let mut database = Database::from_config(&self.database).map_err(|_| Error::Unavailable)?;
+        let resolved;
+        let workspace = if let Some(workspace) = reply.target.workspace.as_deref() {
+            workspace
+        } else {
+            let Some(Value::String(tenant)) = verified.0.get("tenant_id") else {
+                return Err(Error::Forbidden);
+            };
+            if tenant.is_empty() {
+                return Err(Error::Forbidden);
+            }
+            let resource = Object::from([
+                ("tenant_id".into(), Value::String(tenant.clone())),
+                ("type".into(), Value::String("session".into())),
+            ]);
+            let input = build_input(&verified.0, "sessions:write", &resource, &self.roles)
+                .map_err(|_| Error::Forbidden)?;
+            match self.opa.evaluate(Rule::Access, &input) {
+                Ok(true) => (),
+                Ok(false) => return Err(Error::Forbidden),
+                Err(_) => return Err(Error::Unavailable),
+            }
+            resolved = database
+                .email_session_workspace(tenant, &reply.target.session)
+                .map_err(Error::Access)?;
+            &resolved
+        };
         let binding =
             access::authorize_workspace(workspace, &verified, &database, &self.opa, &self.roles)
                 .map_err(Error::Access)?;

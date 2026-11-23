@@ -430,3 +430,20 @@ impl crate::notifications::continuation::Database for Database {
         self.commit_ids(crate::notifications::continuation::SQL, parameters, 10, 0, "INSERT ")
     }
 }
+
+impl Database {
+    pub fn email_session_workspace(&self, tenant: &str, session: &str) -> Result<String, access::Error> {
+        if tenant.is_empty() || session.is_empty() || tenant.len()>1024 || session.len()>1024 {
+            return Err(access::Error::Forbidden);
+        }
+        let rows=self.rows(include_str!("../../sql/email_session_workspace.sql"), &[Some(session),Some(tenant)])?;
+        match rows.as_slice() {
+            []=>Err(access::Error::NotFound),
+            [row]=>match row.as_slice() {
+                [Some(id)] if !id.is_empty()=>Ok(id.clone()),
+                _=>Err(access::Error::Unavailable),
+            },
+            _=>Err(access::Error::Unavailable),
+        }
+    }
+}
