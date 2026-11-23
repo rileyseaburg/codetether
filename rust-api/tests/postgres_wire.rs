@@ -8856,6 +8856,25 @@ fn exercise_external_ingest<A: codetether_api::postgres::conversation_runtime::A
     assert_eq!(connection.query("SELECT count(*)::text FROM token_usage WHERE session_id='external-ingest-test'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     assert_eq!(connection.query("SELECT extract(epoch FROM created_at)::bigint::text FROM sessions WHERE id='external-ingest-test'",&[]).unwrap().rows,vec![vec![Some("1735689600".into())]]);
     assert_eq!(runtime.handle(&request("/v1/agent/codebases/w1/sessions/external-ingest-test/ingest",body),now).unwrap().status,200);
+    for prefix in ["workspaces", "codebases"] {
+        let mut read=request(&format!("/v1/agent/{prefix}/w1/sessions/external-ingest-test"), "");read.method="GET".into();
+        let response=runtime.handle(&read,now).unwrap();
+        assert_eq!(response.status,200);
+        let Value::Object(details)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else {panic!()};
+        assert_eq!(details["id"],Value::String("external-ingest-test".into()));
+        assert_eq!(details["title"],Value::String("Imported chat".into()));
+        read.target.push_str("/messages?limit=1");
+        let response=runtime.handle(&read,now).unwrap();
+        assert_eq!(response.status,200);
+        let Value::Object(history)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else {panic!()};
+        assert_eq!(history["source"],Value::String("database".into()));
+        let Value::Array(messages)=&history["messages"] else {panic!()};
+        assert_eq!(messages.len(),1);
+        let Value::Object(message)=&messages[0] else {panic!()};
+        assert_eq!(message["id"],Value::String("external-message-test".into()));
+        read.target=read.target.replace("/w1/","/w2/");
+        assert_eq!(runtime.handle(&read,now).unwrap().status,403);
+    }
     let generated=runtime.handle(&request(path,r#"{"messages":[{"role":"user","content":"New id"}]}"#),now).unwrap();
     assert_eq!(generated.status,200);
     assert_eq!(connection.query("SELECT count(*)::text FROM session_messages WHERE session_id='external-ingest-test'",&[]).unwrap().rows,vec![vec![Some("2".into())]]);

@@ -1249,3 +1249,10 @@ number of committed messages and an uncertain-commit flag; a session or earlier
 messages can already have committed. The Python ingestion route/model and its
 superseded mocked tests are removed. Integration tests exercise durable imports,
 replays, millisecond timestamps, generated IDs, and ownership conflicts.
+
+The Python session-detail and session-message GET handlers are removed. Native
+`/v1/agent/{workspaces|codebases}/{workspace}/sessions/{session}` and its
+`/messages` route use authorized PostgreSQL reads. Integration tests verify
+that externally ingested transcripts can be read through both aliases and
+that another tenant's workspace cannot expose them. The legacy Python history
+helper remains temporarily because the signed transcript page still calls it.

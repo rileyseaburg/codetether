@@ -5261,70 +5261,8 @@ def _normalize_model_value(model: Any) -> Optional[str]:
 
 
 
-@agent_router_alias.get('/workspaces/{workspace_id}/sessions/{session_id}')
-async def get_session(workspace_id: str, session_id: str):
-    """Get details of a specific session."""
-    import aiohttp
-
-    bridge = get_agent_bridge()
-    workspace = (
-        bridge.get_workspace(workspace_id) if bridge is not None else None
-    )
-
-    # If there's a running agent instance, query its API
-    if workspace and workspace.agent_port:
-        try:
-            base_url = bridge._get_agent_base_url(workspace.agent_port)
-            async with aiohttp.ClientSession() as session:
-                async with session.get(
-                    f'{base_url}/session/{session_id}',
-                    params={'directory': workspace.path},
-                ) as resp:
-                    if resp.status == 200:
-                        session_data = await resp.json()
-                        return session_data
-        except Exception as e:
-            logger.warning(f'Failed to query agent API: {e}')
-
-    # Fallback: Read from local state
-    if workspace:
-        session_data = await _read_local_session(workspace.path, session_id)
-        if session_data:
-            return session_data
-
-    # Final fallback: PostgreSQL persistence.
-    try:
-        persisted = await db.db_get_session(session_id=session_id)
-        if persisted and persisted.get('workspace_id') == workspace_id:
-            return persisted
-    except Exception as e:
-        logger.debug(f'Failed to read session from PostgreSQL: {e}')
-
-    raise HTTPException(status_code=404, detail='Session not found')
 
 
-@agent_router_alias.get(
-    '/workspaces/{workspace_id}/sessions/{session_id}/messages'
-)
-async def get_session_messages_by_id(
-    workspace_id: str, session_id: str, limit: int = 100
-):
-    """Get messages from a specific session."""
-    import traceback
-
-    try:
-        return await _get_session_messages_impl(workspace_id, session_id, limit)
-    except Exception as e:
-        logger.error(
-            f'Unhandled error in get_session_messages_by_id: {e}\n{traceback.format_exc()}'
-        )
-        # Return empty response instead of 500
-        return {
-            'messages': [],
-            'session_id': session_id,
-            'source': 'error',
-            'error': str(e),
-        }
 
 
 async def _get_session_messages_impl(
