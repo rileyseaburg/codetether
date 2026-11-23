@@ -1,4 +1,6 @@
 #![cfg(unix)]
+#[path = "support/redis.rs"]
+mod registry_test_redis;
 use codetether_api::postgres::{Error, Session, Transaction};
 use std::{
     fs,
@@ -2304,6 +2306,7 @@ fn exercise_conversation_runtime(
             Err(())
         }),
         mcp: Some(codetether_api::postgres::conversation_runtime::McpConfig {
+            registry: None,
             agent_card: Some(codetether_api::protocol::v1::discovery::Discovery::new("https://api.example.test").unwrap().card().clone()),
             discovery: codetether_api::mcp::Discovery {
                 name: "CodeTether".into(),
@@ -7224,6 +7227,7 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
 
 fn configure_application(command: &mut Command, directory: &std::path::Path) {
     command.env_remove("SPIFFE_BUNDLE_FILE");
+    command.env_remove("CODETETHER_REGISTRY_REDIS_ADDR").env_remove("CODETETHER_REGISTRY_REDIS_SOCKET").env_remove("CODETETHER_REGISTRY_REDIS_DATABASE");
     command.env_remove("CODETETHER_RALPH_WORKSPACES");
     command.env_remove("CODETETHER_BILLING_WORKER_ENABLED").env_remove("CODETETHER_BILLING_SCALING_ENABLED");
     command.env_remove("CODETETHER_CRONJOB_WORKSPACES").env_remove("CODETETHER_CRON_RECONCILE_ENABLED");
@@ -7380,6 +7384,10 @@ fn exercise_executable_service(mode: &str) {
     }
     let mut command=Command::new(env!("CARGO_BIN_EXE_codetether-api"));
     configure_application(&mut command,&db.dir);
+    let mut registry_redis = ralph.then(|| registry_test_redis::Redis::start(Some("registry-test-secret")));
+    if let Some(redis) = &registry_redis {
+        command.env("CODETETHER_REGISTRY_REDIS_SOCKET",redis.directory.join("redis.sock")).env("REDIS_PASSWORD","registry-test-secret").env_remove("REDIS_USERNAME");
+    }
     fs::write(db.dir.join("application-jwks.json"),json::encode(&fixture["jwks"])).unwrap();
     command.args(["--listen","127.0.0.1:0"])
         .env("DATABASE_URL",format!("postgresql://postgres@{}/postgres",db.tcp.unwrap()))
@@ -7512,6 +7520,37 @@ fn exercise_executable_service(mode: &str) {
         let Value::Object(card)=json::parse(std::str::from_utf8(&card.body).unwrap()).unwrap() else{panic!()};
         let Value::Object(result)=&card["result"] else{panic!()};let Value::Object(body)=&result["structuredContent"] else{panic!()};
         assert_eq!(body["agent_card"],json::parse(std::str::from_utf8(&public.body).unwrap()).unwrap());
+        {
+            use codetether_api::{registry::Registry,protocol::v1::{AgentCard,WireModel},timestamp::Timestamp};
+            let redis=registry_redis.as_mut().unwrap();
+            let old=Timestamp::from_value(&Value::String("2020-01-01T00:00:00".into())).unwrap();
+            let Value::Object(mut card)=json::parse(std::str::from_utf8(&public.body).unwrap()).unwrap() else{panic!()};
+            card.insert("name".into(),Value::String("registry-agent".into()));card.insert("description".into(),Value::String("Foreign registration".into()));
+            let foreign_card=AgentCard::from_value(&Value::Object(card.clone())).unwrap();
+            let foreign=Registry::for_tenant(redis.client(),"foreign-tenant").unwrap();
+            foreign.register_card(&foreign_card,None,None,&[],&old).unwrap();
+            Registry::new(redis.client()).register_card(&foreign_card,None,None,&[],&old).unwrap();
+            let get=r#"{"agent_name":"registry-agent"}"#;
+            let missing=mcp_call("get_agent",get,token("valid"));assert_eq!(missing.status,200);let missing=String::from_utf8(missing.body).unwrap();assert!(missing.contains("\"isError\":true"));assert!(!missing.contains("Foreign registration"));
+            card.insert("description".into(),Value::String("Owned registration".into()));
+            let args=json::encode(&Value::Object(Object::from([("card".into(),Value::Object(card.clone())),("role".into(),Value::String("reviewer".into()))])));
+            assert_eq!(mcp_call("register_agent",&args,token("viewer")).status,403);
+            assert_eq!(mcp_call("register_agent",r#"{"name":"legacy","url":"https://example.test"}"#,token("valid")).status,400);
+            let registered=mcp_call("register_agent",&args,token("valid"));assert_eq!(registered.status,200);assert!(String::from_utf8(registered.body).unwrap().contains("\"success\":true"));
+            let owned=Registry::for_tenant(redis.client(),"cron-tenant").unwrap();assert_eq!(owned.get_card("registry-agent").unwrap().unwrap().to_value(),Value::Object(card));
+            let found=mcp_call("get_agent",get,token("valid"));assert_eq!(found.status,200);let found=String::from_utf8(found.body).unwrap();assert!(found.contains("Owned registration"));assert!(!found.contains("Foreign registration"));
+            assert_eq!(mcp_call("get_agent",r#"{"agent_name":"registry-agent","tenant_id":"foreign-tenant"}"#,token("valid")).status,400);
+            assert_eq!(mcp_call("refresh_agent_heartbeat",get,token("viewer")).status,403);
+            let refreshed=mcp_call("refresh_agent_heartbeat",get,token("valid"));assert_eq!(refreshed.status,200);assert!(String::from_utf8(refreshed.body).unwrap().contains("\"success\":true"));
+            assert_eq!(foreign.get("registry-agent").unwrap().unwrap().fields["last_seen"],old.isoformat());
+            let absent=mcp_call("refresh_agent_heartbeat",r#"{"agent_name":"absent"}"#,token("valid"));assert_eq!(absent.status,200);assert!(String::from_utf8(absent.body).unwrap().contains("\"isError\":true"));assert!(owned.get("absent").unwrap().is_none());
+            assert_eq!(mcp_call("get_agent",get,"invalid-credential").status,401);
+            redis.stop();
+            let uncertain=mcp_call("refresh_agent_heartbeat",get,token("valid"));assert_eq!(uncertain.status,200);let uncertain=String::from_utf8(uncertain.body).unwrap();assert!(uncertain.contains("agent_registry_write_unconfirmed"));assert!(uncertain.contains("registry-agent"));
+            redis.restart();
+            let restored=mcp_call("get_agent",get,token("valid"));assert_eq!(restored.status,200);assert!(String::from_utf8(restored.body).unwrap().contains("Owned registration"));
+
+        }
         let mcp_arguments=r#"{"project":"MCP","branch_name":"feature/mcp","codebase_id":"cron-space","user_stories":[{"title":"One","description":"Implement","acceptance_criteria":["Works"]}]}"#;
 
         let payload=br#"{"codebase_id":"cron-space","prd":{"project":"HTTP","branchName":"main","description":"Create","userStories":[{"id":"one","title":"One","description":"Implement"}]}}"#;

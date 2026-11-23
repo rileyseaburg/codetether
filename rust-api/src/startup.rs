@@ -44,6 +44,7 @@ struct KnativeCleanup {
 }
 
 pub struct Application {
+    registry: Option<codetether_api::redis::Client>,
     reaper:Option<(std::path::PathBuf,codetether_api::postgres::reaper_worker::Options)>,
     cleanup: Option<KnativeCleanup>,
     local_agent: Option<codetether_api::postgres::agent_runtime_config::Settings>,
@@ -356,6 +357,7 @@ impl Application {
         };
         let local_agent=optional("CODETETHER_LOCAL_AGENT_CONFIG")?.map(|path|codetether_api::postgres::agent_runtime_config::Settings::load(Path::new(&path))).transpose().map_err(str::to_owned)?;
         Ok(Self {
+            registry: registry_configuration()?,
             reaper,
             cleanup,
             local_agent,
@@ -403,6 +405,7 @@ impl Application {
             // separately deliver committed-task notifications to their workers.
             execution_publisher: Arc::new(|_: &codetether_api::execution::AgentTask| Ok(())),
             mcp: Some(McpConfig {
+                registry: self.registry,
                 agent_card: None,
                 discovery: codetether_api::mcp::Discovery {
                     name: "CodeTether".into(),
@@ -633,6 +636,31 @@ fn workspace_configuration(
         }
         _ => Err(invalid()),
     }
+}
+
+fn registry_configuration()->Result<Option<codetether_api::redis::Client>,String> {
+    use codetether_api::redis::{Client,Endpoint};
+    let address=optional("CODETETHER_REGISTRY_REDIS_ADDR")?;
+    let socket=optional("CODETETHER_REGISTRY_REDIS_SOCKET")?;
+    let endpoint=match (address,socket) {
+        (None,None)=>return Ok(None),
+        (Some(address),None)=>{
+            let address=address.parse::<std::net::SocketAddr>().map_err(|_|"invalid CODETETHER_REGISTRY_REDIS_ADDR")?;
+            if address.port()==0 {return Err("invalid CODETETHER_REGISTRY_REDIS_ADDR".into());}
+            Endpoint::Tcp(address)
+        },
+        (None,Some(socket))=>{
+            #[cfg(unix)] {if socket.is_empty(){return Err("empty registry Redis socket".into());} Endpoint::Unix(socket.into())}
+            #[cfg(not(unix))] {let _=socket;return Err("registry Unix socket unsupported".into());}
+        },
+        _=>return Err("configure only one registry Redis endpoint".into()),
+    };
+    let mut client=Client::new(endpoint).map_err(|_|"registry Redis requires a local endpoint")?;
+    let username=optional("REDIS_USERNAME")?;
+    if let Some(password)=optional("REDIS_PASSWORD")? {client=client.credentials(username,password);} else if username.is_some() {return Err("REDIS_USERNAME requires REDIS_PASSWORD".into());}
+    if let Some(database)=optional("CODETETHER_REGISTRY_REDIS_DATABASE")? {client=client.database(database.parse().map_err(|_|"invalid registry Redis database")?);}
+    client.ping().map_err(|_|"registry Redis unavailable")?;
+    Ok(Some(client))
 }
 
 #[cfg(test)]

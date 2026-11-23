@@ -5676,3 +5676,31 @@ it. Existing global records therefore require an explicit ownership-aware
 migration before becoming tenant-visible. This storage change prepares the
 remaining MCP agent registration/discovery APIs; those Python adapters remain
 until their Rust request handlers and runtime configuration are connected.
+
+MCP `register_agent`, `get_agent`, and `refresh_agent_heartbeat` now use the
+native tenant-scoped Redis registry. Configure exactly one of
+`CODETETHER_REGISTRY_REDIS_ADDR` (a loopback `host:port`) or
+`CODETETHER_REGISTRY_REDIS_SOCKET` (Unix socket path). Optional
+`CODETETHER_REGISTRY_REDIS_DATABASE` selects a database; `REDIS_USERNAME` and
+`REDIS_PASSWORD` supply ACL credentials. A configured registry is pinged during
+startup and failure aborts startup. Without an endpoint these tools return
+unavailable, while other API features remain configurable independently.
+
+Registration requires `card`, a complete validated A2A card with explicit
+`supportedInterfaces`, protocol versions, capabilities, modes, and skills.
+Optional `role`, `instance_id`, and `models_supported` retain routing metadata.
+This replaces the old name/description/URL-only registration payload, which
+could not declare protocol compatibility. Cards are bounded to 256 KiB and model
+advertisements to 256 bounded strings. Registration returns `success`, `name`,
+`description`, `url`, and `agent_card`; lifecycle events use the scoped registry
+channel. Registering metadata is not identity verification or a reachability
+check.
+
+Lookup takes `agent_name`, requires `agent:read`, and returns the same summary
+and full-card format as `get_agent_card`. Registration and heartbeat require
+`agent:write`. Both the policy input and storage namespace use the verified
+tenant. Missing agents return tool errors; heartbeats never create records or
+reactivate inactive registrations. Write failures return
+`agent_registry_write_unconfirmed` with the agent name for reconciliation,
+without retrying. The three Python adapters are removed. Combined agent/worker
+discovery remains to be connected to the native registry.

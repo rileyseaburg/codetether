@@ -46,6 +46,9 @@ pub fn invoke<A>(
             | "search_tools"
             | "get_tool_schema"
             | "get_agent_card"
+            | "register_agent"
+            | "get_agent"
+            | "refresh_agent_heartbeat"
     ) {
         return None;
     }
@@ -96,6 +99,26 @@ pub fn invoke<A>(
                     .mcp
                     .as_ref()
                     .and_then(|config| config.agent_card.as_ref()),
+            );
+        }
+        if matches!(
+            name.as_str(),
+            "register_agent" | "get_agent" | "refresh_agent_heartbeat"
+        ) {
+            return super::mcp_registry::invoke(
+                name,
+                args,
+                &Verified(user),
+                Services {
+                    database: &runtime.database,
+                    opa: &runtime.opa,
+                    roles: &runtime.roles,
+                },
+                runtime
+                    .mcp
+                    .as_ref()
+                    .and_then(|config| config.registry.as_ref()),
+                now,
             );
         }
         if name == "list_models" {
@@ -361,6 +384,7 @@ fn definitions() -> Value {
         entries.extend(super::mcp_queue::definitions());
         entries.extend(crate::mcp::catalog::definitions());
         entries.push(crate::mcp::agent_card::definition());
+        entries.extend(super::mcp_registry::definitions());
     }
     tools
 }
