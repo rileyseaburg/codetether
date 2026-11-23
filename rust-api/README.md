@@ -7826,9 +7826,9 @@ The two Python protected-resource metadata handlers have been removed.
 This follows [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728.html) and the
 [MCP 2026-07-28 authorization-server discovery specification](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/docs/specification/2026-07-28/basic/authorization/authorization-server-discovery.mdx).
 This change provides discovery, not a claim of complete OAuth conformance. The
-legacy Python authorization-server, registration and token endpoints still need
-to be retired, and Keycloak resource-audience/client-registration integration
-remains migration work. Clients must obtain tokens accepted by the configured
+legacy Python authorization-server endpoints are retired as described below;
+Keycloak resource-audience/client-registration deployment integration remains
+migration work. Clients must obtain tokens accepted by the configured
 native verifier; discovery itself grants no authority.
 
 ## MCP OAuth resource audience
@@ -7855,5 +7855,44 @@ This implements the resource-specific access-token requirement in the
 The PostgreSQL integration suite uses independently signed fixtures to check
 valid audiences, client-only and azp-only tokens, wrong resource/origin/trailing
 slash, malformed audiences, foreign issuers and tampered signatures. Private
-fixture keys are not retained. Remaining legacy Python OAuth issuance and
-provider/client-registration configuration still require migration.
+fixture keys are not retained. Legacy Python OAuth issuance is retired below. Provider/client-registration
+deployment configuration remains migration work.
+
+
+## Retired application-owned OAuth issuer
+
+`a2a_server/oauth_provider.py` and its server mount are removed. That issuer kept
+clients, codes and refresh tokens in process memory and granted codes to temporary
+identities without authenticating a user. CodeTether now uses Keycloak as its
+OAuth authorization server and the native Rust API as its protected resource.
+The remaining Python local-token decoder explicitly rejects this retired
+issuer's `auth_source=oauth` tokens; native token verification already requires
+its configured token profiles.
+
+The native API returns 410 for the old `/oauth/authorize`, `/oauth/token`,
+`/oauth/register`, `/oauth/revoke`, `/.well-known/oauth-authorization-server`
+(including path variants), and `/.well-known/openid-configuration` routes. The
+response provides `authorization_server` and `resource_metadata` from trusted
+configuration. Requests are never forwarded or redirected, and credentials are
+not echoed. Missing provider/resource configuration returns 503 instead.
+
+MCP clients must discover Keycloak through native protected-resource metadata,
+configure/register their client with Keycloak, and obtain a token addressed to
+the MCP resource. Existing clients of the removed issuer must be reconfigured;
+its in-memory registrations and grants are not migrated. Do not use the native
+browser login callback as a replacement authorization server for third-party
+clients. The browser callback authenticates users to CodeTether itself.
+
+No Keycloak deployment or client-registration changes were made by this source
+migration. Provider-side configuration and end-to-end external-client validation
+remain required before deployment cutover. The app-owned issuer no longer claims
+client-metadata or dynamic-registration support it does not implement.
+
+Verification includes native retired-route responses, no credential redirects,
+Python rejection of correctly signed legacy issuer tokens without a Keycloak
+fallback, preservation of the remaining local-token helper, and middleware
+challenge generation without importing the deleted issuer module.
+The policy-middleware change also includes the existing workspace cleanup of a
+malformed duplicated block in the committed Python module. The full middleware
+suite plus legacy-issuer tests passes (123 tests), preserving route-policy
+matching while removing the obsolete issuer import.

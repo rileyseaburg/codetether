@@ -80,6 +80,20 @@ impl Config {
             .push(("Cache-Control".into(), "no-store".into()));
         response
     }
+    /// The application no longer acts as an authorization server. Do not
+    /// redirect credential-bearing requests or echo old request parameters.
+    pub fn retired_issuer_response(&self) -> Response {
+        let mut response = Response::json(410, &Value::Object(Object::from([
+            ("error".into(), Value::String("authorization_server_retired".into())),
+            ("error_description".into(), Value::String("Use the authorization server advertised by protected resource metadata. Configure the client with that provider.".into())),
+            ("authorization_server".into(), Value::String(self.issuer.clone())),
+            ("resource_metadata".into(), Value::String(format!("{}{MCP}", self.origin))),
+        ])));
+        response
+            .headers
+            .push(("Cache-Control".into(), "no-store".into()));
+        response
+    }
     pub fn challenge(&self, response: &mut Response) {
         if response.status == 401 {
             response
@@ -123,4 +137,23 @@ fn error(status: u16, detail: &str) -> Response {
         .headers
         .push(("Cache-Control".into(), "no-store".into()));
     response
+}
+
+/// Only the former Python issuer's routes, not unrelated application endpoints.
+pub fn legacy_issuer(path: &str) -> bool {
+    matches!(
+        path,
+        "/oauth/authorize"
+            | "/oauth/token"
+            | "/oauth/register"
+            | "/oauth/revoke"
+            | "/.well-known/openid-configuration"
+            | "/.well-known/oauth-authorization-server"
+    ) || path.starts_with("/.well-known/oauth-authorization-server/")
+}
+pub fn retired_issuer_from_env() -> Response {
+    match Config::from_env() {
+        Ok(config) => config.retired_issuer_response(),
+        Err(_) => error(503, "resource_metadata_not_configured"),
+    }
 }

@@ -7430,6 +7430,12 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
     }
     let retired=client.post_json("/v1/auth/login",br#"{"username":"someone","password":"must-not-echo"}"#).unwrap();
     assert_eq!(retired.status,410);assert!(!String::from_utf8_lossy(&retired.body).contains("must-not-echo"));
+    for path in ["/oauth/register", "/oauth/token", "/oauth/authorize", "/oauth/revoke", "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"] {
+        let response=client.post_json(path,br#"{"secret":"must-not-echo"}"#).unwrap();
+        assert_eq!(response.status,503);
+        assert!(String::from_utf8_lossy(&response.body).contains("resource_metadata_not_configured"));
+        assert!(!String::from_utf8_lossy(&response.body).contains("must-not-echo"));
+    }
     for path in ["/v1/auth/oidc/start", "/v1/auth/oidc/callback"] {
         let response=client.get_json(path).unwrap();
         assert_eq!(response.status,503);

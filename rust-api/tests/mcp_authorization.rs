@@ -103,3 +103,47 @@ fn configuration_rejects_unsafe_or_ambiguous_identifiers() {
         assert!(Config::new("https://api.example".into(), value.into()).is_err());
     }
 }
+
+#[test]
+fn retired_issuer_points_to_provider_without_redirecting_credentials() {
+    use codetether_api::mcp::authorization::legacy_issuer;
+    for path in [
+        "/oauth/authorize",
+        "/oauth/token",
+        "/oauth/register",
+        "/oauth/revoke",
+        "/.well-known/openid-configuration",
+        "/.well-known/oauth-authorization-server",
+        "/.well-known/oauth-authorization-server/mcp",
+    ] {
+        assert!(legacy_issuer(path));
+    }
+    assert!(!legacy_issuer("/oauth/unknown"));
+    assert!(!legacy_issuer(MCP));
+    let response = config().retired_issuer_response();
+    assert_eq!(response.status, 410);
+    assert!(
+        !response
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("location"))
+    );
+    assert!(
+        response
+            .headers
+            .iter()
+            .any(|(name, value)| name == "Cache-Control" && value == "no-store")
+    );
+    let Value::Object(body) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(
+        body["authorization_server"],
+        Value::String("https://auth.example/realms/test".into())
+    );
+    assert_eq!(
+        body["resource_metadata"],
+        Value::String("https://api.example:8443/.well-known/oauth-protected-resource/mcp".into())
+    );
+}
