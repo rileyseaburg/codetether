@@ -243,6 +243,10 @@ impl<A: Authenticate> Runtime<A> {
             let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
             return Some(super::mcp_models::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));
         }
+        if super::monitor_http::recognizes(path) {
+            let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
+            return Some(super::monitor_http::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));
+        }
         if super::agent_status::recognizes(path) {
             let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
             return Some(super::agent_status::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));

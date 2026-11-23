@@ -1064,3 +1064,5 @@ pub mod workspace_stream;
 pub mod local_workspace_stream;
 
 pub mod monitor_messages;
+
+pub mod monitor_http;

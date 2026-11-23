@@ -2543,6 +2543,7 @@ fn exercise_conversation_runtime(
     let runtime = Arc::new(runtime);
     exercise_ralph_stream(db,&runtime,now);
     exercise_workspace_stream(db,&runtime,now);
+    exercise_monitor_reads(db,&runtime,now);
     exercise_local_workspace_stream(db,&runtime,now);
     {
         let mut database=db.connect();
@@ -21139,4 +21140,30 @@ fn monitor_log_is_tenant_owned_and_rechecks_authority() {
     let invalid=log::Message{tokens:Some(-1),..message};assert!(matches!(log::append(&config,"monitor-a",&invalid,|_|panic!("invalid message")),Err(Error::Invalid)));
     setup.batch("UPDATE monitor_messages SET content=repeat('x',2200000) WHERE id='monitor-one'").unwrap();
     assert!(matches!(log::page(&config,"monitor-a",0,100,|_|Ok(())),Err(Error::Unavailable)));
+}
+
+fn exercise_monitor_reads<A:codetether_api::postgres::conversation_runtime::Authenticate+Send+Sync+'static>(db:&Database,runtime:&std::sync::Arc<codetether_api::postgres::conversation_runtime::Runtime<A>>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{http::{Request,Header},json::{self,Object,Value},policy::access::IdentityVerifier,postgres::{monitor_http,loop_http::Services},protocol::rpc::tasks::AccessError};
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO monitor_messages(id,tenant_id,type,agent_name,content,metadata,timestamp) VALUES
+    ('monitor-http-a','t1','text','Alpha','literal 100%','{"tag":"find-me"}','2026-01-01'),
+    ('monitor-http-b','t1','tool','Beta','second','{}','2026-01-02'),
+    ('monitor-http-other','t2','text','Secret','find-me','{}','2026-01-03'),
+    ('monitor-http-legacy',NULL,'text','Legacy','find-me','{}','2026-01-04');"#).unwrap();
+    let req=|path:&str|Request{method:"GET".into(),target:path.into(),headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}],body:vec![],trailers:vec![]};
+    let get=|path:&str|{let r=runtime.handle(&req(path),now).unwrap();assert_eq!(r.status,200,"{path}: {}",String::from_utf8_lossy(&r.body));assert!(r.headers.iter().any(|(k,v)|k.eq_ignore_ascii_case("cache-control") && v.contains("no-store")));json::parse(std::str::from_utf8(&r.body).unwrap()).unwrap()};
+    let Value::Array(list)=get("/v1/monitor/messages")else{panic!()};assert_eq!(list.len(),2);
+    let Value::Object(first)=&list[0]else{panic!()};assert_eq!(first["id"],Value::String("monitor-http-a".into()));assert!(!first.contains_key("tenant_id"));assert!(!first.contains_key("cursor"));
+    let Value::Array(list)=get("/v1/monitor/messages?use_cache=false&limit=1")else{panic!()};let Value::Object(first)=&list[0]else{panic!()};assert_eq!(first["id"],Value::String("monitor-http-b".into()));
+    let Value::Array(list)=get("/v1/monitor/messages?type=tool")else{panic!()};assert_eq!(list.len(),1);
+    for q in ["find-me","alpha","100%25"] {let Value::Object(found)=get(&format!("/v1/monitor/messages/search?q={q}"))else{panic!()};assert_eq!(found["count"],Value::from(1_i64));}
+    let Value::Object(count)=get("/v1/monitor/messages/count?type=text")else{panic!()};assert_eq!(count["total"],Value::from(1_i64));assert_eq!(count["type_filter"],Value::String("text".into()));
+    for query in ["/messages?limit=0","/messages?limit=1001","/messages?type=text&type=tool","/messages?tenant_id=t2","/messages?use_cache=oops","/messages/search","/messages/search?q=%00","/messages/count?limit=1"] {assert_eq!(runtime.handle(&req(&format!("/v1/monitor{query}")),now).unwrap().status,422);}
+    let mut request=req("/v1/monitor/messages");request.method="POST".into();assert_eq!(runtime.handle(&request,now).unwrap().status,405);
+    request.method="GET".into();request.headers.clear();assert_eq!(runtime.handle(&request,now).unwrap().status,401);
+    struct Identity(std::cell::Cell<usize>);
+    impl IdentityVerifier for Identity {fn verify(&self)->Result<Object,AccessError>{let n=self.0.get();self.0.set(n+1);let Value::Object(mut user)=json::parse(r#"{"user_id":"test","roles":["admin"],"tenant_id":"t1","auth_source":"keycloak","scopes":[]}"#).unwrap()else{panic!()};if n>0{user.insert("tenant_id".into(),Value::String("t2".into()));}Ok(user)}}
+    let response=monitor_http::handle(&req("/v1/monitor/messages"),&Identity(std::cell::Cell::new(0)),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles});assert_eq!(response.status,403);assert!(!String::from_utf8_lossy(&response.body).contains("literal"));
+    c.batch("UPDATE monitor_messages SET content=repeat('x',2200000) WHERE id='monitor-http-a'").unwrap();assert_eq!(runtime.handle(&req("/v1/monitor/messages"),now).unwrap().status,503);
+    c.batch("DELETE FROM monitor_messages WHERE id LIKE 'monitor-http-%'").unwrap();
 }

@@ -9260,3 +9260,25 @@ This is the persistence layer only. Monitoring HTTP endpoints, producers, and
 SQLite/MinIO imports still need migration before the Python monitoring service
 can be removed. Existing external database writers must be migrated to this
 serialized write path before using its cursor as a live-stream checkpoint.
+
+### Native monitoring reads
+
+The shared native HTTP runtime now handles `GET /v1/monitor/messages`,
+`GET /v1/monitor/messages/search`, and `GET /v1/monitor/messages/count`.
+All require verified identity and `monitor:read`, with the tenant taken from
+identity. The handler rechecks both user and tenant before returning data and
+sets `Cache-Control: no-store`. Unassigned historic rows are excluded.
+
+Listing accepts `limit` (1–1000, default 100), `type`, and `use_cache`.
+`use_cache=true` retains chronological display of the selected newest messages;
+`false` returns newest first. Both read durable storage. Search requires `q`,
+accepts the same limit, and performs case-insensitive literal substring matching
+on content, agent name, and JSON metadata. It returns `{query,results,count}`;
+`count` is the number returned. Count accepts `type` and returns
+`{total,type_filter}`. Internal tenant/cursor fields are omitted from messages.
+Unknown or duplicate parameters are rejected. Reads have a 15-second statement
+timeout and a 2-MiB message payload bound; oversized results fail explicitly.
+
+The old Python routes remain until their SQLite/MinIO messages and producers
+have been migrated. These handlers currently expose messages in PostgreSQL;
+they do not silently merge legacy process-local caches or external stores.
