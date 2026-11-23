@@ -6712,3 +6712,23 @@ This bounded reconciliation entry point is tested against PostgreSQL, including
 pagination, malformed plans, permission denial, receipt-failure recovery, and
 explicit deletion. A scheduled worker and its workload identity still need to
 be connected; this function alone does not start background polling.
+
+`tenant_instance_reconcile::authorized_page` binds reconciliation to a live
+identity verifier and OPA `tenants:write` checks. Scan requests identify the
+cluster; per-tenant requests also carry the tenant, original owner, operation,
+expected Gateway controller, and rendered resources. It does not reuse anonymous
+public-signup authorization.
+
+`signup_runtime::worker::Worker::start` runs those pages at a bounded interval
+with an owned thread, cursor, counters, and explicit shutdown. It requires a
+verified SPIFFE workload, pins its SPIFFE ID and tenant, and re-verifies it
+throughout each page. Identity changes, revocation, and page-level policy failures
+halt the worker. Dropping the handle wakes polling and joins the thread; a stop
+request is also checked at authorization points within a running page.
+Per-tenant provisioning errors remain visible in counters and can be revisited
+in a later polling cycle. The integrated test proves that polling reuses existing
+resources and stops when the workload identity is revoked.
+
+The application still needs to own this worker handle and supply its live
+workload verifier at startup. No background identity or administrative role is
+fabricated when those are absent.

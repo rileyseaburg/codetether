@@ -1,6 +1,7 @@
 //! Explicit operator configuration for public signup; absent configuration disables it.
 mod config;
 mod instance;
+pub mod worker;
 use super::{
     signup_admission, tenant_provisioning_secrets::Services, tenant_signup_http,
     tenant_signup_stored::Realm, usage,

@@ -189,3 +189,62 @@ fn decode(row: &Object, domain: &str) -> Result<Candidate, Error> {
         tier,
     })
 }
+
+/// Authorize cluster scanning and each concrete plan with a live verified
+/// principal. Background work uses tenants:write, never public signup authority.
+pub fn authorized_page(
+    services: super::loop_http::Services<'_>,
+    identity: &impl crate::policy::access::IdentityVerifier,
+    instance: Instance<'_>,
+    after: Option<&str>,
+    limit: u32,
+) -> Result<Report, Error> {
+    use crate::policy::{Rule, input::build_input};
+    page(services.database, instance, after, limit, |candidate| {
+        let Ok(user) = identity.verify() else {
+            return false;
+        };
+        let mut resource = Object::from([
+            (
+                "type".into(),
+                Value::String("tenant_instance_reconciliation".into()),
+            ),
+            ("cluster".into(), Value::String(instance.cluster.into())),
+        ]);
+        if let Some(candidate) = candidate {
+            resource.insert("tenant_id".into(), Value::String(candidate.tenant.clone()));
+            resource.insert("owner_id".into(), Value::String(candidate.user.clone()));
+            resource.insert(
+                "operation_id".into(),
+                Value::String(candidate.operation.clone()),
+            );
+            resource.insert(
+                "controller".into(),
+                instance
+                    .gateway_controller
+                    .map(|s| Value::String(s.into()))
+                    .unwrap_or(Value::Null),
+            );
+            let Ok(resources) = crate::tenant_instance::api::prepare(
+                Scope {
+                    tenant: &candidate.tenant,
+                    user: &candidate.user,
+                    slug: &candidate.slug,
+                },
+                instance.config,
+                candidate.tier,
+                &candidate.operation,
+            ) else {
+                return false;
+            };
+            resource.insert(
+                "resources".into(),
+                Value::Array(resources.iter().map(|r| r.intent().clone()).collect()),
+            );
+        }
+        let Ok(input) = build_input(&user, "tenants:write", &resource, services.roles) else {
+            return false;
+        };
+        services.opa.evaluate(Rule::Access, &input).unwrap_or(false)
+    })
+}

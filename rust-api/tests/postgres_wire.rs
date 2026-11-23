@@ -19609,7 +19609,7 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
         let mut tunnel_config=r#"{"config":{"ingress":[{"service":"http_status:404"}]}}"#.to_owned();
         let mut kube=std::collections::BTreeMap::<String,String>::new();
         let mut kube_writes=0;
-        for _ in 0..(9 + if dns {4} else {0} + if lose_dns_reply {3} else {0} + if instance {12} else {0}) {
+        for _ in 0..(9 + if dns {4} else {0} + if lose_dns_reply {3} else {0} + if instance {18} else {0}) {
             let deadline=Instant::now()+Duration::from_secs(20);
             let mut stream=loop{match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline,"missing HTTP signup upstream request");std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
             stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
@@ -19668,7 +19668,8 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
             stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             let req=http::read_request(&mut BufReader::new(&mut stream)).unwrap();
             assert_eq!(req.target,"/v1/data/access/allow");
-            let body=std::str::from_utf8(&req.body).unwrap();assert!(body.contains("auth:register"));if instance {assert!(body.contains("\"cluster\":\"signup-cluster\""));assert!(body.contains("example/native:test"));}assert!(!body.contains("synthetic-password"));assert!(!body.contains("admin_password"));
+            let body=std::str::from_utf8(&req.body).unwrap();assert!(body.contains("auth:register") || body.contains("tenants:write"));if instance {assert!(body.contains("\"cluster\":\"signup-cluster\""));if body.contains("resources") {assert!(body.contains("example/native:test"));}}
+            if body.contains("tenants:write") {assert!(body.contains("spiffe://example.test/controller"));}assert!(!body.contains("synthetic-password"));assert!(!body.contains("admin_password"));
             let body=if allow.load(std::sync::atomic::Ordering::SeqCst){r#"{"result":true}"#}else{r#"{"result":false}"#};
             write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
         }
@@ -19686,7 +19687,7 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
         i.insert("address".into(),Value::String(gateway_address.to_string()));i.insert("token_file".into(),Value::String(token_path.to_str().unwrap().into()));conf.insert("instance".into(),Value::Object(i));
     }
     let config_path=db.dir.join("signup-fixture.json");std::fs::write(&config_path,json::encode(&Value::Object(conf))).unwrap();
-    let configured=signup_runtime::Settings::load(&config_path).unwrap();
+    let configured=std::sync::Arc::new(signup_runtime::Settings::load(&config_path).unwrap());
     let mut request=Request{method:"POST".into(),target:tenant_signup_http::PATH.into(),headers:vec![Header{name:"Content-Type".into(),value:b"application/json".to_vec()},Header{name:"Idempotency-Key".into(),value:b"http-signup-test-key".to_vec()}],trailers:vec![],body:br#"{"org_name":"HTTP Signup","admin_email":"http-signup@example.test","admin_password":"synthetic-password","plan":"free"}"#.to_vec()};
     let preflight=Request{method:"OPTIONS".into(),target:tenant_signup_http::PATH.into(),body:vec![],trailers:vec![],headers:vec![Header{name:"Origin".into(),value:b"https://app.example.test".to_vec()},Header{name:"Access-Control-Request-Method".into(),value:b"POST".to_vec()},Header{name:"Access-Control-Request-Headers".into(),value:b"content-type,idempotency-key".to_vec()}]};
     assert_eq!(signup_runtime::handle(&preflight,config,&opa,Some(&configured)).status,204);
@@ -19714,6 +19715,26 @@ fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Co
     request.method="GET".into();
     assert_eq!(tenant_signup_http::handle(&request,services(),settings,|_|panic!(),|_|panic!()).status,405);
     request.method="POST".into();request.headers.pop();
+    if instance {
+        use codetether_api::{policy::{access::IdentityVerifier,input::RoleConfig},protocol::rpc::tasks::AccessError,postgres::signup_runtime::worker::{Worker,Options}};
+        struct Workload(std::sync::Arc<std::sync::atomic::AtomicBool>);
+        impl IdentityVerifier for Workload {
+            fn verify(&self)->Result<json::Object,AccessError>{
+                if !self.0.load(std::sync::atomic::Ordering::SeqCst){return Err(AccessError::Unauthenticated);}
+                let Value::Object(user)=json::parse(r#"{"user_id":"spiffe://example.test/controller","spiffe_id":"spiffe://example.test/controller","auth_source":"spiffe","roles":["admin"],"scopes":[]}"#).unwrap() else {panic!()};Ok(user)
+            }
+        }
+        let live=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let mut worker=Worker::start(configured.clone(),config.clone(),opa.clone(),RoleConfig::default(),std::sync::Arc::new(Workload(live.clone())),Options{interval:Duration::from_millis(200),page_size:25}).unwrap();
+        let deadline=Instant::now()+Duration::from_secs(10);
+        while worker.status().unwrap().ticks==0 {assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(2));}
+        assert_eq!(worker.status().unwrap().reconciled,1);
+        live.store(false,std::sync::atomic::Ordering::SeqCst);
+        while worker.is_running(){assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(2));}
+        assert_eq!(worker.status().unwrap().halted,Some(codetether_api::postgres::execution_claim::Error::Forbidden));
+        worker.shutdown().unwrap();assert!(!worker.is_running());
+        assert!(Worker::start(configured.clone(),config.clone(),opa.clone(),RoleConfig::default(),std::sync::Arc::new(Workload(live)),Options{interval:Duration::from_secs(30),page_size:25}).is_err());
+    }
     opa_allow.store(false,std::sync::atomic::Ordering::SeqCst);
     assert_eq!(signup_runtime::handle(&request,config,&opa,Some(&configured)).status,403);
     request.headers.push(Header{name:"Origin".into(),value:b"https://foreign.example.test".to_vec()});
