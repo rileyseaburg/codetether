@@ -2599,3 +2599,12 @@ Protocol reference: [GitHub installation access tokens](https://docs.github.com/
 App-JWT signing, trusted credential loading, refresh integration, and background
 inbox consumption remain unfinished. This exchange function alone does not make
 the GitHub workflow operational.
+
+`github::app_jwt` prepares RS256 compact-JWS signing bytes with the configured
+app/client ID, an issued-at value 60 seconds in the past, and a nine-minute
+expiry. Finalization verifies a supplied signature against an explicitly trusted
+RSA public key before producing a bearer credential. Expired/nearly expired
+credentials are not returned. It does not implement private RSA arithmetic or
+select a signing backend. The no-third-party-library constraint's allowance for
+system crypto services/tools remains a requested clarification; JWT construction
+and public-key verification do not depend on that decision.
