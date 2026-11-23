@@ -16,6 +16,7 @@ const MAX_TOKEN: usize = 4096;
 // waiting for a writer. fstat below then rejects everything but regular files.
 const O_NONBLOCK: i32 = 0x800;
 
+#[derive(Clone)]
 pub struct Config {
     pub task_id: String,
     pub worker_name: String,
@@ -27,6 +28,7 @@ pub struct Config {
     credential: Credential,
 }
 
+#[derive(Clone)]
 enum Credential {
     Token(String),
     Svid(PathBuf),

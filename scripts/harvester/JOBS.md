@@ -132,3 +132,19 @@ audit (which may still find the workspace ineligible) and exit 1 for an unknown
 or failed audit. No remote access or deletion occurs. A missing executable
 leaves cleanup ineligible, so rebuild/select the harvester image together with
 the updated supervisor ConfigMap.
+
+The image also contains `/usr/local/bin/codetether-job-supervisor`, integrating
+the native lifecycle for literal-loopback HTTP backends. It sets up blocked
+termination signals automatically, launches one targeted worker, polls the API,
+shuts down the worker group, audits coding workspaces, and publishes private
+JSON metadata. Optional absolute `JOB_WORKER_EXECUTABLE`,
+`JOB_WORKING_DIRECTORY`, and `JOB_WORKSPACE_ROOT` support isolated runs.
+The controller still selects the Python supervisor because remote/HTTPS
+transport is not yet supported by this executable. Unsupported URLs fail
+before worker startup; there is no silent fallback to unencrypted remote HTTP.
+
+After building the image, run
+`scripts/harvester/test-native-supervisor-container.sh IMAGE` to check local API
+completion, process cleanup, and private output as UID 1000, with a read-only
+root filesystem and external networking disabled. This also exercises small
+process-group IDs that differ from typical host test processes.

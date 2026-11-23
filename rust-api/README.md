@@ -863,11 +863,12 @@ directly. This requires rebuilding/selecting that image before deployment.
 Git, GNU timeout/df, Bash, and repository hook tooling remain external tools.
 
 The transport-independent `job_supervisor` module defines task-outcome decisions
-for the pending native supervisor. Worker exit alone cannot establish success;
+for the native supervisor. Worker exit alone cannot establish success;
 termination and elapsed deadlines override a received completion, and shutdown
-must be confirmed. This module is not yet wired into a supervisor executable.
-The Python supervisor remains active until polling, process ownership, and
-signal handling have integrated native replacements.
+must be confirmed. The `codetether-job-supervisor` executable integrates these
+rules with polling, process ownership, signal handling, and workspace auditing.
+The Python supervisor remains the deployed entrypoint while remote/HTTPS
+transport is unfinished.
 
 `job_supervisor::audit` implements the native local workspace check with bounded
 Git subprocesses, an explicit environment, and a shared deadline/cancellation
@@ -884,7 +885,7 @@ Audit failures emit fixed diagnostics and cannot make a workspace eligible for
 cleanup. The supervisor also rechecks its deadline and termination state after
 the subprocess returns. Rebuild/select the image before deploying this change.
 
-`job_supervisor::config` provides settings and credential loading for the pending
+`job_supervisor::config` provides settings and credential loading for the
 native supervisor. SVID mode reopens the sidecar's file on every request, accepts
 regular files only, and never falls back to an environment token. Credentials
 use the HTTP client's 4 KiB bearer limit; SVID files may end in LF or CRLF.
@@ -903,10 +904,11 @@ Status decoding requires the exact task ID and a recognized state, rejects
 duplicate JSON keys, and uses the native parser's 1 MiB response budget.
 `LocalStatusSource` rereads credentials for each request and uses the existing
 literal-loopback HTTP client, without redirects or TLS fallback. Remote/HTTPS
-polling and integration into a complete native supervisor remain outstanding.
+polling remains outstanding; the executable currently supports local HTTP only.
 
 `job_supervisor::process` owns a Linux worker session using `/usr/bin/setsid`,
-procfs, and bounded `/usr/bin/kill` invocations. Exit observation does not reap
+procfs, and bounded Bash `kill` builtin invocations (with fixed positional
+arguments, including small process-group IDs inside containers). Exit observation does not reap
 the leader. Shutdown gives the group five seconds after TERM, sends KILL, then
 reaps the leader within a further two seconds. Before group signals, it verifies
 the child's parent PID, session, group, and start time. Dropping an owned worker
@@ -914,8 +916,7 @@ attempts immediate group shutdown. The supervisor must exclusively own child
 reaping and use default SIGCHLD handling; other policies are rejected. This
 module currently supports x86_64/aarch64 Linux Job hosts. Process groups do not
 contain descendants that deliberately escape their session; Job/container
-isolation remains responsible for that boundary. Full supervisor integration
-remains outstanding.
+isolation remains responsible for that boundary.
 
 The native `SignalMonitor` requires launching the supervisor through
 `/usr/bin/env --default-signal=INT,TERM,CHLD --block-signal=INT,TERM`.
@@ -935,3 +936,13 @@ the renamed directory entry. Replacing a result symlink never opens its target.
 and refuses symlink or special-file log destinations. Existing regular logs are
 atomically replaced, so hard links cannot redirect truncation to another file.
 Without a log path, both worker streams remain disconnected from the console.
+
+`codetether-job-supervisor` configures its signal mask by re-executing through
+GNU env, then runs one targeted worker. It preserves the Job result schema,
+private logging, API-confirmed completion, workspace audit, storage preflight,
+and termination exit codes. Default worker and working paths are
+`/usr/local/bin/codetether`, `/work`, and `/var/lib/codetether/repos`; isolated
+setups may override `JOB_WORKER_EXECUTABLE`, `JOB_WORKING_DIRECTORY`, and
+`JOB_WORKSPACE_ROOT` with absolute paths. `JOB_MIN_FREE_BYTES` enables the
+free-space check. It ships in the harvester image but is not yet selected by
+the controller: unsupported remote/HTTPS URLs fail before worker startup.

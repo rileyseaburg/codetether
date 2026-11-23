@@ -68,7 +68,12 @@ impl SignalMonitor {
                         Err(_) => 255,
                     };
                     if next != 0 {
-                        thread_state.store(next, Ordering::Release);
+                        let _ = thread_state.compare_exchange(
+                            0,
+                            next,
+                            Ordering::AcqRel,
+                            Ordering::Acquire,
+                        );
                         thread_cancelled.store(true, Ordering::Release);
                         return;
                     }
@@ -92,6 +97,21 @@ impl SignalMonitor {
     }
 
     pub fn signal(&self) -> Result<Option<Signal>, &'static str> {
+        // Finalization must not rely on the background poll interval: a signal
+        // may have arrived immediately before the result is about to be saved.
+        if self.state.load(Ordering::Acquire) == 0 {
+            let next = match pending() {
+                Ok(Some(signal)) => signal.number(),
+                Ok(None) => 0,
+                Err(_) => 255,
+            };
+            if next != 0 {
+                let _ = self
+                    .state
+                    .compare_exchange(0, next, Ordering::AcqRel, Ordering::Acquire);
+                self.cancelled.store(true, Ordering::Release);
+            }
+        }
         match self.state.load(Ordering::Acquire) {
             0 => Ok(None),
             2 => Ok(Some(Signal::Interrupt)),

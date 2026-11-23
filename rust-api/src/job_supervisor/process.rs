@@ -1,4 +1,4 @@
-//! Owned worker sessions using Linux procfs and host setsid/kill utilities.
+//! Owned worker sessions using Linux procfs, setsid, and Bash's kill builtin.
 //! The leader is never reaped until its process group has received SIGKILL,
 //! keeping its PID reserved throughout group shutdown.
 use crate::job_process::Invocation;
@@ -126,12 +126,18 @@ impl OwnedWorker {
         self.owned_identity()?;
         let pid = self.id().ok_or("worker_ownership_lost")?;
         let result = Invocation {
-            executable: "/usr/bin/kill".into(),
+            // procps kill can mistake small negative group IDs for signal
+            // options even after `--`. Bash's builtin handles container PIDs.
+            // The command is constant; values are separate positional args.
+            executable: "/bin/bash".into(),
             arguments: [
-                "--signal".into(),
+                "--noprofile".into(),
+                "--norc".into(),
+                "-c".into(),
+                "kill -s \"$1\" -- \"-$2\"".into(),
+                "codetether-worker-signal".into(),
                 signal.into(),
-                "--".into(),
-                format!("-{pid}").into(),
+                pid.to_string().into(),
             ]
             .into(),
             directory: "/".into(),

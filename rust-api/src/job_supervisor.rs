@@ -22,6 +22,9 @@ pub mod signals;
 #[cfg(target_os = "linux")]
 pub mod files;
 
+#[cfg(target_os = "linux")]
+pub mod runtime;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskStatus {
     Pending,
@@ -36,6 +39,19 @@ pub enum TaskStatus {
 }
 
 impl TaskStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Queued => "queued",
+            Self::Assigned => "assigned",
+            Self::Running => "running",
+            Self::Working => "working",
+            Self::InProgress => "in_progress",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+        }
+    }
     pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "pending" => Self::Pending,
