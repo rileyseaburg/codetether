@@ -84,6 +84,11 @@ impl<A: Authenticate> Runtime<A> {
     /// Known routes fail closed on identity or dependency failures.
     pub fn handle(&self, request: &Request, now: &Timestamp) -> Option<Response> {
         let path = request.path();
+        if path == super::livekit_token::PATH {
+            let identity = match self.authentication.authenticate(request) { Ok(v)=>v, Err(e)=>return Some(failure(e)) };
+            let config = super::voice_http::Config::from_env().ok();
+            return Some(super::livekit_token::handle(request,&identity,super::loop_http::Services {database:&self.database,opa:&self.opa,roles:&self.roles},config.as_ref()));
+        }
         if path == super::voice_http::VOICES { return Some(super::voice_http::catalog(request)); }
         if super::voice_http::recognizes(path) {
             let identity = match self.authentication.authenticate(request) { Ok(v)=>v, Err(e)=>return Some(failure(e)) };

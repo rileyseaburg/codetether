@@ -921,23 +921,5 @@ class MediaJoinResponse(BaseModel):
     expires_at: datetime = Field(...)
 
 
-class LiveKitTokenRequest(BaseModel):
-    """Request for a LiveKit access token."""
-
-    room_name: str = Field(...)
-    identity: str = Field(...)
-    role: str = 'participant'
-    metadata: Optional[str] = None
-    ttl_minutes: int = Field(60, ge=1, le=1440)
-
-
-class LiveKitTokenResponse(BaseModel):
-    """Response containing LiveKit access token."""
-
-    access_token: str = Field(...)
-    join_url: str = Field(...)
-    expires_at: datetime = Field(...)
-
-
 # Rebuild Task to resolve forward references
 Task.model_rebuild()

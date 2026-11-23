@@ -8,7 +8,7 @@ use crate::{
 use std::{net::SocketAddr, time::Duration};
 pub mod ownership;
 mod tokens;
-pub use tokens::Tokens;
+pub use tokens::{Role, Tokens};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {

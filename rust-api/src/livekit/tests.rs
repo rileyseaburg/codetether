@@ -275,3 +275,41 @@ fn only_server_agent_kind_can_supply_state() {
         "unknown"
     );
 }
+
+#[test]
+fn media_roles_and_ttl_preserve_the_legacy_token_contract() {
+    use super::Role;
+    let tokens = Tokens::new("key", b"secret").unwrap();
+    for (name, role, admin, publish, data, metadata) in [
+        ("ADMIN", Role::Admin, true, true, true, true),
+        ("moderator", Role::Moderator, false, true, true, true),
+        ("publisher", Role::Publisher, false, true, true, false),
+        ("participant", Role::Participant, false, true, false, false),
+        ("viewer", Role::Viewer, false, false, false, false),
+        ("unknown", Role::Participant, false, true, false, false),
+    ] {
+        assert_eq!(Role::from_name(name), role);
+        let c = claims(&tokens.join("owner", "room", role, None, 1440, 100).unwrap());
+        assert_eq!(c["exp"], Value::from(86500u64));
+        assert!(!c.contains_key("metadata"));
+        let Value::Object(video) = &c["video"] else {
+            panic!()
+        };
+        for (key, expected) in [
+            ("roomAdmin", admin),
+            ("canPublish", publish),
+            ("canPublishData", data),
+            ("canUpdateOwnMetadata", metadata),
+            ("recorder", admin),
+        ] {
+            assert_eq!(video[key], Value::Bool(expected));
+        }
+        assert_eq!(video["room"], Value::String("room".into()));
+    }
+    for ttl in [0, 1441, u64::MAX] {
+        assert_eq!(
+            tokens.join("owner", "room", Role::Admin, None, ttl, 100),
+            Err(Error::Invalid)
+        );
+    }
+}

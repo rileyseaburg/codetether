@@ -9637,3 +9637,27 @@ foreign targets, row locks, reconnect identity, cleanup, and mid-request
 revocation. Run it with `cargo test --manifest-path rust-api/Cargo.toml --locked
 --offline --test postgres_wire native_voice_api_preserves_ownership_and_target_authority
 -- --ignored --exact` (requires Docker, the PostgreSQL image, and OPA).
+
+### Legacy LiveKit token endpoint
+
+`POST /v1/livekit/token` now runs in Rust and returns the existing `access_token`,
+`join_url`, and `expires_at` fields. It accepts `room_name`, `identity`, `role`,
+optional string `metadata`, and `ttl_minutes` (1–1440, default 60). The five role
+mappings—admin, moderator, publisher, participant, viewer—retain their existing
+LiveKit grants; unknown role names fall back to participant. The default
+`join_url` is the HTTP(S) form of the configured public LiveKit origin.
+
+This endpoint requires `voice:write` and a room whose stored ownership metadata
+matches the authenticated user and tenant. `identity` must equal that verified
+user, and an admin token additionally requires `voice:delete`, since it permits
+destructive room control. Permission and identity are rechecked after lookup and
+before returning a token. Unowned legacy rooms and other tenants' rooms return
+404. This replaces the former shared-auth check that accepted caller-selected
+identities and roles without checking the target room. Use the native voice
+creation endpoint to establish an owned room first.
+
+The old Python token route, request/response models, and server-owned LiveKit
+bridge initialization are removed. `enhanced_agents.MediaAgent` still uses its
+own legacy bridge and is a remaining migration target. Token role tests and the
+PostgreSQL/OPA voice integration test cover the replacement; a deployed media
+session remains outside those protocol tests.

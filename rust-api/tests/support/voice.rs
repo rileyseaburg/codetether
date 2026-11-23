@@ -276,6 +276,61 @@ pub fn run() {
     assert_eq!(meta["user_id"], Value::String("voice-user".into()));
     drop(requests);
     let path = format!("/v1/voice/sessions/{room}");
+    let token_call = |body: &str, who: &Identity| {
+        codetether_api::postgres::livekit_token::handle(
+            &request("POST", "/v1/livekit/token", body),
+            who,
+            Services {
+                database: &database,
+                opa: &opa,
+                roles: &roles,
+            },
+            Some(&config),
+        )
+    };
+    let token_body = format!(
+        r#"{{"room_name":"{room}","identity":"voice-user","role":"admin","ttl_minutes":1440}}"#
+    );
+    let before = fixture.requests.lock().unwrap().len();
+    assert_eq!(
+        token_call(&token_body.replace("voice-user", "spoofed"), &owner).status,
+        403
+    );
+    assert_eq!(
+        token_call(&token_body.replace("1440", "1441"), &owner).status,
+        422
+    );
+    assert_eq!(fixture.requests.lock().unwrap().len(), before);
+    let mut editor = identity("voice-a");
+    editor.user.insert(
+        "roles".into(),
+        Value::Array(vec![Value::String("editor".into())]),
+    );
+    editor
+        .user
+        .insert("auth_source".into(), Value::String("api_key".into()));
+    editor.user.insert(
+        "api_key_scopes".into(),
+        Value::Array(vec![Value::String("voice:write".into())]),
+    );
+    assert_eq!(token_call(&token_body, &editor).status, 403);
+    assert_eq!(fixture.requests.lock().unwrap().len(), before);
+    assert_eq!(token_call(&token_body, &identity("voice-b")).status, 404);
+    let token_response = token_call(&token_body, &owner);
+    assert_eq!(token_response.status, 200);
+    let token_response = obj(std::str::from_utf8(&token_response.body).unwrap());
+    assert_eq!(
+        token_response["join_url"],
+        Value::String("https://voice.example".into())
+    );
+    assert!(token_response.contains_key("access_token"));
+    assert!(token_response.contains_key("expires_at"));
+    let revoked = Identity {
+        fail_at: 4,
+        ..identity("voice-a")
+    };
+    assert_eq!(token_call(&token_body, &revoked).status, 403);
+
     let before = fixture.requests.lock().unwrap().len();
     assert_eq!(call("DELETE", &path, "", &identity("voice-b")).status, 404);
     assert_eq!(fixture.requests.lock().unwrap().len(), before + 1);

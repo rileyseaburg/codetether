@@ -21,9 +21,9 @@ pub const VOICES: &str = "/v1/voice/voices";
 #[derive(Debug)]
 pub struct ConfigurationError;
 pub struct Config {
-    client: Client,
-    tokens: Tokens,
-    public_url: String,
+    pub(super) client: Client,
+    pub(super) tokens: Tokens,
+    pub(super) public_url: String,
     agent: String,
 }
 impl Config {
@@ -92,12 +92,12 @@ fn method(allowed: &str) -> Response {
     r
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Scope {
-    user: String,
-    tenant: Option<String>,
+pub(super) struct Scope {
+    pub(super) user: String,
+    pub(super) tenant: Option<String>,
 }
 #[derive(Debug)]
-struct Failed(u16, &'static str);
+pub(super) struct Failed(pub(super) u16, pub(super) &'static str);
 type Result<T> = std::result::Result<T, Failed>;
 impl From<super::execution_claim::Error> for Failed {
     fn from(_: super::execution_claim::Error) -> Self {
@@ -109,7 +109,7 @@ impl From<crate::livekit::Error> for Failed {
         Self(503, "voice_service_unavailable")
     }
 }
-fn authorize(
+pub(super) fn authorize(
     identity: &impl IdentityVerifier,
     services: &Services<'_>,
     action: &str,
@@ -150,7 +150,7 @@ fn authorize(
         tenant,
     })
 }
-fn recheck(
+pub(super) fn recheck(
     identity: &impl IdentityVerifier,
     services: &Services<'_>,
     action: &str,

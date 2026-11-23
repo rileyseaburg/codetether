@@ -1,5 +1,25 @@
 use super::{Error, meta, name, room_body};
 use crate::json::{self, Object, Value};
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    Admin,
+    Moderator,
+    Publisher,
+    Participant,
+    Viewer,
+}
+impl Role {
+    /// Match the legacy case-insensitive mapping and participant fallback.
+    pub fn from_name(name: &str) -> Self {
+        match name.to_ascii_lowercase().as_str() {
+            "admin" => Self::Admin,
+            "moderator" => Self::Moderator,
+            "publisher" => Self::Publisher,
+            "viewer" => Self::Viewer,
+            _ => Self::Participant,
+        }
+    }
+}
 /// Separate credentials and grants from CodeTether's own access-token issuer.
 /// Deliberately has no Debug implementation exposing the signing secret.
 pub struct Tokens {
@@ -40,32 +60,54 @@ impl Tokens {
         metadata: &str,
         now: u64,
     ) -> Result<String, Error> {
+        self.join(identity, room, Role::Participant, Some(metadata), 60, now)
+    }
+    /// Mint a room-scoped token after the caller authorizes the requested role.
+    /// Never derives the participant's identity from metadata.
+    pub fn join(
+        &self,
+        identity: &str,
+        room: &str,
+        role: Role,
+        metadata: Option<&str>,
+        ttl_minutes: u64,
+        now: u64,
+    ) -> Result<String, Error> {
         name(identity)?;
         name(room)?;
-        meta(metadata)?;
+        if !(1..=1440).contains(&ttl_minutes) {
+            return Err(Error::Invalid);
+        }
+        if let Some(metadata) = metadata {
+            meta(metadata)?;
+        }
         let mut video = room_body(room);
         for (key, value) in [
             ("roomJoin", true),
-            ("roomAdmin", false),
-            ("canPublish", true),
+            ("roomAdmin", role == Role::Admin),
+            ("canPublish", role != Role::Viewer),
             ("canSubscribe", true),
-            ("canPublishData", false),
-            ("canUpdateOwnMetadata", false),
+            (
+                "canPublishData",
+                matches!(role, Role::Admin | Role::Moderator | Role::Publisher),
+            ),
+            (
+                "canUpdateOwnMetadata",
+                matches!(role, Role::Admin | Role::Moderator),
+            ),
             ("hidden", false),
-            ("recorder", false),
+            ("recorder", role == Role::Admin),
         ] {
             video.insert(key.into(), Value::Bool(value));
         }
-        self.sign(
-            video,
-            Object::from([
-                ("sub".into(), Value::String(identity.into())),
-                ("name".into(), Value::String(identity.into())),
-                ("metadata".into(), Value::String(metadata.into())),
-            ]),
-            now,
-            3600,
-        )
+        let mut claims = Object::from([
+            ("sub".into(), Value::String(identity.into())),
+            ("name".into(), Value::String(identity.into())),
+        ]);
+        if let Some(metadata) = metadata {
+            claims.insert("metadata".into(), Value::String(metadata.into()));
+        }
+        self.sign(video, claims, now, ttl_minutes * 60)
     }
     fn sign(&self, video: Object, mut claims: Object, now: u64, ttl: u64) -> Result<String, Error> {
         let expires = now.checked_add(ttl).ok_or(Error::Invalid)?;
