@@ -9524,3 +9524,21 @@ contains recent IDs. Preserve `stats.json`, SQLite `stats` and `interventions`,
 and all original objects separately. This importer transfers messages only;
 legacy aggregate counters and intervention records are not imported. Native
 statistics are derived from the tenant's PostgreSQL records.
+
+### Legacy monitoring UI URLs
+
+The Rust runtime redirects `GET`/`HEAD` requests for `/v1/monitor`,
+`/v1/monitor/`, and `/v1/monitor/classic` to the React Activity page at
+`CODETETHER_WEB_ORIGIN/dashboard/activity`. Set `CODETETHER_WEB_ORIGIN` to the
+explicit HTTP(S) origin hosting `web/`, for example
+`https://192.168.50.101:3004`. Missing or invalid configuration returns 503.
+Redirects are temporary and not cached; request hosts, query parameters, and
+credentials never contribute to the destination. The obsolete
+`/v1/monitor/monitor.js` returns 410. Monitoring data APIs are unchanged.
+
+The Activity page uses the existing tenant-aware authenticated API setup and
+fetch-based SSE, with bearer credentials in headers and `Last-Event-ID` for
+reconnects. Authentication/authorization failures stop retries. Changing the
+session or tenant cancels the old stream and clears its displayed messages.
+The standalone HTML files in `ui/` are historical assets, no longer served by
+the Python or Rust API; their retired OpenCode calls are not supported.

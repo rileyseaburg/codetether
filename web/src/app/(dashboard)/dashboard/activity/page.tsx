@@ -1,9 +1,9 @@
 'use client'
 
 import { useState, useEffect, useCallback } from 'react'
-import { useSession } from 'next-auth/react'
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'https://api.codetether.run'
+import { useTenantApi, useTenantHeaders } from '@/hooks/useTenantApi'
+import { watchMonitor } from '@/lib/monitor-stream'
+import { getStoredApiToken } from '@/lib/auth-token'
 
 interface Message {
     type: string
@@ -25,55 +25,57 @@ function BoltIcon(props: React.ComponentPropsWithoutRef<'svg'>) {
 }
 
 export default function ActivityPage() {
-    const { data: session } = useSession()
+    const { apiUrl, tenantFetch, isAuthenticated, tenantId } = useTenantApi()
+    const headers = useTenantHeaders()
     const [messages, setMessages] = useState<Message[]>([])
     const [connected, setConnected] = useState(false)
+    const [error, setError] = useState<string | null>(null)
 
-    const loadMessages = useCallback(async () => {
-        try {
-            const response = await fetch(`${API_URL}/v1/monitor/messages?limit=50`)
-            if (response.ok) {
-                const data = await response.json()
-                setMessages(data)
-            }
-        } catch (error) {
-            console.error('Failed to load messages:', error)
+    const loadMessages = useCallback(async (signal: AbortSignal) => {
+        const result = await tenantFetch('/v1/monitor/messages?limit=100&use_cache=false', { signal })
+        if (signal.aborted) return
+        if (result.error) { setError(result.error); return }
+        if (Array.isArray(result.data)) {
+            const history = result.data as Message[]
+            const key = (message: Message) => JSON.stringify([
+                new Date(message.timestamp).getTime(), message.type, message.agent_name, message.content,
+            ])
+            const keys = new Set(history.map(key))
+            setMessages((current) => [...current.filter((message) => !keys.has(key(message))), ...history].slice(0, 100))
         }
-    }, [])
+    }, [tenantFetch])
 
     useEffect(() => {
-        loadMessages()
-
-        // Handle relative API URLs by resolving against window.location
-        const baseApiUrl = API_URL.startsWith('/') ? `${window.location.origin}${API_URL}` : API_URL
-        const sseUrl = new URL(`${baseApiUrl}/v1/monitor/stream`)
-        if (session?.accessToken) {
-            sseUrl.searchParams.set('access_token', session.accessToken)
-        }
-        const eventSource = new EventSource(sseUrl.toString())
-
-        eventSource.onopen = () => setConnected(true)
-        eventSource.onerror = () => setConnected(false)
-
-        eventSource.onmessage = (e) => {
-            try {
-                const data = JSON.parse(e.data)
-                if (data.type === 'connected') return
-
-                setMessages((prev) => [{
-                    type: data.type || 'agent',
-                    agent_name: data.agent_name || 'System',
-                    content: data.content || data.message || '',
-                    timestamp: data.timestamp || new Date().toISOString(),
-                    metadata: data.metadata
-                }, ...prev].slice(0, 100))
-            } catch {
-                console.debug('Parse error:', e.data)
-            }
-        }
-
-        return () => eventSource.close()
-    }, [loadMessages])
+        setMessages([])
+        setConnected(false)
+        setError(null)
+        if (!isAuthenticated) return
+        const controller = new AbortController()
+        void loadMessages(controller.signal)
+        void watchMonitor({
+            apiUrl, signal: controller.signal, getHeaders: () => {
+                const result = { ...headers }
+                const token = getStoredApiToken()
+                if (!result.Authorization && token) result.Authorization = `Bearer ${token}`
+                return result
+            },
+            onConnection: (value) => {
+                if (controller.signal.aborted) return
+                setConnected(value)
+                // Reload after the stream captures its cursor to cover the history/stream handoff.
+                if (value) void loadMessages(controller.signal)
+            },
+            onError: (value) => { if (!controller.signal.aborted) setError(value) },
+            onMessage: (data) => { if (!controller.signal.aborted) setMessages((prev) => [{
+                type: typeof data.type === 'string' ? data.type : 'agent',
+                agent_name: typeof data.agent_name === 'string' ? data.agent_name : 'System',
+                content: typeof data.content === 'string' ? data.content : '',
+                timestamp: typeof data.timestamp === 'string' ? data.timestamp : '',
+                metadata: data.metadata as Message['metadata'],
+            }, ...prev].slice(0, 100)) },
+        })
+        return () => controller.abort()
+    }, [apiUrl, headers, isAuthenticated, tenantId, loadMessages])
 
     const getTypeIcon = (type: string) => {
         const icons: Record<string, string> = {
@@ -104,6 +106,7 @@ export default function ActivityPage() {
                     </div>
                 </div>
             </div>
+            {error && <p role="alert" className="p-4 text-sm text-red-600">{error}</p>}
             <div className="divide-y divide-gray-200 dark:divide-gray-700 max-h-[calc(100vh-250px)] overflow-y-auto">
                 {messages.length === 0 ? (
                     <div className="p-8 text-center text-gray-500 dark:text-gray-400">

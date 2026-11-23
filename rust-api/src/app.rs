@@ -7,6 +7,7 @@ use crate::{
 
 /// Route operational probes for the migration runtime.
 pub fn handle(request: Request) -> Response {
+    if crate::monitor_ui::recognizes(request.path()) { return crate::monitor_ui::from_env(&request); }
     if request.path() == "/v1/opencode" || request.path().starts_with("/v1/opencode/") {
         return retired_opencode(&request);
     }

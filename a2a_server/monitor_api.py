@@ -1,4 +1,4 @@
-"""Remaining legacy UI, agent bridge and voice endpoints.
+"""Remaining legacy agent bridge and voice endpoints.
 
 Monitoring persistence, reads, exports and event delivery live in the Rust API.
 Legacy archive extraction is documented in rust-api/README.md.
@@ -15,8 +15,6 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import (
-    FileResponse,
-    HTMLResponse,
     JSONResponse,
     StreamingResponse,
 )
@@ -33,53 +31,6 @@ from .forgejo_review_remediation import (
 )
 
 logger = logging.getLogger(__name__)
-
-# Router for monitoring endpoints
-monitor_router = APIRouter(prefix='/v1/monitor', tags=['monitoring'])
-
-
-@monitor_router.get('/')
-async def serve_monitor_ui():
-    """Serve the monitoring UI."""
-    # Try new Tailwind UI first
-    ui_path = os.path.join(
-        os.path.dirname(__file__), '..', 'ui', 'monitor-tailwind.html'
-    )
-    if os.path.exists(ui_path):
-        return FileResponse(ui_path, media_type='text/html')
-    # Fallback to old UI
-    ui_path = os.path.join(
-        os.path.dirname(__file__), '..', 'ui', 'monitor.html'
-    )
-    if os.path.exists(ui_path):
-        return FileResponse(ui_path, media_type='text/html')
-    return HTMLResponse(
-        content='<h1>Monitor UI not found. Please ensure ui/monitor-tailwind.html exists.</h1>',
-        status_code=404,
-    )
-
-
-@monitor_router.get('/classic')
-async def serve_classic_ui():
-    """Serve the classic monitoring UI."""
-    ui_path = os.path.join(
-        os.path.dirname(__file__), '..', 'ui', 'monitor.html'
-    )
-    if os.path.exists(ui_path):
-        return FileResponse(ui_path, media_type='text/html')
-    return HTMLResponse(
-        content='<h1>Classic UI not found.</h1>',
-        status_code=404,
-    )
-
-
-@monitor_router.get('/monitor.js')
-async def serve_monitor_js():
-    """Serve the monitoring JavaScript."""
-    js_path = os.path.join(os.path.dirname(__file__), '..', 'ui', 'monitor.js')
-    if os.path.exists(js_path):
-        return FileResponse(js_path, media_type='application/javascript')
-    return HTMLResponse(content='// monitor.js not found', status_code=404)
 
 
 # ============================================================================
@@ -991,7 +942,6 @@ async def get_voice_session_state(
 
 # Export the monitoring service, routers and helpers
 __all__ = [
-    'monitor_router',
     'agent_router',
     'agent_router_alias',  # backward-compat alias for agent_router
     'voice_router',

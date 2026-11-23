@@ -65,7 +65,7 @@ async function request<T>(
 }
 
 /** Decode SSE frames across arbitrary UTF-8/chunk/newline boundaries. */
-async function readEvents(
+export async function readEvents(
   body: ReadableStream<Uint8Array>, signal: AbortSignal,
   onEvent: (event: string, data: string, id: string) => boolean,
 ): Promise<void> {

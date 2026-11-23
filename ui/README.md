@@ -1,3 +1,5 @@
+> **Historical UI:** These standalone pages are no longer served. Use the authenticated React Activity page in `web/` at `/dashboard/activity`. The Rust API redirects old monitor page URLs when `CODETETHER_WEB_ORIGIN` is configured. See [native runtime documentation](../rust-api/README.md#legacy-monitoring-ui-urls).
+
 # A2A Server Monitoring UI
 
 Real-time web interface for monitoring agent conversations, enabling human intervention, and maintaining audit logs.

@@ -84,6 +84,7 @@ impl<A: Authenticate> Runtime<A> {
     /// Known routes fail closed on identity or dependency failures.
     pub fn handle(&self, request: &Request, now: &Timestamp) -> Option<Response> {
         let path = request.path();
+        if crate::monitor_ui::recognizes(path) { return Some(crate::monitor_ui::from_env(request)); }
         if crate::mcp::authorization::legacy_issuer(path) { return Some(crate::mcp::authorization::retired_issuer_from_env()); }
         if crate::mcp::authorization::recognizes(path) { return Some(crate::mcp::authorization::from_env(request)); }
         if path == super::auth_status::PATH { return Some(super::auth_status::handle(request, &self.authentication)); }

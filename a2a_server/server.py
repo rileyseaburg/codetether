@@ -48,7 +48,6 @@ from .database import DATABASE_URL
 from .message_broker import MessageBroker, InMemoryMessageBroker
 from .agent_card import AgentCard
 from .monitor_api import (
-    monitor_router,
     agent_router,
     voice_router,
 )
@@ -414,9 +413,6 @@ class A2AServer:
             return await self._handle_livekit_token_request(
                 token_request, credentials
             )
-
-        # Include monitoring API routes
-        self.app.include_router(monitor_router)
 
         # Include agent integration routes (/v1/agent/*)
         self.app.include_router(agent_router)
