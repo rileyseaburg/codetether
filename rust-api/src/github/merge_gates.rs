@@ -1,7 +1,7 @@
 //! Pure merge evidence gates. These do not authorize or perform a merge.
 //! Callers must bind every snapshot to the admitted repository and current head.
 use crate::json::{Object, Value};
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Method {
     Squash,
     Rebase,

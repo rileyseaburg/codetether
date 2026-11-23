@@ -17063,6 +17063,19 @@ fn github_merge_intents_are_durable_and_single_attempt() {
     });
     assert_eq!(competing.iter().filter(|r|matches!(r,Ok(Admission::Send(_)))).count(),1);
     assert_eq!(competing.iter().filter(|r|matches!(r,Err(Error::Conflict))).count(),1);
+    use codetether_api::postgres::github_merge_recovery::pending;
+    assert!(matches!(pending(&config,&binding,0,|_|Ok(())),Err(Error::Invalid)));
+    assert!(matches!(pending(&config,&binding,33,|_|Ok(())),Err(Error::Invalid)));
+    assert!(matches!(pending(&config,&binding,1,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    let first=pending(&config,&binding,1,|_|Ok(())).unwrap();
+    let second=pending(&config,&binding,1,|_|Ok(())).unwrap();
+    assert_eq!(first.len(),1);assert_eq!(second.len(),1);assert_ne!(first[0].operation,second[0].operation);
+    let unresolved=pending(&config,&binding,32,|_|Ok(())).unwrap();
+    assert_eq!(unresolved.len(),3);
+    assert!(unresolved.iter().all(|r|r.number!=42 && r.number!=44));
+    assert!(unresolved.iter().all(|r|r.head=="a".repeat(40) && r.title=="Fix" && r.body=="Reviewed change" && r.method==Method::Squash));
+    assert!(pending(&config,&Binding{worker:"other",..binding},32,|_|Ok(())).unwrap().is_empty());
+
 }
 
 fn exercise_github_merge_execute<A:codetether_api::postgres::conversation_runtime::Authenticate>(
@@ -17227,7 +17240,9 @@ fn exercise_github_merge_reconcile<A:codetether_api::postgres::conversation_runt
         }
     });
     let gateway=Gateway{address,token};
-    assert!(matches!(runtime.reconcile_github_merge(binding,&gateway,message,"codetether",credential),Err(Error::Conflict)));
+    let recovered=runtime.recover_github_merges(binding,&gateway,"codetether",credential,1).unwrap();
+    assert_eq!(recovered.len(),1);assert_eq!(recovered[0].operation,message.operation);
+    assert!(matches!(recovered[0].result,Err(Error::Conflict)));
     assert_eq!(runtime.execute_github_merge_checked(binding,&gateway,message,credential,||Ok(())).unwrap(),Outcome::Existing("unknown".into()));
     assert!(runtime.reconcile_github_merge(binding,&gateway,message,"codetether",credential).unwrap().is_none());
     assert_eq!(runtime.execute_github_merge_checked(binding,&gateway,message,credential,||Ok(())).unwrap(),Outcome::Existing("unknown".into()));

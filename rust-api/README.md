@@ -283,7 +283,7 @@ mandatory workflow callback runs before reservation and before submission; the
 caller must use it to verify review approval, provenance, and current remote
 evidence. This is an internal primitive, not a public HTTP endpoint. A denied
 pre-send gate keeps the reservation; an uncertain final database commit cannot
-cause a resend. Background startup wiring and automatic recovery scheduling remain
+cause a resend. Background startup wiring remains
 before the Python merge path can be removed.
 `github::merge_plan` builds the merge-only provenance envelope from trusted
 review admission metadata and fresh PR proof. It requires a matching repository,
@@ -308,8 +308,8 @@ explicitly enabled repository merge method from live evidence. Before reserving
 and before submitting, it refetches the PR, reviews, checks, and settings while
 rechecking the local approval, authenticated subject, workspace, and token.
 Changed proof, changed approval, blocked CI, or a disabled method prevents the
-write. This is an internal entrypoint; background startup wiring, automatic
-recovery scheduling, and the remaining Python automation paths are still pending.
+write. This is an internal entrypoint; background startup wiring and the
+remaining Python automation paths are still pending.
 `Runtime::process_github_merges` evaluates up to 32 approved reviews per batch.
 Discovery requires completed task/run records and matching confirmed approval
 publications, and excludes every PR that already has a merge intent regardless
@@ -325,6 +325,13 @@ the final merge commit; this does not prove which HTTP attempt or merge method
 produced it. A verified result can complete a reserved or unknown intent. An
 unmerged PR leaves it unchanged, and different evidence cannot overwrite an
 already recorded merge commit. No recovery result authorizes another PUT.
+`Runtime::recover_github_merges` reads up to 32 unresolved intents using their
+persisted payload and worker/model binding. It skips merged and rejected rows,
+locks candidates with `SKIP LOCKED`, and uses migration 116's `last_recovery_at`
+cursor to rotate read attempts fairly. Each candidate returns its own recovery
+result. The cursor changes neither the intent state nor its permission to send;
+the batch never calls the merge transport. Background startup still needs to
+invoke this service entrypoint.
 GitHub branch protection remains authoritative.
 
 ## Agent provenance verifier

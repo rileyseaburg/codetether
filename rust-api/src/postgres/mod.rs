@@ -884,3 +884,5 @@ pub mod github_merge_runtime;
 pub mod github_merge_scheduler;
 
 pub mod github_merge_reconcile;
+
+pub mod github_merge_recovery;
