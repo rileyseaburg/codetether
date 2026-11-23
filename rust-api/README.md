@@ -4340,3 +4340,13 @@ empty pagination terminator and rejecting duplicate review IDs. Each request
 rechecks authorization. After evaluating eligibility, it re-reads the PR and
 rejects changed heads, bases, or readiness. No merge is sent by this method;
 local ownership/approval checks and durable merge execution remain to be wired.
+
+`postgres::forgejo_merge_context::load` now provides the local merge proof under
+transaction-held row locks. It selects only a matching tenant-owned publication
+for the repository, issue, PR and native task, requires a writer workspace, and
+rejects an already-terminal publication. With native review enabled, it requires
+the deterministic current-head owner in the configured review workspace, an
+approved published decision, delivered review/status receipts from the configured
+gateway, and no outstanding next-review signal. Authorization is rechecked for
+the source and owner before returning. This complements remote eligibility;
+merge execution and scheduler integration are still pending.

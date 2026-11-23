@@ -15187,3 +15187,46 @@ fn forgejo_recovery_diagnostics_reject_stale_or_unauthorized_updates() {
     assert!(matches!(record(&config,&scope,&expected,"different","review_infrastructure",|_|Ok(())),Err(Error::Conflict)));
     assert_eq!(load(),saved);
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; native merge ownership proof"]
+fn forgejo_merge_context_requires_tenant_publication_and_delivered_approval() {
+    use codetether_api::{postgres::{forgejo_merge_context::{load,Scope,State},usage,execution_claim::Error},forgejo::owner_identity::identities};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('merge-tenant','merge'),('other-tenant','other');
+        INSERT INTO workspaces(id,tenant_id,name,path) VALUES('merge-writer','merge-tenant','W','/w'),('merge-review','merge-tenant','R','/r');
+        INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES('other-source','other-tenant','Source','P','completed','{"source":"forgejo-webhook","repo":"org/repo","issue_number":3,"forgejo_agent_task_id":7,"forgejo_published_pr":{"number":9}}');"#).unwrap();
+    let head="a".repeat(40);
+    let scope=Scope{tenant:"merge-tenant",repository:"org/repo",number:9,issue:3,native_task:7,head:&head,review_workspace:Some("merge-review"),gateway:"127.0.0.1:3000"};
+    let inspect=|reject_at:usize|{
+        let mut connection=config.connect().unwrap();connection.batch("BEGIN").unwrap();
+        let mut calls=0;
+        let result=load(&mut connection,&scope,|_|{calls+=1;if calls==reject_at {Err(Error::Forbidden)}else{Ok(())}});
+        connection.batch("ROLLBACK").unwrap();result
+    };
+    assert!(matches!(inspect(0).unwrap(),State::Ineligible("not-managed")));
+    c.batch(r#"INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES('merge-source','merge-tenant','merge-writer','Source','P','completed','{"source":"forgejo-webhook","repo":"org/repo","issue_number":3,"forgejo_agent_task_id":7,"forgejo_published_pr":{"number":9}}');"#).unwrap();
+    assert!(matches!(inspect(0).unwrap(),State::Ineligible("single-review-not-approved")));
+    let (owner,_)=identities("org/repo",9,&head).unwrap();
+    c.query("INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES($1,'merge-tenant','merge-review','Review','P','completed',jsonb_build_object('source','forgejo-review-owner','review_owner',true,'repo','org/repo','pr_number',9,'pr_head_sha',$2::text,'review_attempt',1,'review_verdict','APPROVED','review_published',true))",&[Some(&owner),Some(&head)]).unwrap();
+    assert!(matches!(inspect(0).unwrap(),State::Ineligible("review-receipt-missing")));
+    c.query("INSERT INTO forgejo_review_decisions(tenant_id,owner_task_id,attempt,repository,pr_number,head_sha,decision,state,review_gateway,review_state,review_id,status_target_url,status_state,status_id) VALUES('merge-tenant',$1,1,'org/repo',9,$2,'{\"verdict\":\"APPROVED\"}','published','127.0.0.1:3000','delivered',1,'https://forgejo.example/pr/9','delivered',2)",&[Some(&owner),Some(&head)]).unwrap();
+    let State::Ready(ready)=inspect(0).unwrap() else {panic!()};assert!(ready.owner.is_some());assert!(ready.receipt.is_some());
+    assert!(matches!(inspect(3),Err(Error::Forbidden)),"final source authorization must be rechecked");
+    c.query("UPDATE forgejo_review_decisions SET review_gateway='127.0.0.1:4000' WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
+    assert!(matches!(inspect(0).unwrap(),State::Ineligible("review-receipt-mismatch")));
+    c.query("UPDATE forgejo_review_decisions SET review_gateway='127.0.0.1:3000',head_sha=$2 WHERE owner_task_id=$1",&[Some(&owner),Some(&"b".repeat(40))]).unwrap();
+    assert!(matches!(inspect(0).unwrap(),State::Ineligible("review-receipt-mismatch")));
+    c.query("UPDATE forgejo_review_decisions SET head_sha=$2 WHERE owner_task_id=$1",&[Some(&owner),Some(&head)]).unwrap();
+    c.query("INSERT INTO forgejo_owner_retries(tenant_id,owner_task_id,requested_epoch) VALUES('merge-tenant',$1,2)",&[Some(&owner)]).unwrap();
+    assert!(matches!(inspect(0).unwrap(),State::Ineligible("review-retry-pending")));
+    c.query("DELETE FROM forgejo_owner_retries WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
+    c.query("UPDATE tasks SET workspace_id='merge-writer' WHERE id=$1",&[Some(&owner)]).unwrap();
+    assert!(matches!(inspect(0).unwrap(),State::Ineligible("single-review-not-approved")));
+    c.query("UPDATE tasks SET workspace_id='merge-review' WHERE id=$1",&[Some(&owner)]).unwrap();
+    c.batch("UPDATE tasks SET metadata=jsonb_set(metadata,'{forgejo_published_pr,automerge_terminal}','true') WHERE id='merge-source'").unwrap();
+    assert!(matches!(inspect(0).unwrap(),State::Ineligible("already-terminal")));
+}
