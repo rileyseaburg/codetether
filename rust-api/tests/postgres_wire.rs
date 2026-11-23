@@ -15133,7 +15133,11 @@ fn exercise_forgejo_recovery_scheduler<A: codetether_api::postgres::conversation
         assert!(!worker.is_finished());assert!(Instant::now()<deadline,"scheduled repair was not admitted");
         std::thread::sleep(Duration::from_millis(50));
     };
+    worker.shutdown();
+    // This older invalid binding must not starve cancellation of the real repair.
+    c.query("INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata,created_at) SELECT 'stale-scheduled-repair',tenant_id,workspace_id,'Stale','P','pending',metadata || '{\"pr_head_sha\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"}'::jsonb,created_at-INTERVAL '1 hour' FROM tasks WHERE id=$1",&[Some(&task)]).unwrap();
     cancel.store(true,Ordering::SeqCst);
+    worker=Worker::start(Arc::downgrade(runtime),Config::load(&configuration).unwrap()).unwrap();
     loop {
         if c.query("SELECT status FROM task_runs WHERE task_id=$1",&[Some(&task)]).unwrap().rows==vec![vec![Some("cancelled".into())]] {break;}
         assert!(!worker.is_finished());assert!(Instant::now()<deadline,"scheduled repair was not cancelled");
@@ -15143,13 +15147,14 @@ fn exercise_forgejo_recovery_scheduler<A: codetether_api::postgres::conversation
     fs::write(&service,"revoked").unwrap();
     while !worker.is_finished(){assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(20));}
     worker.shutdown();stop.store(true,Ordering::SeqCst);server.join().unwrap();
+    assert_eq!(c.query("SELECT status FROM tasks WHERE id='stale-scheduled-repair'",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
     // Failed test publisher notification keeps the cancelled repair in the next
     // recovery scan rather than recording it as fully reconciled.
     assert_eq!(c.query("SELECT count(*)::text FROM forgejo_recovery_outcomes WHERE task_id=$1",&[Some(&task)]).unwrap().rows,vec![vec![Some("0".into())]]);
     c.query("DELETE FROM task_runs WHERE task_id=$1",&[Some(&task)]).unwrap();
     c.query("DELETE FROM forgejo_review_admissions WHERE task_id=$1",&[Some(&task)]).unwrap();
     for table in ["forgejo_review_decisions","forgejo_owner_retries"] {c.query(&format!("DELETE FROM {table} WHERE owner_task_id=$1"),&[Some(&owner)]).unwrap();}
-    c.query("DELETE FROM tasks WHERE id IN ($1,$2,'scheduled-source')",&[Some(&owner),Some(&task)]).unwrap();
+    c.query("DELETE FROM tasks WHERE id IN ($1,$2,'scheduled-source','stale-scheduled-repair')",&[Some(&owner),Some(&task)]).unwrap();
     if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
     fs::remove_dir_all(folder).unwrap();
 }

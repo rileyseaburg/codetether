@@ -4293,3 +4293,8 @@ removed, including their startup hook. Configure `review_owners` or
 progression, missed-event reconciliation, and CI retries. Legacy Python signed
 PR event adapters remain while their enclosing webhook and Temporal workflows
 are migrated; they no longer launch a second periodic review loop.
+
+A recovery record that fails validation no longer aborts processing of later
+repairs in the same PR. The scheduler services those repairs, then reports the
+first deferred error and skips new repair admission for that tick. Revoked
+service identity or review-workspace access still stops the entire scan.

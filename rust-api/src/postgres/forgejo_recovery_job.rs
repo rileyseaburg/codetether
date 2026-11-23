@@ -70,25 +70,41 @@ impl<A: Authenticate> Runtime<A> {
             &std::env::var("FORGEJO_AUTO_MERGE_REQUIRED_CHECKS").unwrap_or_default(),
             &job.repository,
         );
+        let mut deferred = None;
         for task in pending {
+            // Loss of the job's identity or workspace access stops the whole
+            // scan; a single repair's conflict must not starve its siblings.
             check()?;
-            let Some(Value::Object(meta)) = task.get("metadata") else {
-                return Err(Error::Invalid);
-            };
-            let scope = Scope {
-                tenant: &job.tenant,
-                repository: &job.repository,
-                number: job.number,
-                owner: text(meta, "review_owner_id")?.ok_or(Error::Invalid)?,
-                head: text(meta, "pr_head_sha")?.ok_or(Error::Invalid)?,
-            };
-            let id = text(&task, "id")?.ok_or(Error::Invalid)?;
-            if self.watch_forgejo_recovery(&scope, id, &target, token, credential)? == Some(false) {
-                // Keep the outcome absent until notification succeeds, ensuring
-                // the next scan retries this already-committed cancellation.
-                continue;
+            let result = (|| -> Result<(), Error> {
+                let Some(Value::Object(meta)) = task.get("metadata") else {
+                    return Err(Error::Invalid);
+                };
+                let scope = Scope {
+                    tenant: &job.tenant,
+                    repository: &job.repository,
+                    number: job.number,
+                    owner: text(meta, "review_owner_id")?.ok_or(Error::Invalid)?,
+                    head: text(meta, "pr_head_sha")?.ok_or(Error::Invalid)?,
+                };
+                let id = text(&task, "id")?.ok_or(Error::Invalid)?;
+                if self.watch_forgejo_recovery(&scope, id, &target, token, credential)?
+                    == Some(false)
+                {
+                    // Keep the outcome absent until notification succeeds,
+                    // ensuring the next scan retries the committed cancellation.
+                    return Ok(());
+                }
+                self.reconcile_forgejo_recovery(&scope, id, &target, token, &required, credential)?;
+                Ok(())
+            })();
+            if let Err(error) = result {
+                deferred.get_or_insert(error);
             }
-            self.reconcile_forgejo_recovery(&scope, id, &target, token, &required, credential)?;
+        }
+        if let Some(error) = deferred {
+            // Existing work has been serviced, but do not admit another writer
+            // while part of this PR's recovery history remains unresolved.
+            return Err(error);
         }
         // A stale failed owner must never start another writer on a newer head.
         let mut denied = None;
