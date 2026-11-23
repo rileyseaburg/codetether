@@ -3326,3 +3326,26 @@ return 503 rather than appearing as absence. The Service URL is display data
 only. With Knative disabled it reports `disabled` for an authorized session.
 Created/activity timestamps come from the persisted session. The former Python
 worker-status route and response model have been removed.
+
+`knative_worker::delete` adds the deletion primitive for native worker garbage
+collection. Its caller supplies a persisted Service or Trigger UID and an
+authorization callback that must recheck session ownership, inactivity, and
+outstanding work. Before deletion it reads and verifies the namespace, resource
+name/kind, session/tenant/workspace labels, and expected UID. The DELETE uses
+both UID and resourceVersion preconditions with foreground propagation, as
+specified by Kubernetes [DeleteOptions](https://kubernetes.io/docs/reference/kubernetes-api/definitions/delete-options-v1-meta/)
+and [Preconditions](https://kubernetes.io/docs/reference/kubernetes-api/definitions/preconditions-v1-meta/).
+
+A 200/202 DELETE acknowledgment alone does not mean cleanup is complete. A
+follow-up read must return a named Kubernetes NotFound response before this
+adapter reports `Absent`. Remaining resources, including those with finalizers,
+report `Pending`. Ownership changes, version conflicts, gateway failures, and
+lost acknowledgments are retained as errors or uncertain outcomes, with no
+automatic retries or name-based replacement deletion. Delete the Trigger and
+confirm absence before deleting the Service; persistent workspace volumes are
+outside this adapter. It does not remove finalizers or force deletion.
+
+The GC scheduler, durable deletion journal, and database eligibility checks are
+not yet wired to this primitive. The Python garbage collector remains until
+those parts are implemented and verified. No cluster resources are changed by
+the local tests.

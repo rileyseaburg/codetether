@@ -214,3 +214,5 @@ pub mod provision;
 pub mod volume;
 
 pub mod configmap;
+
+pub mod delete;
