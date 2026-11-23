@@ -168,6 +168,12 @@ fn create_inner(
             ],
         )?
         .ok_or(Error::Unavailable)?;
+        if agent == "clone_repo" {
+            let timeout = deadline.unwrap_or(604800).to_string();
+            one(connection,
+                "WITH run AS (UPDATE task_runs SET dispatch_mode='fire_and_forget',task_timeout_seconds=$4::integer WHERE id=$1 AND task_id=$2 AND tenant_id=$3 RETURNING id), task AS (UPDATE tasks SET dispatch_mode='fire_and_forget' WHERE id=$2 AND tenant_id=$3 AND EXISTS(SELECT 1 FROM run) RETURNING id) SELECT to_jsonb(task) FROM task",
+                &[Some(&run_id),Some(id),Some(workspace.tenant_id()),Some(&timeout)])?.ok_or(Error::Unavailable)?;
+        }
     }
     let task = AgentTask::from_row(&created, now).map_err(|_| Error::Unavailable)?;
     Ok(task)

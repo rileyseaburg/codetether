@@ -8693,8 +8693,8 @@ selectors. Client-supplied identities no longer authorize polling.
 The removed Python polling tests exercised the old replica-local registry.
 Existing Rust integration coverage exercises workload-authenticated polling,
 identity mismatch, tenant isolation, durable claims, task reads, cancellation,
-and rollback on commit failure. Task creation and output/status Python routes remain until their remaining
-integrations are migrated. Workspace task reads are described below.
+and rollback on commit failure. Output/status Python routes remain until their remaining integrations are
+migrated. Workspace task reads and creation are described below.
 
 ### Workspace task listing
 
@@ -8727,6 +8727,36 @@ endpoint's response wrapper. Authorization, transactional creation, stable task
 IDs for uncertain outcomes, and post-commit worker notifications use the existing
 Rust implementation. Untrusted automation metadata is rejected.
 
-This covers ordinary user task submission. The Python creation handlers remain
-while their specialized clone dispatch and legacy post-clone follow-up behavior
-are migrated; adding this route does not claim those paths are complete.
+Typed clone admission is described below. Other producer-specific orchestration
+continues to migrate separately.
+
+### Typed clone task submission
+
+Both native task-submission URLs accept `agent_type:"clone_repo"` with required
+`git_url` and optional `git_branch`. `git_url` must be an HTTPS repository URL
+without user credentials, query strings, fragments, escaped path bytes, or dot
+path segments. Branch names are validated as Git refs. Git fields are rejected
+for other agent types. Credentials continue through the worker's workspace
+credential mechanism; tokens must not be embedded in the URL.
+
+The server supplies the authorized `workspace_id` in clone metadata and requires
+worker capabilities `persistent` and `git-clone`. Unless an explicit bounded
+`deadline_seconds` is supplied, clone admission uses seven days. Task creation,
+queued run reservation, `fire_and_forget` dispatch mode, execution timeout, and
+deadline are committed together. A failed run insertion rolls back the task.
+Notification happens only after commit. This does not imply a worker is online
+or that cloning has completed.
+
+The Python global/workspace task-creation handlers and their unused routing
+helpers are removed. Clients must send typed top-level Git fields, not arbitrary
+metadata. They must select an authorized workspace; there is no implicit global
+home-directory task. Trusted GitHub/Forgejo post-clone continuation remains owned
+by native completion/admission, with provenance checks and duplicate prevention.
+A user-created clone cannot inject `post_clone_task` or claim trusted provenance.
+The legacy worker follow-up suppression route is replaced by rejecting those
+untrusted metadata claims.
+
+Tests verify metadata against the existing worker clone contract, queued run
+persistence and timeout, invalid inputs, and rollback. These admission tests do
+not execute Git or prove access to a private repository. Python
+`persistent_worker_pool` still serves other producers until they are migrated.

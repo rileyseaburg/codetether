@@ -61,6 +61,8 @@ pub(super) fn prepare(
             "worker_personality",
             "deadline_seconds",
             "notify_email",
+            "git_url",
+            "git_branch",
         ]
         .contains(&key.as_str())
     }) {
@@ -93,6 +95,7 @@ pub(super) fn prepare(
         super::execution_create::notification_email(&candidate).map_err(|_| ())?;
         metadata.insert("notify_email".into(), value.clone());
     }
+    super::execution_clone::enrich(body, agent, workspace, &mut metadata)?;
     for key in ["tenant_id", "user_id"] {
         if let Some(value) = user.get(key) {
             metadata.insert(key.into(), value.clone());

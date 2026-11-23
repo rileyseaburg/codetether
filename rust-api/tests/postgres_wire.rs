@@ -3476,6 +3476,22 @@ fn exercise_conversation_runtime(
         assert_eq!(client.post_json("/v1/agent/workspaces/w1/tasks",body).unwrap().status,422);
     }
     assert_eq!(client.post_json("/v1/agent/workspaces/w1/tasks?workspace_id=w2",br#"{"title":"Query","prompt":"No"}"#).unwrap().status,422);
+    let cloned=client.post_json("/v1/agent/workspaces/w1/tasks",br#"{"title":"Typed clone","prompt":"Clone repository","agent_type":"clone_repo","git_url":"https://forge.test/owner/repo.git","git_branch":"feature/test"}"#).unwrap();
+    assert_eq!(cloned.status,201,"{}",String::from_utf8_lossy(&cloned.body));
+    let codetether_api::json::Value::Object(cloned)=codetether_api::json::parse(std::str::from_utf8(&cloned.body).unwrap()).unwrap() else {panic!()};
+    let codetether_api::json::Value::Object(clone_task)=&cloned["task"] else {panic!()};
+    let codetether_api::json::Value::String(clone_id)=&clone_task["id"] else {panic!()};
+    assert_eq!(heartbeat_probe.query("SELECT t.tenant_id,t.workspace_id,t.metadata->>'git_url',t.metadata->>'git_branch',r.status,extract(epoch FROM r.deadline_at-r.created_at)::bigint::text FROM tasks t JOIN task_runs r ON r.task_id=t.id AND r.tenant_id=t.tenant_id WHERE t.id=$1",&[Some(clone_id)]).unwrap().rows,vec![vec![Some("t1".into()),Some("w1".into()),Some("https://forge.test/owner/repo.git".into()),Some("feature/test".into()),Some("queued".into()),Some("604800".into())]]);
+    assert_eq!(heartbeat_probe.query("SELECT (metadata->'required_capabilities' @> '[\"persistent\",\"git-clone\"]'::jsonb)::text FROM tasks WHERE id=$1",&[Some(clone_id)]).unwrap().rows,vec![vec![Some("true".into())]]);
+    assert_eq!(heartbeat_probe.query("SELECT metadata->>'workspace_id' FROM tasks WHERE id=$1",&[Some(clone_id)]).unwrap().rows,vec![vec![Some("w1".into())]]);
+    assert_eq!(heartbeat_probe.query("SELECT t.dispatch_mode,r.dispatch_mode,r.task_timeout_seconds::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(clone_id)]).unwrap().rows,vec![vec![Some("fire_and_forget".into()),Some("fire_and_forget".into()),Some("604800".into())]]);
+    for body in [br#"{"title":"Bad clone","prompt":"No","agent_type":"clone_repo"}"#.as_slice(),br#"{"title":"Bad clone","prompt":"No","agent_type":"clone_repo","git_url":"https://secret@forge.test/owner/repo"}"#,br#"{"title":"Bad clone","prompt":"No","git_url":"https://forge.test/owner/repo"}"#] {
+        assert_eq!(client.post_json("/v1/agent/workspaces/w1/tasks",body).unwrap().status,422);
+    }
+    heartbeat_probe.batch("CREATE FUNCTION reject_clone_run() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF EXISTS(SELECT 1 FROM tasks WHERE id=NEW.task_id AND title='Clone rollback') THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_clone_run BEFORE INSERT ON task_runs FOR EACH ROW EXECUTE FUNCTION reject_clone_run();").unwrap();
+    assert_eq!(client.post_json("/v1/agent/workspaces/w1/tasks",br#"{"title":"Clone rollback","prompt":"Clone","agent_type":"clone_repo","git_url":"https://forge.test/owner/repo"}"#).unwrap().status,503);
+    assert_eq!(heartbeat_probe.query("SELECT count(*)::text FROM tasks WHERE title='Clone rollback'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    heartbeat_probe.batch("DROP TRIGGER reject_clone_run ON task_runs; DROP FUNCTION reject_clone_run();").unwrap();
     let mut delivered = String::new();
     loop {
         let mut line = String::new();

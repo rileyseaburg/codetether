@@ -7,9 +7,7 @@ os.environ.setdefault(
     'DATABASE_URL', 'postgresql://test:test@localhost:5432/test'
 )
 
-import pytest
 
-from a2a_server import monitor_api
 from a2a_server.task_metadata_trust import (
     RESERVED_KEYS,
     sanitize_external_metadata,
@@ -69,28 +67,3 @@ def test_mcp_tool_metadata_is_sanitized():
     base.update(cleaned)
     assert base['source'] == 'create_task'
     assert RESERVED_KEYS.isdisjoint(base)
-
-
-class _Bridge:
-    def __init__(self):
-        self.metadata = None
-
-    async def create_task(self, **kwargs):
-        self.metadata = kwargs['metadata']
-        return {'id': 'task-1', 'status': 'pending'}
-
-
-@pytest.mark.asyncio
-async def test_public_task_route_cannot_forge_github_app(monkeypatch):
-    bridge = _Bridge()
-    monkeypatch.setattr(monitor_api, 'get_agent_bridge', lambda: bridge)
-    await monitor_api.create_global_task(
-        monitor_api.AgentTaskCreate(
-            title='Chat: hi',
-            prompt='hello',
-            agent_type='general',
-            metadata=FORGED,
-        )
-    )
-    assert bridge.metadata.get('source') != 'github-app'
-    assert RESERVED_KEYS.isdisjoint(bridge.metadata)
