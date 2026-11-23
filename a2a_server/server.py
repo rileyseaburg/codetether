@@ -64,7 +64,6 @@ from .tenant_middleware import TenantContextMiddleware
 from .policy_middleware import PolicyAuthorizationMiddleware
 from .tenant_api import router as tenant_router
 from .billing_api import router as billing_router
-from .billing_webhooks import billing_webhook_router
 from .user_auth import router as user_auth_router
 from .ralph_api import ralph_router
 from .okr_api import okr_router
@@ -474,30 +473,15 @@ class A2AServer:
             except Exception:
                 pass
 
-        # Start conversion tracker + marketing loop
+        # Start marketing loop
         @self.app.on_event('startup')
-        async def start_conversion_and_orchestration():
-            try:
-                from .conversion_tracker import start_conversion_tracker
-
-                await start_conversion_tracker()
-            except Exception as e:
-                logger.warning(f'Failed to start conversion tracker: {e}')
+        async def start_marketing_loop():
             try:
                 from .marketing_loop import ensure_marketing_loop
 
                 await ensure_marketing_loop()
             except Exception as e:
                 logger.warning(f'Failed to ensure marketing loop: {e}')
-
-        @self.app.on_event('shutdown')
-        async def stop_conversion_and_orchestration():
-            try:
-                from .conversion_tracker import stop_conversion_tracker
-
-                await stop_conversion_tracker()
-            except Exception:
-                pass
 
         @self.app.on_event('startup')
         async def start_github_app_terminal_reconciler():
@@ -623,9 +607,6 @@ class A2AServer:
 
         # Include billing API routes for subscription management
         self.app.include_router(billing_router)
-
-        # Include billing webhook routes for Stripe
-        self.app.include_router(billing_webhook_router)
 
         # Include GitHub App webhook + Git credential broker routes
         if (

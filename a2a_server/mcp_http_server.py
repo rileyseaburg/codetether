@@ -93,15 +93,6 @@ except ImportError:
     enqueue_task = None
     get_task_queue = None
 
-# Import billing webhook router for Stripe
-try:
-    from .billing_webhooks import billing_webhook_router
-
-    BILLING_WEBHOOKS_AVAILABLE = True
-except ImportError:
-    BILLING_WEBHOOKS_AVAILABLE = False
-    billing_webhook_router = None
-
 # Import automation API router for Zapier/n8n/Make integrations
 try:
     from .automation_api import router as automation_router
@@ -167,10 +158,6 @@ class MCPHTTPServer:
         # Include OAuth 2.1 provider for MCP protocol compliance
         if OAUTH_AVAILABLE and oauth_router:
             self.app.include_router(oauth_router)
-
-        # Include Billing Webhooks router for Stripe
-        if BILLING_WEBHOOKS_AVAILABLE and billing_webhook_router:
-            self.app.include_router(billing_webhook_router)
 
         # Include Automation API router for Zapier/n8n/Make
         if AUTOMATION_API_AVAILABLE and automation_router:

@@ -136,6 +136,7 @@ impl Application {
                 let scaling=match optional("CODETETHER_BILLING_SCALING_ENABLED")?.as_deref(){None|Some("false")=>false,Some("true")=>true,_=>return Err("CODETETHER_BILLING_SCALING_ENABLED must be true or false".into())};
                 let integer=|key:&str,default:u64,min:u64,max:u64|->Result<u64,String>{let value=optional(key)?.map(|s|s.parse::<u64>()).transpose().map_err(|_|format!("invalid {key}"))?.unwrap_or(default);if value<min || value>max{return Err(format!("{key} must be {min}..{max}"));}Ok(value)};
                 let conversions=match optional("CODETETHER_BILLING_CONVERSIONS_ENABLED")?.as_deref(){None|Some("true")=>true,Some("false")=>false,_=>return Err("CODETETHER_BILLING_CONVERSIONS_ENABLED must be true or false".into())};
+                let conversions=conversions && codetether_api::postgres::conversion_record::enabled();
                 Some(Billing {marketing:if conversions{Some(gateway("CODETETHER_MARKETING_GATEWAY")?)}else{None},token:path,stripe:gateway("CODETETHER_STRIPE_GATEWAY")?,cluster:if scaling{Some(gateway("CODETETHER_KUBE_GATEWAY")?)}else{None},options:codetether_api::postgres::billing_worker::Options {
                     interval:std::time::Duration::from_secs(integer("CODETETHER_BILLING_INTERVAL_SECONDS",5,1,86400)?),
                     initial_delay:std::time::Duration::from_secs(integer("CODETETHER_BILLING_INITIAL_DELAY_SECONDS",0,0,86400)?),

@@ -11,6 +11,26 @@ use crate::{
     timestamp::Timestamp,
 };
 
+/// Retain the legacy opt-out for automatic billing conversions.
+pub fn enabled() -> bool {
+    enabled_value(std::env::var("CONVERSION_TRACKING_ENABLED").ok().as_deref())
+}
+fn enabled_value(value: Option<&str>) -> bool {
+    value.is_none_or(|v| v.eq_ignore_ascii_case("true"))
+}
+#[cfg(test)]
+mod enable_tests {
+    #[test]
+    fn legacy_conversion_opt_out() {
+        for value in [None, Some("true"), Some("TRUE")] {
+            assert!(super::enabled_value(value));
+        }
+        for value in [Some("false"), Some("0"), Some("")] {
+            assert!(!super::enabled_value(value));
+        }
+    }
+}
+
 pub struct Event {
     pub event_type: String,
     pub email: Option<String>,

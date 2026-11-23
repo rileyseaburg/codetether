@@ -1822,7 +1822,7 @@ stable event ID. The Python orchestrator, startup hooks, and its last direct
 snapshot helper are now removed. An authenticated event producer still needs to
 be connected to the native dispatcher for automatic event-driven marketing.
 
-`postgres::user_subscription` starts the consumer subscription webhook migration.
+`postgres::user_subscription` implements consumer subscription webhook storage.
 It accepts only already verified subscription-created/updated/deleted events and
 atomically records the Stripe receipt, applies the existing price-to-tier mapping
 and usage reset function, and stores the subscription conversion. Duplicate event
@@ -1834,9 +1834,10 @@ waits for a committed conversion rather than running within the billing write.
 The parser preserves first-item price selection, reads item-level billing periods
 introduced by [Stripe's Basil change](https://docs.stripe.com/changelog/basil/2025-03-31/deprecate-subscription-current-period-start-and-end),
 and falls back to legacy subscription-level periods. This is an internal storage
-primitive, not an authenticated webhook endpoint. Signature verification, stale
-or out-of-order event handling, checkout retrieval and producer wiring remain
-before the Python billing hooks can be removed.
+primitive called by the authenticated inbox worker below. Signature verification,
+checkout retrieval, and producer wiring now run in Rust. Subscription snapshots
+are applied in processing order; reconciliation of out-of-order Stripe events
+remains a limitation.
 
 `identity::stripe::Verifier` authenticates raw webhook bytes using Stripe's v1
 HMAC-SHA-256 scheme, trusted endpoint secrets (including rotation), and a
@@ -1863,8 +1864,8 @@ the endpoint secret authenticates it.
 rotation. A 200 means durable receipt, not completed billing changes. The worker
 configuration below enables tenant, user, invoice, and checkout processing.
 Secrets must be supplied by the deployment;
-this route does not fetch them from Vault. The Python billing webhook remains
-until processing has moved over.
+this route does not fetch them from Vault. The Python billing webhook is removed;
+deployments must route this endpoint to the native listener.
 
 `postgres::stripe_processing::process_user` processes the user-billing stage of
 an authenticated inbox event. It locks the inbox row, applies subscription and
@@ -2006,8 +2007,13 @@ and immediately before sends, and uses durable per-target delivery receipts.
 Already attempted deliveries are not resent automatically. Unknown outcomes halt
 the worker and expose the conversion ID through `conversion_halted`;
 `conversions_delivered` reports acknowledged deliveries. Forwarding can be disabled
-independently of inbox processing. Conversion-triggered event-rule delivery still
-needs to be connected before removing the remaining Python conversion hooks.
+independently of inbox processing. The superseded Python webhook router, user
+webhook handlers, conversion tracker, and their startup hooks are removed. Route
+`/v1/webhooks/stripe` to the native listener and enable its inbox and billing worker.
+Checkout creation and billing portal endpoints still reside in Python.
+`CONVERSION_TRACKING_ENABLED=false` retains the legacy opt-out: automatic billing
+conversion recording and the worker conversion pass are disabled. The newer
+`CODETETHER_BILLING_CONVERSIONS_ENABLED=false` disables only the worker pass.
 
 `rule_dispatch::dispatch_event_once` adds durable source/event/rule identity for
 trusted event producers (migration 060). The source must be authenticated by

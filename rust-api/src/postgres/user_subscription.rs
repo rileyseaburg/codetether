@@ -208,7 +208,7 @@ pub(super) fn apply_in_transaction(
     let user_id = text(user, "id")?.ok_or(Error::Unavailable)?;
     one(conn,"SELECT jsonb_build_object('sync',sync_user_tier_from_stripe($1,$2,$3,$4,$5,$6::timestamptz,$7::timestamptz))",&[Some(user_id),Some(&event.customer),event.subscription.as_deref(),event.price.as_deref(),Some(&event.status),event.start.as_deref(),event.end.as_deref()])?.ok_or(Error::Unavailable)?;
     one(conn,"WITH changed AS (UPDATE stripe_events SET user_id=$2 WHERE event_id=$1 RETURNING event_id) SELECT to_jsonb(changed) FROM changed",&[Some(&event.id),Some(user_id)])?.ok_or(Error::Unavailable)?;
-    let conversion_id = if event.kind != "customer.subscription.deleted" {
+    let conversion_id = if event.kind != "customer.subscription.deleted" && super::conversion_record::enabled() {
         let digest: String = crate::hash::sha256(event.id.as_bytes())
             .iter()
             .map(|b| format!("{b:02x}"))
