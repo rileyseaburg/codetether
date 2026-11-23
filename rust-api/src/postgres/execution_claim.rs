@@ -77,6 +77,9 @@ pub fn claim(
             )?
             .ok_or(Error::Forbidden)?;
             if status!="running" && one(&mut connection,"SELECT jsonb_build_object('paused',true) FROM workspace_watch_controls WHERE workspace_id=$1 AND tenant_id=$2 AND NOT enabled",&[Some(id),Some(&worker.tenant)])?.is_some(){return Err(Error::Conflict);}
+            if status != "running" {
+                super::knative_cleanup::check_new_work(&mut connection, &worker.tenant, id)?;
+            }
             text(&bound, "worker_id")? == Some(worker.id.as_str())
         } else {
             true

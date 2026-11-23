@@ -3370,3 +3370,13 @@ The future executor must recheck eligibility immediately before external
 operations, enforce the block in other execution entry points, and reconcile
 uncertain attempts before the Python collector can be removed. The idle cutoff
 is supplied by trusted scheduler code; there is no public cleanup endpoint.
+
+The cleanup admission block now also covers native workspace task creation and
+new worker claims. Both check for unfinished cleanup after locking the workspace
+row; pending-task discovery omits those workspaces too. This is intentionally
+workspace-wide because older tasks may lack a session identifier. Completion
+restores discovery and admission. Already-running lease renewal is preserved;
+cleanup admission rejects running tasks, and its eventual executor must still
+recheck eligibility before deletion. This does not yet cover direct interactive
+session execution or every legacy Python entry point, so GC cutover remains
+unfinished.

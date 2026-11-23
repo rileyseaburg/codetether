@@ -108,6 +108,7 @@ pub(super) fn create_in_transaction(
         ],
     )?
     .ok_or(Error::Forbidden)?;
+    super::knative_cleanup::check_new_work(connection, workspace.tenant_id(), workspace.id())?;
     let timestamp = now.isoformat();
     let created = one(
         connection,

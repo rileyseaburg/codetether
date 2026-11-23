@@ -12823,6 +12823,16 @@ fn exercise_agent_trigger_queue<A>(db:&Database,runtime:&codetether_api::postgre
     assert_eq!(watch("start","POST",r#"{"interval":7}"#).status,200);
     let status=watch("status","GET","");assert_eq!(status.status,200);
     let Value::Object(status)=json::parse(std::str::from_utf8(&status.body).unwrap()).unwrap() else{panic!()};assert_eq!(status["watch_mode"],Value::Bool(true));assert_eq!(status["interval"],Value::from(7_u64));
+    // An externally queued task must not bypass a cleanup admitted earlier.
+    c.batch("INSERT INTO knative_cleanup_operations(tenant_id,workspace_id,session_id,operation_key,namespace,service_uid,trigger_uid) VALUES('t1','trigger-admit-workspace','older-session','cleanup-test','workers','u1','u2')").unwrap();
+    let Value::Object(blocked)=worker_pending::read(&runtime.database,&worker,now).unwrap() else {panic!()};
+    assert_eq!(blocked["tasks"],Value::Array(vec![]));
+    assert_eq!(execution_claim::claim(&runtime.database,&worker,task,60,now),Err(execution_claim::Error::Conflict));
+    request.headers.last_mut().unwrap().value=b"queue-during-cleanup".to_vec();
+    assert_eq!(agent_trigger_queue::handle(runtime,&request,identity,now).status,409);
+    assert_eq!(c.query("SELECT count(*)::text FROM agent_trigger_operations WHERE operation_key='queue-during-cleanup'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    request.headers.last_mut().unwrap().value=b"queue-trigger".to_vec();
+    c.batch("UPDATE knative_cleanup_operations SET phase='completed' WHERE operation_key='cleanup-test'").unwrap();
     let pending=worker_pending::read(&runtime.database,&worker,now).unwrap();
     let Value::Object(pending)=pending else{panic!()};let Value::Array(tasks)=&pending["tasks"] else{panic!()};
     assert!(tasks.iter().any(|v|matches!(v,Value::Object(t) if t.get("id")==Some(&Value::String(task.clone())))),"pending={tasks:?}; row={:?}",c.query("SELECT metadata::text,status,worker_id FROM tasks WHERE id=$1",&[Some(task)]).unwrap().rows);
@@ -12844,6 +12854,7 @@ fn exercise_agent_trigger_queue<A>(db:&Database,runtime:&codetether_api::postgre
     let followup=Request{method:"POST".into(),target:"/v1/agent/workspaces/trigger-admit-workspace/message".into(),headers:vec![Header{name:"content-type".into(),value:b"application/json".to_vec()}],body:br#"{"message":"Remote followup"}"#.to_vec(),trailers:vec![]};
     let sent=codetether_api::postgres::workspace_message::handle(&followup,&mut endpoint,&runtime.database,now);assert_eq!(sent.status,200,"{}",String::from_utf8_lossy(&sent.body));
     assert_eq!(c.query("SELECT count(*)::text FROM session_messages WHERE session_id=$1 AND content='Remote followup'",&[Some(task)]).unwrap().rows,vec![vec![Some("1".into())]]);
+    c.batch("DELETE FROM knative_cleanup_operations WHERE operation_key='cleanup-test'").unwrap();
     c.batch("UPDATE workspaces SET worker_id=NULL WHERE id='trigger-admit-workspace'; DELETE FROM workers WHERE worker_id='trigger-queue-worker'").unwrap();
 }
 

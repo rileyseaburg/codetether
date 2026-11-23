@@ -143,3 +143,16 @@ pub fn mark_uncertain(config: &Config, s: Scope<'_>) -> Result<(), Error> {
     }
     Ok(())
 }
+
+/// Called only after the caller locks the authoritative workspace row. Blocks
+/// new work throughout a workspace because legacy tasks may omit session IDs.
+pub(super) fn check_new_work(
+    c: &mut super::Session,
+    tenant: &str,
+    workspace: &str,
+) -> Result<(), Error> {
+    if one(c, "SELECT jsonb_build_object('blocked',true) FROM knative_cleanup_operations WHERE tenant_id=$1 AND workspace_id=$2 AND phase<>'completed' LIMIT 1", &[Some(tenant),Some(workspace)])?.is_some() {
+        return Err(Error::Conflict);
+    }
+    Ok(())
+}
