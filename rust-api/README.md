@@ -2890,3 +2890,26 @@ PostgreSQL tests cover durable insert, exact and concurrent replay, persona
 conflicts, crossed SPIFFE/subject identities, forged provenance, changed tenant
 mapping, and unmapped realms. The Python repository remains in use until the
 native provisioning endpoint calls this writer and completes receipt publication.
+
+### Native Forgejo identity receipt publication
+
+`agent_identity::forgejo::publish` implements the existing CodeTether Forgejo
+SPIFFE bridge contract: `POST /api/v1/spiffe/identities`. The caller supplies an
+authenticated local gateway client configured with the dedicated Forgejo token
+(`with_token`); upstream TLS and credential handling remain at the gateway.
+Only the defined identity receipt fields are serialized. Unrelated fields from
+a larger internal record cannot leak into the request.
+
+Both 200 (replay) and 201 (creation) require a positive signed-64-bit-range integer
+`id`. Booleans, strings, fractional numbers, zero, negative values, and malformed
+responses are rejected. A 409 reports an immutable receipt conflict. Other
+statuses and transport failures are errors, with no automatic POST retry.
+The returned ID is an acknowledgment under the bridge's existing contract;
+there is no independent read-back endpoint assumed here.
+
+The enclosing provisioner must commit the binding and record the publication
+attempt before calling, then store the acknowledged ID durably. Tests verify
+the exact endpoint, token authentication scheme, receipt-field projection,
+creation/replay acknowledgment, conflict handling, malformed IDs, and denied
+requests. Python publication remains until the native endpoint orchestrates
+all steps and its recovery behavior is verified.
