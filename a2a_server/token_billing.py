@@ -318,44 +318,6 @@ class TokenBillingService:
     # Model Pricing Management
     # =========================================================================
 
-    async def get_model_pricing(
-        self,
-        provider: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
-        """Get all active model pricing, optionally filtered by provider."""
-        pool = await get_pool()
-        if not pool:
-            return []
-
-        try:
-            async with pool.acquire() as conn:
-                if provider:
-                    rows = await conn.fetch(
-                        'SELECT * FROM model_pricing WHERE is_active = TRUE AND provider = $1 ORDER BY provider, model',
-                        provider,
-                    )
-                else:
-                    rows = await conn.fetch(
-                        'SELECT * FROM model_pricing WHERE is_active = TRUE ORDER BY provider, model'
-                    )
-
-            return [
-                {
-                    'id': row['id'],
-                    'provider': row['provider'],
-                    'model': row['model'],
-                    'input_cost_per_m': float(row['input_cost_per_m']),
-                    'output_cost_per_m': float(row['output_cost_per_m']),
-                    'cache_read_cost_per_m': float(row['cache_read_cost_per_m'] or 0),
-                    'cache_write_cost_per_m': float(row['cache_write_cost_per_m'] or 0),
-                    'reasoning_cost_per_m': float(row['reasoning_cost_per_m']) if row['reasoning_cost_per_m'] else None,
-                }
-                for row in rows
-            ]
-
-        except Exception as e:
-            logger.error(f'Failed to get model pricing: {e}')
-            return []
 
     async def upsert_model_pricing(
         self,

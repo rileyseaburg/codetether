@@ -8208,6 +8208,26 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
     assert_eq!(values.rows[0], vec![None,None,Some("0.00".into())]);
     let values = connection.query("SELECT monthly_spend_limit_cents::text,monthly_spend_alert_cents::text,token_markup_percent::text FROM tenants WHERE id='t2'", &[]).unwrap();
     assert_eq!(values.rows[0], vec![None,None,Some("0.00".into())]);
+    connection.batch("INSERT INTO model_pricing(provider,model,input_cost_per_m,output_cost_per_m,cache_read_cost_per_m,cache_write_cost_per_m,reasoning_cost_per_m,is_active) VALUES ('pricing-test','b',1.23,4.56,NULL,NULL,NULL,TRUE),('pricing-test','a',1,2,0,0,0,TRUE),('pricing-test','hidden',9,9,9,9,9,FALSE)").unwrap();
+    let prices = read("/v1/token-billing/pricing?provider=pricing-test");
+    assert_eq!(prices.len(), 2);
+    let Value::Object(first) = &prices[0] else { panic!() };
+    let Value::Object(second) = &prices[1] else { panic!() };
+    assert_eq!(first["model"], Value::String("a".into()));
+    assert_eq!(json::encode(&first["reasoning_cost_per_m"]).parse::<f64>().unwrap(), 0.0);
+    assert_eq!(second["reasoning_cost_per_m"], Value::Null);
+    assert_eq!(json::encode(&second["input_cost_per_m"]).parse::<f64>().unwrap(), 1.23);
+    assert_eq!(json::encode(&second["cache_read_cost_per_m"]).parse::<f64>().unwrap(), 0.0);
+    assert!(read("/v1/token-billing/pricing?provider=nonexistent-pricing-test").is_empty());
+    assert!(read("/v1/token-billing/pricing").len() >= 2);
+    assert_eq!(read("/v1/token-billing/pricing?provider="), read("/v1/token-billing/pricing"));
+    for query in ["provider=a&provider=b", "provider=%00", "unexpected=x"] {
+        assert_eq!(runtime.handle(&request(&format!("/v1/token-billing/pricing?{query}")),now).unwrap().status, 422);
+    }
+    let mut anonymous = request("/v1/token-billing/pricing");
+    anonymous.headers.clear();
+    assert_eq!(runtime.handle(&anonymous,now).unwrap().status, 401);
+    connection.batch("DELETE FROM model_pricing WHERE provider='pricing-test'").unwrap();
     let breakdown = read("/v1/finops/cost-breakdown");
     assert_eq!(breakdown.len(), 1);
     let Value::Object(row) = &breakdown[0] else {

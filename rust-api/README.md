@@ -1178,3 +1178,12 @@ and markup from 0 through 100 percent. Omitted limits clear the settings and
 omitted markup resets to zero. Markup is stored with the existing PostgreSQL
 numeric precision. Invalid requests return 422; database failures return 503.
 The Python route, request model, and service method are removed.
+
+`GET /v1/token-billing/pricing` is native, retaining the existing middleware's
+`billing:read` requirement. It lists active prices, ordered by provider/model,
+with optional `provider` filtering; an empty filter lists all providers.
+Decimal prices are returned directly from PostgreSQL. A zero reasoning-token
+price stays zero, while null continues to mean the output price applies.
+Malformed filters return 422 and database errors return 503. The Python listing
+route, response model, and service method are removed; pricing writes remain
+pending migration.

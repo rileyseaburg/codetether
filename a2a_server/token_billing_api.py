@@ -6,9 +6,9 @@ and model pricing administration.
 """
 
 import logging
-from typing import List, Optional
+from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .keycloak_auth import require_auth, UserSession
@@ -43,17 +43,6 @@ class AddCreditsRequest(BaseModel):
 
 class AddCreditsResponse(BaseModel):
     new_balance_dollars: float
-
-
-class ModelPricingResponse(BaseModel):
-    id: int
-    provider: str
-    model: str
-    input_cost_per_m: float
-    output_cost_per_m: float
-    cache_read_cost_per_m: float
-    cache_write_cost_per_m: float
-    reasoning_cost_per_m: Optional[float]
 
 
 class UpsertModelPricingRequest(BaseModel):
@@ -118,15 +107,6 @@ async def add_credits(
 # ========================================
 # Model Pricing Endpoints (admin)
 # ========================================
-
-
-@router.get('/pricing', response_model=List[ModelPricingResponse])
-async def list_model_pricing(
-    provider: Optional[str] = Query(None, description='Filter by provider'),
-    billing: TokenBillingService = Depends(get_token_billing_service),
-):
-    """List all active model pricing. Public endpoint for transparency."""
-    return await billing.get_model_pricing(provider)
 
 
 @router.put('/pricing')
