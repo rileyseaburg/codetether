@@ -49,8 +49,14 @@ pub fn tick<P: Publisher>(
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
     one(&mut c,"SELECT jsonb_build_object('id',id) FROM workspaces WHERE id=$1 AND tenant_id=$2 AND path=$3 FOR SHARE",&[Some(workspace.id()),Some(workspace.tenant_id()),Some(workspace.path())])?.ok_or(Error::Forbidden)?;
-    let raw=one(&mut c,"SELECT CASE WHEN octet_length(to_jsonb(r)::text)>900000 THEN jsonb_build_object('oversized',true) ELSE to_jsonb(r) END FROM ralph_runs r WHERE id=$1 AND tenant_id=$2 AND workspace_id=$3 FOR UPDATE",&[Some(run_id),Some(workspace.tenant_id()),Some(workspace.id())])?.ok_or(Error::Forbidden)?;
     authorize()?;
+    let raw=one(&mut c,"SELECT CASE WHEN octet_length(to_jsonb(r)::text)>900000 THEN jsonb_build_object('oversized',true) ELSE to_jsonb(r) END FROM ralph_runs r WHERE id=$1 AND tenant_id=$2 AND workspace_id=$3 FOR UPDATE",&[Some(run_id),Some(workspace.tenant_id()),Some(workspace.id())])?;
+    let Some(raw)=raw else {
+        // A selected candidate can be deleted before its turn. Skip that stale
+        // candidate without treating it as revoked workspace authorization.
+        let exists=one(&mut c,"SELECT jsonb_build_object('exists',true) FROM ralph_runs WHERE id=$1",&[Some(run_id)])?.is_some();
+        return Err(if exists {Error::Forbidden} else {Error::Conflict});
+    };
     let run = ralph_runs::project(&raw, now).ok_or(Error::Invalid)?;
     let Some(Value::Array(results)) = run.get("story_results") else {
         return Err(Error::Invalid);

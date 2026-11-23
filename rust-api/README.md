@@ -5501,3 +5501,17 @@ returns 200 (`recovery_complete`); this means reconciliation completed, not that
 the underlying development tasks have finished. Invalid run records report 503
 (`recovery_incomplete`) with a failure count. Inactive workers and dependency
 failures also return 503. Repeating recovery reuses recorded child tasks.
+
+`GET /v1/ralph/chat/sessions/{workspace_id}` now reads PRD chat sessions in
+Rust. The response retains the UI's `codebase_id` field while storage uses
+`workspace_id`. It requires `ralph:read` and current workspace read permission;
+viewers can list their own workspace's chats. Session records must belong to
+that workspace and tenant (legacy null-tenant sessions inherit workspace
+ownership). Orphaned and conflicting links are excluded before counting
+messages. Results use descending update time and ID, with `limit` defaulting to
+50 and restricted to 1–200. The Python listing endpoint is removed; PRD chat
+submission remains to be migrated.
+
+Ralph sweeps skip a candidate deleted since page selection; this no longer halts
+the workspace poller. A still-existing run with conflicting ownership continues
+to fail authorization.

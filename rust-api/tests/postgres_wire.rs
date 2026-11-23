@@ -7359,6 +7359,26 @@ fn exercise_executable_service(mode: &str) {
         assert_eq!(viewer.post_json("/v1/ralph/recover",b"").unwrap().status,403);
         let client=client.with_bearer(token("valid")).unwrap();
         assert_eq!(client.post_json("/v1/ralph/runs",b"{}").unwrap().status,422);
+        setup.batch("INSERT INTO tenants(id,realm_name) VALUES ('prd-foreign','prd-foreign'); INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('prd-other','Other','/prd-other','prd-foreign'),('prd-owned','Owned','/prd-owned','cron-tenant'); INSERT INTO sessions(id,workspace_id,tenant_id) VALUES ('prd-own','prd-owned','cron-tenant'),('prd-legacy','prd-owned',NULL),('prd-conflict','prd-owned','prd-foreign'),('prd-cross','prd-other','prd-foreign'); INSERT INTO session_messages(id,session_id,role,content) VALUES ('prd-message-a','prd-own','user','First'),('prd-message-b','prd-own','assistant','Second'),('prd-message-private','prd-conflict','user','Private'); INSERT INTO prd_chat_sessions(workspace_id,session_id,title,updated_at) VALUES ('prd-owned','prd-own','Owned','2026-01-02'),('prd-owned','prd-legacy','Legacy','2026-01-01'),('prd-owned','prd-conflict','Secret','2026-01-03'),('prd-owned','prd-cross','Wrong workspace','2026-01-04'),('prd-owned','prd-missing','Missing','2026-01-05')").unwrap();
+        let path="/v1/ralph/chat/sessions/prd-owned";
+        let listed=client.get_json(path).unwrap();assert_eq!(listed.status,200);
+        let Value::Object(body)=json::parse(std::str::from_utf8(&listed.body).unwrap()).unwrap()else{panic!()};
+        let Value::Array(sessions)=&body["sessions"]else{panic!()};assert_eq!(sessions.len(),2);
+        let Value::Object(first)=&sessions[0]else{panic!()};
+        assert_eq!(first["session_id"],Value::String("prd-own".into()));
+        assert_eq!(first["codebase_id"],Value::String("prd-owned".into()));
+        assert_eq!(first["message_count"],Value::from(2u64));
+        assert!(!String::from_utf8_lossy(&listed.body).contains("Secret"));
+        assert_eq!(viewer.get_json(path).unwrap().status,200);
+        assert_eq!(client.get_json("/v1/ralph/chat/sessions/prd-other").unwrap().status,403);
+        assert_eq!(client.get_json("/v1/ralph/chat/sessions/missing").unwrap().status,403);
+        for query in ["limit=0","limit=201","limit=1&limit=2","extra=1"]{assert_eq!(client.get_json(&format!("{path}?{query}")).unwrap().status,422);}
+        let limited=client.get_json(&format!("{path}?limit=1")).unwrap();assert_eq!(limited.status,200);assert!(!String::from_utf8_lossy(&limited.body).contains("Legacy"));
+        assert_eq!(client.post_json(path,b"").unwrap().status,405);
+        setup.batch("UPDATE workspaces SET tenant_id='prd-foreign' WHERE id='prd-owned'").unwrap();
+        assert_eq!(client.get_json(path).unwrap().status,403);
+        setup.batch("UPDATE workspaces SET tenant_id='cron-tenant' WHERE id='prd-owned'; DELETE FROM prd_chat_sessions WHERE workspace_id='prd-owned'; DELETE FROM session_messages WHERE id LIKE 'prd-message-%'; DELETE FROM sessions WHERE id IN ('prd-own','prd-legacy','prd-conflict','prd-cross'); DELETE FROM workspaces WHERE id IN ('prd-other','prd-owned'); DELETE FROM tenants WHERE id='prd-foreign'").unwrap();
+
         assert_eq!(client.post_json("/v1/ralph/recover",b"{}").unwrap().status,422);
         assert_eq!(client.post_json("/v1/ralph/recover?extra=1",b"").unwrap().status,422);
         assert_eq!(client.get_json("/v1/ralph/recover").unwrap().status,405);
@@ -7377,14 +7397,14 @@ fn exercise_executable_service(mode: &str) {
         assert_eq!(incomplete.status,503);
         assert!(String::from_utf8_lossy(&incomplete.body).contains("recovery_incomplete"));
         assert_eq!(setup.query("SELECT status FROM ralph_runs WHERE id='ralph-foreign-recovery'",&[]).unwrap().rows[0][0].as_deref(),Some("pending"));
-        setup.batch("DELETE FROM ralph_runs WHERE id IN ('ralph-invalid-recovery','ralph-foreign-recovery'); DELETE FROM tenants WHERE id='ralph-recovery-foreign'").unwrap();
+        setup.batch("UPDATE ralph_runs SET status='cancelled' WHERE id='ralph-invalid-recovery'; DELETE FROM ralph_runs WHERE id='ralph-foreign-recovery'; DELETE FROM tenants WHERE id='ralph-recovery-foreign'").unwrap();
 
 
         setup.batch("CREATE FUNCTION fail_ralph_admit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER fail_ralph_admit AFTER INSERT ON ralph_runs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_ralph_admit()").unwrap();
         let failed=client.post_json("/v1/ralph/runs",payload).unwrap();
         assert_eq!(failed.status,503);
         let Value::Object(body)=json::parse(std::str::from_utf8(&failed.body).unwrap()).unwrap()else{panic!()};
-        assert_eq!(body["error"],Value::String("run_commit_unknown".into()));
+        assert_eq!(body.get("error"),Some(&Value::String("run_commit_unknown".into())),"{body:?}");
         let Value::String(id)=&body["run_id"]else{panic!()};
         assert_eq!(setup.query("SELECT count(*)::text FROM ralph_runs WHERE id=$1",&[Some(id)]).unwrap().rows[0][0].as_deref(),Some("0"));
         setup.batch("DROP TRIGGER fail_ralph_admit ON ralph_runs; DROP FUNCTION fail_ralph_admit()").unwrap();
@@ -18564,6 +18584,7 @@ fn exercise_ralph_tick<A>(db:&Database,runtime:&codetether_api::postgres::conver
  let done=call("native-ralph-tick").unwrap();assert!(done.created.is_empty());assert_eq!(done.run["status"],Value::String("completed".into()));
  assert!(call("native-ralph-tick").unwrap().created.is_empty());
  assert!(matches!(call("native-ralph-foreign"),Err(Error::Forbidden)));
+ assert!(matches!(call("native-ralph-deleted"),Err(Error::Conflict)));
  let calls=std::cell::Cell::new(0);
  assert!(matches!(ralph_tick::tick(config,routing,Request{workspace:&workspace,run_id:"native-ralph-rollback",now},&publish,||{calls.set(calls.get()+1);if calls.get()==1{Ok(())}else{Err(Error::Forbidden)}}),Err(Error::Forbidden)));
  assert_eq!(notifications.load(Ordering::SeqCst),2);
