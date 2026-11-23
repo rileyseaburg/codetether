@@ -103,9 +103,26 @@ pub fn handle(
             .map(|w| w.registration.id)
             .collect();
         let config = services.database;
-        let mut connection = config.connect()
-        .map_err(|_| ())?;
-        let result = connection.query("SELECT to_jsonb(worker_view) FROM (SELECT worker_id, name, capabilities, hostname, models, global_workspace_id, registered_at, last_seen, status FROM workers WHERE tenant_id=$1 AND ($2::text IS NULL OR worker_id=$2) ORDER BY worker_id LIMIT 4097) AS worker_view", &[Some(tenant), worker_id.as_deref()]).map_err(|_| ())?;
+        let mut connection = config.connect().map_err(|_| ())?;
+        // Apply visibility before transferring catalogs: stale rows can contain
+        // arbitrarily large historical model registrations.
+        let connected_json = json::encode(&Value::Array(
+            connected.iter().cloned().map(Value::String).collect(),
+        ));
+        let utc_now = crate::timestamp::ProtoTimestamp::from_stored(now).map_err(|_| ())?;
+        let result = connection
+            .query(
+                include_str!("../../sql/list_visible_workers.sql"),
+                &[
+                    Some(tenant),
+                    worker_id.as_deref(),
+                    Some(utc_now.as_str()),
+                    Some(&connected_json),
+                    Some(if filter.online { "true" } else { "false" }),
+                    Some(&filter.hours.to_string()),
+                ],
+            )
+            .map_err(|_| ())?;
         if result.transaction != Transaction::Idle
             || result.columns.len() != 1
             || !result.command.starts_with("SELECT ")
@@ -125,19 +142,6 @@ pub fn handle(
                 return Err(());
             };
             let is_connected = connected.contains(id);
-            let age = match row.get("last_seen") {
-                Some(Value::String(value)) => Timestamp::from_value(&Value::String(value.clone()))
-                    .ok()
-                    .map(|last| now.elapsed_utc_micros(&last)),
-                _ => None,
-            };
-            if !is_connected
-                && ((filter.online && !age.is_some_and(|age| age < 300_000_000))
-                    || (filter.hours > 0
-                        && !age.is_some_and(|age| age < i128::from(filter.hours) * 3_600_000_000)))
-            {
-                continue;
-            }
             let Some(Value::Array(models)) = row.get("models") else {
                 return Err(());
             };

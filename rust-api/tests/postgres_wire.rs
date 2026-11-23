@@ -2707,12 +2707,16 @@ fn exercise_conversation_runtime(
         401
     );
     db.connect().batch("UPDATE workers SET models='[\"Alpha Model\"]'::jsonb WHERE worker_id='listing-fresh'; INSERT INTO workers(worker_id,name,tenant_id,last_seen) VALUES ('listing-foreign','Foreign','t2','2026-01-03T00:00:00Z');").unwrap();
+    // A stale catalog larger than a PostgreSQL wire frame must be filtered
+    // in the database, before the native client tries to decode it.
+    db.connect().batch("UPDATE workers SET models=jsonb_build_array(repeat('x',9*1024*1024)) WHERE worker_id='listing-stale';").unwrap();
     let workers = client.get_json("/v1/agent/workers").unwrap();
     assert_eq!(workers.status, 200);
     let workers = String::from_utf8(workers.body).unwrap();
     assert!(workers.contains("listing-fresh"));
     assert!(!workers.contains("listing-stale"));
     assert!(!workers.contains("listing-foreign"));
+    db.connect().batch("UPDATE workers SET models='[]'::jsonb WHERE worker_id='listing-stale';").unwrap();
     let all = client
         .get_json("/v1/agent/workers?exclude_offline_hours=0")
         .unwrap();
@@ -2722,6 +2726,7 @@ fn exercise_conversation_runtime(
             .unwrap()
             .contains("listing-stale")
     );
+    assert_eq!(client.get_json("/v1/agent/workers?exclude_offline_hours=4294967295").unwrap().status,200);
     let search = client
         .get_json("/v1/agent/workers?search=ALPHA%20MODEL&online_only=true")
         .unwrap();

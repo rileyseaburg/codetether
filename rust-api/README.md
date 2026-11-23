@@ -811,3 +811,11 @@ worker payloads. A database role with SELECT on `workers` and `workspaces` is
 sufficient. As with the native API, database connections require a Unix socket
 or loopback TCP; external PostgreSQL TLS is not yet supported. This replaces
 `scripts/check_worker_registry_size.py` and its asyncpg dependency.
+
+Worker discovery applies tenant, connection-presence, online-only, and age
+filters in PostgreSQL before loading model catalogs. A stale worker's large
+catalog therefore cannot break the default listing. Explicit detail lookups
+and `exclude_offline_hours=0` still include stale records; connected workers
+bypass age filters. Model-search filtering remains in Rust. The 4,096-row
+limit applies after database visibility filtering, and active or explicitly
+requested oversized catalogs remain subject to the native transport limits.
