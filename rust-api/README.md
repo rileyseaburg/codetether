@@ -1105,6 +1105,16 @@ At least one nonnegative, 32-bit cent limit is required; explicit zero is valid.
 Scope, period, and actions are checked against their supported values. Names
 are limited to 100 characters and request bodies to 16 KiB. A webhook URL is
 stored as configuration only; this endpoint does not make an outbound request.
-Invalid input returns 422 and storage failure returns 503. Policy evaluation
-and budget enforcement remain pending migration; Python configuration routes
-and methods have been removed.
+Invalid input returns 422 and storage failure returns 503. Request-time budget enforcement remains pending migration; Python configuration
+routes and methods have been removed.
+
+`POST /v1/finops/policies/evaluate` now evaluates active policies natively with
+`billing:write` and verified tenant scope. Daily, weekly, and monthly windows
+use UTC and exclude future usage; user/model/project filters and hard-before-soft
+precedence are retained. Limit comparisons use decimal arithmetic to avoid
+32-bit overflow. The returned breaches, evaluation timestamps, and breach alerts
+are committed together. A per-tenant row lock serializes evaluations before
+checking the existing one-hour alert deduplication window. Alert insertion
+failure rolls back evaluation timestamps as well. This operation reports policy
+actions; it does not execute webhooks or enforce request-time blocks. The Python
+evaluation endpoint, service method, and result model have been removed.

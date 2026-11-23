@@ -8479,4 +8479,52 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
     connection
         .batch("DELETE FROM budget_policies WHERE name='policy-test'")
         .unwrap();
+    connection.query("INSERT INTO token_usage(tenant_id,provider,model,project_id,cost_micro_cents,created_at) VALUES ('t1','evaluate-test','model','project-a',2000000,$1::timestamptz),('t2','evaluate-test','model','project-a',90000000,$1::timestamptz)",&[Some(&now.isoformat())]).unwrap();
+    connection.batch("INSERT INTO budget_policies(tenant_id,name,scope,scope_filter,period,soft_limit_cents,hard_limit_cents,action_on_hard,is_active) VALUES ('t1','eval-soft','tenant',NULL,'monthly',100,1000,'block',true),('t1','eval-hard','project','project-a','daily',100,200,'block',true),('t1','eval-large','tenant',NULL,'weekly',NULL,2147483647,'block',true),('t1','eval-off','tenant',NULL,'daily',NULL,1,'block',false),('t2','eval-foreign','tenant',NULL,'daily',NULL,1,'block',true)").unwrap();
+    let mut evaluate = request("/v1/finops/policies/evaluate");
+    evaluate.method = "POST".into();
+    for _ in 0..2 {
+        let response = runtime.handle(&evaluate, now).unwrap();
+        assert_eq!(
+            response.status,
+            200,
+            "{}",
+            String::from_utf8_lossy(&response.body)
+        );
+        let Value::Object(response) =
+            json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(response["breached_count"], Value::from(2_u64));
+    }
+    let alerts=connection.query("SELECT severity,actual_value::numeric(10,2)::text FROM cost_alerts WHERE title LIKE 'Budget policy \"eval-%' ORDER BY severity",&[]).unwrap();
+    assert_eq!(
+        alerts.rows,
+        vec![
+            vec![Some("critical".into()), Some("2.00".into())],
+            vec![Some("warning".into()), Some("2.00".into())]
+        ]
+    );
+    let evaluated=connection.query("SELECT COUNT(*)::text FROM budget_policies WHERE name LIKE 'eval-%' AND last_evaluated_at IS NOT NULL",&[]).unwrap();
+    assert_eq!(evaluated.rows[0][0].as_deref(), Some("3"));
+    // Expire deduplication records, then force an alert failure: timestamps must roll back.
+    connection.batch("UPDATE cost_alerts SET created_at=NOW()-INTERVAL '2 hours' WHERE title LIKE 'Budget policy \"eval-%'; UPDATE budget_policies SET last_evaluated_at=NULL WHERE name LIKE 'eval-%'; ALTER TABLE cost_alerts ADD CONSTRAINT reject_eval_test CHECK(title NOT LIKE 'Budget policy \"eval-%') NOT VALID").unwrap();
+    assert_eq!(runtime.handle(&evaluate, now).unwrap().status, 503);
+    let rolled=connection.query("SELECT COUNT(*)::text FROM budget_policies WHERE name LIKE 'eval-%' AND last_evaluated_at IS NOT NULL",&[]).unwrap();
+    assert_eq!(rolled.rows[0][0].as_deref(), Some("0"));
+    connection
+        .batch("ALTER TABLE cost_alerts DROP CONSTRAINT reject_eval_test")
+        .unwrap();
+    assert_eq!(runtime.handle(&evaluate, now).unwrap().status, 200);
+    let renewed = connection
+        .query(
+            "SELECT COUNT(*)::text FROM cost_alerts WHERE title LIKE 'Budget policy \"eval-%'",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(renewed.rows[0][0].as_deref(), Some("4"));
+    evaluate.headers.clear();
+    assert_eq!(runtime.handle(&evaluate, now).unwrap().status, 401);
+    connection.batch("DELETE FROM cost_alerts WHERE title LIKE 'Budget policy \"eval-%'; DELETE FROM budget_policies WHERE name LIKE 'eval-%'; DELETE FROM token_usage WHERE provider='evaluate-test'").unwrap();
 }

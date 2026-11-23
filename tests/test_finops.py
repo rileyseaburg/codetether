@@ -26,7 +26,6 @@ from a2a_server.finops import (
     CostAlert,
     CostAnomaly,
     FinOpsService,
-    BudgetPolicyResult,
     _stddev,
     get_finops_service,
 )
@@ -296,18 +295,6 @@ class TestDataClasses(unittest.TestCase):
             deviation_factor=3.0,
         )
         assert anomaly.deviation_factor == 3.0
-
-    def test_budget_policy_result(self):
-        result = BudgetPolicyResult(
-            policy_id=1,
-            policy_name='Cap',
-            breached_level='hard',
-            current_spend_cents=5100.0,
-            limit_cents=5000,
-            action='block',
-        )
-        assert result.breached_level == 'hard'
-
 
 if __name__ == '__main__':
     unittest.main()

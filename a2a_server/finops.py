@@ -46,17 +46,6 @@ class CostAlert:
 
 
 @dataclass
-class BudgetPolicyResult:
-    """Result of evaluating a budget policy."""
-    policy_id: int
-    policy_name: str
-    breached_level: str  # 'soft' or 'hard'
-    current_spend_cents: float
-    limit_cents: int
-    action: str
-
-
-@dataclass
 class CostAnomaly:
     """A detected cost anomaly."""
     anomaly_type: str  # 'rate_spike', 'volume_spike', 'new_model', 'cost_jump'
@@ -375,56 +364,6 @@ class FinOpsService:
 
         except Exception as e:
             logger.error(f'Anomaly detection error: {e}')
-            return []
-
-    # =========================================================================
-    # Budget Policy Management
-    # =========================================================================
-
-    async def evaluate_policies(
-        self,
-        tenant_id: str,
-    ) -> List[BudgetPolicyResult]:
-        """Evaluate all active budget policies for a tenant."""
-        pool = await get_pool()
-        if not pool:
-            return []
-
-        try:
-            async with pool.acquire() as conn:
-                rows = await conn.fetch(
-                    'SELECT * FROM evaluate_budget_policies($1)',
-                    tenant_id,
-                )
-
-                results = []
-                for row in rows:
-                    result = BudgetPolicyResult(
-                        policy_id=row['policy_id'],
-                        policy_name=row['policy_name'],
-                        breached_level=row['breached_level'],
-                        current_spend_cents=float(row['current_spend_cents']),
-                        limit_cents=row['limit_cents'],
-                        action=row['action'],
-                    )
-                    results.append(result)
-
-                    # Create alert for breaches
-                    await self._create_alert(
-                        conn, tenant_id,
-                        alert_type='budget_threshold',
-                        severity='critical' if result.breached_level == 'hard' else 'warning',
-                        title=f'Budget policy "{result.policy_name}" {result.breached_level} limit breached',
-                        message=f'Current spend: ${result.current_spend_cents / 100:.2f}, '
-                                f'limit: ${result.limit_cents / 100:.2f}.',
-                        threshold_value=result.limit_cents / 100,
-                        actual_value=result.current_spend_cents / 100,
-                    )
-
-                return results
-
-        except Exception as e:
-            logger.error(f'Policy evaluation error: {e}')
             return []
 
     # =========================================================================

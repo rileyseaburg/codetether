@@ -85,35 +85,6 @@ async def detect_anomalies(
 
 
 # ========================================
-# Budget Policies
-# ========================================
-
-
-@router.post('/policies/evaluate')
-async def evaluate_policies(
-    user: UserSession = Depends(require_auth),
-    finops: FinOpsService = Depends(get_finops_service),
-):
-    """Evaluate all active budget policies and return any breached ones."""
-    tenant_id = _get_tenant_id(user)
-    results = await finops.evaluate_policies(tenant_id)
-    return {
-        'breached_count': len(results),
-        'breaches': [
-            {
-                'policy_id': r.policy_id,
-                'policy_name': r.policy_name,
-                'level': r.breached_level,
-                'current_spend_dollars': r.current_spend_cents / 100,
-                'limit_dollars': r.limit_cents / 100,
-                'action': r.action,
-            }
-            for r in results
-        ],
-    }
-
-
-# ========================================
 # Budget Check (Public for UI)
 # ========================================
 
