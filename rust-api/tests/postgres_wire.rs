@@ -20917,5 +20917,47 @@ fn exercise_git_credential_http(db:&Database,config:&codetether_api::postgres::u
         assert!(result.headers.iter().any(|(k,v)|k.eq_ignore_ascii_case("cache-control") && v=="no-store"));
         server.join().unwrap();
     }
+    {
+        use codetether_api::postgres::git_credential_management;
+        c.batch("UPDATE workspaces SET git_url='https://forgejo.example/owner/repo.git' WHERE id='git-http-workspace'").unwrap();
+        let user=||{let (_,mut context)=auth()?;context.insert("auth_source".into(),Value::String("keycloak".into()));Ok(context)};
+        let denied=||{let (_,context)=auth()?;Ok(context)};
+        let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address=listener.local_addr().unwrap();
+        let key=Binding::new("git-http-tenant","git-http-workspace","https://forgejo.example/owner/repo.git").unwrap().key().to_owned();
+        let server=std::thread::spawn(move||{
+            for (method,suffix,status,body) in [
+                ("GET",format!("metadata/{key}"),200,r#"{"data":{"current_version":1}}"#),
+                ("POST",format!("data/{key}"),200,r#"{"data":{"version":2}}"#),
+                ("POST",format!("data/{key}"),400,r#"{"errors":["CAS mismatch"]}"#),
+                ("POST",format!("delete/{key}"),204,""),
+            ] {
+                let (mut socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let request=http::read_request(&mut BufReader::new(&mut socket)).unwrap();
+                assert_eq!(request.method,method);assert_eq!(request.target,format!("/v1/secret/{suffix}"));
+                if suffix.starts_with("data/") {
+                    let Value::Object(payload)=codetether_api::json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else{panic!()};
+                    let Value::Object(options)=&payload["options"] else{panic!()};assert_eq!(options["cas"],Value::from(1_u64));
+                    let Value::Object(data)=&payload["data"] else{panic!()};assert_eq!(data["tenant_id"],Value::String("git-http-tenant".into()));
+                }
+                write!(socket,"HTTP/1.1 {status} OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        let store=Store::new(LocalClient::new(address,Duration::from_secs(5)).unwrap(),"synthetic-vault-token".into(),"secret".into()).unwrap();
+        request.method="GET".into();request.body.clear();
+        assert_eq!(git_credential_management::handle(&request,services(),Some(&store),denied).status,403);
+        let version=git_credential_management::handle(&request,services(),Some(&store),user);assert_eq!(version.status,200);
+        assert_eq!(std::str::from_utf8(&version.body).unwrap(),r#"{"current_version":1}"#);
+        request.method="PUT".into();request.body=br#"{"token":"synthetic-managed-secret","expected_version":1}"#.to_vec();
+        let saved=git_credential_management::handle(&request,services(),Some(&store),user);assert_eq!(saved.status,200);
+        assert!(!String::from_utf8_lossy(&saved.body).contains("synthetic-managed-secret"));
+        assert_eq!(git_credential_management::handle(&request,services(),Some(&store),user).status,409);
+        request.body=br#"{"token":"synthetic-managed-secret"}"#.to_vec();
+        assert_eq!(git_credential_management::handle(&request,services(),Some(&store),user).status,422);
+        request.method="DELETE".into();request.body=br#"{"version":2}"#.to_vec();
+        let deleted=git_credential_management::handle(&request,services(),Some(&store),user);assert_eq!(deleted.status,200);
+        assert_eq!(std::str::from_utf8(&deleted.body).unwrap(),r#"{"deleted_version":2}"#);
+        server.join().unwrap();
+    }
     c.batch("DELETE FROM workspaces WHERE id='git-http-workspace'; DELETE FROM workers WHERE worker_id='git-http-worker'; DELETE FROM tenants WHERE id='git-http-tenant'").unwrap();
 }

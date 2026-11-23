@@ -8943,3 +8943,28 @@ while Vault is being read prevents delivery. Missing configuration returns 503;
 missing credentials return 404; expired credentials return 409. GitHub App
 minting, credential management APIs, and legacy credential import remain migration
 work, so the Python credential implementation remains for now.
+
+### Managing workspace Git tokens
+
+The same `/v1/agent/workspaces/{id}/git/credentials` resource provides management
+operations for authenticated Keycloak/self-service users with `codebases:write`.
+Workload and API-key identities cannot manage tokens through these operations.
+The workspace must belong to the user's current tenant and have a valid Git
+remote. Each operation rechecks the user, policy, workspace, and remote.
+
+- `GET` returns only `current_version` (zero if no Vault key exists). A version
+  number does not mean its token is live; deleted versions still have metadata.
+- `PUT` accepts `token`, optional `token_type` (`pat` or `oauth`, default `pat`),
+  optional `expires_at`, and required integer `expected_version`. Use zero to
+  create, or the observed current version to rotate. Success returns `version`;
+  stale-version conflicts return 409. The server binds the token to the current
+  workspace remote; clients cannot supply a different URL or Vault path.
+- `DELETE` accepts exactly `{"version":N}` for a positive version number and
+  soft-deletes only that version. It does not delete newer concurrent rotations.
+
+POST remains the worker-only credential delivery operation. All responses use
+`Cache-Control: no-store`; management responses never include a stored token.
+Uncertain writes or authority changes after mutation return 503 and require
+reconciliation through version metadata. No automatic write retry is performed.
+Use `CODETETHER_GIT_VAULT_FILE` for the dedicated Vault connection. Native GitHub
+App token minting and legacy unscoped credential import remain outstanding.

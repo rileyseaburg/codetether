@@ -211,6 +211,9 @@ impl<A: Authenticate> Runtime<A> {
         }
         if super::git_credential_http::route(path).is_some() {
             let store=super::vault_status::configured_store_for("CODETETHER_GIT_VAULT_FILE");
+            if request.method != "POST" {
+                return Some(super::git_credential_management::handle(request,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},store.as_ref(),||self.authentication.authenticate(request)?.verify()));
+            }
             return Some(super::git_credential_http::handle(request,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},store.as_ref(),now,|| {
                 let identity=self.authentication.authenticate(request)?;
                 let worker=worker_sync::IdentityVerifier::verify_worker(&identity).map_err(|e|match e {
