@@ -453,16 +453,6 @@ class A2AServer:
             except Exception:
                 pass
 
-        # Start marketing loop
-        @self.app.on_event('startup')
-        async def start_marketing_loop():
-            try:
-                from .marketing_loop import ensure_marketing_loop
-
-                await ensure_marketing_loop()
-            except Exception as e:
-                logger.warning(f'Failed to ensure marketing loop: {e}')
-
         @self.app.on_event('startup')
         async def start_github_app_terminal_reconciler():
             try:

@@ -2381,3 +2381,25 @@ workspace exclusion, and replay suppression. Together with the cycle, quota,
 worker, HTTP-action and status tests, this replaces the Python automation tests.
 No live advertising campaigns were launched during validation. Native automation
 still requires its explicit enable flag and gateway/service credentials.
+
+The strategist perpetual-loop bootstrap is now native. Set
+`CODETETHER_MARKETING_LOOP_WORKSPACE` to one of `CODETETHER_LOOP_WORKSPACES` to
+create `loop-marketing-strategist` before starting its workspace poller. This
+requires that poller's verified service identity and the accessible `marketer`
+profile. `MARKETING_LOOP_ENABLED=false` disables bootstrap; explicitly enabling
+it without a workspace is a startup configuration error. With no workspace and
+no enable flag, bootstrap is disabled.
+
+The existing interval, daily iteration and cost settings remain:
+`MARKETING_LOOP_INTERVAL_SECONDS=86400`, `MARKETING_LOOP_MAX_DAILY=2`, and
+`MARKETING_LOOP_COST_CEILING_CENTS=200`. Creation preserves the original strategy
+state and commits atomically with its audit entry. Existing matching loops are
+left unchanged, including paused, stopped and budget-exhausted states. Restarting
+the API does not override an operator pause or reopen an exhausted budget.
+A legacy unscoped loop or a loop bound to another workspace must be resolved
+before enabling bootstrap; it is never silently reassigned.
+
+The Python marketing-loop bootstrap and its superseded tests are removed.
+PostgreSQL/OPA integration verifies initial strategy and limits, repeated
+startup, cross-tenant denial, preservation of operator-controlled states, and
+rollback of loop creation when audit persistence fails.

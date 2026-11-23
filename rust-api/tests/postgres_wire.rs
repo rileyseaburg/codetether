@@ -2328,6 +2328,7 @@ fn exercise_conversation_runtime(
     exercise_conversion_forward(db, &runtime.database, now);
     exercise_conversion_rules(db, &runtime, now);
     exercise_marketing_rules(db, &runtime, now);
+    exercise_marketing_loop(db, &runtime, now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -10901,4 +10902,29 @@ fn exercise_marketing_rules<A>(db:&Database,runtime:&codetether_api::postgres::c
     assert_eq!(batch(runtime,&Identity("admin"),now,&mut cursor).unwrap().created,0);
     assert_eq!(conn.query("SELECT rule_id FROM rule_event_receipts WHERE event_id='marketing-rule-event'",&[]).unwrap().rows,vec![vec![Some("marketing-owned".into())]]);
     conn.batch("DELETE FROM autonomous_decisions WHERE task_id IN (SELECT id FROM tasks WHERE metadata->>'rule_id'='marketing-owned'); DELETE FROM tasks WHERE metadata->>'rule_id'='marketing-owned'; DELETE FROM agent_rule_runs WHERE rule_id='marketing-owned'; DELETE FROM rule_event_receipts WHERE event_id='marketing-rule-event'; DELETE FROM agent_rules WHERE id IN ('marketing-owned','marketing-foreign','marketing-mismatch'); DELETE FROM marketing_automation_runs WHERE id='marketing-rule-event'").unwrap();
+}
+
+fn exercise_marketing_loop<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{self,Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{marketing_loop::{ensure,Options,ID},loop_http::Services,execution_claim::Error}};
+    struct Identity;
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{let Value::Object(o)=json::parse(r#"{"user_id":"marketing-loop-admin","tenant_id":"t1","auth_source":"keycloak","roles":["admin"],"scopes":[]}"#).unwrap()else{panic!()};Ok(o)}}
+    let services=||Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles};
+    let options=Options{interval:86400,max_daily:2,cost_ceiling:200};
+    assert_eq!(ensure(services(),&Identity,"w2",&options,now),Err(Error::Forbidden));
+    let mut c=db.connect();
+    c.batch("CREATE FUNCTION reject_marketing_bootstrap() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.source='marketing_loop' THEN RAISE EXCEPTION 'audit unavailable'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_marketing_bootstrap BEFORE INSERT ON autonomous_decisions FOR EACH ROW EXECUTE FUNCTION reject_marketing_bootstrap()").unwrap();
+    assert!(ensure(services(),&Identity,"w1",&options,now).is_err());
+    assert!(c.query("SELECT id FROM perpetual_loops WHERE id=$1",&[Some(ID)]).unwrap().rows.is_empty());
+    c.batch("DROP TRIGGER reject_marketing_bootstrap ON autonomous_decisions; DROP FUNCTION reject_marketing_bootstrap()").unwrap();
+    assert_eq!(ensure(services(),&Identity,"w1",&options,now),Ok(true));
+    assert_eq!(ensure(services(),&Identity,"w1",&options,now),Ok(false));
+    let row=c.query("SELECT tenant_id,workspace_id,persona_slug,iteration_interval_seconds::text,max_iterations_per_day::text,daily_cost_ceiling_cents::text,state->'kpis'->>'target_roas' FROM perpetual_loops WHERE id=$1",&[Some(ID)]).unwrap().rows.remove(0);
+    assert_eq!(row,vec![Some("t1".into()),Some("w1".into()),Some("marketer".into()),Some("86400".into()),Some("2".into()),Some("200".into()),Some("3.0".into())]);
+    for status in ["paused","budget_exhausted","stopped"]{
+        c.query("UPDATE perpetual_loops SET status=$2 WHERE id=$1",&[Some(ID),Some(status)]).unwrap();
+        assert_eq!(ensure(services(),&Identity,"w1",&options,now),Ok(false));
+        assert_eq!(c.query("SELECT status FROM perpetual_loops WHERE id=$1",&[Some(ID)]).unwrap().rows[0][0].as_deref(),Some(status));
+    }
+    assert_eq!(c.query("SELECT count(*)::text FROM autonomous_decisions WHERE source='marketing_loop'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    c.batch("DELETE FROM perpetual_loops WHERE id='loop-marketing-strategist'; DELETE FROM autonomous_decisions WHERE source='marketing_loop'").unwrap();
 }

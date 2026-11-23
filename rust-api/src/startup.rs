@@ -38,6 +38,7 @@ struct MarketingAutomation {
 }
 
 pub struct Application {
+    marketing_loop: Option<(String,codetether_api::postgres::marketing_loop::Options)>,
     marketing_automation: Option<MarketingAutomation>,
     tenant_billing: Option<codetether_api::http::client::LocalClient>,
     billing_portal: Option<codetether_api::postgres::billing_portal_http::Config>,
@@ -278,6 +279,16 @@ impl Application {
         } else {
             None
         };
+        let strategist_workspace=optional("CODETETHER_MARKETING_LOOP_WORKSPACE")?;
+        let strategist_enabled=match optional("MARKETING_LOOP_ENABLED")?.as_deref(){None=>strategist_workspace.is_some(),Some("true")=>true,Some("false")=>false,_=>return Err("MARKETING_LOOP_ENABLED must be true or false".into())};
+        let marketing_loop=if strategist_enabled {
+            let workspace=strategist_workspace.ok_or("MARKETING_LOOP_ENABLED requires CODETETHER_MARKETING_LOOP_WORKSPACE")?;
+            if !loops.as_ref().is_some_and(|(_,workspaces)|workspaces.contains(&workspace)){return Err("marketing loop workspace must be in CODETETHER_LOOP_WORKSPACES".into());}
+            let number=|key:&str,default:u32|->Result<u32,String>{Ok(optional(key)?.map(|s|s.parse()).transpose().map_err(|_|format!("invalid {key}"))?.unwrap_or(default))};
+            let options=codetether_api::postgres::marketing_loop::Options{interval:number("MARKETING_LOOP_INTERVAL_SECONDS",86400)?,max_daily:number("MARKETING_LOOP_MAX_DAILY",2)?,cost_ceiling:number("MARKETING_LOOP_COST_CEILING_CENTS",200)?};
+            options.validate().map_err(|_|"invalid marketing loop limits")?;
+            Some((workspace,options))
+        }else{None};
         let health = if health_scope.is_some() {
             let (path, workspaces) = workspace_configuration(health_scope, token)?
                 .ok_or("missing health service configuration")?;
@@ -305,6 +316,7 @@ impl Application {
             None
         };
         Ok(Self {
+            marketing_loop,
             tenant_billing,
             billing_portal,
             marketing_automation,
@@ -487,6 +499,9 @@ impl Application {
                 )
                 .map_err(|_| "background service credential verification failed")?,
             );
+            if let Some((workspace,options))=self.marketing_loop {
+                codetether_api::postgres::marketing_loop::ensure(codetether_api::postgres::loop_http::Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},identity.as_ref(),&workspace,&options,&codetether_api::timestamp::Timestamp::now_naive_utc().map_err(|_|"clock unavailable")?).map_err(|_|"marketing strategist bootstrap failed")?;
+            }
             for workspace in &workspaces {
                 runtime
                     .start_loop_worker(
