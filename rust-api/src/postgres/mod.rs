@@ -878,3 +878,5 @@ pub mod github_merges;
 pub mod github_merge_execute;
 
 pub mod github_merge_review;
+
+pub mod github_merge_runtime;

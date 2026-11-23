@@ -282,8 +282,8 @@ mandatory workflow callback runs before reservation and before submission; the
 caller must use it to verify review approval, provenance, and current remote
 evidence. This is an internal primitive, not a public HTTP endpoint. A denied
 pre-send gate keeps the reservation; an uncertain final database commit cannot
-cause a resend. Integrating the concrete approved-review workflow and remote
-outcome reconciliation remains before the Python merge path can be removed.
+cause a resend. Background scheduling and remote outcome reconciliation remain
+before the Python merge path can be removed.
 `github::merge_plan` builds the merge-only provenance envelope from trusted
 review admission metadata and fresh PR proof. It requires a matching repository,
 issue, PR, branch, head, installation, and workspace, plus an explicit approval
@@ -301,6 +301,14 @@ metadata, and rechecks workspace authorization before returning. Unknown or
 changed publication receipts and stale PR proof are refused. The returned plan
 is a snapshot; execution must revalidate it and fetch current GitHub feedback
 and CI evidence before submitting the merge.
+`Runtime::merge_github_review` connects those checks to the durable executor.
+It fetches fresh PR proof, validates the recorded approval, and selects an
+explicitly enabled repository merge method from live evidence. Before reserving
+and before submitting, it refetches the PR, reviews, checks, and settings while
+rechecking the local approval, authenticated subject, workspace, and token.
+Changed proof, changed approval, blocked CI, or a disabled method prevents the
+write. This is an internal entrypoint; background scheduling, remote outcome
+reconciliation, and the remaining Python automation paths are still pending.
 GitHub branch protection remains authoritative.
 
 ## Agent provenance verifier

@@ -16674,6 +16674,7 @@ fn exercise_github_success<A:codetether_api::postgres::conversation_runtime::Aut
     assert!(matches!(github_review_completed::next(&runtime.database,binding,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
     exercise_github_completed_review(runtime,binding,token,credential,&completed);
     exercise_github_merge_review(runtime,binding,&completed);
+    exercise_github_merge_runtime(runtime,binding,token,credential,&completed);
     exercise_github_fix_admission(runtime,binding,&completed);
     exercise_github_fix_runtime(runtime,binding,token,credential,&completed);
     assert!(github_review_completed::next(&runtime.database,binding,|_|Ok(())).unwrap().is_none());
@@ -17153,4 +17154,44 @@ fn exercise_github_merge_review<A:codetether_api::postgres::conversation_runtime
     c.query("UPDATE github_review_publications SET state='sent',review_id=919 WHERE operation=$1",&[Some(&operation)]).unwrap();
     let final_check=prepare(&runtime.database,binding,&completed.task,&proof,|_|Ok(())).unwrap();
     assert_eq!(final_check.plan.metadata,checked.plan.metadata);
+}
+
+fn exercise_github_merge_runtime<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,
+    binding:&codetether_api::postgres::github_inbox::Binding<'_>,
+    token:&codetether_api::github::installation_token::Token,credential:&codetether_api::http::Request,
+    completed:&codetether_api::postgres::github_review_completed::Completed,
+) {
+    use codetether_api::postgres::{github_publish::Gateway,github_merge_execute::Outcome,execution_claim::Error};
+    use std::io::BufRead;
+    let head=&completed.head;
+    let snapshot=|sha:&str|format!(r#"{{"number":55,"title":"Fix","state":"open","merged":false,"head":{{"ref":"codetether/issue-42","sha":"{sha}","repo":{{"full_name":"owner/repo"}}}},"base":{{"ref":"main","sha":"{}","repo":{{"full_name":"owner/repo"}}}}}}"#,"c".repeat(40));
+    let mut replies=vec![("GET /repos/owner/repo/pulls/55".to_owned(),snapshot(&"d".repeat(40)))];
+    for failed in [true,false,false,false] {
+        replies.push(("GET /repos/owner/repo/pulls/55".into(),snapshot(head)));
+        replies.push(("POST /graphql".into(),format!(r#"{{"data":{{"repository":{{"nameWithOwner":"owner/repo","pullRequest":{{"number":55,"headRefOid":"{head}","state":"OPEN","isDraft":false,"reviewDecision":"APPROVED","reviewThreads":{{"pageInfo":{{"hasNextPage":false}},"nodes":[]}}}}}}}}}}"#)));
+        replies.push((format!("GET /repos/owner/repo/commits/{head}/status?per_page=100"),format!(r#"{{"sha":"{head}","repository":{{"full_name":"owner/repo"}},"total_count":1,"statuses":[{{"context":"test","state":"{}"}}]}}"#,if failed{"failure"}else{"success"})));
+        replies.push((format!("GET /repos/owner/repo/commits/{head}/check-runs?filter=latest&per_page=100"),r#"{"total_count":0,"check_runs":[]}"#.into()));
+        replies.push(("GET /repos/owner/repo".into(),r#"{"full_name":"owner/repo","allow_squash_merge":true,"allow_rebase_merge":false,"allow_merge_commit":false}"#.into()));
+    }
+    replies.push(("PUT /repos/owner/repo/pulls/55/merge".into(),format!(r#"{{"merged":true,"sha":"{}"}}"#,"e".repeat(40))));
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    let server=std::thread::spawn(move||{
+        for (path,body) in replies {
+            let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();assert_eq!(line,format!("{path} HTTP/1.1\r\n"));
+            let mut length=0;loop{line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}
+                if let Some(n)=line.strip_prefix("Content-Length: "){length=n.trim().parse::<usize>().unwrap();}}
+            let mut bytes=vec![0;length];reader.read_exact(&mut bytes).unwrap();
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let gateway=Gateway{address,token};let mut c=runtime.database.connect().unwrap();
+    for _ in 0..2 {
+        assert!(matches!(runtime.merge_github_review(binding,&gateway,&completed.task,55,credential),Err(Error::Conflict)));
+        assert_eq!(c.query("SELECT count(*)::text FROM github_merge_intents WHERE pr_number=55",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    }
+    assert!(matches!(runtime.merge_github_review(binding,&gateway,&completed.task,55,credential).unwrap(),Outcome::Merged(r) if r.commit=="e".repeat(40)));
+    server.join().unwrap();
+    assert_eq!(c.query("SELECT state,head_sha,method,merge_sha FROM github_merge_intents WHERE pr_number=55",&[]).unwrap().rows,vec![vec![Some("merged".into()),Some(completed.head.clone()),Some("squash".into()),Some("e".repeat(40))]]);
 }
