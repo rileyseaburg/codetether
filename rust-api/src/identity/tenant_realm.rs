@@ -31,9 +31,9 @@ pub struct Input<'a> {
     pub mobile_redirects: &'a [&'a str],
 }
 pub struct Import {
-    body: String,
-    realm: String,
-    admin_id: String,
+    pub(super) body: String,
+    pub(super) realm: String,
+    pub(super) admin_id: String,
 }
 #[derive(Debug, PartialEq, Eq)]
 pub struct Receipt {

@@ -10,3 +10,5 @@ pub mod spiffe_bundle_file;
 pub mod stripe;
 
 pub mod tenant_realm;
+
+pub mod tenant_realm_inspect;

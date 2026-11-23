@@ -6118,7 +6118,7 @@ redirect, or unexpected response leaves the outcome unknown. It never retries,
 changes realm names, or deletes an existing realm. The orchestrator must reserve
 and retain the operation and reconcile uncertain outcomes before sending again.
 This is not yet connected to the native tenant-provisioning workflow. Admin
-credential acquisition, reconciliation, deletion, client-secret retrieval,
+credential acquisition, durable reconciliation scheduling, deletion, client-secret retrieval,
 and browser-login validation remain to be migrated/connected before removing
 `a2a_server/tenant_service.py`.
 
@@ -6134,3 +6134,20 @@ cargo test --manifest-path rust-api/Cargo.toml --locked --offline \
   --test tenant_realm real_keycloak_import_creates_clients_admin_mapping_and_api_audience \
   -- --ignored --exact
 ```
+
+`Import::inspect` now provides read-only reconciliation evidence for a retained
+import intent. It checks the tenant/operation attributes and configured realm
+settings, each exact client ID, redirects, PKCE flags, audience mapper, API
+secret, initial user profile, admin role definition and assignment, and password
+credential presence. Authorization is checked before and after every read.
+Client UUIDs and user IDs are encoded as path components. Unexpected, ambiguous,
+or changed resources fail explicitly; missing realms return `None` and never
+trigger an import or a new name. The final realm read rechecks ownership markers.
+
+The result is an observation, not a transaction across Keycloak resources or
+proof of the user's plaintext password. Keycloak does not expose that value.
+Concurrent external changes can still happen between reads. The caller must
+retain the original durable operation and secret references, and must not treat
+absence or mismatch as automatic permission to resend, overwrite, or delete.
+Live tests also change client grant policy, remove the admin role mapping, and
+rotate the API secret to verify these no longer match the original intent.

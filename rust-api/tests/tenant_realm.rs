@@ -358,6 +358,9 @@ fn real_keycloak_import_creates_clients_admin_mapping_and_api_audience() {
         .unwrap();
     let plan = Import::new(input()).unwrap();
     plan.send(&client, || true).unwrap();
+    let observed = plan.inspect(&client, || true).unwrap().unwrap();
+    assert_eq!(observed.realm, "acme.example.com");
+    assert!(observed.password_present);
     assert_eq!(plan.send(&client, || true), Err(Error::Conflict));
     let get = |path: &str| {
         let response = client.get_json(path).unwrap();
@@ -414,4 +417,127 @@ fn real_keycloak_import_creates_clients_admin_mapping_and_api_audience() {
     let jwt = codetether_api::identity::jwt::UnverifiedToken::parse_svid(token).unwrap();
     let aud = &jwt.unverified_claims()["aud"];
     assert!(aud == &s("acme-api") || matches!(aud,Value::Array(a) if a.contains(&s("acme-api"))));
+    // The observer rejects changed client policy, even in the owned realm.
+    let api = array(&clients)
+        .iter()
+        .find(|c| obj(c).get("clientId") == Some(&s("acme-api")))
+        .unwrap();
+    let Value::String(id) = &obj(api)["id"] else {
+        panic!()
+    };
+    let api_path = format!("/admin/realms/acme.example.com/clients/{id}");
+    let mut changed = obj(api).clone();
+    changed.insert("directAccessGrantsEnabled".into(), Value::Bool(true));
+    assert_eq!(
+        client
+            .put_json(&api_path, json::encode(&Value::Object(changed)).as_bytes())
+            .unwrap()
+            .status,
+        204
+    );
+    assert_eq!(plan.inspect(&client, || true), Err(Error::Conflict));
+    assert_eq!(
+        client
+            .put_json(&api_path, json::encode(api).as_bytes())
+            .unwrap()
+            .status,
+        204
+    );
+    assert!(plan.inspect(&client, || true).unwrap().is_some());
+
+    // Removing the admitted admin role must not be mistaken for completed setup.
+    let role_path = "/admin/realms/acme.example.com/users/admin-one/role-mappings/realm";
+    let role = array(&roles)
+        .iter()
+        .find(|r| obj(r).get("name") == Some(&s("admin")))
+        .unwrap();
+    let role_body = json::encode(&Value::Array(vec![role.clone()]));
+    assert_eq!(
+        client
+            .delete_json(role_path, role_body.as_bytes())
+            .unwrap()
+            .status,
+        204
+    );
+    assert_eq!(plan.inspect(&client, || true), Err(Error::Conflict));
+    assert_eq!(
+        client
+            .post_json(role_path, role_body.as_bytes())
+            .unwrap()
+            .status,
+        204
+    );
+    assert!(plan.inspect(&client, || true).unwrap().is_some());
+
+    // A rotated secret is not a match for the original durable attempt.
+    let mut changed = obj(api).clone();
+    changed.insert(
+        "secret".into(),
+        s("different-synthetic-secret-at-least-thirty-two-bytes"),
+    );
+    assert_eq!(
+        client
+            .put_json(&api_path, json::encode(&Value::Object(changed)).as_bytes())
+            .unwrap()
+            .status,
+        204
+    );
+    assert_eq!(plan.inspect(&client, || true), Err(Error::Conflict));
+}
+
+#[test]
+fn inspection_does_not_recreate_missing_realms_or_follow_unauthorized_reads() {
+    for (status, body, revoke, expected) in [
+        (404, "", false, Ok(None)),
+        (403, "", false, Err(Error::Rejected(403))),
+        (200, "not-json", false, Err(Error::Unknown)),
+        (
+            200,
+            r#"{"realm":"another.example.com"}"#,
+            false,
+            Err(Error::Conflict),
+        ),
+        (404, "", true, Err(Error::Forbidden)),
+    ] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client =
+            LocalClient::new(listener.local_addr().unwrap(), Duration::from_secs(2)).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let req = http::read_request(&mut BufReader::new(&mut stream)).unwrap();
+            assert_eq!(req.method, "GET");
+            assert_eq!(req.target, "/admin/realms/acme.example.com");
+            assert!(req.body.is_empty());
+            write!(
+                stream,
+                "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+            drop(stream);
+            std::thread::sleep(Duration::from_millis(20));
+            listener.set_nonblocking(true).unwrap();
+            assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+        });
+        let mut checks = 0;
+        assert_eq!(
+            Import::new(input()).unwrap().inspect(&client, || {
+                checks += 1;
+                !revoke || checks == 1
+            }),
+            expected
+        );
+        server.join().unwrap();
+    }
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let client = LocalClient::new(listener.local_addr().unwrap(), Duration::from_secs(2)).unwrap();
+    assert_eq!(
+        Import::new(input()).unwrap().inspect(&client, || false),
+        Err(Error::Forbidden)
+    );
+    assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
 }
