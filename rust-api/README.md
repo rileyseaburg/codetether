@@ -4332,3 +4332,11 @@ It disables force merge, deferred merge, and branch deletion. A plan is not an
 execution authorization: the native transport, tenant-owned publication and
 review receipt checks, serialized delivery, and scheduler integration remain to
 be connected. Python auto-merge remains until that replacement is verified.
+
+`Client::observe_merge` now collects merge evidence read-only from its configured
+Forgejo destination. It fetches repository settings, complete commit-bound CI
+statuses, the configured native request, and up to 1,000 reviews, requiring an
+empty pagination terminator and rejecting duplicate review IDs. Each request
+rechecks authorization. After evaluating eligibility, it re-reads the PR and
+rejects changed heads, bases, or readiness. No merge is sent by this method;
+local ownership/approval checks and durable merge execution remain to be wired.
