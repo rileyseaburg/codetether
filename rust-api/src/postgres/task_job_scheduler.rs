@@ -166,19 +166,23 @@ impl<A: Authenticate> Runtime<A> {
         if meta.get("job_failure_notified") == Some(&Value::Bool(true)) {
             return Ok(());
         }
-        if !matches!(
-            meta.get("temporal_orchestrated"),
-            None | Some(Value::Bool(false))
-        ) {
-            return Err(Error::Conflict);
-        }
-        // Child review chunks do not own their native workflow's lifecycle.
-        if !matches!(
-            text(meta, "workflow_stage")?,
-            Some("code" | "fix" | "review")
-        ) {
-            return Err(Error::Conflict);
-        }
+        let temporal = match meta.get("temporal_orchestrated") {
+            None | Some(Value::Bool(false)) => false,
+            Some(Value::Bool(true)) => true,
+            _ => return Err(Error::Invalid),
+        };
+        let stage = text(meta, "workflow_stage")?;
+        // Preserve the legacy notification boundary: only these standalone
+        // stages own a native lifecycle update. Other stages are observed by
+        // their workflow/owner through the persisted task outcome.
+        let child = if temporal {
+            !matches!(
+                stage,
+                Some("prepare" | "code" | "fix" | "review" | "remediate")
+            )
+        } else {
+            !matches!(stage, Some("code" | "fix" | "review"))
+        };
         let positive = |key| -> Result<u64, Error> {
             let value = match meta.get(key) {
                 Some(Value::Number(n)) => n.as_str(),
@@ -191,8 +195,11 @@ impl<A: Authenticate> Runtime<A> {
                 .filter(|v| *v > 0 && *v <= i64::MAX as u64)
                 .ok_or(Error::Invalid)
         };
-        let native = positive("forgejo_agent_task_id")?;
-        let issue = positive("issue_number").or_else(|_| positive("pr_number"))?;
+        let native = if child {
+            0
+        } else {
+            positive("forgejo_agent_task_id")?
+        };
         let check = |current: &Object| {
             self.authorize_job(&scope, &target, credential, subject, current)?;
             if current.get("status") != task.get("status")
@@ -208,33 +215,69 @@ impl<A: Authenticate> Runtime<A> {
             repository: &job.repository,
             remote_task: native,
         };
-        if text(&task, "session_id")?
-            .filter(|s| !s.is_empty())
-            .or(text(meta, "session_id")?)
-            .is_some_and(|s| !s.is_empty())
-        {
-            self.publish_forgejo_task(&binding, forgejo, token, credential, true)
+        if temporal && !child {
+            let settings = job
+                .temporal
+                .iter()
+                .find(|t| t.remote_task == native)
+                .ok_or(Error::Invalid)?;
+            let secret = crate::forgejo::config::read(&settings.token, 4096)
                 .map_err(|_| Error::Unavailable)?;
-        } else {
-            let error = text(&task, "error")?
+            if text(&task, "session_id")?
                 .filter(|s| !s.is_empty())
-                .unwrap_or("kubernetes_job_terminated");
-            let client =
-                Client::new(forgejo, token, &job.repository, native).map_err(|_| Error::Invalid)?;
-            client
-                .fail_without_session(id, error, || {
-                    check(&read().map_err(|_| publisher::Error::Unavailable)?)
-                        .map_err(|_| publisher::Error::Unavailable)
-                })
-                .map_err(|_| Error::Unavailable)?;
+                .or(text(meta, "session_id")?)
+                .is_some_and(|s| !s.is_empty())
+            {
+                self.publish_forgejo_task(&binding, forgejo, token, credential, false)
+                    .map_err(|_| Error::Unavailable)?;
+            }
+            let destination = super::temporal_signals::Destination {
+                tenant: &job.tenant,
+                repository: &job.repository,
+                remote_task: native,
+                address: settings.address,
+                namespace: &settings.namespace,
+                run_id: &settings.run_id,
+            };
+            if !super::temporal_signals::publish(
+                &self.database,
+                &destination,
+                id,
+                secret.trim(),
+                check,
+            )? {
+                return Err(Error::Conflict);
+            }
+        } else if !child {
+            let issue = positive("issue_number").or_else(|_| positive("pr_number"))?;
+            if text(&task, "session_id")?
+                .filter(|s| !s.is_empty())
+                .or(text(meta, "session_id")?)
+                .is_some_and(|s| !s.is_empty())
+            {
+                self.publish_forgejo_task(&binding, forgejo, token, credential, true)
+                    .map_err(|_| Error::Unavailable)?;
+            } else {
+                let error = text(&task, "error")?
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("kubernetes_job_terminated");
+                let client = Client::new(forgejo, token, &job.repository, native)
+                    .map_err(|_| Error::Invalid)?;
+                client
+                    .fail_without_session(id, error, || {
+                        check(&read().map_err(|_| publisher::Error::Unavailable)?)
+                            .map_err(|_| publisher::Error::Unavailable)
+                    })
+                    .map_err(|_| Error::Unavailable)?;
+            }
+            let destination = super::forgejo_terminal::Destination {
+                binding,
+                address: forgejo,
+                issue,
+            };
+            super::forgejo_terminal::publish(&self.database, &destination, token, check)?
+                .ok_or(Error::Conflict)?;
         }
-        let destination = super::forgejo_terminal::Destination {
-            binding,
-            address: forgejo,
-            issue,
-        };
-        super::forgejo_terminal::publish(&self.database, &destination, token, check)?
-            .ok_or(Error::Conflict)?;
         let mut c = self.database.connect().map_err(|_| Error::Unavailable)?;
         command(&mut c, "BEGIN", Transaction::InTransaction)?;
         let current = one(

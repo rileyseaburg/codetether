@@ -139,9 +139,6 @@ async def reconcile_github_app_terminal_tasks(limit: int = 20) -> int:
 
 def start_github_app_terminal_reconciler() -> None:
     """Start a lightweight reconciliation loop for missed terminal hooks."""
-    from ..task_jobs import start_controller
-
-    start_controller()
     global _RECONCILER_TASK
     enabled = os.environ.get(
         'GITHUB_APP_TERMINAL_RECONCILER_ENABLED', 'true'

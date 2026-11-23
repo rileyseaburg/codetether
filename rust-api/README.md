@@ -4422,165 +4422,15 @@ checkpoint atomically. PR/issue automation pauses and source cancellation block
 new submissions; authorized receipt recovery can still record a merge that
 already happened.
 
-The native `task_jobs` module now implements finite-Job routing, capacity
-decisions, and manifest construction. Routing preserves the legacy
-`ct-task-<SHA-256 prefix>` identity, repository opt-in, capability requirements,
-and separate read-only review classification. Admission keeps review capacity
-independent of retained coding Jobs and prevents overlapping live work in a
-writer workspace. Its input must be a complete managed-Job listing; it does not
-authorize Kubernetes operations or treat a partial page as complete.
+Finite Kubernetes Job orchestration now runs in Rust. The Python controller,
+its startup hook and its superseded controller tests have been removed.
+`a2a_server/task_jobs.py` retains only the routing adapter required by the
+remaining Python dispatch caller. The worker supervisor migration is separate;
+this controller change does not replace the supervisor command in templates.
 
-The manifest builder preserves the operator's SPIRE init containers before
-appending workspace preparation, instead of replacing them. It retains SVID
-configuration, adds a bounded ephemeral workspace, applies the separate review
-resource budget, fixes Job retry/deadline settings, and rejects conflicting
-task environment values and bootstrap workspace bindings. Kubernetes transport,
-serialized admission, terminal observation/reclamation and worker scheduling
-still need to be connected before the Python finite-Job controller can be
-removed. This does not change the active supervisor entrypoint.
-
-The finite-Job Kubernetes adapter now provides scoped template reads, Job lookup,
-complete managed-Job listings and one-shot creation through a configured
-loopback gateway. It uses the existing `batch/v1` Job and core `v1` ConfigMap
-APIs. Listings follow Kubernetes' [continuation and resource-version
-contract](https://kubernetes.io/docs/reference/using-api/api-concepts/): all
-pages must share the collection version; expired tokens, repeated tokens,
-duplicate names/UIDs and incomplete-count metadata reject the entire scan.
-Reads recheck authorization before and after each request.
-
-Creation requires an already-persisted launch intent and admission ownership
-from its caller. It attempts one POST and requires both a valid created Job
-and a subsequent read of the same UID with all requested manifest values
-preserved. Lost responses, conflicts, changed identity/specification and
-post-submission authorization failures remain outcome-unknown; this adapter
-never retries the POST. Lookup checks the configured namespace and exact
-task/workspace annotations. The gateway remains responsible for upstream TLS
-and Kubernetes credentials. Durable admission and runtime/controller wiring
-remain outstanding, so the Python finite-Job controller is still active.
-
-Migration 101 and `postgres::task_job_launch::Journal` add durable finite-Job
-launch intents. The handle holds the existing global
-`codetether-task-job-launch` PostgreSQL advisory lock until dropped, coordinating
-with the legacy controller. Each operation checks the tenant-owned task,
-workspace ownership and routing metadata, then rechecks caller authorization
-before committing. A new intent freezes the destination and manifest; replay,
-destination changes or manifest changes cannot authorize another POST.
-
-A matching observed Job commits its UID and initial resource version with the
-task's `job_uid`/`job_created` checkpoint in one transaction. A failed checkpoint
-or authorization check rolls both back. Later versions of the same UID are
-idempotent; replacement UIDs are rejected. Uncertain transaction completion
-makes the handle unusable until a new connection reads durable state.
-This is the persistence component: authenticated launch orchestration,
-terminal reconciliation and scheduler cutover remain unfinished.
-The Python finite-Job controller has not yet been removed.
-
-Finite-Job admission now counts unresolved launch intents as reserved capacity.
-`Journal::admit` checks a complete Kubernetes listing together with pending
-intents for the configured gateway/namespace, across tenants sharing those
-limits. A matching visible Job counts once; a conflicting object prevents
-admission. An absent uncertain launch remains active for capacity purposes and
-continues to reserve its writer workspace. Coding retention cannot consume the
-independent review pool.
-
-Capacity checks and new-intent insertion share one transaction while the
-global admission lock remains held. Only `Admission::New` permits submission;
-`Existing` requires read-only recovery, and `Busy`/`RetentionFull` create no
-intent. The old unchecked `prepare` method has been replaced by this admission
-entry point. Runtime launch orchestration and scheduler/cleanup integration
-remain outstanding.
-
-`Runtime::launch_task_job` now connects authenticated finite-Job planning,
-capacity admission and Kubernetes creation. It pins the caller, tenant,
-workspace and configured Forgejo repository, checks task/workspace permissions,
-and revalidates routing metadata before admitting a launch. Coding workspace
-preparation reads the repository and PR head from Forgejo; forks, closed PRs and
-changed expected heads are rejected. Missing ordinary branches start from the
-default branch while retaining the requested target branch. Other API failures
-stop launch rather than being treated as missing branches. Repository inputs
-are observed again immediately before the creation request.
-
-A durable existing intent only permits Job lookup and receipt reconciliation,
-never another POST. A matching observation atomically records the Job UID and
-task checkpoint. A matching legacy Job without a journal entry is adopted
-without another POST. An absent Job with an existing launch entry remains
-`Unresolved` during launch rather than being speculatively recreated. Tests cover a lost creation
-response, recovery without duplicate submission, revoked tenant ownership,
-head mismatch before admission and preservation of SPIRE initialization.
-Scheduler wiring, terminal observation/cleanup and controller cutover remain
-unfinished; the Python finite-Job controller is still active.
-
-Finite-Job cleanup now has native decision and remote-proof components.
-`task_jobs::terminal::observe` collects bounded container termination messages,
-retains prior evidence when no new evidence exists, and never treats Job
-completion as task success. It reports a failure for a still-active task whose
-Job ended. Read-only work and absent Pods can release terminal tasks; failed
-coding work needs positive evidence that initialization failed before the
-worker started. Completed coding work requires a successful remote Git audit.
-The caller must supply a complete, ownership-checked Pod list, persist the
-observation, and recheck authorization before applying any cleanup patch.
-
-`Client::job_audit_remote` verifies every recorded local branch against current
-Forgejo refs. An exact tip match or a reverse comparison with zero commits
-proves reachability; an unpushed base-only branch may instead be reachable from
-the repository's verified default branch. Dirty workspaces, nonempty stashes,
-malformed audits, and more than 32 branches cannot authorize reclamation.
-Legacy audits retain their stricter exact-tip rule. Reads check authorization
-before and after HTTP requests; API failures do not become proof of durability.
-These components do not yet run the cleanup loop: Pod transport, transactional
-evidence storage, TTL patching and scheduler integration remain outstanding.
-
-The Kubernetes adapter now reads complete Pod snapshots for a bound Job and
-schedules TTL cleanup with a conditional merge patch. Pod pages use the same
-bounded, consistent-snapshot checks as Job listings; each Pod must have exactly
-one controlling owner matching the Job's name and UID. Partial lists, changed
-collection versions and Pods from a replacement Job cannot prove absence.
-
-Cleanup requires a terminal Job observation and includes that Job's UID and
-resource version in the patch, following Kubernetes'
-[conditional update contract](https://kubernetes.io/docs/reference/using-api/api-concepts/).
-The adapter verifies the returned identity and TTL. Failed or lost responses,
-conflicts and authorization revocation after submission remain outcome-unknown
-and are never retried by this method. Callers must persist terminal evidence
-and cleanup eligibility first; runtime persistence and scheduler wiring remain
-outstanding. Tests exercise Pod pagination/ownership, expired snapshots,
-conditional patch contents, replacement identities and uncertain outcomes.
-
-`Journal::record_terminal` now commits terminal evidence, the observed resource
-version and cleanup eligibility under the task row lock. If the current task
-is still active, its controller failure and active run termination commit in
-the same transaction. A terminal task outcome is preserved. The observation
-must match the confirmed launch UID, destination and saved manifest; a Job
-with the same name but a different UID cannot supply evidence.
-
-`Journal::confirm_cleanup` records the cleanup checkpoint only for a matching
-Job with the requested TTL and a previously committed eligible observation.
-Both operations recheck authorization before commit, so revoked authority
-rolls back evidence, task/run changes and cleanup checkpoints. These journal
-operations are covered by the Docker PostgreSQL integration test. Runtime
-orchestration still needs to connect Pod reads, remote proof, these commits
-and conditional TTL patches before scheduler cutover.
-
-`Runtime::reconcile_task_job` now orchestrates authenticated terminal cleanup.
-It binds the caller, task, workspace and repository using the same permission
-checks as launch, recovers a matching launch receipt, and reads the complete
-owned Pod snapshot. Completed coding work invokes the remote branch audit.
-Task status and metadata are checked against the snapshot during evidence
-collection; evidence and eligibility commit before any TTL patch is sent.
-
-The runtime checks the saved task again around the conditional patch and
-commits the cleanup checkpoint after a matching response. If the response was
-lost, a later observation of the requested TTL confirms cleanup without another
-PATCH. Legacy Jobs are adopted before observation; absent Jobs and active Jobs
-return explicit outcomes. Terminal absence is checkpointed only when no
-unresolved launch intent remains.
-The integration test covers failed evidence persistence preventing all patches,
-lost-response recovery, remote coding audits and tenant revocation preventing
-network access. The configured scheduler invokes this runtime. Completion notifications remain before deleting the Python controller.
-
-The existing `CODETETHER_FORGEJO_PUBLICATION_FILE` worker configuration now
-accepts optional `task_jobs` scopes. Each scope explicitly binds a tenant,
-workspace, repository and Kubernetes gateway. For example:
+Enable scheduling through `CODETETHER_FORGEJO_PUBLICATION_FILE`. The legacy
+`HARVESTER_JOB_REPOS` setting still controls Python dispatch routing, but no
+longer starts a Python controller. Configure matching Rust scheduler scopes:
 
 ```json
 {
@@ -4600,67 +4450,84 @@ workspace, repository and Kubernetes gateway. For example:
     "coding_limit": 4,
     "readonly_limit": 4,
     "retained_limit": 16,
-    "ttl_seconds": 900
+    "ttl_seconds": 900,
+    "temporal_workflows": [{
+      "remote_task_id": 7,
+      "run_id": "actual-temporal-run-id",
+      "address": "127.0.0.1:8233",
+      "namespace": "default",
+      "token_file": "/run/codetether/temporal-token"
+    }]
   }]
 }
 ```
 
-Optional `allowed_nodes` and `excluded_nodes` arrays constrain placement.
-Configuration rejects duplicate scopes, remote gateway addresses, relative
-credential paths, zero capacity and invalid template/namespace names. The
-worker pins the verified service identity and reloads credentials between
-scope scans. Missing or rejected service credentials stop the worker.
+`temporal_workflows` is optional for standalone tasks. Each entry pins a native
+Forgejo task to its actual Temporal run and trusted gateway; missing bindings
+defer Temporal notification rather than guessing a run. Optional
+`allowed_nodes` and `excluded_nodes` arrays constrain Job placement.
+Gateway addresses must be loopback, credential paths absolute, capacities
+positive and scopes unique. Gateways provide upstream TLS and authentication.
+The worker pins its service identity and reloads credentials between scope
+scans. Missing or rejected service credentials stop the worker.
 
 Each scope has separate cleanup, read-only, coding and failure-notification
-scan cursors, with at most
-40 tasks per lane per pass. Cursors advance before task processing, so a
-malformed task does not starve later tasks. Discovery is tenant/workspace/repo
-scoped; each launch and cleanup rechecks task permissions. The worker launches
-active tasks and reconciles terminal Jobs through the same tested runtime.
-Tests cover background launch, restart into cleanup, malformed-task isolation,
-foreign-tenant exclusion and credential-file revocation. Completion notifications remain before removal of the Python controller.
+cursors, bounded to 40 tasks per lane per pass. Cursors advance before processing,
+so malformed work does not starve later tasks. Discovery is tenant, workspace
+and repository scoped; runtime actions recheck task and workspace permissions.
+Failure notifications remain eligible after cleanup has finished.
 
-Legacy adoption validates the existing Job's namespace, task/workspace binding,
-class and UID against the task. It commits a created launch receipt and task
-checkpoint together, so an adopted Job can never authorize another POST.
-The saved manifest excludes server metadata and the mutable TTL field while
-preserving the observed workload specification. A mismatched prior task UID
-or revoked authorization rejects adoption.
+Routing preserves the legacy `ct-task-<SHA-256 prefix>` identity and separate
+read-only review classification. Admission combines complete Kubernetes Job
+listings with unresolved database launch reservations, counts visible Jobs
+only once, preserves independent review capacity and excludes overlapping
+writer workspaces. Migration 101 stores launch intents under the existing
+`codetether-task-job-launch` advisory lock. Only a newly committed intent permits
+one creation POST; existing intents permit read-only recovery.
 
-After a scoped Kubernetes 404, a terminal task with no launch intent or with a
-confirmed created receipt can record `job_absent_at_reconcile` and stop cleanup
-scans. Active tasks and uncertain posting intents remain unresolved. The
-PostgreSQL tests cover adoption rollback, mismatched UID rejection, terminal
-absence, active/uncertain retention and runtime adoption without a POST.
+Job manifests preserve SPIRE initialization and SVID configuration, append
+workspace preparation, bound ephemeral storage and execution deadlines, and
+apply separate review resources. Coding preparation checks repository ownership
+and the expected PR head, then checks again before submission. Closed PRs,
+foreign PR repositories and changed heads fail the task and active runs
+atomically before admission. Once an intent exists, uncertainty must be
+reconciled instead of erased by a later rejection.
 
-Job workspace resolution now returns explicit rejections for a closed PR,
-a foreign PR repository or a changed pinned head. The runtime commits the
-corresponding `job_pr_closed`, `job_fork_not_authorized` or `job_head_advanced`
-failure to the task and its active runs before returning `Outcome::Rejected`.
-The original task metadata and status must still match under the row lock,
-and final authorization must succeed for any change to commit.
+The Kubernetes adapter uses `batch/v1` Jobs and core `v1` ConfigMaps/Pods.
+Complete listings follow the [continuation and resource-version contract](https://kubernetes.io/docs/reference/using-api/api-concepts/);
+expired cursors, changed collection versions, duplicate objects and partial
+snapshots fail the scan. Pod observations require an exact controlling Job UID.
+Lost creation responses never cause another POST. Matching legacy Jobs can be
+adopted with an atomic receipt/checkpoint and no creation request.
 
-Permanent rejection is allowed only before a launch journal entry exists.
-Once an intent is durable, a later observation cannot erase the possibility
-that a Job was submitted; that case still requires reconciliation. Malformed
-responses and transport failures remain retryable errors, not permanent task
-failures. Tests cover rejection classification, atomic task/run rollback,
-existing-intent protection and runtime rejection without a Kubernetes POST.
-Completion-notification integration remains outstanding before the Python
-finite-Job controller can be removed.
+Terminal evidence, task failure and active-run termination commit together.
+Job termination never manufactures task success or overwrites a completed task.
+Cleanup preserves uncertain coding work: successful coding tasks need a clean
+local audit and independent Forgejo reachability proof for every recorded local
+branch. Failed coding work needs proof that initialization failed before the
+worker started. Read-only terminal work and confirmed absence can release
+retention. Missing Jobs settle only terminal tasks without uncertain posting
+intents.
 
-The Job scheduler now scans controller-failed tasks for standalone completion
-notifications, independently of cleanup status. For `code`, `fix` and `review`
-stages, it publishes native lifecycle failure and the durable terminal issue
-comment, then records `job_failure_notified` after a fresh authorization and
-snapshot check. Lost comment responses are recovered from the existing
-terminal-delivery journal rather than by posting another comment.
+Cleanup eligibility commits before a TTL patch. The patch includes the observed
+Job UID and resource version, following the Kubernetes conditional update
+contract. A matching response commits the cleanup checkpoint; a lost response
+is recovered by observing the existing TTL, without another patch.
 
-Failures before a worker session exists omit `external_session_id` from the
-native task update. This preserves remote links and avoids manufacturing a
-session. Tasks with sessions use the existing transcript/lifecycle publisher.
-The pre-session update verifies the returned native ID, local task ID, status
-and error. Scope credentials and task permissions are rechecked throughout.
-Temporal-owned stages and child review chunks do not use this standalone
-lifecycle path; their workflow-specific notification integration is still
-outstanding before removal of the Python controller.
+Controller failures in standalone `code`, `fix` and `review` stages update native
+lifecycle and use durable terminal comments. Pre-session failures omit the
+session field instead of inventing a link. Tasks with sessions use the existing
+transcript publisher. Temporal-owned `prepare`, `code`, `fix`, `review` and
+`remediate` stages publish the existing terminal signal with a persisted request
+ID and pinned run. They never overwrite workflow-owned native status. Other
+stages, including review chunks, leave their persisted outcome for the owning
+workflow to reconcile and do not emit standalone lifecycle updates.
+`job_failure_notified` is saved only after the applicable handling succeeds.
+
+Validation includes native routing/manifest tests, Kubernetes transport tests,
+remote Git audit tests, PostgreSQL transaction/rollback tests and a scheduler
+integration test. The integration covers launch and cleanup across restarts,
+legacy adoption, absent Jobs, rejected heads, malformed-task isolation,
+foreign-tenant exclusion, revoked credentials, lost comment recovery and
+Temporal retries with the same request ID/run. The remaining Python routing
+adapter and GitHub terminal hooks retain their regression tests.

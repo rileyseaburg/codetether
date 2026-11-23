@@ -15604,6 +15604,7 @@ fn exercise_task_job_runtime<A:codetether_api::postgres::conversation_runtime::A
     let patches=Arc::new(AtomicUsize::new(0));let patch_count=patches.clone();
     let comment_posts=Arc::new(AtomicUsize::new(0));let comment_count=comment_posts.clone();
     let comments:Arc<Mutex<Vec<Value>>>=Arc::new(Mutex::new(vec![]));let remote_comments=comments.clone();
+    let signals:Arc<Mutex<Vec<Value>>>=Arc::new(Mutex::new(vec![]));let remote_signals=signals.clone();
     let server=std::thread::spawn(move||{
         let deadline=std::time::Instant::now()+Duration::from_secs(90);
         while !stopped.load(Ordering::SeqCst){
@@ -15611,7 +15612,13 @@ fn exercise_task_job_runtime<A:codetether_api::postgres::conversation_runtime::A
             let socket=match listener.accept(){Ok((s,_))=>s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{std::thread::sleep(Duration::from_millis(2));continue},Err(e)=>panic!("{e}")};
             socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
             let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();calls.fetch_add(1,Ordering::SeqCst);
-            let (status,body)=if request.target=="/api/v1/repos/org/job/agent/tasks/7" {
+            let (status,body)=if request.target=="/api/v1/namespaces/default/workflows/forgejo-agent-task-7/signal/task_terminal" {
+                assert_eq!(request.method,"POST");
+                let body=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap();
+                let mut requests=remote_signals.lock().unwrap();requests.push(body);
+                if requests.len()==1{continue;}
+                (200,"{}".into())
+            }else if request.target=="/api/v1/repos/org/job/agent/tasks/7" {
                 assert_eq!(request.method,"PATCH");
                 let Value::Object(mut body)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else{panic!()};
                 assert!(!body.contains_key("external_session_id"));assert_eq!(body.get("status"),Some(&Value::String("failed".into())));
@@ -15742,6 +15749,26 @@ fn exercise_task_job_runtime<A:codetether_api::postgres::conversation_runtime::A
     c.batch(r#"UPDATE tasks SET status='failed',error='job_pr_closed',metadata=metadata || '{"job_controller_failed":true,"forgejo_agent_task_id":7}'::jsonb WHERE id='runtime-job'"#).unwrap();
     while c.query("SELECT metadata->>'job_failure_notified' FROM tasks WHERE id='runtime-job'",&[]).unwrap().rows!=vec![vec![Some("true".into())]] {assert!(!worker.is_finished());assert!(std::time::Instant::now()<deadline,"notification timed out");std::thread::sleep(Duration::from_millis(20));}
     assert_eq!(comment_posts.load(Ordering::SeqCst),1);
+    worker.shutdown();
+    let Value::Object(mut configured)=json::parse(&fs::read_to_string(&config).unwrap()).unwrap() else{panic!()};
+    let Some(Value::Array(mut jobs))=configured.remove("task_jobs") else{panic!()};
+    let Value::Object(ref mut job)=jobs[0] else{panic!()};
+    job.insert("temporal_workflows".into(),json::parse(&format!(r#"[{{"remote_task_id":7,"run_id":"job-run-1","address":"{address}","namespace":"default","token_file":"{}"}}]"#,token.display())).unwrap());
+    configured.insert("task_jobs".into(),Value::Array(jobs));fs::write(&config,json::encode(&Value::Object(configured))).unwrap();
+    c.batch(r#"UPDATE tasks SET metadata=(metadata-'job_failure_notified') || '{"temporal_orchestrated":true}'::jsonb WHERE id='runtime-job'"#).unwrap();
+    worker=Worker::start(Arc::downgrade(runtime),Config::load(&config).unwrap()).unwrap();
+    let deadline=std::time::Instant::now()+Duration::from_secs(30);
+    while c.query("SELECT metadata->>'job_failure_notified' FROM tasks WHERE id='runtime-job'",&[]).unwrap().rows!=vec![vec![Some("true".into())]] {assert!(!worker.is_finished());assert!(std::time::Instant::now()<deadline,"Temporal notification timed out");std::thread::sleep(Duration::from_millis(20));}
+    {
+        let signals=signals.lock().unwrap();assert_eq!(signals.len(),2);assert_eq!(signals[0],signals[1],"uncertain signal reuses request identity and pinned run");
+        let Value::Object(signal)=&signals[0] else{panic!()};
+        let Some(Value::Object(execution))=signal.get("workflow_execution") else{panic!()};
+        assert_eq!(execution.get("run_id"),Some(&Value::String("job-run-1".into())));
+    }
+    assert_eq!(c.query("SELECT state FROM temporal_terminal_signals WHERE task_id='runtime-job'",&[]).unwrap().rows,vec![vec![Some("accepted".into())]]);
+    c.batch(r#"UPDATE tasks SET metadata=(metadata-'job_failure_notified'-'forgejo_agent_task_id') || '{"temporal_orchestrated":false,"workflow_stage":"review_chunk"}'::jsonb WHERE id='runtime-job'"#).unwrap();
+    while c.query("SELECT metadata->>'job_failure_notified' FROM tasks WHERE id='runtime-job'",&[]).unwrap().rows!=vec![vec![Some("true".into())]] {assert!(!worker.is_finished());assert!(std::time::Instant::now()<deadline,"review chunk observation timed out");std::thread::sleep(Duration::from_millis(20));}
+    assert_eq!(signals.lock().unwrap().len(),2);assert_eq!(comment_posts.load(Ordering::SeqCst),1);
     fs::write(&service,"revoked").unwrap();
     while !worker.is_finished(){assert!(std::time::Instant::now()<deadline);std::thread::sleep(Duration::from_millis(20));}
     worker.shutdown();fs::remove_dir_all(folder).unwrap();
