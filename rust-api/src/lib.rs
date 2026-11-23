@@ -51,3 +51,5 @@ pub mod instance_scaling;
 pub mod keycloak_admin;
 
 pub mod keycloak_users;
+
+pub mod keycloak_role_assignment;

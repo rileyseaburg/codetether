@@ -2697,3 +2697,27 @@ The Python user-list route, response models, snapshot-read helper, and unused
 Keycloak user-list/role-read methods are removed. Native tests cover permission
 denial, malformed identities, pagination/search, profile filtering, durable
 snapshots, repeat reads, and upstream failure without snapshot replacement.
+
+### Native role-assignment transport
+
+`keycloak_role_assignment::assign` implements the Keycloak Admin REST write
+sequence without third-party Rust libraries. It accepts a policy-owned set of
+managed roles and a requested subset, resolves missing role IDs before writing,
+and preserves directly assigned roles outside that managed set. Client roles,
+group membership, and inherited composite roles are outside this operation.
+
+The transport rereads mappings before the first mutation to detect changes
+during planning. Each DELETE or POST is followed by a fresh mapping read and
+an exact comparison of role names and IDs. Only a matching observed state
+counts as success, including when an upstream write response was uncertain.
+It does not retry writes. Authorization is checked before every request, with
+a 30-second work budget plus the current request timeout. Keycloak does not
+provide a transactional compare-and-swap here: another writer can still race
+a verification, so callers must serialize local operations and retain their
+attempts durably for reconciliation.
+
+This transport is tested for no-op assignments, unmanaged-role preservation,
+wrong role resolution, concurrent mapping changes, failed removal/addition,
+uncertain writes, and revoked authorization. The Python role-assignment API
+remains until the native HTTP handler and durable operation record are wired
+and verified; the transport alone is not the completed endpoint migration.
