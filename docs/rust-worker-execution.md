@@ -325,3 +325,18 @@ outcomes until the task becomes terminal. Settlement matches both task and
 tenant, preserves prior terminal outcomes, and leaves cost accounting unchanged.
 An audit-update failure rolls back the associated task transition and suppresses
 publication. Existing historical terminal tasks are not backfilled by this path.
+
+### Runtime-owned tenant maintenance
+
+The shared runtime can start one maintenance worker for the tenant in a
+verified identity. Startup requires both automation:write and tasks:write
+permission; it accepts no separate tenant override. Duplicate starts fail,
+and invalid polling settings do not install a service. This worker owns
+execution timeout sweeps, daily loop-budget resets, orphan recovery, and
+completion-feedback reconciliation, using the runtime's shared publisher.
+
+Maintenance status and explicit stop are available through the runtime's
+service collection. Shutdown joins loop dispatchers before stopping
+maintenance workers and interrupts their interval waits. The caller must
+stop maintenance when its persistent automation grant is revoked.
+The standalone executable does not yet start these authenticated services.

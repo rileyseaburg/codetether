@@ -2168,6 +2168,7 @@ fn exercise_conversation_runtime(
     };
     let loop_identity=Identity(runtime.authentication.user.clone());
     exercise_runtime_loops(db,&mut runtime,&loop_identity,now);
+    exercise_runtime_maintenance(db,&mut runtime,&loop_identity);
     published.lock().unwrap().clear();
     let worker_connections = runtime.workers.clone();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -4370,4 +4371,50 @@ fn exercise_loop_orphans(db: &Database) {
         vec![vec![Some("No task dispatched before server restart".into())],vec![Some("Task not found after restart".into())],vec![Some("Task not found after restart".into())],vec![Some("Task status: cancelled".into())]]);
     assert_eq!(probe.query("SELECT state->>'preserved' FROM perpetual_loops WHERE id='orphan-loop'",&[]).unwrap().rows,vec![vec![Some("true".into())]]);
     assert_eq!(probe.query("SELECT count(*)::text FROM perpetual_loop_iterations WHERE id IN ('orphan-p','orphan-r','orphan-done','orphan-f','orphan-exact','orphan-recent','orphan-other') AND completed_at IS NULL",&[]).unwrap().rows,vec![vec![Some("7".into())]]);
+}
+
+fn exercise_runtime_maintenance<A>(db: &Database, runtime: &mut codetether_api::postgres::conversation_runtime::Runtime<A>, identity: &impl codetether_api::policy::access::IdentityVerifier) {
+    use codetether_api::{json::{Object,Value}, policy::access::IdentityVerifier, postgres::execution_claim::Error, protocol::rpc::tasks::AccessError};
+    struct Verified(Object);
+    impl IdentityVerifier for Verified {
+        fn verify(&self)->Result<Object,AccessError> { Ok(self.0.clone()) }
+    }
+    let mut claims=identity.verify().unwrap();
+    claims.insert("tenant_id".into(),Value::String("runtime-maint".into()));
+    let verified=Verified(claims.clone());
+    claims.insert("roles".into(),Value::Array(vec![Value::String("viewer".into())]));
+    let denied=Verified(claims);
+    let interval=Duration::from_millis(20);
+    assert!(matches!(runtime.start_tenant_maintenance(&denied,interval,10),Err(Error::Forbidden)));
+    assert!(runtime.loops.maintenance_status("runtime-maint").unwrap().is_none());
+    assert!(matches!(runtime.start_tenant_maintenance(&verified,Duration::ZERO,10),Err(Error::Invalid)));
+    let mut probe=db.connect();
+    probe.batch("INSERT INTO tenants(id,realm_name) VALUES ('runtime-maint','runtime-maint'); INSERT INTO perpetual_loops(id,tenant_id,persona_slug,status,iterations_today_reset_at,cost_today_reset_at) VALUES ('runtime-maint-loop','runtime-maint','test','budget_exhausted','2000-01-01','2000-01-01'); INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,started_at) VALUES ('runtime-maint-orphan','runtime-maint-loop',1,'2000-01-01'); INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('runtime-maint-task','runtime-maint','Task','Prompt','running'),('runtime-maint-foreign','t1','Task','Prompt','running'); INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('runtime-maint-run','runtime-maint-task','runtime-maint','running','2000-01-01',60),('runtime-maint-other-run','runtime-maint-foreign','t1','running','2000-01-01',60);").unwrap();
+    runtime.start_tenant_maintenance(&verified,interval,10).unwrap();
+    assert!(matches!(runtime.start_tenant_maintenance(&verified,interval,10),Err(Error::Conflict)));
+    let deadline=std::time::Instant::now()+Duration::from_secs(10);
+    loop {
+        if runtime.loops.maintenance_status("runtime-maint").unwrap().unwrap().expired==1 { break; }
+        assert!(std::time::Instant::now()<deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let status=runtime.loops.stop_maintenance("runtime-maint").unwrap().unwrap();
+    assert_eq!(status.expired,1);
+    assert_eq!(status.loops_reset,1);
+    assert_eq!(status.orphan_iterations_recovered,1);
+    assert_eq!(status.publication_failed,1);
+    assert_eq!(status.failures,0);
+    assert_eq!(probe.query("SELECT status FROM tasks WHERE id='runtime-maint-foreign'",&[]).unwrap().rows,vec![vec![Some("running".into())]]);
+    assert!(runtime.loops.stop_maintenance("runtime-maint").unwrap().is_none());
+    runtime.start_tenant_maintenance(&verified,Duration::from_secs(3600),10).unwrap();
+    let deadline=std::time::Instant::now()+Duration::from_secs(10);
+    while runtime.loops.maintenance_status("runtime-maint").unwrap().unwrap().sweeps==0 {
+        assert!(std::time::Instant::now()<deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let start=std::time::Instant::now();
+    runtime.loops.shutdown().unwrap();
+    assert!(start.elapsed()<Duration::from_secs(2));
+    assert!(runtime.loops.maintenance_status("runtime-maint").unwrap().is_none());
+    probe.batch("DELETE FROM task_runs WHERE id IN ('runtime-maint-run','runtime-maint-other-run'); DELETE FROM tasks WHERE id IN ('runtime-maint-task','runtime-maint-foreign'); DELETE FROM perpetual_loops WHERE id='runtime-maint-loop'; DELETE FROM tenants WHERE id='runtime-maint';").unwrap();
 }

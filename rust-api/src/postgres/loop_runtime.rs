@@ -25,12 +25,32 @@ struct Service {
 #[derive(Default)]
 pub struct Services {
     entries: BTreeMap<String, Service>,
+    maintenance: BTreeMap<String, super::timeout_worker::Worker>,
 }
 pub struct Status {
     pub execution: loop_worker::Status,
     pub delivery: Delivery,
 }
 impl Services {
+    pub fn maintenance_status(
+        &self,
+        tenant: &str,
+    ) -> Result<Option<super::timeout_worker::Status>, Error> {
+        self.maintenance
+            .get(tenant)
+            .map(|worker| worker.status().map_err(|_| Error::Unavailable))
+            .transpose()
+    }
+    pub fn stop_maintenance(
+        &mut self,
+        tenant: &str,
+    ) -> Result<Option<super::timeout_worker::Status>, Error> {
+        let Some(mut worker) = self.maintenance.remove(tenant) else {
+            return Ok(None);
+        };
+        worker.shutdown().map_err(|_| Error::Unavailable)?;
+        worker.status().map(Some).map_err(|_| Error::Unavailable)
+    }
     pub fn status(&self, workspace: &str) -> Result<Option<Status>, Error> {
         self.entries
             .get(workspace)
@@ -57,6 +77,9 @@ impl Services {
         for (_, mut entry) in std::mem::take(&mut self.entries) {
             failed |= entry.worker.shutdown().is_err();
         }
+        for (_, mut worker) in std::mem::take(&mut self.maintenance) {
+            failed |= worker.shutdown().is_err();
+        }
         if failed {
             Err(Error::Unavailable)
         } else {
@@ -74,6 +97,48 @@ impl IdentityVerifier for Verified {
 }
 
 impl<A> Runtime<A> {
+    /// Start tenant-wide recovery under an explicit persistent automation grant.
+    /// There is no caller-selected tenant override. Stop the service on revocation.
+    pub fn start_tenant_maintenance(
+        &mut self,
+        identity: &impl IdentityVerifier,
+        interval: std::time::Duration,
+        limit: u32,
+    ) -> Result<(), Error> {
+        let user = identity.verify().map_err(|_| Error::Forbidden)?;
+        let tenant = match user.get("tenant_id") {
+            Some(Value::String(tenant)) if !tenant.is_empty() => tenant,
+            _ => return Err(Error::Forbidden),
+        };
+        let resource = Object::from([("tenant_id".into(), Value::String(tenant.clone()))]);
+        for permission in ["automation:write", "tasks:write"] {
+            let input = build_input(&user, permission, &resource, &self.roles)
+                .map_err(|_| Error::Forbidden)?;
+            match self.opa.evaluate(Rule::Access, &input) {
+                Ok(true) => (),
+                Ok(false) => return Err(Error::Forbidden),
+                Err(_) => return Err(Error::Unavailable),
+            }
+        }
+        if self.loops.maintenance.contains_key(tenant) {
+            return Err(Error::Conflict);
+        }
+        let publisher = self.execution_publisher.clone();
+        let worker = super::timeout_worker::Worker::start(
+            self.database.clone(),
+            tenant.clone(),
+            interval,
+            limit,
+            move |task: &crate::execution::AgentTask| publisher.publish(task),
+        )
+        .map_err(|error| match error {
+            super::timeout_worker::Error::InvalidConfig => Error::Invalid,
+            _ => Error::Unavailable,
+        })?;
+        self.loops.maintenance.insert(tenant.clone(), worker);
+        Ok(())
+    }
+
     /// Startup/control-plane API, not an HTTP endpoint. The supplied verifier
     /// authorizes persistent scheduling; callers must stop it when that grant
     /// is revoked. Task delivery rechecks durable workspace ownership.
