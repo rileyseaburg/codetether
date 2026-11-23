@@ -6695,3 +6695,20 @@ URL and cluster key are not exposed by this endpoint. The status describes an
 observation at the supplied time, not a continuously monitored health guarantee.
 Native instance deletion clears the binding and records `deleted`. Automatic
 reconciliation and final public application reachability checks remain pending.
+
+`postgres::tenant_instance_reconcile::page` resumes unfinished instance plans
+without loading signup passwords, Vault bundles, or Keycloak credentials. It
+reads at most 25 pending/failed tenants from the configured cluster, recovers the
+original scope and resource tier from the saved manifests, and invokes the same
+immutable-plan coordinator. The supplied operator configuration must still
+match the stored plan. A bad or changed plan is reported per tenant; the cursor
+continues past it so it cannot starve later tenants. Successful controller-ready
+instances leave the pending scan. Explicitly deleted instances are excluded,
+and the coordinator rejects stale attempts that would recreate them.
+
+The caller must authorize the cluster scan and each candidate's full scope and
+operator configuration. Permission checks remain live during resource work.
+This bounded reconciliation entry point is tested against PostgreSQL, including
+pagination, malformed plans, permission denial, receipt-failure recovery, and
+explicit deletion. A scheduled worker and its workload identity still need to
+be connected; this function alone does not start background polling.
