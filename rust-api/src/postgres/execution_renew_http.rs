@@ -8,7 +8,10 @@ use crate::{
 };
 pub const WORKER_PATH: &str = "/v1/worker/tasks/heartbeat-extended";
 pub fn recognizes(path: &str) -> bool {
-    path == WORKER_PATH || route(path).is_some()
+    matches!(
+        path,
+        WORKER_PATH | "/v1/worker/tasks/heartbeat" | "/v1/worker/tasks/heartbeat/extended"
+    ) || route(path).is_some()
 }
 pub fn route(path: &str) -> Option<String> {
     crate::conversations::worker_sync_http::segment(
@@ -117,7 +120,7 @@ pub fn handle(
         return Some(failure(422, "run_id_required"));
     };
     let checkpoint = match (body.get("checkpoint_seq"), body.get("checkpoint")) {
-        (None, None) => None,
+        (None | Some(Value::Null), None | Some(Value::Null)) => None,
         (Some(Value::Number(sequence)), Some(Value::Object(data))) => {
             let Ok(sequence) = sequence.as_str().parse::<i32>() else {
                 return Some(failure(422, "invalid_checkpoint"));

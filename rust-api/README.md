@@ -30,6 +30,15 @@ Missing/stale run IDs, stale checkpoint sequences, and mismatched worker/task
 assertions fail without renewing a lease. This implements claim, renewal, and
 release transport; other worker lifecycle and application cutover work remains.
 
+The historical `POST /v1/worker/tasks/heartbeat` and
+`POST /v1/worker/tasks/heartbeat/extended` URLs use this same Rust handler.
+All three URLs require the current `run_id`; none infers ownership from a
+supplied worker ID. Successful receipts include `success`, `within_timeout`,
+`elapsed_seconds`, `resume_attempt`, `message`, and the server `timestamp`,
+alongside the lease and checkpoint fields. Null checkpoint and sequence values
+mean no checkpoint update; an actual checkpoint requires both fields.
+The Python heartbeat routes and helper have been removed.
+
 ## Task progress
 
 `GET /v1/worker/tasks/{id}/progress` and

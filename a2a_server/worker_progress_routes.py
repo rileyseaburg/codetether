@@ -1,8 +1,7 @@
-"""Worker progress, heartbeat, resume, and durable-claim routes."""
+"""Remaining legacy worker resume and durable-claim routes."""
 
 import json
 import logging
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request
@@ -13,43 +12,6 @@ from .worker_auth import verify_auth
 logger = logging.getLogger(__name__)
 
 worker_progress_router = APIRouter()
-
-
-class TaskHeartbeatRequest(BaseModel):
-    """Heartbeat + progress checkpoint from a CI runner or ephemeral worker."""
-
-    task_id: str
-    worker_id: str
-    progress_pct: Optional[float] = None
-    status_message: Optional[str] = None
-    checkpoint: Optional[Dict[str, Any]] = None
-    checkpoint_seq: int = 1
-    log_tail: Optional[str] = None
-    runner_metadata: Optional[Dict[str, Any]] = None
-
-
-class ExtendedHeartbeatRequest(BaseModel):
-    """Extended heartbeat for 7-day persistent worker tasks."""
-
-    task_id: str
-    worker_id: str
-    progress_pct: Optional[float] = None
-    status_message: Optional[str] = None
-    checkpoint: Optional[Dict[str, Any]] = None
-    checkpoint_seq: Optional[int] = None
-    log_tail: Optional[str] = None
-    lease_extension_seconds: Optional[int] = None
-
-
-class ExtendedHeartbeatResponse(BaseModel):
-    """Response from extended heartbeat."""
-
-    success: bool
-    lease_expires_at: Optional[str] = None
-    within_timeout: bool = True
-    elapsed_seconds: int = 0
-    resume_attempt: int = 0
-    message: str = 'Heartbeat accepted'
 
 
 class TaskResumeRequest(BaseModel):
@@ -96,149 +58,6 @@ class ExtendedClaimResponse(BaseModel):
     checkpoint_seq: Optional[int] = None
     resume_attempt: Optional[int] = None
     github_issue_url: Optional[str] = None
-
-
-@worker_progress_router.post('/tasks/heartbeat')
-async def post_task_heartbeat(
-    request: Request,
-    heartbeat: TaskHeartbeatRequest,
-):
-    """Persist CI runner progress and renew its short lease."""
-    verify_auth(request)
-
-    from . import database as db
-
-    pool = await db.get_pool()
-    if not pool:
-        raise HTTPException(status_code=503, detail='Database not available')
-
-    progress_data: Dict[str, Any] = {}
-    if heartbeat.progress_pct is not None:
-        progress_data['progress_pct'] = heartbeat.progress_pct
-    if heartbeat.status_message is not None:
-        progress_data['status_message'] = heartbeat.status_message
-    if heartbeat.checkpoint is not None:
-        progress_data['checkpoint'] = heartbeat.checkpoint
-    if heartbeat.runner_metadata is not None:
-        progress_data['runner_metadata'] = heartbeat.runner_metadata
-    progress_data['worker_id'] = heartbeat.worker_id
-    progress_data['heartbeat_at'] = datetime.now(timezone.utc).isoformat()
-    progress_json = json.dumps(progress_data)
-
-    updated = False
-    try:
-        async with pool.acquire() as conn:
-            updated = await conn.fetchval(
-                'SELECT upsert_task_progress($1, $2, $3::jsonb, $4, $5, $6)',
-                heartbeat.task_id,
-                heartbeat.worker_id,
-                progress_json,
-                heartbeat.checkpoint_seq,
-                None,
-                heartbeat.log_tail,
-            )
-    except Exception:
-        try:
-            async with pool.acquire() as conn:
-                result = await conn.execute(
-                    """
-                    UPDATE task_runs SET
-                        task_progress = $3::jsonb,
-                        checkpoint_seq = $4,
-                        last_heartbeat_at = NOW(),
-                        updated_at = NOW(),
-                        last_error = COALESCE($5, last_error)
-                    WHERE task_id = $1
-                      AND lease_owner = $2
-                      AND status NOT IN ('completed', 'failed', 'cancelled')
-                    """,
-                    heartbeat.task_id,
-                    heartbeat.worker_id,
-                    progress_json,
-                    heartbeat.checkpoint_seq,
-                    heartbeat.log_tail,
-                )
-                updated = 'UPDATE 1' in result
-        except Exception as e:
-            logger.warning(
-                f'Heartbeat update failed for task {heartbeat.task_id}: {e}'
-            )
-
-    if not updated:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f'Heartbeat rejected for task {heartbeat.task_id}. '
-                'Causes: stale checkpoint_seq, wrong worker_id, or task completed.'
-            ),
-        )
-
-    try:
-        async with pool.acquire() as conn:
-            await conn.execute(
-                """
-                UPDATE task_runs SET
-                    lease_expires_at = NOW() + INTERVAL '10 minutes'
-                WHERE task_id = $1 AND lease_owner = $2
-                  AND status NOT IN ('completed', 'failed', 'cancelled')
-                """,
-                heartbeat.task_id,
-                heartbeat.worker_id,
-            )
-    except Exception as e:
-        logger.debug(f'Lease renewal failed in heartbeat: {e}')
-
-    logger.info(
-        f'Heartbeat from {heartbeat.worker_id} for task {heartbeat.task_id} '
-        f'(seq={heartbeat.checkpoint_seq}, pct={heartbeat.progress_pct})'
-    )
-
-    return {
-        'success': True,
-        'task_id': heartbeat.task_id,
-        'checkpoint_seq': heartbeat.checkpoint_seq,
-        'message': 'Heartbeat accepted',
-        'timestamp': datetime.now(timezone.utc).isoformat(),
-    }
-
-
-@worker_progress_router.post('/tasks/heartbeat/extended')
-async def post_extended_heartbeat(
-    request: Request,
-    heartbeat: ExtendedHeartbeatRequest,
-):
-    """Extended heartbeat for 7-day persistent worker tasks."""
-    verify_auth(request)
-
-    from .persistent_worker_pool import post_extended_heartbeat as _do_heartbeat
-
-    try:
-        result = await _do_heartbeat(
-            task_id=heartbeat.task_id,
-            worker_id=heartbeat.worker_id,
-            progress_pct=heartbeat.progress_pct,
-            status_message=heartbeat.status_message,
-            checkpoint=heartbeat.checkpoint,
-            checkpoint_seq=heartbeat.checkpoint_seq,
-            log_tail=heartbeat.log_tail,
-            lease_extension_seconds=heartbeat.lease_extension_seconds,
-        )
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-    if not result['success']:
-        raise HTTPException(
-            status_code=409,
-            detail=result.get('message', 'Heartbeat rejected'),
-        )
-
-    logger.info(
-        f'Extended heartbeat from {heartbeat.worker_id} for {heartbeat.task_id} '
-        f'(pct={heartbeat.progress_pct}, within_timeout={result["within_timeout"]}, '
-        f'elapsed={result["elapsed_seconds"]}s)'
-    )
-
-    return ExtendedHeartbeatResponse(**result)
 
 
 @worker_progress_router.post('/tasks/claim/extended')
@@ -360,31 +179,3 @@ async def claim_extended_task_legacy_endpoint(
     if not result:
         return ExtendedClaimResponse()
     return ExtendedClaimResponse(**result)
-
-
-@worker_progress_router.post('/tasks/heartbeat-extended')
-async def heartbeat_extended_endpoint(
-    request: Request,
-    heartbeat: ExtendedHeartbeatRequest,
-):
-    """Legacy extended heartbeat endpoint for persistent workers."""
-    verify_auth(request)
-
-    from .persistent_worker_pool import post_extended_heartbeat
-
-    try:
-        return await post_extended_heartbeat(
-            task_id=heartbeat.task_id,
-            worker_id=heartbeat.worker_id,
-            progress_pct=heartbeat.progress_pct,
-            status_message=heartbeat.status_message,
-            checkpoint=heartbeat.checkpoint,
-            checkpoint_seq=heartbeat.checkpoint_seq,
-            log_tail=heartbeat.log_tail,
-            lease_extension_seconds=heartbeat.lease_extension_seconds,
-        )
-    except Exception as e:
-        raise HTTPException(
-            status_code=500,
-            detail=f'Extended heartbeat failed: {e}',
-        )

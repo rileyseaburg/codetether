@@ -3345,6 +3345,23 @@ fn exercise_conversation_runtime(
     assert_eq!(client.post_json(heartbeat_path, heartbeat.replace("600", "600,\"lease_seconds\":600").as_bytes()).unwrap().status, 422);
     assert_eq!(client.post_json(heartbeat_path, heartbeat.as_bytes()).unwrap().status, 200);
     assert_eq!(client.post_json(heartbeat_path, heartbeat.as_bytes()).unwrap().status, 409);
+    for path in [heartbeat_path,"/v1/worker/tasks/heartbeat","/v1/worker/tasks/heartbeat/extended"] {
+        let body=format!(r#"{{"task_id":"http-claim","run_id":"{run_id}","worker_id":"worker-two","checkpoint":null,"checkpoint_seq":null,"progress_pct":50,"status_message":"Still working"}}"#);
+        assert_eq!(anonymous.post_json(path,body.as_bytes()).unwrap().status,401);
+        assert_eq!(client.get_json(path).unwrap().status,405);
+        assert_eq!(client.post_json(path,br#"{"task_id":"http-claim"}"#).unwrap().status,422);
+        assert_eq!(client.post_json(path,body.replace(&run_id,"stale-run").as_bytes()).unwrap().status,409);
+        assert_eq!(client.post_json(path,body.replace("worker-two","forged").as_bytes()).unwrap().status,403);
+        let receipt=client.post_json(path,body.as_bytes()).unwrap();
+        assert_eq!(receipt.status,200,"{}",String::from_utf8_lossy(&receipt.body));
+        let codetether_api::json::Value::Object(receipt)=codetether_api::json::parse(std::str::from_utf8(&receipt.body).unwrap()).unwrap() else {panic!("heartbeat receipt")};
+        assert_eq!(receipt["success"],codetether_api::json::Value::Bool(true));
+        assert_eq!(receipt["within_timeout"],codetether_api::json::Value::Bool(true));
+        assert_eq!(receipt["checkpoint_seq"],codetether_api::json::Value::from(2_u64));
+        for field in ["elapsed_seconds","resume_attempt","message","timestamp","lease_expires_at"] {assert!(receipt.contains_key(field));}
+    }
+    assert_eq!(heartbeat_probe.query("SELECT task_progress->>'progress_pct',task_progress->>'status_message' FROM task_runs WHERE id=$1",&[Some(&run_id)]).unwrap().rows,vec![vec![Some("50".into()),Some("Still working".into())]]);
+
     assert_eq!(client.post_json(renew_path, renewal.as_bytes()).unwrap().status, 409);
     assert_eq!(heartbeat_probe.query("SELECT (lease_expires_at-last_heartbeat_at = interval '600 seconds')::text FROM task_runs WHERE id=$1", &[Some(&run_id)]).unwrap().rows, vec![vec![Some("true".into())]]);
     let short_renewal = format!(r#"{{"run_id":"{run_id}","lease_seconds":1}}"#);

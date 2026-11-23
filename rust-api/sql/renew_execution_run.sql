@@ -14,7 +14,11 @@ WITH renewed AS (
         AND status='running' AND lease_expires_at > $5::timestamptz
         AND started_at+make_interval(secs=>COALESCE(task_timeout_seconds,600)) > $5::timestamptz
         AND ($7::integer IS NULL OR $7::integer > COALESCE(checkpoint_seq, 0))
-    RETURNING id AS run_id, task_id, tenant_id, lease_owner, lease_expires_at, last_heartbeat_at,
+    RETURNING TRUE AS success, TRUE AS within_timeout,
+        'Heartbeat accepted'::text AS message, $5::timestamptz AS timestamp,
+        GREATEST(0,FLOOR(EXTRACT(EPOCH FROM ($5::timestamptz-started_at))))::bigint AS elapsed_seconds,
+        COALESCE(resume_attempt,0) AS resume_attempt,
+        id AS run_id, task_id, tenant_id, lease_owner, lease_expires_at, last_heartbeat_at,
         COALESCE(checkpoint_seq, 0) AS checkpoint_seq, checkpoint_at,
         started_at+make_interval(secs=>COALESCE(task_timeout_seconds,600)) AS execution_deadline
 ) SELECT to_jsonb(renewed) FROM renewed

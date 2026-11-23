@@ -20,7 +20,6 @@ import json
 import logging
 import os
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
@@ -452,63 +451,3 @@ async def claim_extended_task(
         f'resume={result.get("resume_attempt", 0)})'
     )
     return result
-
-
-async def post_extended_heartbeat(
-    task_id: str,
-    worker_id: str,
-    progress_pct: Optional[float] = None,
-    status_message: Optional[str] = None,
-    checkpoint: Optional[Dict[str, Any]] = None,
-    checkpoint_seq: Optional[int] = None,
-    log_tail: Optional[str] = None,
-    lease_extension_seconds: Optional[int] = None,
-) -> Dict[str, Any]:
-    """Extended heartbeat for 7-day tasks with checkpoint and lease renewal."""
-    from . import database as db
-
-    pool = await db.get_pool()
-    if not pool:
-        raise RuntimeError('Database not available')
-
-    progress_json = None
-    if progress_pct is not None or status_message is not None:
-        progress_json = json.dumps(
-            {
-                'progress_pct': progress_pct,
-                'status_message': status_message,
-                'worker_id': worker_id,
-                'heartbeat_at': datetime.now(timezone.utc).isoformat(),
-            }
-        )
-
-    checkpoint_json = json.dumps(checkpoint) if checkpoint else None
-    lease_seconds = lease_extension_seconds or PERSISTENT_WORKER_LEASE_SECONDS
-
-    async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            'SELECT * FROM extended_heartbeat($1, $2, $3, $4, $5, $6, $7)',
-            task_id,
-            worker_id,
-            progress_json,
-            checkpoint_json,
-            checkpoint_seq,
-            lease_seconds,
-            log_tail,
-        )
-
-    if not row or not row['success']:
-        return {
-            'success': False,
-            'message': 'Heartbeat rejected: no active run or wrong worker',
-        }
-
-    return {
-        'success': True,
-        'lease_expires_at': row['lease_expires_at'].isoformat()
-        if row['lease_expires_at']
-        else None,
-        'within_timeout': row['within_timeout'],
-        'elapsed_seconds': row['elapsed_seconds'],
-        'resume_attempt': row['resume_attempt'],
-    }
