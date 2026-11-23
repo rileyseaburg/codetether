@@ -31,7 +31,7 @@ pub fn prepare(
     delivery: Delivery<'_>,
     config: &Config,
     now: &Timestamp,
-) -> Result<resume_task::Write, Error> {
+) -> Result<Write, Error> {
     if !session.may_write() {
         return Err(Error::Forbidden);
     }
@@ -123,5 +123,39 @@ pub fn prepare(
         .insert("metadata".into(), Value::Object(metadata));
     // As in the legacy email path, queue the prompt in the task. Do not write a
     // separate conversation message before the task commit can be confirmed.
-    resume_task::prepare(session, &plan.task, &id, now).map_err(|_| Error::Preparation)
+    resume_task::prepare(session, &plan.task, &id, now)
+        .map(Write)
+        .map_err(|_| Error::Preparation)
+}
+
+pub const SQL: &str = include_str!("../../sql/create_email_continuation.sql");
+/// Return inserted task IDs only after both the receipt and task commit.
+pub trait Database {
+    fn commit_email_task(
+        &mut self,
+        parameters: &[Value],
+    ) -> Result<Vec<String>, conversations::message_write::CommitError>;
+}
+pub struct Write(resume_task::Write);
+impl Write {
+    pub fn commit<E>(
+        self,
+        database: &mut impl Database,
+        publish: impl FnOnce(&crate::execution::AgentTask) -> Result<(), E>,
+    ) -> Result<resume_task::Created<E>, conversations::message_write::CommitError> {
+        struct Adapter<'a, D>(&'a mut D);
+        impl<D: Database> resume_task::Database for Adapter<'_, D> {
+            fn commit_resume_task(
+                &mut self,
+                sql: &str,
+                parameters: &[Value],
+            ) -> Result<Vec<String>, conversations::message_write::CommitError> {
+                if sql != resume_task::SQL {
+                    return Err(conversations::message_write::CommitError::InvalidResult);
+                }
+                self.0.commit_email_task(parameters)
+            }
+        }
+        self.0.commit(&mut Adapter(database), publish)
+    }
 }

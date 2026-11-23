@@ -424,3 +424,9 @@ impl Database {
             .is_some_and(|assignment| assignment.worker == worker))
     }
 }
+
+impl crate::notifications::continuation::Database for Database {
+    fn commit_email_task(&mut self, parameters: &[Value]) -> Result<Vec<String>, crate::conversations::message_write::CommitError> {
+        self.commit_ids(crate::notifications::continuation::SQL, parameters, 10, 0, "INSERT ")
+    }
+}

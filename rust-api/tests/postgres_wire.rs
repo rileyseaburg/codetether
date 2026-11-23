@@ -1085,7 +1085,7 @@ fn exercise_runtime_authentication(tcp: bool, scram: bool) {
         .unwrap()
         .is_empty()
     );
-    exercise_native_resume(&created_binding, &mut store, &mut setup, &now);
+    exercise_native_resume(&created_binding, &mut store, &mut setup, &now, &db);
     {
         use codetether_api::{
             conversations::worker_sync,
@@ -1374,6 +1374,7 @@ fn exercise_native_resume(
     database: &mut codetether_api::postgres::conversations::Database,
     probe: &mut Session,
     now: &codetether_api::timestamp::Timestamp,
+    fixture: &Database,
 ) {
     use codetether_api::{
         json::{self, Value},
@@ -1560,6 +1561,22 @@ fn exercise_native_resume(
     email_reply.text="Changed reply".into();
     assert!(matches!(prepare_email(&email_reply).unwrap().commit(database,|_| -> Result<(),()> {panic!("duplicate email published")}),Err(CommitError::Denied)));
     assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE id=$1",&[Some(&email_task_id)]).unwrap().rows,vec![vec![Some("1".into())]]);
+    // Backfill recovers receipt identity for tasks created before migration 044.
+    probe.query("DELETE FROM email_delivery_receipts WHERE task_id=$1",&[Some(&email_task_id)]).unwrap();
+    probe.batch(include_str!("../migrations/044_email_delivery_receipts.sql")).unwrap();
+    // Receipts outlive task retention and continue blocking the same delivery.
+    probe.query("DELETE FROM tasks WHERE id=$1",&[Some(&email_task_id)]).unwrap();
+    assert!(matches!(prepare_email(&email_reply).unwrap().commit(database,|_| -> Result<(),()> {panic!("deleted task recreated")}),Err(CommitError::Denied)));
+    assert_eq!(probe.query("SELECT count(*)::text FROM tasks WHERE id=$1",&[Some(&email_task_id)]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(probe.query("SELECT tenant_id,session_id FROM email_delivery_receipts WHERE task_id=$1",&[Some(&email_task_id)]).unwrap().rows,vec![vec![Some("t1".into()),Some(binding.id().into())]]);
+    // Force a task constraint failure after receipt insertion; neither may survive.
+    probe.query("ALTER TABLE tasks ADD CONSTRAINT test_email_reject CHECK (title <> 'reject-email')",&[]).unwrap();
+    let mut failing=fixture.connect();
+    failing.query("BEGIN",&[]).unwrap();
+    assert!(failing.query(continuation::SQL,&[Some("email-rollback"),Some(binding.id()),Some(binding.workspace().id()),Some("t1"),Some("reject-email"),Some("reply"),Some("build"),Some("0"),Some("{}"),Some("2026-11-22T00:00:00Z")]).is_err());
+    drop(failing); // Native transport closes on an error, rolling back the transaction.
+    assert_eq!(probe.query("SELECT count(*)::text FROM email_delivery_receipts WHERE task_id='email-rollback'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    probe.query("ALTER TABLE tasks DROP CONSTRAINT test_email_reject",&[]).unwrap();
     email_reply.target.session="foreign-session".into();
     assert!(matches!(prepare_email(&email_reply),Err(continuation::Error::WrongScope)));
     email_reply.target.session=binding.id().into();
