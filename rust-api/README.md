@@ -1684,3 +1684,17 @@ uncertain, or interrupted attempts. Operators must reconcile interrupted/uncerta
 attempts before any retry: these web endpoints do not provide transactional
 exactly-once delivery. This internal primitive is not yet a scheduled worker or a
 public route, and no production marketing gateway is configured by this change.
+
+`POST /v1/proactive/conversions/retry` now runs in Rust under OPA `admin:access`
+because conversion storage is global. Configure `CODETETHER_MARKETING_GATEWAY_ADDR`
+as an explicit nonzero loopback socket address and
+`CODETETHER_MARKETING_GATEWAY_TOKEN` as the gateway bearer credential. The gateway
+must authenticate the destination and provide TLS upstream when required. Missing
+or invalid configuration returns 503; requests accept no body or query parameters.
+Each call selects at most 50 eligible events from the preceding seven days, skips
+already attempted destinations, and stops on uncertain delivery or storage failure.
+The response preserves `retried` and adds destination counts plus `halted` with the
+event ID, target and reason, or null. Rejected/uncertain attempts require operator
+reconciliation, not automatic retry. Python's retry route and implementation have
+been removed; its direct event hooks remain pending migration. Do not run those
+legacy hooks against the same events being processed by the native retry route.

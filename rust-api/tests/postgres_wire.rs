@@ -9709,5 +9709,31 @@ fn exercise_conversion_stats<A:codetether_api::postgres::conversation_runtime::A
     assert_eq!(conversion_record::record(&runtime.database,"record-uncertain",&event,now),Err(Error::OutcomeUnknown));
     assert!(conn.query("SELECT id FROM conversion_events WHERE id='record-uncertain'",&[]).unwrap().rows.is_empty());
     conn.batch("DROP TRIGGER reject_conversion_commit ON conversion_events; DROP FUNCTION reject_conversion_commit(); DELETE FROM conversion_events WHERE id LIKE 'record-%';").unwrap();
+    use codetether_api::postgres::conversion_retry;
+    use std::sync::{Arc,atomic::{AtomicUsize,Ordering}};
+    struct Admin;
+    impl IdentityVerifier for Admin{fn verify(&self)->Result<Object,AccessError>{let Value::Object(v)=json::parse(r#"{"user_id":"test","roles":["admin"],"tenant_id":"t1","auth_source":"keycloak","scopes":[]}"#).unwrap()else{panic!()};Ok(v)}}
+    struct RetrySender(Arc<AtomicUsize>,Outcome);
+    impl Sender for RetrySender{fn send(&mut self,_:Target,_:&Value)->Outcome{self.0.fetch_add(1,Ordering::SeqCst);self.1}}
+    let calls=Arc::new(AtomicUsize::new(0));
+    let services=||codetether_api::postgres::loop_http::Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles};
+    let retry_request=Request{method:"POST".into(),target:conversion_retry::PATH.into(),headers:vec![],body:vec![],trailers:vec![]};
+    assert_eq!(runtime.handle(&retry_request,now).unwrap().status,401);
+    assert_eq!(conversion_retry::handle_with::<RetrySender>(&retry_request,&Viewer,services(),now,||panic!("unauthorized factory")).status,403);
+    let bad=Request{method:"GET".into(),target:conversion_retry::PATH.into(),headers:vec![],body:vec![],trailers:vec![]};
+    assert_eq!(conversion_retry::handle_with::<RetrySender>(&bad,&Admin,services(),now,||panic!("invalid method factory")).status,405);
+    assert_eq!(conversion_retry::handle_with::<RetrySender>(&retry_request,&Admin,services(),now,||None).status,503);
+    let run=|outcome|{let response=conversion_retry::handle_with(&retry_request,&Admin,services(),now,||Some(RetrySender(calls.clone(),outcome)));assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));let Value::Object(body)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};body};
+    conn.query("INSERT INTO conversion_events(id,event_type,email,session_id,google_forwarded,created_at) VALUES ('retry-a','signup','test@example.invalid','session',false,$1::timestamptz),('retry-b','signup','test@example.invalid','session',true,$1::timestamptz),('retry-old','signup','old@example.invalid',NULL,false,$1::timestamptz-interval '8 days'),('retry-gclid','signup',NULL,NULL,false,$1::timestamptz)",&[Some(&now.isoformat())]).unwrap();
+    let report=run(Outcome::Delivered);assert_eq!(report["retried"],Value::from(2_u64));assert_eq!(report["delivered"],Value::from(3_u64));assert_eq!(calls.load(Ordering::SeqCst),3);
+    assert_eq!(run(Outcome::Delivered)["retried"],Value::from(0_u64));assert_eq!(calls.load(Ordering::SeqCst),3);
+    conn.query("INSERT INTO conversion_events(id,event_type,email,created_at) VALUES ('retry-c','signup','test@example.invalid',$1::timestamptz),('retry-d','signup','test@example.invalid',$1::timestamptz)",&[Some(&now.isoformat())]).unwrap();
+    let report=run(Outcome::Unknown);assert_eq!(report["retried"],Value::from(1_u64));assert_ne!(report["halted"],Value::Null);assert_eq!(calls.load(Ordering::SeqCst),4);
+    assert_eq!(run(Outcome::Delivered)["retried"],Value::from(1_u64));assert_eq!(calls.load(Ordering::SeqCst),5);
+    conn.query("INSERT INTO conversion_events(id,event_type,email,created_at) SELECT 'retry-page-'||n,'signup','test@example.invalid',$1::timestamptz FROM generate_series(1,51) n",&[Some(&now.isoformat())]).unwrap();
+    assert_eq!(run(Outcome::Delivered)["retried"],Value::from(50_u64));
+    assert_eq!(run(Outcome::Delivered)["retried"],Value::from(1_u64));
+    conn.batch("DELETE FROM conversion_events WHERE id LIKE 'retry-%'").unwrap();
+
 
 }

@@ -38,27 +38,6 @@ async def get_marketing_status():
 
 
 # ============================================================================
-# Conversion Tracking Status
-# ============================================================================
-
-
-@router.post('/conversions/retry')
-async def retry_failed_conversions():
-    """Retry forwarding for conversion events that failed to reach marketing-site."""
-    try:
-        from .conversion_tracker import get_conversion_tracker
-        tracker = get_conversion_tracker()
-        if not tracker:
-            raise HTTPException(503, 'Conversion tracker not running')
-        retried = await tracker.retry_failed_forwards()
-        return {'retried': retried}
-    except HTTPException:
-        raise
-    except Exception:
-        raise HTTPException(500, 'Retry failed')
-
-
-# ============================================================================
 # Orchestrator Endpoints
 # ============================================================================
 

@@ -442,57 +442,6 @@ class ConversionTracker:
         except Exception as e:
             logger.warning('FunnelBrain snapshot fetch error: %s', e)
 
-    # ------------------------------------------------------------------
-    # Retry failed forwards
-    # ------------------------------------------------------------------
-
-    async def retry_failed_forwards(self, limit: int = 50) -> int:
-        """
-        Retry conversion events that failed to forward to marketing-site.
-
-        Returns the number of retried events.
-        """
-        try:
-            from . import database as db
-            pool = await db.get_pool()
-            if not pool:
-                return 0
-
-            async with pool.acquire() as conn:
-                rows = await conn.fetch("""
-                    SELECT id, event_type, email, session_id, gclid,
-                           variant_ids, value_dollars, order_id,
-                           funnel_forwarded, google_forwarded
-                    FROM conversion_events
-                    WHERE (NOT funnel_forwarded OR NOT google_forwarded)
-                      AND created_at >= NOW() - interval '7 days'
-                    ORDER BY created_at ASC
-                    LIMIT $1
-                """, limit)
-
-            retried = 0
-            for row in rows:
-                await self._forward_conversion(
-                    conversion_id=row['id'],
-                    event_type=row['event_type'],
-                    email=row['email'],
-                    session_id=row['session_id'],
-                    gclid=row['gclid'],
-                    variant_ids=json.loads(row['variant_ids']) if isinstance(row['variant_ids'], str) else (row['variant_ids'] or {}),
-                    value_dollars=float(row['value_dollars'] or 0),
-                    order_id=row.get('order_id'),
-                )
-                retried += 1
-
-            if retried:
-                logger.info('Retried %d failed conversion forwards', retried)
-
-            return retried
-
-        except Exception as e:
-            logger.error('Conversion retry failed: %s', e)
-            return 0
-
     def get_health(self) -> Dict[str, Any]:
         return {
             'running': self._running,

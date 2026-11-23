@@ -334,39 +334,6 @@ class TestFunnelStatePersistence:
         assert 'funnel_state_snapshots' in insert_call[0][0]
 
 
-class TestConversionRetry:
-    """Test retry of failed conversions."""
-
-    @pytest.mark.asyncio
-    async def test_retry_failed_forwards(self):
-        tracker = ConversionTracker()
-        mock_pool, mock_conn = _make_mock_pool()
-
-        mock_conn.fetch.return_value = [
-            {
-                'id': 'conv-1',
-                'event_type': 'signup',
-                'email': 'user@test.com',
-                'session_id': 'sess-1',
-                'gclid': None,
-                'variant_ids': '{}',
-                'value_dollars': 5.0,
-                'order_id': None,
-                'funnel_forwarded': False,
-                'google_forwarded': True,
-            },
-        ]
-
-        fwd_mock = AsyncMock()
-        tracker._forward_conversion = fwd_mock
-
-        with patch('a2a_server.database.get_pool', new_callable=AsyncMock, return_value=mock_pool):
-            retried = await tracker.retry_failed_forwards(limit=10)
-
-        assert retried == 1
-        fwd_mock.assert_called_once()
-
-
 class TestRuleEngineEvent:
     """Test publishing conversion events to the rule engine."""
 
