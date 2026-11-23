@@ -17448,26 +17448,52 @@ fn exercise_github_task_status<A:codetether_api::postgres::conversation_runtime:
     assert!(matches!(prepare(&runtime.database,binding,&completed.task,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
     let wrong=codetether_api::postgres::github_inbox::Binding{worker:"wrong",..*binding};
     assert!(matches!(prepare(&runtime.database,&wrong,&completed.task,|_|Ok(())),Err(Error::Conflict)));
+    use codetether_api::postgres::github_status_scheduler::pending;
+    assert!(matches!(pending(&runtime.database,binding,0,|_|Ok(())),Err(Error::Invalid)));
+    assert!(matches!(pending(&runtime.database,binding,33,|_|Ok(())),Err(Error::Invalid)));
+    assert!(matches!(pending(&runtime.database,binding,32,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    let first=pending(&runtime.database,binding,1,|_|Ok(())).unwrap();
+    let second=pending(&runtime.database,binding,1,|_|Ok(())).unwrap();
+    assert_eq!(first.len(),1);assert_eq!(second.len(),1);assert_ne!(first,second);
+    let candidates=pending(&runtime.database,binding,32,|_|Ok(())).unwrap();
+    assert!(candidates.contains(&completed.task));
+    let plans=candidates.iter().map(|t|prepare(&runtime.database,binding,t,|_|Ok(())).unwrap()).collect::<Vec<_>>();
+    let expected_count=plans.len();
     let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();let monitor=listener.try_clone().unwrap();
-    let head=completed.head.clone();
     let server=std::thread::spawn(move||{
-        let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();
-        assert_eq!(line,format!("POST /repos/owner/repo/statuses/{head} HTTP/1.1\r\n"));
-        let mut length=0;loop{line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}
-            if let Some(n)=line.strip_prefix("Content-Length: "){length=n.trim().parse::<usize>().unwrap();}}
-        let mut bytes=vec![0;length];reader.read_exact(&mut bytes).unwrap();
-        let Value::Object(mut payload)=json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap() else{panic!()};
-        assert_eq!(payload["context"],Value::String("CodeTether / review".into()));
-        assert_eq!(payload["state"],Value::String("success".into()));
-        payload.insert("id".into(),Value::from(801u64));
-        payload.insert("url".into(),Value::String(format!("https://api.github.com/repos/owner/repo/statuses/{head}")));
-        let body=json::encode(&Value::Object(payload));
-        write!(stream,"HTTP/1.1 201 Created\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        for index in 0..expected_count {
+            let deadline=std::time::Instant::now()+Duration::from_secs(15);
+            let mut stream=loop { match listener.accept() {
+                Ok((stream,_))=>break stream,
+                Err(e) if e.kind()==std::io::ErrorKind::WouldBlock && std::time::Instant::now()<deadline=>std::thread::sleep(Duration::from_millis(5)),
+                Err(e)=>panic!("missing status request: {e}"),
+            }};
+            stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();
+            let path=line.split_whitespace().nth(1).unwrap().to_owned();
+            assert!(line.starts_with("POST /repos/owner/repo/statuses/"));
+            let mut length=0;loop{line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}
+                if let Some(n)=line.strip_prefix("Content-Length: "){length=n.trim().parse::<usize>().unwrap();}}
+            let mut bytes=vec![0;length];reader.read_exact(&mut bytes).unwrap();
+            let Value::Object(mut payload)=json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap() else{panic!()};
+            assert!(plans.iter().any(|p|path.ends_with(&p.publication.head)
+                && payload["context"]==Value::String(p.publication.context.clone())
+                && payload["state"]==Value::String(p.publication.state.as_str().into())));
+            payload.insert("id".into(),Value::from(801+index as u64));
+            payload.insert("url".into(),Value::String(format!("https://api.github.com{path}")));
+            let body=json::encode(&Value::Object(payload));
+            write!(stream,"HTTP/1.1 201 Created\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
     });
     let gateway=Gateway{address,token};
-    assert!(matches!(runtime.report_github_task_status(binding,&gateway,&completed.task,credential).unwrap(),Outcome::Sent(r) if r.id==801));
+    let outcomes=runtime.process_github_statuses(binding,&gateway,credential,32).unwrap();
+    assert_eq!(outcomes.len(),expected_count);
+    assert!(outcomes.iter().all(|p|matches!(p.result,Ok(Outcome::Sent(_)))));
+    assert!(outcomes.iter().any(|p|p.task==completed.task));
     server.join().unwrap();
+    assert!(runtime.process_github_statuses(binding,&gateway,credential,32).unwrap().is_empty());
     assert_eq!(runtime.report_github_task_status(binding,&gateway,&completed.task,credential).unwrap(),Outcome::Existing("sent".into()));
     monitor.set_nonblocking(true).unwrap();assert!(monitor.accept().is_err());
+
 }

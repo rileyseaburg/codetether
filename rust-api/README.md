@@ -418,7 +418,14 @@ validates repository, installation, workspace, worker, and model bindings;
 mutable task metadata cannot redirect publication. Task and run states must
 agree before a queued, running, or terminal update is built. The runtime
 rechecks the derived operation and payload before reservation and before the
-POST. Automatic batch scheduling and publisher-mode selection remain pending.
+POST.
+`Runtime::process_github_statuses` scans at most 32 eligible lifecycle updates
+per call across those admissions, using a persisted scan cursor to rotate
+candidates fairly. Existing publication attempts are excluded regardless of
+outcome; scans do not grant sending permission. Each selected task goes through
+the task-level checks and returns its own publication result, so one failed
+task does not discard the other results. Publisher-mode selection and periodic
+workflow invocation remain pending.
 
 ## Agent provenance verifier
 
