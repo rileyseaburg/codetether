@@ -29,7 +29,7 @@ fn run() -> Result<(), String> {
         match arg.as_str() {
             "--help" | "-h" => {
                 println!(
-                    "Usage: codetether-api [--listen IP:PORT] (--postgres-socket PATH | --postgres-address IP:PORT) --postgres-user USER --postgres-database DB [--postgres-password-env NAME] [--migrations DIR] [--migrate-only]\n       codetether-api --probe-only [--listen IP:PORT]\n\nApplies bundled migrations (or --migrations DIR) before opening the loopback listener. PostgreSQL uses local peer/trust authentication unless --postgres-password-env NAME explicitly requires SCRAM-SHA-256 with the password from that environment variable (printable ASCII only). TCP addresses must be loopback; no TLS. --migrate-only exits after migrations. --probe-only skips database setup for transport diagnostics.\n/health/live is liveness; /health and /health/ready remain 503 until services are wired."
+                    "Usage: codetether-api [--listen IP:PORT] [--postgres-socket PATH | --postgres-address IP:PORT] [--postgres-user USER --postgres-database DB] [--postgres-password-env NAME] [--migrations DIR] [--migrate-only]\n       codetether-api --probe-only [--listen IP:PORT]\n\nApplies bundled migrations (or --migrations DIR) before opening the loopback listener. With no --postgres-* options, reads DATABASE_URL then A2A_DATABASE_URL. Explicit database options must be complete and override environment URLs. PostgreSQL uses local peer/trust authentication unless --postgres-password-env NAME explicitly requires SCRAM-SHA-256 with the password from that environment variable (printable ASCII only). TCP addresses must be loopback; no TLS. --migrate-only exits after migrations. --probe-only skips database setup for transport diagnostics.\n/health/live is liveness; /health and /health/ready remain 503 until services are wired."
                 );
                 return Ok(());
             }
@@ -92,9 +92,13 @@ fn run() -> Result<(), String> {
 }
 
 #[cfg(unix)]
-fn migrate(settings: &BTreeMap<String, String>) -> Result<(), String> {
-    use codetether_api::{migrations, postgres};
-    use std::{path::Path, time::Duration};
+fn database_config(settings: &BTreeMap<String, String>) -> Result<codetether_api::postgres::usage::Config, String> {
+    use codetether_api::postgres;
+    use std::time::Duration;
+    if !settings.keys().any(|key| key.starts_with("--postgres-")) {
+        return postgres::usage::Config::from_database_environment(Duration::from_secs(60))
+            .map_err(|_| "DATABASE_URL or A2A_DATABASE_URL must contain a supported local PostgreSQL URL (or supply explicit --postgres-* options)".into());
+    }
     let get = |key: &str| {
         settings.get(key).map(String::as_str).ok_or_else(|| {
             format!("{key} is required (or use --probe-only for transport diagnostics)")
@@ -123,13 +127,8 @@ fn migrate(settings: &BTreeMap<String, String>) -> Result<(), String> {
         }
         std::env::var(name).map_err(|_| "PostgreSQL password environment variable is unset or not UTF-8")
     }).transpose()?;
-    // Validate and load the entire plan before connecting or mutating the database.
-    let plan = match settings.get("--migrations") {
-        Some(directory) => migrations::discover(Path::new(directory))
-            .map_err(|error| format!("migration discovery failed: {error:?}"))?,
-        None => migrations::bundled(),
-    };
-    let config = postgres::usage::Config {
+
+    Ok(postgres::usage::Config {
         endpoint: match address {
             Some(address) => postgres::usage::Endpoint::Tcp(address),
             None => postgres::usage::Endpoint::Unix(socket.expect("validated socket").into()),
@@ -139,7 +138,22 @@ fn migrate(settings: &BTreeMap<String, String>) -> Result<(), String> {
         user: user.into(),
         database: database.into(),
         timeout: Duration::from_secs(60),
+    })
+
+}
+
+#[cfg(unix)]
+fn migrate(settings: &BTreeMap<String, String>) -> Result<(), String> {
+    use codetether_api::{migrations, postgres};
+    use std::path::Path;
+    let config = database_config(settings)?;
+    // Validate and load the entire plan before connecting or mutating the database.
+    let plan = match settings.get("--migrations") {
+        Some(directory) => migrations::discover(Path::new(directory))
+            .map_err(|error| format!("migration discovery failed: {error:?}"))?,
+        None => migrations::bundled(),
     };
+
     let connection = postgres::migrations::Database::from_config(&config)
         .map_err(|error| format!("migration connection failed: {error:?}"))?;
     let report = migrations::run(connection, &plan)

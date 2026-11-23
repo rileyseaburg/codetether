@@ -2066,3 +2066,36 @@ credential-cloning and executable-migration integration passed in 4.54 seconds.
 `./rust-api/check.sh check` passed the dependency guard, strict all-target
 Clippy, and 321 regular tests (16 integration tests excluded from that run).
 Scoped whitespace checks passed.
+
+## Existing database environment configuration (2026-11-23)
+
+The executable now reads the first nonempty `DATABASE_URL` or
+`A2A_DATABASE_URL` when no explicit `--postgres-*` settings are present.
+This preserves the Python application's precedence. An invalid selected URL
+fails without trying the other variable, and explicit options must remain a
+complete configuration rather than mixing credentials from different sources.
+The executable does not source `.env` files; its caller exports the environment.
+
+`Config::from_url` parses the supported subset of the existing
+[PostgreSQL connection URI format](https://www.postgresql.org/docs/current/libpq-connect.html#LIBPQ-CONNSTRING-URIS)
+without another Rust dependency: postgres/postgresql schemes, explicit user and
+database, optional SCRAM password, loopback IPv4, bracketed loopback IPv6,
+localhost mapped to IPv4 loopback, and percent-encoded absolute Unix socket
+directories. Port defaults to 5432. Percent escapes are decoded once; plus
+characters remain literal. Encoded database names may contain Unicode.
+
+Only the query option `sslmode=disable` is supported. Requested TLS modes,
+unknown or duplicate query options, remote hosts, DNS names, multi-host lists,
+fragments, malformed escapes, empty credentials, and control characters are
+rejected before connecting. URL/password text is not included in errors.
+The same shared configuration supplies migrations and application connections.
+
+This closes the environment-configuration gap for supported local databases;
+remote TLS, Unicode password normalization, API identity verification, and the
+full application cutover remain open.
+
+Validation: three URL parser tests and three executable configuration tests
+passed. Real SCRAM/PostgreSQL integration passed with URL-driven migrations
+over TCP and Unix sockets, empty-primary fallback, explicit-option precedence,
+and idempotent reruns (4.58 seconds). Strict all-target Clippy and scoped
+whitespace checks passed.

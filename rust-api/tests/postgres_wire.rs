@@ -6149,6 +6149,7 @@ fn scram_authenticates_real_postgres_over_unix_and_tcp() {
     admin.query("ALTER ROLE scram_test SUPERUSER", &[]).unwrap();
     let migrate = |password: Option<&str>| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_codetether-api"));
+        command.env("DATABASE_URL", "invalid-primary-url").env("A2A_DATABASE_URL", "invalid-secondary-url");
         command.args(["--postgres-address", &address.to_string(), "--postgres-user", "scram_test",
             "--postgres-database", "postgres", "--postgres-password-env", "CODETETHER_TEST_SCRAM_PASSWORD", "--migrate-only"]);
         if let Some(password) = password { command.env("CODETETHER_TEST_SCRAM_PASSWORD", password); }
@@ -6166,4 +6167,16 @@ fn scram_authenticates_real_postgres_over_unix_and_tcp() {
     let second = migrate(Some("synthetic =, SCRAM password"));
     assert!(second.status.success());
     assert!(String::from_utf8_lossy(&second.stderr).contains("0 applied"));
+    let url = format!("postgresql://scram_test:synthetic%20%3D%2C%20SCRAM%20password@{address}/postgres?sslmode=disable");
+    let socket_url = format!("postgresql://scram_test:synthetic%20%3D%2C%20SCRAM%20password@{}/postgres", db.dir.to_str().unwrap().replace('/', "%2F"));
+    assert_eq!(Config::from_url(&url, Duration::from_secs(5)).unwrap().connect().unwrap()
+        .query("SELECT current_user::text", &[]).unwrap().rows[0][0].as_deref(), Some("scram_test"));
+    for (primary, secondary) in [(&url[..], "invalid-secondary-url"), ("", &url[..]), (&socket_url[..], "invalid-secondary-url")] {
+        let output = Command::new(env!("CARGO_BIN_EXE_codetether-api"))
+            .arg("--migrate-only").env("DATABASE_URL", primary).env("A2A_DATABASE_URL", secondary)
+            .output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("0 applied"));
+        assert!(!String::from_utf8_lossy(&output.stderr).contains("synthetic"));
+    }
 }

@@ -55,7 +55,27 @@ connection, replace the socket option with --postgres-address 127.0.0.1:5432.
 The address must be a literal loopback IP with a nonzero port. This option also
 works with --migrate-only. Supplying both connection options is rejected.
 
-The executable does not start PostgreSQL or read DATABASE_URL. Its database
+With no `--postgres-*` options, the executable reads the first nonempty
+`DATABASE_URL` or `A2A_DATABASE_URL`, in that order:
+
+```sh
+# With a local database URL already exported in this shell:
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline -- --migrate-only
+```
+
+Supported URLs use `postgresql://` or `postgres://` with an explicit user and
+database. Hosts may be a loopback IP, `localhost` (IPv4 loopback), or a
+percent-encoded absolute Unix-socket directory. The default port is 5432.
+Bracket IPv6 addresses and percent-encode reserved characters in credentials.
+For example, `postgresql://codetether@%2Fvar%2Frun%2Fpostgresql/codetether`
+uses `/var/run/postgresql/.s.PGSQL.5432` without a password.
+
+The only supported query option is `sslmode=disable`; other options, remote
+hosts, multi-host URLs, and requested TLS modes are rejected. Explicit
+`--postgres-*` options must form a complete configuration and override the
+environment URLs. Invalid primary URLs never fall back to secondary URLs.
+The executable neither starts PostgreSQL nor loads `.env` files itself.
+Its database
 transport supports local Unix sockets with peer/trust authentication and
 loopback TCP with trust authentication. For password-protected local PostgreSQL,
 add `--postgres-password-env NAME` to read the password from an explicitly named
@@ -63,7 +83,7 @@ environment variable. This requires SCRAM-SHA-256, including verification of the
 server signature; cleartext passwords, MD5, and trust fallback are rejected.
 Passwords currently must be printable ASCII (1–1024 bytes); Unicode SASLprep,
 remote TCP, TLS, and SCRAM channel binding are not implemented. Without this
-option, password challenges still fail without sending credentials.
+option or a password in the URL, password challenges still fail without sending credentials.
 The shared application runtime accepts the same transport choice
 through postgres::usage::Config.endpoint (Endpoint::Unix or Endpoint::Tcp).
 Handlers, billing transactions, background services, and local-agent
