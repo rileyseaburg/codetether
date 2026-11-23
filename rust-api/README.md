@@ -2213,3 +2213,19 @@ validated result. Supply and reuse `Idempotency-Key` for safe request replay.
 An unknown attempt blocks new tenant billing mutations until reconciliation.
 Changed customer/subscription links invalidate cached results. Setup, tenant
 checkout, cancellation, and plan changes remain to be migrated.
+
+`POST /v1/billing/checkout` now runs in Rust; its Python route, models, and Stripe
+wrapper are removed. Enable `CODETETHER_TENANT_CHECKOUT_ENABLED=true` with the
+Stripe gateway and allowed return-origin configuration. The request still uses
+`plan`, `success_url`, and `cancel_url`, and returns `checkout_url`. The existing
+case-insensitive pro/enterprise plan mapping is retained; free is not purchasable.
+Tenant checkout preserves the customer-linked Stripe parameters without adding
+user metadata or a user reference.
+
+The route uses the tenant operation ledger and live billing authorization.
+Identical keyed retries reuse their result; changing the plan or URLs with the
+same key conflicts. The tenant must already have a Stripe customer; an unlinked
+tenant returns 409. Both redirect URLs must match configured origins. The HTTP
+integration fixture verifies the outgoing parameters and replay after the mock
+Stripe gateway has stopped. Tenant setup, cancellation, and plan changes remain
+in Python.

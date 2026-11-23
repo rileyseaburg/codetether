@@ -21,6 +21,7 @@ pub struct Config {
     portal_enabled: bool,
     checkout_enabled: bool,
     tenant_portal_enabled: bool,
+    tenant_checkout_enabled: bool,
 }
 impl Config {
     pub fn new(client: LocalClient, origins: Vec<String>) -> Result<Self, Error> {
@@ -36,7 +37,12 @@ impl Config {
             portal_enabled: true,
             checkout_enabled: false,
             tenant_portal_enabled: false,
+            tenant_checkout_enabled: false,
         })
+    }
+    pub fn with_tenant_checkout(mut self, enabled: bool) -> Self {
+        self.tenant_checkout_enabled = enabled;
+        self
     }
     pub fn with_tenant_portal(mut self, enabled: bool) -> Self {
         self.tenant_portal_enabled = enabled;
@@ -61,8 +67,11 @@ pub fn handle(
         return r;
     }
     let checkout = request.path() == CHECKOUT_PATH;
+    let tenant_checkout = request.path() == super::tenant_checkout::PATH;
     let tenant_portal = request.path() == super::tenant_portal::PATH;
-    let path = if checkout {
+    let path = if tenant_checkout {
+        super::tenant_checkout::PATH
+    } else if checkout {
         CHECKOUT_PATH
     } else if tenant_portal {
         super::tenant_portal::PATH
@@ -81,13 +90,16 @@ pub fn handle(
     else {
         return failure(422, "invalid_portal_request");
     };
-    if (checkout && !config.checkout_enabled)
+    if (tenant_checkout && !config.tenant_checkout_enabled)
+        || (checkout && !config.checkout_enabled)
         || (tenant_portal && !config.tenant_portal_enabled)
-        || (!checkout && !tenant_portal && !config.portal_enabled)
+        || (!checkout && !tenant_checkout && !tenant_portal && !config.portal_enabled)
     {
         return failure(503, "billing_route_not_configured");
     }
-    let fields = if checkout {
+    let fields = if tenant_checkout {
+        &["plan", "success_url", "cancel_url"][..]
+    } else if checkout {
         &["tier", "success_url", "cancel_url"][..]
     } else {
         &["return_url"][..]
@@ -105,6 +117,9 @@ pub fn handle(
     };
     if checkout && !matches!(value("tier"), "pro" | "agency") {
         return failure(400, "invalid_tier");
+    }
+    if tenant_checkout && super::tenant_checkout::price(value("plan")).is_none() {
+        return failure(400, "invalid_plan");
     }
     let keys = request.header_values("idempotency-key").collect::<Vec<_>>();
     let key = match keys.as_slice() {
@@ -130,7 +145,21 @@ pub fn handle(
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let result = if tenant_portal {
+    let result = if tenant_checkout {
+        super::tenant_checkout::create(
+            &services,
+            identity,
+            super::tenant_checkout::Request {
+                operation: &key,
+                plan: value("plan"),
+                success_url: value("success_url"),
+                cancel_url: value("cancel_url"),
+                allowed_origins: &origins,
+            },
+            now,
+            &config.client,
+        )
+    } else if tenant_portal {
         super::tenant_portal::create(
             &services,
             identity,
@@ -173,7 +202,7 @@ pub fn handle(
         Ok(session) => Response::json(
             200,
             &Value::Object(crate::json::Object::from([(
-                (if checkout {
+                (if checkout || tenant_checkout {
                     "checkout_url"
                 } else {
                     "portal_url"

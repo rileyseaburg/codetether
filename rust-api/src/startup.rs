@@ -130,15 +130,16 @@ impl Application {
             if address.port()==0{return Err("Stripe gateway port must be nonzero".into())}
             Some(codetether_api::http::client::LocalClient::new(address,std::time::Duration::from_secs(15)).map_err(|_|"Stripe gateway must be loopback")?.with_bearer(&required("CODETETHER_STRIPE_GATEWAY_TOKEN")?).map_err(|_|"invalid Stripe gateway token")?)
         }else{None};
+        let tenant_checkout_enabled=enabled("CODETETHER_TENANT_CHECKOUT_ENABLED")?;
         let tenant_portal_enabled=enabled("CODETETHER_TENANT_PORTAL_ENABLED")?;
         let portal_enabled=enabled("CODETETHER_BILLING_PORTAL_ENABLED")?;
         let checkout_enabled=enabled("CODETETHER_BILLING_CHECKOUT_ENABLED")?;
-        let billing_portal=if portal_enabled || checkout_enabled || tenant_portal_enabled {
+        let billing_portal=if portal_enabled || checkout_enabled || tenant_portal_enabled || tenant_checkout_enabled {
             let address=required("CODETETHER_STRIPE_GATEWAY_ADDR")?.parse::<std::net::SocketAddr>().map_err(|_|"invalid CODETETHER_STRIPE_GATEWAY_ADDR")?;
             if address.port()==0{return Err("Stripe gateway port must be nonzero".into())}
             let client=codetether_api::http::client::LocalClient::new(address,std::time::Duration::from_secs(15)).map_err(|_|"Stripe gateway must be loopback")?.with_bearer(&required("CODETETHER_STRIPE_GATEWAY_TOKEN")?).map_err(|_|"invalid Stripe gateway token")?;
             let origins=required("CODETETHER_BILLING_RETURN_ORIGINS")?.split(',').map(|s|s.trim().to_owned()).collect();
-            Some(codetether_api::postgres::billing_portal_http::Config::new(client,origins).map_err(|_|"invalid CODETETHER_BILLING_RETURN_ORIGINS")?.with_routes(portal_enabled,checkout_enabled).with_tenant_portal(tenant_portal_enabled))
+            Some(codetether_api::postgres::billing_portal_http::Config::new(client,origins).map_err(|_|"invalid CODETETHER_BILLING_RETURN_ORIGINS")?.with_routes(portal_enabled,checkout_enabled).with_tenant_portal(tenant_portal_enabled).with_tenant_checkout(tenant_checkout_enabled))
         }else{None};
         let billing = match optional("CODETETHER_BILLING_WORKER_ENABLED")?.as_deref() {
             None | Some("false") => None,

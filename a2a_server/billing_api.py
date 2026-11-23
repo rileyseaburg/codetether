@@ -3,7 +3,7 @@ Billing REST API for A2A Server.
 
 Provides endpoints for subscription billing, customer management, and usage tracking:
 - Setup Stripe customers for tenants
-- Create checkout sessions (portal sessions are native)
+- Checkout and portal sessions have moved to rust-api
 - Manage subscriptions (view, cancel, change)
 - Usage and invoice reads have moved to rust-api
 """
@@ -47,24 +47,6 @@ class BillingSetupResponse(BaseModel):
     has_payment_method: bool = Field(
         ..., description='Whether customer has a default payment method'
     )
-
-
-class CheckoutRequest(BaseModel):
-    """Request model for checkout session creation."""
-
-    plan: str = Field(..., description='Plan to subscribe to (pro, enterprise)')
-    success_url: str = Field(
-        ..., description='URL to redirect to on successful checkout'
-    )
-    cancel_url: str = Field(
-        ..., description='URL to redirect to on cancelled checkout'
-    )
-
-
-class CheckoutResponse(BaseModel):
-    """Response model for checkout session."""
-
-    checkout_url: str = Field(..., description='Stripe Checkout session URL')
 
 
 class SubscriptionResponse(BaseModel):
@@ -166,64 +148,6 @@ async def setup_billing(
         customer_id=customer_id,
         has_payment_method=has_payment_method,
     )
-
-
-@router.post('/checkout', response_model=CheckoutResponse)
-async def create_checkout(
-    request: CheckoutRequest,
-    user: UserSession = Depends(require_auth),
-    billing: BillingService = Depends(get_billing_service),
-):
-    """
-    Create a Stripe Checkout session for subscription purchase.
-    """
-    tenant_id = getattr(user, 'tenant_id', None)
-    if not tenant_id:
-        raise HTTPException(
-            status_code=400, detail='No tenant associated with this user'
-        )
-
-    tenant = await get_tenant_by_id(tenant_id)
-    if not tenant:
-        raise HTTPException(status_code=404, detail='Tenant not found')
-
-    customer_id = tenant.get('stripe_customer_id')
-    if not customer_id:
-        raise HTTPException(
-            status_code=400,
-            detail='Billing not set up. Call /v1/billing/setup first.',
-        )
-
-    # Get plan price ID
-    try:
-        plan = billing.get_plan(request.plan)
-        price_id = plan.get('price_id')
-        if not price_id:
-            raise HTTPException(
-                status_code=400,
-                detail=f'Plan {request.plan} is not available for purchase',
-            )
-    except PlanNotFoundError:
-        raise HTTPException(
-            status_code=400, detail=f'Unknown plan: {request.plan}'
-        )
-
-    try:
-        checkout_url = await billing.create_checkout_session(
-            customer_id=customer_id,
-            price_id=price_id,
-            success_url=request.success_url,
-            cancel_url=request.cancel_url,
-        )
-    except CustomerNotFoundError:
-        raise HTTPException(
-            status_code=400, detail='Customer not found in Stripe'
-        )
-    except BillingServiceError as e:
-        logger.error(f'Failed to create checkout session: {e}')
-        raise HTTPException(status_code=500, detail=str(e))
-
-    return CheckoutResponse(checkout_url=checkout_url)
 
 
 @router.post('/subscription/cancel', response_model=SubscriptionResponse)

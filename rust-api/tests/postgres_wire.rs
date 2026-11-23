@@ -2328,6 +2328,7 @@ fn exercise_conversation_runtime(
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
     exercise_tenant_portal(db, &runtime, now);
+    exercise_tenant_checkout(db, &runtime, now);
     exercise_billing_portal(db, &runtime, now);
     exercise_billing_checkout(db, &runtime, now);
     exercise_user_billing_status(db, &runtime);
@@ -10700,4 +10701,27 @@ fn exercise_tenant_portal<A>(db:&Database,runtime:&codetether_api::postgres::con
     req.headers[0].value=b"tenant-portal-three".to_vec();assert_eq!(run(&req,"admin").status,409);
     c.batch("UPDATE tenants SET stripe_customer_id='cus_other' WHERE id='tenant-portal'").unwrap();req.headers[0].value=b"tenant-portal-one".to_vec();assert_eq!(run(&req,"admin").status,409);
     c.batch("DELETE FROM tenant_billing_operations WHERE tenant_id='tenant-portal'; DELETE FROM tenants WHERE id='tenant-portal'").unwrap();
+}
+
+fn exercise_tenant_checkout<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{self,Object,Value},http::{self,Header,client::LocalClient},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{billing_portal_http::{handle,Config},tenant_checkout::PATH,loop_http::Services}};
+    use std::io::{BufReader,Write};
+    struct Identity(&'static str);
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{let Value::Object(mut o)=json::parse(r#"{"user_id":"tenant-checkout-admin","tenant_id":"tenant-checkout","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap() else{panic!()};o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)}}
+    let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name) VALUES ('tenant-checkout','tenant-checkout')").unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let config=Config::new(LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(5)).unwrap().with_bearer("test-gateway").unwrap(),vec!["https://app.example".into()]).unwrap().with_routes(false,false).with_tenant_checkout(true);
+    let mut req=http::Request{method:"POST".into(),target:PATH.into(),headers:vec![Header{name:"idempotency-key".into(),value:b"tenant-checkout-one".to_vec()}],trailers:vec![],body:br#"{"plan":"PRO","success_url":"https://app.example/success","cancel_url":"https://app.example/cancel"}"#.to_vec()};
+    let run=|req:&http::Request,role|handle(req,&Identity(role),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},now,Some(&config));
+    assert_eq!(run(&req,"viewer").status,403);assert_eq!(run(&req,"admin").status,409);
+    c.batch("UPDATE tenants SET stripe_customer_id='cus_tenant_checkout' WHERE id='tenant-checkout'").unwrap();
+    let gateway=std::thread::spawn(move||{
+        let (mut socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();let request=http::read_request(&mut BufReader::new(&mut socket)).unwrap();assert_eq!(request.target,"/v1/checkout/sessions");let body=String::from_utf8(request.body).unwrap();assert!(body.contains("customer=cus_tenant_checkout"));assert!(body.contains("price_1SoawKE8yr4fu4JjkHQA2Y2c"));assert!(!body.contains("client_reference_id"));assert!(!body.contains("metadata"));
+        let body=r#"{"id":"cs_tenant_checkout","object":"checkout.session","customer":"cus_tenant_checkout","mode":"subscription","url":"https://checkout.stripe.com/session/tenant"}"#;
+        write!(socket,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+    });
+    let response=run(&req,"admin");assert_eq!(response.status,200);assert_eq!(json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap(),json::parse(r#"{"checkout_url":"https://checkout.stripe.com/session/tenant"}"#).unwrap());gateway.join().unwrap();
+    assert_eq!(run(&req,"admin").status,200);
+    req.body=br#"{"plan":"enterprise","success_url":"https://app.example/success","cancel_url":"https://app.example/cancel"}"#.to_vec();assert_eq!(run(&req,"admin").status,409);
+    req.body=br#"{"plan":"free","success_url":"https://app.example/success","cancel_url":"https://app.example/cancel"}"#.to_vec();assert_eq!(run(&req,"admin").status,400);
+    c.batch("DELETE FROM tenant_billing_operations WHERE tenant_id='tenant-checkout'; DELETE FROM tenants WHERE id='tenant-checkout'").unwrap();
 }

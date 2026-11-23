@@ -163,7 +163,7 @@ impl<A: Authenticate> Runtime<A> {
         let token_config = path == super::token_config::PATH;
         let token_pricing = path == super::token_pricing::PATH;
         let token_credits = path == super::token_credits::PATH;
-        let billing_portal = matches!(path, super::billing_portal_http::PATH | super::billing_portal_http::CHECKOUT_PATH | super::tenant_portal::PATH);
+        let billing_portal = matches!(path, super::billing_portal_http::PATH | super::billing_portal_http::CHECKOUT_PATH | super::tenant_portal::PATH | super::tenant_checkout::PATH);
         let user_billing_status = path == super::user_billing_status::PATH;
         let tenant_invoices = path == super::tenant_invoices::PATH;
         let tenant_subscription_read = path == super::tenant_subscription_read::PATH;

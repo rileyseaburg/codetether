@@ -209,3 +209,35 @@ fn session(result: &Object, object: &str, prefix: &str) -> Result<Session, Error
         url: location.into(),
     })
 }
+
+/// Tenant checkout intentionally omits user metadata and client_reference_id,
+/// matching the existing customer-linked tenant billing contract.
+pub fn tenant_checkout(
+    client: &LocalClient,
+    key: &str,
+    customer: &str,
+    price: &str,
+    success_url: &str,
+    cancel_url: &str,
+) -> Result<Session, Error> {
+    if !id(customer, "cus_") || !id(price, "price_") || !url(success_url) || !url(cancel_url) {
+        return Err(Error::Invalid);
+    }
+    let result = post(
+        client,
+        "/v1/checkout/sessions",
+        key,
+        &[
+            ("customer", customer),
+            ("mode", "subscription"),
+            ("line_items[0][price]", price),
+            ("line_items[0][quantity]", "1"),
+            ("success_url", success_url),
+            ("cancel_url", cancel_url),
+        ],
+    )?;
+    if field(&result, "customer")? != customer || field(&result, "mode")? != "subscription" {
+        return Err(Error::OutcomeUnknown);
+    }
+    session(&result, "checkout.session", "cs_")
+}

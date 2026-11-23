@@ -644,3 +644,5 @@ pub mod tenant_subscription_read;
 pub mod tenant_billing_operations;
 
 pub mod tenant_portal;
+
+pub mod tenant_checkout;

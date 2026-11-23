@@ -14,7 +14,7 @@ use crate::{
     timestamp::Timestamp,
 };
 pub const PATH: &str = "/v1/billing/portal";
-fn authorize(
+pub(super) fn authorize(
     services: &Services<'_>,
     identity: &impl IdentityVerifier,
 ) -> Result<(String, String), Error> {
@@ -26,7 +26,7 @@ fn authorize(
         }
     })
 }
-fn snapshot(services: &Services<'_>, tenant: &str) -> Result<Object, Error> {
+pub(super) fn snapshot(services: &Services<'_>, tenant: &str) -> Result<Object, Error> {
     let mut c = services
         .database
         .connect()

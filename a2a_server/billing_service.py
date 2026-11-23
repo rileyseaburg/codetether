@@ -444,53 +444,6 @@ class BillingService:
         }
 
     # =========================================================================
-    # Checkout sessions
-    # =========================================================================
-
-    async def create_checkout_session(
-        self,
-        customer_id: str,
-        price_id: str,
-        success_url: str,
-        cancel_url: str,
-    ) -> str:
-        """
-        Create a Stripe Checkout session for subscription purchase.
-
-        Args:
-            customer_id: Stripe customer ID
-            price_id: Stripe price ID for the plan
-            success_url: URL to redirect on successful checkout
-            cancel_url: URL to redirect on cancelled checkout
-
-        Returns:
-            Checkout session URL
-        """
-        try:
-            session = await self._run_sync(
-                stripe.checkout.Session.create,
-                customer=customer_id,
-                mode='subscription',
-                line_items=[{'price': price_id, 'quantity': 1}],
-                success_url=success_url,
-                cancel_url=cancel_url,
-            )
-            logger.info(
-                f'Created checkout session for customer {customer_id}, '
-                f'price {price_id}'
-            )
-            return session.url
-        except stripe.InvalidRequestError as e:
-            if 'No such customer' in str(e):
-                raise CustomerNotFoundError(f'Customer {customer_id} not found')
-            raise BillingServiceError(f'Failed to create checkout session: {e}')
-        except stripe.StripeError as e:
-            logger.error(
-                f'Failed to create checkout session for {customer_id}: {e}'
-            )
-            raise BillingServiceError(f'Failed to create checkout session: {e}')
-
-    # =========================================================================
     # Plan Configuration
     # =========================================================================
 
