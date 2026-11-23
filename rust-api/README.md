@@ -2032,3 +2032,26 @@ The scan uses bounded keyset pages so a failed rule does not starve later events
 Event receipts suppress replay, including after a task publication failure. This
 pass runs when `CODETETHER_BILLING_CONVERSIONS_ENABLED` is enabled. Numeric rule
 filters use the existing Python-compatible predicates (`29` matches `29.00`).
+
+`billing::stripe_sessions` implements the remaining customer, hosted subscription
+checkout, and billing portal wire operations without a Stripe SDK. It sends
+form-encoded requests on Stripe's standard v1 paths through `LocalClient`, with
+an explicit stable `Idempotency-Key` on every creation request. The configured
+Stripe gateway supplies upstream TLS, credentials, and API versioning. The wire
+contract was checked against the official
+[customer](https://docs.stripe.com/api/customers/create),
+[checkout](https://docs.stripe.com/api/checkout/sessions/create), and
+[portal](https://docs.stripe.com/api/customer_portal/sessions/create) references
+(current examples use `2026-11-18.endive`).
+
+Responses must match the requested customer/user and object type before their
+IDs or session URLs are accepted. Malformed successes, redirects, network errors,
+and server errors return an unknown outcome; the adapter never automatically
+retries. Callers must retain the operation key and exact parameters. Stripe v1
+[key retention](https://docs.stripe.com/api/idempotent_requests) is finite, so a
+stable key alone does not justify replaying an old uncertain operation. Hosted
+session URLs are sensitive and have no `Debug` implementation.
+
+This is the transport layer only: authenticated user routes, durable creation
+claims, customer-link persistence, and deployment-specific return-URL allowlists
+still need to be wired before removing Python checkout/portal creation.

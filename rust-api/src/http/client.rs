@@ -54,6 +54,14 @@ impl LocalClient {
     pub fn post_json(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {
         self.request("POST", path, body, &[])
     }
+    /// Form-encoded API request with a caller-owned stable operation key.
+    /// The caller must retain the key and exact body across uncertain outcomes.
+    pub fn post_idempotent_form(&self, path: &str, body: &[u8], key: &str) -> Result<ClientResponse, Error> {
+        if key.is_empty() || key.len() > 255 || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b)) {
+            return Err(Error::BadRequest);
+        }
+        self.request_typed("POST", path, body, &[("Idempotency-Key", key.into())], "application/x-www-form-urlencoded")
+    }
     /// Explicit internal-service API key, in addition to any gateway bearer.
     pub fn post_api_key_json(&self, path: &str, body: &[u8], api_key: &str) -> Result<ClientResponse, Error> {
         if api_key.is_empty() || api_key.len()>4096 || !api_key.bytes().all(|b| (33..=126).contains(&b)) {

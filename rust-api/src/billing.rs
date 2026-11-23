@@ -2,6 +2,7 @@
 //! performed here. Counts fit the existing PostgreSQL INTEGER parameters.
 use crate::json::{Object, Value};
 pub mod budget;
+pub mod stripe_sessions;
 pub mod meter;
 pub mod usage;
 
