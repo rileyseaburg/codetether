@@ -2787,3 +2787,17 @@ Python Temporal activities. Their tests remain. No task, admission, receipt,
 or provider data was removed, and auto-merge still requires explicit native
 configuration. This retires polling; it does not finish the webhook, Temporal,
 or hosted-worker migration.
+
+## Unused Python marketing HTTP client retired
+
+Removed the 499-line `a2a_server/http_client.py`, its dedicated tests, and its
+server startup/shutdown hooks. After the marketing service migrations, no
+application code called its request or client accessors; only lifecycle hooks
+and its own tests referenced it. The Python server no longer probes candidate
+marketing URLs or opens an unused connection pool on startup.
+
+Native integrations retain their own configured HTTP gateways, bounded
+requests and durable publication/recovery behavior. This removes an unused
+client rather than replacing native retry semantics with the old generic
+retry loop. Other Python integrations still use `httpx`, so that dependency
+remains until those callers move. The overall Python runtime is not yet retired.

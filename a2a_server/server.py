@@ -196,32 +196,7 @@ class A2AServer:
         self._setup_routes()
 
 
-        # GitHub progress publication runs in the native Rust workflow host.
-
-        # Cron, threshold, and event rules run in the native Rust API.
-
-        # Perpetual loops run in the native Rust API.
-
-        # Start shared HTTP client (must start before marketing services)
-        @self.app.on_event('startup')
-        async def start_shared_http_client():
-            try:
-                from .http_client import start_http_client
-
-                await start_http_client()
-            except Exception as e:
-                logger.warning(f'Failed to start shared HTTP client: {e}')
-
-        @self.app.on_event('shutdown')
-        async def stop_shared_http_client():
-            try:
-                from .http_client import stop_http_client
-
-                await stop_http_client()
-            except Exception:
-                pass
-
-        # GitHub and Forgejo reconciliation run in the native Rust workers.
+        # Background automation is hosted by the native Rust API.
 
         # Shutdown policy engine HTTP client
         if POLICY_ENGINE_AVAILABLE and close_policy_client:
