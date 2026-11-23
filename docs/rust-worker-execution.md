@@ -340,3 +340,24 @@ service collection. Shutdown joins loop dispatchers before stopping
 maintenance workers and interrupts their interval waits. The caller must
 stop maintenance when its persistent automation grant is revoked.
 The standalone executable does not yet start these authenticated services.
+
+### Human loop control
+
+The shared runtime serves GET and PUT at /v1/proactive/loops/{id}.
+Reads require proactive:read; updates require proactive:write. Both resolve
+the loop inside the verified tenant, with foreign and missing loops returning
+the same 404 response. The response keeps the existing codebase_id field while
+reading the migrated workspace_id database column.
+
+PUT accepts status (running, paused, stopped), iteration_interval_seconds
+(at least 30), max_iterations_per_day (1–10000), daily_cost_ceiling_cents
+(nonnegative), and an object-valued state. Unknown fields, invalid types,
+out-of-range values, and empty updates are rejected. Updates preserve lifetime
+counters and accumulated costs. The database row lock serializes control
+changes with dispatch; a committed pause prevents subsequent dispatches but
+does not cancel tasks already running. An uncertain commit returns the loop
+ID for a subsequent read.
+
+Loop collection listing, creation, deletion, and iteration-history routes
+still require native implementations. These detail/control routes are wired
+into the shared runtime; standalone authenticated startup remains unfinished.

@@ -92,6 +92,7 @@ impl<A: Authenticate> Runtime<A> {
         let read = history_http::route(path).is_some()
             || session_details_http::route(path).is_some()
             || session_listing_http::route(path).is_some();
+        let loop_control = super::loop_http::route(path).is_some();
         let tenant = path == "/v1/tenants/me";
         let workspaces = path == "/v1/agent/workspaces/list";
         let workers = super::worker_http::route(path).is_some();
@@ -108,6 +109,7 @@ impl<A: Authenticate> Runtime<A> {
         if !sync
             && !resume
             && !read
+            && !loop_control
             && !tenant
             && !workspaces
             && !workers
@@ -128,6 +130,11 @@ impl<A: Authenticate> Runtime<A> {
             Ok(identity) => identity,
             Err(error) => return Some(failure(error)),
         };
+        if loop_control {
+            return super::loop_http::handle(request,&identity,super::loop_http::Services {
+                database:&self.database,opa:&self.opa,roles:&self.roles,
+            },now);
+        }
         if runs {
             return Some(super::worker_runs::handle(request, &identity, &self.database));
         }

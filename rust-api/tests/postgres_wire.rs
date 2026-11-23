@@ -2380,6 +2380,7 @@ fn exercise_conversation_runtime(
         405
     );
     assert_eq!(calls.load(Ordering::SeqCst), 15);
+    exercise_loop_http(db,address);
     db.connect().batch("INSERT INTO workers(worker_id,name,tenant_id,status,last_seen) VALUES ('listing-fresh','Fresh','t1','active','2026-01-03T00:00:00Z'),('listing-stale','Stale','t1','active','2025-01-01T00:00:00Z');
         INSERT INTO workspaces(id,name,path,tenant_id,worker_id,updated_at) VALUES
         ('listing-fresh','Fresh workspace','/listing/shared','t1','listing-fresh','2025-01-01'),
@@ -4417,4 +4418,43 @@ fn exercise_runtime_maintenance<A>(db: &Database, runtime: &mut codetether_api::
     assert!(start.elapsed()<Duration::from_secs(2));
     assert!(runtime.loops.maintenance_status("runtime-maint").unwrap().is_none());
     probe.batch("DELETE FROM task_runs WHERE id IN ('runtime-maint-run','runtime-maint-other-run'); DELETE FROM tasks WHERE id IN ('runtime-maint-task','runtime-maint-foreign'); DELETE FROM perpetual_loops WHERE id='runtime-maint-loop'; DELETE FROM tenants WHERE id='runtime-maint';").unwrap();
+}
+
+fn exercise_loop_http(db: &Database, address: std::net::SocketAddr) {
+    use codetether_api::http::client::{LocalClient,read_response};
+    use std::io::{Write,BufReader};
+    let mut probe=db.connect();
+    probe.batch("INSERT INTO perpetual_loops(id,tenant_id,persona_slug,iteration_count,cost_total_cents) VALUES ('control-loop','t1','test',8,123),('control-foreign','t2','test',2,456);").unwrap();
+    let client=LocalClient::new(address,Duration::from_secs(5)).unwrap().with_bearer("synthetic-test-credential").unwrap();
+    let anonymous=LocalClient::new(address,Duration::from_secs(5)).unwrap();
+    let put=|path:&str,body:&str| {
+        let mut socket=std::net::TcpStream::connect(address).unwrap();
+        socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let header=format!("PUT {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer synthetic-test-credential\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",body.len());
+        socket.write_all(header.as_bytes()).unwrap();
+        socket.write_all(body.as_bytes()).unwrap();
+        read_response(&mut BufReader::new(socket)).unwrap()
+    };
+    let path="/v1/proactive/loops/control-loop";
+    assert_eq!(anonymous.get_json(path).unwrap().status,401);
+    let response=client.get_json(path).unwrap();
+    assert_eq!(response.status,200);
+    assert!(!String::from_utf8(response.body).unwrap().contains("iterations_today_reset_at"));
+    assert_eq!(client.get_json("/v1/proactive/loops/control-foreign").unwrap().status,404);
+    assert_eq!(put("/v1/proactive/loops/control-foreign",r#"{"status":"paused"}"#).status,404);
+    assert_eq!(client.post_json(path,b"{}").unwrap().status,405);
+    for body in [r#"{"tenant_id":"t2"}"#,r#"{"status":"failed"}"#,r#"{"state":[]}"#,r#"{"max_iterations_per_day":0}"#,r#"{"iteration_interval_seconds":29}"#,r#"{"daily_cost_ceiling_cents":-1}"#,"{}"] {
+        assert_eq!(put(path,body).status,422);
+    }
+    assert_eq!(put(path,r#"{"status":"paused","state":{"reviewed":true},"iteration_interval_seconds":60,"max_iterations_per_day":12,"daily_cost_ceiling_cents":750}"#).status,200);
+    assert_eq!(probe.query("SELECT status,iteration_count::text,cost_total_cents::text,state->>'reviewed' FROM perpetual_loops WHERE id='control-loop'",&[]).unwrap().rows,vec![vec![Some("paused".into()),Some("8".into()),Some("123".into()),Some("true".into())]]);
+    probe.batch("CREATE FUNCTION reject_control_update() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='control-loop' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_control_update AFTER UPDATE ON perpetual_loops DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_control_update();").unwrap();
+    let failed=put(path,r#"{"status":"running"}"#);
+    assert_eq!(failed.status,503);
+    assert!(String::from_utf8(failed.body).unwrap().contains("loop_update_outcome_unknown"));
+    assert_eq!(probe.query("SELECT status FROM perpetual_loops WHERE id='control-loop'",&[]).unwrap().rows,vec![vec![Some("paused".into())]]);
+    probe.batch("DROP TRIGGER reject_control_update ON perpetual_loops; DROP FUNCTION reject_control_update();").unwrap();
+    assert_eq!(put(path,r#"{"status":"running"}"#).status,200);
+    assert_eq!(put(path,r#"{"status":"stopped"}"#).status,200);
+    assert_eq!(probe.query("SELECT status FROM perpetual_loops WHERE id='control-foreign'",&[]).unwrap().rows,vec![vec![Some("running".into())]]);
 }
