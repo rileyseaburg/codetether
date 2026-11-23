@@ -19445,6 +19445,7 @@ fn tenant_provisioning_journals_imports_and_recovers_database_failures() {
     exercise_tenant_provisioning_workflow(&db,&config);
     exercise_stored_signup(&db,&config);
     exercise_signup_intake(&db,&config);
+    exercise_signup_http(&db,&config);
 }
 
 fn exercise_tenant_signup(db:&Database,config:&codetether_api::postgres::usage::Config) {
@@ -19584,4 +19585,66 @@ fn exercise_signup_intake(db:&Database,config:&codetether_api::postgres::usage::
     assert!(!row.contains(winner.input.password()));assert!(!row.contains(winner.api_secret()));
     assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
     c.query("DELETE FROM signup_intakes WHERE request_key=$1",&[Some(key)]).unwrap();
+}
+
+fn exercise_signup_http(db:&Database,config:&codetether_api::postgres::usage::Config) {
+    use codetether_api::{http::{self,Request,Header,client::LocalClient},json::{self,Value},vault::Store,postgres::{tenant_signup_http::{self,Config as HttpConfig},tenant_signup_stored::Realm,tenant_provisioning_secrets::Services}};
+    use std::{io::BufReader,net::TcpListener};
+    let listener=TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
+    let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(3)).unwrap();
+    let vault=Store::new(client.clone(),"synthetic-token".into(),"secret".into()).unwrap();
+    let service=vault.version("service/keycloak",1).unwrap();
+    let server=std::thread::spawn(move||{
+        let mut bundle=None;let mut bundle_path=String::new();let mut imports=0;let mut writes=0;
+        for _ in 0..9 {
+            let deadline=Instant::now()+Duration::from_secs(20);
+            let mut stream=loop{match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline,"missing HTTP signup upstream request");std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let req=http::read_request(&mut BufReader::new(&mut stream)).unwrap();
+            let (status,body)=if req.method=="POST"&&req.target.starts_with("/v1/secret/data/signup-attempts/") {
+                writes+=1;assert_eq!(writes,1);bundle_path=format!("{}?version=1",req.target);
+                let Value::Object(o)=json::parse(std::str::from_utf8(&req.body).unwrap()).unwrap() else {panic!()};
+                assert_eq!(o.get("options"),Some(&json::parse(r#"{"cas":0}"#).unwrap()));
+                bundle=Some(json::encode(o.get("data").unwrap()));
+                (200,r#"{"data":{"version":1}}"#.to_owned())
+            }else if req.method=="GET"&&req.target==bundle_path {
+                (200,format!(r#"{{"data":{{"data":{},"metadata":{{"version":1,"destroyed":false,"deletion_time":""}}}}}}"#,bundle.as_ref().unwrap()))
+            }else if req.method=="GET"&&req.target=="/v1/secret/data/service/keycloak?version=1" {
+                (200,r#"{"data":{"data":{"value":"synthetic-service-secret"},"metadata":{"version":1,"destroyed":false,"deletion_time":""}}}"#.to_owned())
+            }else if req.method=="POST"&&req.target=="/realms/master/protocol/openid-connect/token" {
+                (200,r#"{"access_token":"synthetic-token","token_type":"Bearer","expires_in":300}"#.to_owned())
+            }else if req.method=="POST"&&req.target=="/admin/realms" {imports+=1;(201,String::new())}
+            else {panic!("unexpected {} {}",req.method,req.target)};
+            write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+        assert_eq!(imports,1);assert_eq!(writes,1);
+        std::thread::sleep(Duration::from_millis(20));assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+    });
+    let services=||Services{database:config,vault:&vault,keycloak:&client,service_realm:"master",service_client:"provisioner",service_secret:&service};
+    let settings=HttpConfig{public_keycloak_origin:"https://auth.example.test",realm:Realm{domain:"example.test",web_redirects:&["https://app.example.test/callback"],web_origins:&["https://app.example.test"],mobile_redirects:&["codetether://callback/app"]}};
+    let mut request=Request{method:"POST".into(),target:tenant_signup_http::PATH.into(),headers:vec![Header{name:"Content-Type".into(),value:b"application/json".to_vec()},Header{name:"Idempotency-Key".into(),value:b"http-signup-test-key".to_vec()}],trailers:vec![],body:br#"{"org_name":"HTTP Signup","admin_email":"http-signup@example.test","admin_password":"synthetic-password","plan":"free"}"#.to_vec()};
+    let first=tenant_signup_http::handle(&request,services(),settings,|_|true,|_|true);
+    assert_eq!(first.status,201,"{}",String::from_utf8_lossy(&first.body));
+    assert!(first.headers.iter().any(|(k,v)|k=="Cache-Control"&&v=="no-store"));
+    let repeated=tenant_signup_http::handle(&request,services(),settings,|_|true,|_|true);
+    assert_eq!(repeated.status,201);assert_eq!(repeated.body,first.body);
+    let Value::Object(result)=json::parse(std::str::from_utf8(&first.body).unwrap()).unwrap() else {panic!()};
+    let Value::String(tenant)=&result["tenant_id"] else {panic!()};
+    let Value::String(realm)=&result["realm_name"] else {panic!()};
+    assert_eq!(result["login_url"],Value::String(format!("https://auth.example.test/realms/{realm}/protocol/openid-connect/auth")));
+    assert_eq!(result["instance_url"],Value::Null);
+    assert!(!String::from_utf8_lossy(&first.body).contains("synthetic-password"));
+    request.body=br#"{"org_name":"HTTP Signup","admin_email":"http-signup@example.test","admin_password":"different-password","plan":"free"}"#.to_vec();
+    assert_eq!(tenant_signup_http::handle(&request,services(),settings,|_|true,|_|true).status,403);
+    request.headers.push(Header{name:"Idempotency-Key".into(),value:b"duplicate-header".to_vec()});
+    assert_eq!(tenant_signup_http::handle(&request,services(),settings,|_|panic!("invalid request"),|_|panic!("invalid request")).status,400);
+    request.method="GET".into();
+    assert_eq!(tenant_signup_http::handle(&request,services(),settings,|_|panic!(),|_|panic!()).status,405);
+    server.join().unwrap();
+    let mut c=db.connect();
+    assert_eq!(c.query("SELECT count(*) FROM signup_intakes WHERE request_key='http-signup-test-key'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+    c.query("DELETE FROM tenant_provisioning_operations WHERE tenant_id=$1",&[Some(tenant)]).unwrap();
+    c.query("DELETE FROM users WHERE tenant_id=$1",&[Some(tenant)]).unwrap();
+    c.query("DELETE FROM tenants WHERE id=$1",&[Some(tenant)]).unwrap();
+    c.batch("DELETE FROM signup_intakes WHERE request_key='http-signup-test-key'").unwrap();
 }

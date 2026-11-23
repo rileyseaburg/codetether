@@ -57,7 +57,7 @@ fn label(s: &str) -> bool {
 fn bounded(s: &str, max: usize) -> bool {
     !s.is_empty() && s.len() <= max && !s.chars().any(char::is_control)
 }
-fn uri(v: &str, mobile: bool, origin: bool) -> bool {
+pub(crate) fn uri(v: &str, mobile: bool, origin: bool) -> bool {
     if !bounded(v, 2048) || !v.is_ascii() || v.bytes().any(|b| b <= 32 || b"*#\\".contains(&b)) {
         return false;
     }

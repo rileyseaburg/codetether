@@ -6392,3 +6392,27 @@ handling and that recovery/error response remain to be connected.
 The focused PostgreSQL provisioning test covers concurrent claims, replay with
 new proposals, authorization revocation, deferred commit failure, collisions,
 and absence of credentials in the retained row.
+
+### Signup HTTP adapter
+
+`postgres::tenant_signup_http::handle` implements `POST /v1/tenants/signup` with
+JSON input and a required, single `Idempotency-Key` header (16–128 ASCII letters,
+digits, hyphens, or underscores). The registration form retains a key in memory
+for retries of the same payload. A changed payload receives a new key; neither
+password nor retry fingerprint is persisted to browser storage.
+
+The handler reserves the initial reference, saves only on the initial claim,
+and invokes stored-attempt provisioning. A replay must match the original
+identifiers, public input, and password before it can request a service token or
+resume provisioning. Invalid/duplicate headers are rejected. Responses use
+`Cache-Control: no-store`, omit secrets, and provide the expected tenant, realm,
+SPA client, and login URL fields. Unknown write/commit outcomes return 503 and
+instruct callers to retry with the same key.
+
+This adapter is not yet mounted in the runtime. Startup configuration and public
+signup admission/rate limiting must be connected first. The handler's repeated
+policy callback is for authorization, not a per-call rate-limit counter. DNS and
+instance stages remain separate; current success reports `identity_ready` with
+null instance fields, rather than claiming an instance was deployed. The focused
+PostgreSQL test exercises the handler's complete flow, identical replay, password
+mismatch, and invalid HTTP headers using mock Vault/Keycloak transports.

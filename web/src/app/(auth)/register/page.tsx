@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useFormStatus } from 'react-dom'
 import { startWorkspaceSignIn } from '../actions'
 import { useClientReady } from '@/hooks/useClientReady'
@@ -38,6 +38,7 @@ export default function Register() {
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [signupResult, setSignupResult] = useState<SignupResult | null>(null)
+  const signupAttempt = useRef<{ fingerprint: string; key: string } | null>(null)
 
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -66,16 +67,25 @@ export default function Register() {
       const apiUrl =
         process.env.NEXT_PUBLIC_API_URL || 'https://api.codetether.run'
 
-      // Call tenant signup endpoint (provisions Keycloak + K8s)
+      const payload = JSON.stringify({
+        org_name: orgName,
+        admin_email: email,
+        admin_password: password,
+        plan: 'free',
+      })
+      // Keep retry state in memory without retaining the password or its payload.
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload))
+      const fingerprint = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+      if (signupAttempt.current?.fingerprint !== fingerprint) {
+        signupAttempt.current = { fingerprint, key: crypto.randomUUID() }
+      }
       const response = await fetch(`${apiUrl}/v1/tenants/signup`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          org_name: orgName,
-          admin_email: email,
-          admin_password: password,
-          plan: 'free',
-        }),
+        headers: {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': signupAttempt.current.key,
+        },
+        body: payload,
       })
 
       const result = await response.json()
