@@ -76,6 +76,7 @@ pub fn claim(
                 &[Some(id), Some(&worker.tenant)],
             )?
             .ok_or(Error::Forbidden)?;
+            if status!="running" && one(&mut connection,"SELECT jsonb_build_object('paused',true) FROM workspace_watch_controls WHERE workspace_id=$1 AND tenant_id=$2 AND NOT enabled",&[Some(id),Some(&worker.tenant)])?.is_some(){return Err(Error::Conflict);}
             text(&bound, "worker_id")? == Some(worker.id.as_str())
         } else {
             true

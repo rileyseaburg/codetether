@@ -15,8 +15,8 @@ WITH workspace AS (
  COALESCE(w.agent_config,'{}'::jsonb) AS agent_config,
  (SELECT max(t.created_at) FROM tasks t WHERE t.workspace_id=w.id AND t.tenant_id=$2) AS last_triggered,
  w.status,w.agent_port,(SELECT id FROM current_session) AS session_id,w.worker_id,
- COALESCE(w.agent_config->'watch_mode','false'::jsonb) AS watch_mode,
- COALESCE(w.agent_config->'watch_interval','5'::jsonb) AS watch_interval,
+ COALESCE((SELECT to_jsonb(c.enabled) FROM workspace_watch_controls c WHERE c.workspace_id=w.id AND c.tenant_id=$2),'false'::jsonb) AS watch_mode,
+ COALESCE((SELECT to_jsonb(c.interval_seconds) FROM workspace_watch_controls c WHERE c.workspace_id=w.id AND c.tenant_id=$2),'5'::jsonb) AS watch_interval,
  COALESCE((SELECT jsonb_agg(to_jsonb(r) ORDER BY r.created_at,r.id) FROM recent r),'[]'::jsonb) AS recent_messages
  FROM workspace w
 )

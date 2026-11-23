@@ -12781,6 +12781,18 @@ fn exercise_agent_trigger_queue<A>(db:&Database,runtime:&codetether_api::postgre
     let Value::Object(ineligible)=worker_pending::read(&runtime.database,&worker,now).unwrap() else{panic!()};
     assert_eq!(ineligible["tasks"],Value::Array(vec![]));
     c.batch("UPDATE workers SET capabilities='[\"persistent\"]'::jsonb WHERE worker_id='trigger-queue-worker'").unwrap();
+    let watch=|action:&str,method:&str,body:&str| {
+        let request=Request{method:method.into(),target:format!("/v1/agent/workspaces/trigger-admit-workspace/watch/{action}"),headers:vec![Header{name:"content-type".into(),value:b"application/json".to_vec()}],body:body.as_bytes().to_vec(),trailers:vec![]};
+        codetether_api::postgres::workspace_watch::handle(&request,identity,codetether_api::postgres::loop_http::Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},now)
+    };
+    assert_eq!(watch("start","POST",r#"{"interval":0}"#).status,422);
+    assert_eq!(watch("start","POST",r#"{"interval":1.5}"#).status,422);
+    assert_eq!(watch("stop","POST","").status,200);
+    assert_eq!(execution_claim::claim(&runtime.database,&worker,task,60,now),Err(execution_claim::Error::Conflict));
+    let Value::Object(paused)=worker_pending::read(&runtime.database,&worker,now).unwrap() else{panic!()};assert_eq!(paused["tasks"],Value::Array(vec![]));
+    assert_eq!(watch("start","POST",r#"{"interval":7}"#).status,200);
+    let status=watch("status","GET","");assert_eq!(status.status,200);
+    let Value::Object(status)=json::parse(std::str::from_utf8(&status.body).unwrap()).unwrap() else{panic!()};assert_eq!(status["watch_mode"],Value::Bool(true));assert_eq!(status["interval"],Value::from(7_u64));
     let pending=worker_pending::read(&runtime.database,&worker,now).unwrap();
     let Value::Object(pending)=pending else{panic!()};let Value::Array(tasks)=&pending["tasks"] else{panic!()};
     assert!(tasks.iter().any(|v|matches!(v,Value::Object(t) if t.get("id")==Some(&Value::String(task.clone())))),"pending={tasks:?}; row={:?}",c.query("SELECT metadata::text,status,worker_id FROM tasks WHERE id=$1",&[Some(task)]).unwrap().rows);
@@ -12790,6 +12802,10 @@ fn exercise_agent_trigger_queue<A>(db:&Database,runtime:&codetether_api::postgre
     let Value::Object(pending)=worker_pending::read(&runtime.database,&worker,now).unwrap() else{panic!()};
     let Value::Array(tasks)=&pending["tasks"] else{panic!()};
     assert!(!tasks.iter().any(|v|matches!(v,Value::Object(t) if t.get("id")==Some(&Value::String(task.clone())))));
+    assert_eq!(watch("stop","POST","").status,200);
+    let status=watch("status","GET","");let Value::Object(status)=json::parse(std::str::from_utf8(&status.body).unwrap()).unwrap() else{panic!()};assert_eq!(status["watch_mode"],Value::Bool(false));assert_eq!(status["interval"],Value::from(7_u64));assert_eq!(status["running_tasks"],Value::from(1_u64));
+    // Pausing new work must not terminate or prevent renewal of an owned run.
+    execution_claim::claim(&runtime.database,&worker,task,60,now).unwrap();
     request.body=br#"{"prompt":"Changed"}"#.to_vec();assert_eq!(agent_trigger_queue::handle(runtime,&request,identity,now).status,409);
     request.body=br#"{"prompt":"Queued work","metadata":{"session_id":"missing"}}"#.to_vec();assert_eq!(agent_trigger_queue::handle(runtime,&request,identity,now).status,403);
     c.batch("UPDATE workspaces SET worker_id=NULL WHERE id='trigger-admit-workspace'; DELETE FROM workers WHERE worker_id='trigger-queue-worker'").unwrap();

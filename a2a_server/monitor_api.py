@@ -4981,43 +4981,6 @@ async def stop_watch_mode(workspace_id: str):
     }
 
 
-@agent_router_alias.get('/workspaces/{workspace_id}/watch/status')
-async def get_watch_status(workspace_id: str):
-    """Get watch mode status for a workspace."""
-    bridge = get_agent_bridge()
-    if bridge is None:
-        raise HTTPException(
-            status_code=503, detail='Agent bridge not available'
-        )
-
-    workspace = bridge.get_workspace(workspace_id)
-    if not workspace:
-        raise HTTPException(status_code=404, detail='Workspace not found')
-
-    from .agent_bridge import AgentTaskStatus
-
-    pending_count = len(
-        await bridge.list_tasks(
-            codebase_id=workspace_id, status=AgentTaskStatus.PENDING
-        )
-    )
-    running_count = len(
-        await bridge.list_tasks(
-            codebase_id=workspace_id, status=AgentTaskStatus.RUNNING
-        )
-    )
-
-    return {
-        'workspace_id': workspace_id,
-        'name': workspace.name,
-        'watch_mode': workspace.watch_mode,
-        'status': workspace.status.value,
-        'interval': workspace.watch_interval,
-        'pending_tasks': pending_count,
-        'running_tasks': running_count,
-    }
-
-
 # Helper function to integrate monitoring with existing A2A server
 async def log_agent_message(
     agent_name: str,

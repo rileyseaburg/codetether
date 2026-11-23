@@ -3184,3 +3184,28 @@ latest synchronized transcript, not a direct live-agent query.
 Trigger admission updates the workspace's current session in the same transaction
 as its task and run. Idempotent replays do not overwrite a newer session pointer.
 The former Python status route and its bridge method have been removed.
+
+Native watch controls are available at
+`/v1/agent/workspaces/{workspace_id}/watch/start`, `/watch/stop`, and `/watch/status`.
+Start and stop use POST; status uses GET. Start accepts an optional JSON
+`{"interval":5}` with an integer from 1 to 3600 seconds. The interval is stored as
+worker polling configuration; this endpoint does not launch a process or change
+an already running worker's polling timer. A registered worker remains necessary
+for execution, whether that worker runs locally or remotely.
+
+Migration 073 persists watch intent independently of editable workspace metadata.
+Start/stop requires `codebases:write`; status requires `codebases:read`. An explicit
+stop hides queued workspace tasks from pending-task polling and rejects their
+new claims with 409. Existing running leases may finish or renew. The workspace
+lock serializes pause changes with claims, so an in-flight claim either wins
+before the pause or sees the paused state. Starting again allows durable queued
+work to be discovered. Without an explicit setting, existing worker polling
+continues; status distinguishes this using `configured:false`.
+
+Watch status reports durable pending/running counts, the stored interval, and
+whether an active worker is registered. Workspace agent status reads the same
+watch settings. The legacy Python local-process watch loop remains to be replaced;
+these controls consolidate execution through registered workers and do not yet
+replace that local process launcher.
+The Python watch-status route has been removed. Python start/stop and its local
+watch execution code remain until local process supervision is migrated too.
