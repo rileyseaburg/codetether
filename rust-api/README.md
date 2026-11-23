@@ -3718,3 +3718,16 @@ count toward the five-attempt limit, and active fixes prevent a second review
 from starting overlapping work. The publication worker dispatches committed
 fixes and follows their sessions on later sweeps. Posting formal PR reviews
 and review-owner orchestration remain separate migration work.
+
+Native PR review transport now renders the existing review-task marker and
+verdict body, pins `commit_id`, and uses Forgejo's `APPROVED`, `REQUEST_CHANGES`,
+and `COMMENT` events. It scans bounded pages through an empty page and verifies
+matching body, head, and event before accepting an existing review. Creation
+requires HTTP 200 and an exact receipt. A confirmed HTTP 422 own-PR rejection
+is returned separately so orchestration can persist a switch to `COMMENT`;
+transport never automatically repeats a POST after an uncertain response.
+Durable review intent and worker integration are still pending.
+
+The wire contract was checked against Forgejo's upstream
+[review types](https://codeberg.org/forgejo/forgejo/src/branch/forgejo/modules/structs/pull_review.go)
+and [review handlers](https://codeberg.org/forgejo/forgejo/src/branch/forgejo/routers/api/v1/repo/pull_review.go).
