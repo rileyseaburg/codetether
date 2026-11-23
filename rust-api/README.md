@@ -3265,3 +3265,20 @@ remains only for callers explicitly constructed with the older adapter; the
 configured supervisor does not fall back to it. The local process test fixture
 now rejects legacy routes and checks bearer authentication on native session
 requests. This corrects the earlier fixture's overly permissive 200 responses.
+
+`POST /v1/agent/workspaces/{workspace_id}/message` now forwards a follow-up through
+the shared native resume handler. Its JSON body is `{"message":"...","agent":"build"}`;
+`agent` is optional and defaults to `build`. The message must be nonblank and at
+most 512 KiB. The endpoint resolves the current session from tenant-owned database
+state, verifies its workspace binding, and checks the tenant budget before
+resuming. Missing or foreign current-session pointers return 409 without sending.
+
+The resolved session is fixed for that request; switching the workspace's active
+session concurrently does not silently retarget the message. Local delivery uses
+the configured native agent transport. Remote delivery persists the user message
+and creates the existing resume task for the owning worker. Responses retain the
+resume handler's delivery/error details and include both `workspace_id` and
+`codebase_id` on success. Repeated POSTs are separate user messages; uncertain
+local delivery is not automatically resent.
+The Python workspace-message route, request model, and bridge send method have
+been removed.

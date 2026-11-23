@@ -725,3 +725,5 @@ pub mod workspace_watch;
 
 pub mod agent_runtime_config;
 pub mod agent_stop;
+
+pub mod workspace_message;

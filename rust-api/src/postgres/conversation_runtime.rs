@@ -154,6 +154,7 @@ impl<A: Authenticate> Runtime<A> {
         let decisions = path == super::decision_http::PATH || path == super::decision_http::MARKETING_PATH;
         let loop_control = super::loop_http::route(path).is_some();
         let tenant = path == "/v1/tenants/me";
+        let workspace_message = super::workspace_message::route(path).is_some();
         let agent_stop = super::agent_stop::route(path).is_some();
         let workspace_watch = super::workspace_watch::route(path).is_some();
         let workspace_status = super::workspace_agent_status::route(path).is_some();
@@ -241,6 +242,7 @@ impl<A: Authenticate> Runtime<A> {
             && !decisions
             && !loop_control
             && !tenant
+            && !workspace_message
             && !agent_stop
             && !workspace_watch
             && !workspace_status
@@ -723,7 +725,7 @@ impl<A: Authenticate> Runtime<A> {
             }
             .handle(request, now)
         } else {
-            conversation_http::ResumeEndpoint {
+            let mut endpoint = conversation_http::ResumeEndpoint {
                 identity: &identity,
                 opa: &self.opa,
                 roles: &self.roles,
@@ -733,8 +735,8 @@ impl<A: Authenticate> Runtime<A> {
                 routing: &self.routing,
                 local_bearer: self.local_bearer.as_deref(),
                 local_runtime: self.local_runtime.as_ref(),
-            }
-            .handle(request, now)
+            };
+            if workspace_message {Some(super::workspace_message::handle(request,&mut endpoint,&self.database,now))}else{endpoint.handle(request,now)}
         }
     }
 }

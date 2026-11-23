@@ -1797,11 +1797,6 @@ class GitCredentialRequest(BaseModel):
     path: Optional[str] = None
 
 
-class AgentMessage(BaseModel):
-    """Request model for sending a message to an agent."""
-
-    message: str
-    agent: Optional[str] = None
 
 
 class AgentTaskCreate(BaseModel):
@@ -3376,42 +3371,6 @@ async def unregister_workspace(workspace_id: str):
     raise HTTPException(status_code=404, detail='Workspace not found')
 
 
-@agent_router_alias.post('/workspaces/{workspace_id}/message')
-async def send_agent_message(workspace_id: str, msg: AgentMessage):
-    """Send a follow-up message to an active agent session."""
-    bridge = get_agent_bridge()
-    if bridge is None:
-        raise HTTPException(
-            status_code=503, detail='Agent bridge not available'
-        )
-
-    workspace = bridge.get_workspace(workspace_id)
-    if not workspace:
-        raise HTTPException(status_code=404, detail='Workspace not found')
-
-    # Log user follow-up messages as human so they render correctly in monitoring UIs.
-    try:
-        await monitoring_service.log_message(
-            agent_name='User',
-            content=msg.message,
-            message_type='human',
-            metadata={
-                'action': 'agent.message',
-                'workspace_id': workspace_id,
-                'workspace_name': workspace.name,
-                'agent': msg.agent,
-            },
-        )
-    except Exception as e:
-        logger.debug(f'Failed to log user follow-up message: {e}')
-
-    response = await bridge.send_message(
-        codebase_id=workspace_id,
-        message=msg.message,
-        agent=msg.agent,
-    )
-
-    return response.to_dict()
 
 
 @agent_router_alias.post('/workspaces/{workspace_id}/interrupt')

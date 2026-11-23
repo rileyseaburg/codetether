@@ -1408,64 +1408,6 @@ class AgentBridge:
 
         return []
 
-    async def send_message(
-        self,
-        codebase_id: str,
-        message: str,
-        agent: Optional[str] = None,
-    ) -> AgentTriggerResponse:
-        """Send an additional message to an active agent session."""
-        codebase = self._codebases.get(codebase_id)
-        if not codebase:
-            return AgentTriggerResponse(
-                success=False,
-                error=f'Codebase not found: {codebase_id}',
-            )
-
-        if not codebase.session_id or not codebase.agent_port:
-            return AgentTriggerResponse(
-                success=False,
-                error='No active session for this codebase',
-            )
-
-        try:
-            session = await self._get_session()
-            base_url = self._get_agent_base_url(codebase.agent_port)
-
-            payload = {
-                'sessionID': codebase.session_id,
-                'parts': [{'type': 'text', 'text': message}],
-            }
-
-            if agent:
-                payload['agent'] = agent
-
-            async with session.post(
-                f'{base_url}/session/{codebase.session_id}/prompt',
-                json=payload,
-            ) as resp:
-                if resp.status != 200:
-                    raise RuntimeError(
-                        f'Failed to send message: {await resp.text()}'
-                    )
-
-            await self._update_codebase_status(codebase, AgentStatus.BUSY)
-            codebase.last_triggered = datetime.utcnow()
-
-            return AgentTriggerResponse(
-                success=True,
-                session_id=codebase.session_id,
-                message='Message sent successfully',
-                codebase_id=codebase.id,
-            )
-
-        except Exception as e:
-            logger.error(f'Failed to send message: {e}')
-            return AgentTriggerResponse(
-                success=False,
-                error=str(e),
-                codebase_id=codebase.id,
-            )
 
     async def interrupt_agent(self, codebase_id: str) -> bool:
         """Interrupt the current agent task."""

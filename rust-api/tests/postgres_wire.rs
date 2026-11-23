@@ -938,6 +938,13 @@ fn exercise_runtime_authentication(tcp: bool, scram: bool) {
         assert_eq!(before[0][2].as_deref(), Some("s1"));
         assert_eq!(endpoint.handle(&request, &now).unwrap().status, 200);
         assert_eq!(setup.query("SELECT agent_port::text, agent_generation::text, session_id FROM workspaces WHERE id='w1'", &[]).unwrap().rows, before, "existing agent must not be relaunched");
+        let mut followup=Request{method:"POST".into(),target:"/v1/agent/workspaces/w1/message".into(),headers:vec![codetether_api::http::Header{name:"content-type".into(),value:b"application/json".to_vec()}],body:br#"{"message":"Native followup"}"#.to_vec(),trailers:vec![]};
+        let sent=codetether_api::postgres::workspace_message::handle(&followup,&mut endpoint,&database,&now);assert_eq!(sent.status,200,"{}",String::from_utf8_lossy(&sent.body));
+        assert_eq!(setup.query("SELECT count(*)::text FROM session_messages WHERE session_id='s1' AND content='Native followup'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+        followup.body=br#"{"message":" "}"#.to_vec();assert_eq!(codetether_api::postgres::workspace_message::handle(&followup,&mut endpoint,&database,&now).status,422);
+        followup.body=br#"{"message":"Must not send"}"#.to_vec();
+        setup.batch("UPDATE workspaces SET session_id='foreign' WHERE id='w1'").unwrap();assert_eq!(codetether_api::postgres::workspace_message::handle(&followup,&mut endpoint,&database,&now).status,409);
+        setup.batch("UPDATE workspaces SET session_id='s1' WHERE id='w1'").unwrap();
         let stop=|request:&Request|codetether_api::postgres::agent_stop::handle(request,&identity,codetether_api::postgres::loop_http::Services{database:&database,opa:&opa,roles:&roles},Some(&runtime));
         let mut stop_request=Request{method:"GET".into(),target:"/v1/agent/workspaces/w1/stop".into(),headers:vec![],body:vec![],trailers:vec![]};
         assert_eq!(stop(&stop_request).status,405);
@@ -12816,6 +12823,12 @@ fn exercise_agent_trigger_queue<A>(db:&Database,runtime:&codetether_api::postgre
     execution_claim::claim(&runtime.database,&worker,task,60,now).unwrap();
     request.body=br#"{"prompt":"Changed"}"#.to_vec();assert_eq!(agent_trigger_queue::handle(runtime,&request,identity,now).status,409);
     request.body=br#"{"prompt":"Queued work","metadata":{"session_id":"missing"}}"#.to_vec();assert_eq!(agent_trigger_queue::handle(runtime,&request,identity,now).status,403);
+    let reads=codetether_api::postgres::conversations::Database::from_config(&runtime.database).unwrap();
+    let mut writes=codetether_api::postgres::conversations::Database::from_config(&runtime.database).unwrap();
+    let mut endpoint=codetether_api::postgres::conversation_http::ResumeEndpoint{identity,opa:&runtime.opa,roles:&runtime.roles,reads:&reads,writes:&mut writes,workers:&runtime.workers,routing:&runtime.routing,local_bearer:None,local_runtime:None};
+    let followup=Request{method:"POST".into(),target:"/v1/agent/workspaces/trigger-admit-workspace/message".into(),headers:vec![Header{name:"content-type".into(),value:b"application/json".to_vec()}],body:br#"{"message":"Remote followup"}"#.to_vec(),trailers:vec![]};
+    let sent=codetether_api::postgres::workspace_message::handle(&followup,&mut endpoint,&runtime.database,now);assert_eq!(sent.status,200,"{}",String::from_utf8_lossy(&sent.body));
+    assert_eq!(c.query("SELECT count(*)::text FROM session_messages WHERE session_id=$1 AND content='Remote followup'",&[Some(task)]).unwrap().rows,vec![vec![Some("1".into())]]);
     c.batch("UPDATE workspaces SET worker_id=NULL WHERE id='trigger-admit-workspace'; DELETE FROM workers WHERE worker_id='trigger-queue-worker'").unwrap();
 }
 
