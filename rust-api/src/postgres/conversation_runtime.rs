@@ -74,6 +74,9 @@ impl<A: Authenticate> Runtime<A> {
                 .or_else(|| std::env::var("FORGEJO_WEBHOOK_SECRET").ok());
             return Some(super::session_view::handle(request, &self.database, now, secret.as_deref()));
         }
+        if path == super::stripe_webhook::PATH {
+            return Some(super::stripe_webhook::from_env(request, &self.database, now));
+        }
         if path == super::crash_reports::PATH {
             return Some(super::crash_reports::handle(request, &self.database));
         }

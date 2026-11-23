@@ -1844,6 +1844,24 @@ five-minute timestamp window. It accepts multiple v1 signatures and ignores
 unsigned metadata; duplicate timestamps, tampered bodies, and stale signatures
 are rejected. Inputs and secret counts are bounded. See
 [Stripe's verification contract](https://docs.stripe.com/webhooks#verify-manually).
-This primitive is not yet wired to an HTTP webhook route. Signature freshness
-alone does not provide event ordering or durable deduplication; the subscription
-transaction supplies the latter when invoked by a verified ingress.
+Signature freshness alone does not provide event ordering or durable
+deduplication; the inbox below provides durable receipt deduplication and the
+subscription transaction separately deduplicates its billing effects.
+
+The native `POST /v1/webhooks/stripe` route now verifies signatures before JSON
+parsing and commits snapshot events to `stripe_webhook_inbox` before returning
+200. Migration 054 keeps authenticated receipt separate from the legacy
+`stripe_events` processing receipt. Retries with identical JSON return success;
+reuse of an event ID with different JSON returns 409. Unconfirmed commits return
+503 so Stripe can retry. Duplicate signature headers and malformed or thin event
+envelopes are rejected. No Keycloak bearer credential is required on this route;
+the endpoint secret authenticates it.
+
+**This inbox is disabled by default and has no background processor yet.**
+`CODETETHER_STRIPE_INBOX_ENABLED=true` opts into collection only. Configure
+`STRIPE_WEBHOOK_SECRET` and optionally `STRIPE_WEBHOOK_PREVIOUS_SECRET` for
+rotation. A 200 means durable receipt, not completed billing changes. Do not
+switch production billing delivery to this route until tenant, user, invoice,
+and checkout processors are connected. Secrets must be supplied by the deployment;
+this route does not fetch them from Vault. The Python billing webhook remains
+until processing has moved over.

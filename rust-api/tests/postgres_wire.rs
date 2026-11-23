@@ -2314,6 +2314,7 @@ fn exercise_conversation_runtime(
         request.method="GET".into();request.target.push_str("?execute=true");assert_eq!(runtime.handle(&request,now).unwrap().status,422);
         request.headers.clear();assert_eq!(runtime.handle(&request,now).unwrap().status,401);
     }
+    exercise_stripe_inbox(db, &runtime.database);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_playbook_admission(db, &runtime, now);
     exercise_funnel_state(db, &runtime, now);
@@ -10010,4 +10011,26 @@ fn exercise_user_subscription(db:&Database,config:&codetether_api::postgres::usa
     let state=conn.query("SELECT tier_id,stripe_subscription_status,stripe_subscription_id FROM users WHERE id='billing-native'",&[]).unwrap();assert_eq!(state.rows[0],vec![Some("free".into()),Some("canceled".into()),None]);
     assert_eq!(conn.query("SELECT count(*)::text FROM conversion_events WHERE user_id='billing-native' AND NOT google_forwarded AND NOT funnel_forwarded",&[]).unwrap().rows[0][0].as_deref(),Some("3"));
     conn.batch("DELETE FROM stripe_events WHERE user_id='billing-native'; DELETE FROM conversion_events WHERE user_id='billing-native'; DELETE FROM users WHERE id='billing-native'").unwrap();
+}
+
+fn exercise_stripe_inbox(db:&Database,config:&codetether_api::postgres::usage::Config){
+    use codetether_api::{http::{Request,Header},identity::stripe::Verifier,postgres::stripe_webhook,timestamp::Timestamp};
+    let now=Timestamp::from_epoch_seconds(1700000000.0).unwrap();
+    let verifier=Verifier::new(vec!["whsec_native_test_secret".into()]).unwrap();
+    let request=|body:&str,signature:&str|Request{method:"POST".into(),target:stripe_webhook::PATH.into(),body:body.as_bytes().to_vec(),headers:vec![Header{name:"Stripe-Signature".into(),value:format!("t=1700000000,v1={signature}").into_bytes()}],trailers:vec![]};
+    let original=request(r#"{"id":"evt_inbox","type":"customer.subscription.updated","object":"event","data":{"object":{"id":"sub_test"}}}"#,"b51bc83386b58003e8f2fbb5f7ee85e20fcfce0404bde87719e9e2e3e9149dd9");
+    let changed=request(r#"{"id":"evt_inbox","type":"customer.subscription.updated","object":"event","data":{"object":{"id":"sub_changed"}}}"#,"d1fea29faaf4d57268e6f0e60986b0e5f0b8df4c040ed430919c6dbd0c96a0de");
+    let mut conn=db.connect();
+    conn.batch("CREATE FUNCTION reject_inbox_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'inbox commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_inbox_commit AFTER INSERT ON stripe_webhook_inbox DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_inbox_commit();").unwrap();
+    assert_eq!(stripe_webhook::handle(&original,config,&verifier,&now).status,503);
+    assert!(conn.query("SELECT event_id FROM stripe_webhook_inbox",&[]).unwrap().rows.is_empty());
+    conn.batch("DROP TRIGGER reject_inbox_commit ON stripe_webhook_inbox; DROP FUNCTION reject_inbox_commit();").unwrap();
+    assert_eq!(stripe_webhook::handle(&original,config,&verifier,&now).status,200);
+    let retry=stripe_webhook::handle(&original,config,&verifier,&now);
+    assert_eq!(retry.status,200);assert!(String::from_utf8(retry.body).unwrap().contains("\"duplicate\":true"));
+    assert_eq!(stripe_webhook::handle(&changed,config,&verifier,&now).status,409);
+    let row=conn.query("SELECT event_id,status,payload->'data'->'object'->>'id' FROM stripe_webhook_inbox",&[]).unwrap();
+    assert_eq!(row.rows,vec![vec![Some("evt_inbox".into()),Some("pending".into()),Some("sub_test".into())]]);
+    assert!(conn.query("SELECT event_id FROM stripe_events WHERE event_id='evt_inbox'",&[]).unwrap().rows.is_empty());
+    conn.batch("DELETE FROM stripe_webhook_inbox").unwrap();
 }
