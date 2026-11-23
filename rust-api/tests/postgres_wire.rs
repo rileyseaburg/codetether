@@ -2799,7 +2799,7 @@ fn exercise_conversation_runtime(
     db.connect().batch("INSERT INTO ralph_runs(id,tenant_id,prd,status) VALUES ('mcp-ralph%25?x','t1','{}','pending'),('mcp-ralph-private','t2','{}','failed')").unwrap();
     let listed=mcp("tools/list",None,"{}",true,false);assert_eq!(listed.status,200);
     let listed=String::from_utf8(listed.body).unwrap();
-    for name in ["ralph_get_run","ralph_list_runs","ralph_cancel_run","prd_chat","prd_list_sessions","list_models","list_codebases","get_codebase","create_codebase","get_task"]{assert!(listed.contains(name));}
+    for name in ["ralph_get_run","ralph_list_runs","ralph_cancel_run","prd_chat","prd_list_sessions","list_models","list_codebases","get_codebase","create_codebase","get_queue_stats","list_task_runs","get_task"]{assert!(listed.contains(name));}
     let own=mcp("tools/call",Some("ralph_get_run"),r#"{"run_id":"mcp-ralph%25?x"}"#,true,false);
     assert_eq!(own.status,200);let own=String::from_utf8(own.body).unwrap();assert!(own.contains("mcp-ralph%25?x"));assert!(own.contains("\"isError\":false"));
     let foreign=mcp("tools/call",Some("ralph_get_run"),r#"{"run_id":"mcp-ralph-private"}"#,true,false);
@@ -2898,6 +2898,20 @@ fn exercise_conversation_runtime(
     let failed=String::from_utf8(failed.body).unwrap();for expected in ["registration_outcome_unknown","workspace_id","task_id","\"isError\":true"]{assert!(failed.contains(expected),"{failed}");}
     assert_eq!(registration.query("SELECT count(*)::text FROM workspaces WHERE name='MCP rollback'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     registration.batch("DROP TRIGGER reject_mcp_registration ON tasks; DROP FUNCTION reject_mcp_registration(); DELETE FROM tasks WHERE workspace_id IN (SELECT id FROM workspaces WHERE worker_id='mcp-register'); DELETE FROM workspaces WHERE worker_id='mcp-register'; DELETE FROM workers WHERE worker_id IN ('mcp-register','mcp-register-foreign','mcp-register-stale')").unwrap();
+    let added_queue_user=db.connect().query("INSERT INTO users(id,email,password_hash,tenant_id) VALUES ('test','mcp-queue-test@example.test','unused','t1') ON CONFLICT(id) DO NOTHING",&[]).unwrap().command=="INSERT 0 1";
+    db.connect().batch("INSERT INTO users(id,email,password_hash,tenant_id) VALUES ('mcp-queue-other','mcp-queue-other@example.test','unused','t1')").unwrap();
+    db.connect().batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('mcp-queue-own','t1','Owned','Prompt','pending'),('mcp-queue-private','t2','Private','Prompt','pending'); INSERT INTO task_runs(id,task_id,tenant_id,user_id,status,result_summary,created_at) VALUES ('mcp-run-own','mcp-queue-own','t1','test','queued','Owned run',now()),('mcp-run-other-user','mcp-queue-own','t1','mcp-queue-other','queued','Other user secret',now()),('mcp-run-foreign','mcp-queue-private','t2','test','queued','Foreign secret',now()),('mcp-run-mismatch','mcp-queue-private','t1','test','queued','Mismatched tenant secret',now())").unwrap();
+    let history=mcp("tools/call",Some("list_task_runs"),r#"{"status":"queued","user_id":"test","limit":100}"#,true,false);assert_eq!(history.status,200);
+    let history=String::from_utf8(history.body).unwrap();assert!(history.contains("mcp-run-own"));assert!(history.contains("Owned run"));assert!(!history.contains("secret"));assert!(!history.contains("notify_email"));
+    for args in [r#"{"limit":0}"#,r#"{"limit":101}"#,r#"{"status":"pending"}"#,r#"{"_user_id":"someone-else"}"#,r#"{"tenant_id":"t2"}"#] { assert_eq!(mcp("tools/call",Some("list_task_runs"),args,true,false).status,400); }
+    assert_eq!(mcp("tools/call",Some("list_task_runs"),r#"{"user_id":"someone-else"}"#,true,false).status,403);
+    for name in ["list_task_runs","get_queue_stats"]{assert_eq!(mcp("tools/call",Some(name),"{}",false,false).status,401);}
+    assert_eq!(mcp("tools/call",Some("get_queue_stats"),r#"{"tenant_id":"t2"}"#,true,false).status,400);
+    let stats=mcp("tools/call",Some("get_queue_stats"),"{}",true,false);assert_eq!(stats.status,200);let stats=String::from_utf8(stats.body).unwrap();
+    for key in ["stats","queued","running","completed_24h","failed_24h","avg_runtime_seconds","avg_wait_seconds","users_with_running_tasks"]{assert!(stats.contains(key),"{stats}");}
+    db.connect().batch("DELETE FROM task_runs WHERE id IN ('mcp-run-own','mcp-run-other-user','mcp-run-foreign','mcp-run-mismatch'); DELETE FROM tasks WHERE id IN ('mcp-queue-own','mcp-queue-private')").unwrap();
+    db.connect().batch("DELETE FROM users WHERE id='mcp-queue-other'").unwrap();
+    if added_queue_user {db.connect().batch("DELETE FROM users WHERE id='test'").unwrap();}
     exercise_loop_http(db,address);
     db.connect().batch("INSERT INTO workers(worker_id,name,tenant_id,status,last_seen) VALUES ('listing-fresh','Fresh','t1','active','2026-01-03T00:00:00Z'),('listing-stale','Stale','t1','active','2025-01-01T00:00:00Z');
         INSERT INTO workspaces(id,name,path,tenant_id,worker_id,updated_at) VALUES

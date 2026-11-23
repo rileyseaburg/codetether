@@ -3,6 +3,8 @@ WITH queue AS (
     SELECT COUNT(*) FILTER (WHERE status = 'queued') AS queued,
         COUNT(*) FILTER (WHERE status = 'running') AS running,
         COUNT(*) FILTER (WHERE status = 'needs_input') AS needs_input,
+        COALESCE(AVG(runtime_seconds) FILTER (WHERE status = 'completed' AND created_at > NOW() - INTERVAL '24 hours'), 0) AS avg_runtime_seconds,
+        COUNT(DISTINCT user_id) FILTER (WHERE status = 'running') AS users_with_running_tasks,
         COUNT(*) FILTER (WHERE status = 'completed' AND created_at > NOW() - INTERVAL '24 hours') AS completed_24h,
         COUNT(*) FILTER (WHERE status = 'failed' AND created_at > NOW() - INTERVAL '24 hours') AS failed_24h,
         COALESCE(ROUND(AVG(EXTRACT(EPOCH FROM (NOW() - created_at))) FILTER (WHERE status = 'queued'), 1), 0) AS avg_wait_seconds,

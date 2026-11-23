@@ -5615,3 +5615,19 @@ validation: the workspace stays `pending_registration` until that worker
 confirms it. Publication/notification errors remain visible, and uncertain
 commits return both IDs in a tool error for reconciliation. The Python creation
 adapter and tool registration are removed.
+
+MCP `get_queue_stats` and `list_task_runs` now use the native PostgreSQL queue
+reads. Global statistics require `admin:access`, retain the `success`/`stats`
+wrapper, and report queued/running counts across all ages. Completed/failed
+counts and average completed runtime cover the last 24 hours; average wait
+covers all queued runs. `users_with_running_tasks` counts distinct non-null user
+IDs with running work. The native administrator HTTP summary also exposes the
+runtime average and user count in its `queue` section.
+
+Run history requires `tasks:read` and is scoped to the authenticated user and
+tenant, with the task's tenant checked as well. Optional `user_id` must match
+that user; it cannot select another user's runs. Status filtering and limits
+from 1 to 100 are supported (default 100). Responses retain `success`, `runs`,
+`count`, and the legacy run fields, including `user_id`; notification addresses
+are omitted. Results larger than 900,000 encoded bytes fail instead of silently
+truncating. The two Python queue-read adapters are removed.

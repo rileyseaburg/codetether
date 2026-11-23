@@ -958,3 +958,5 @@ mod mcp_ralph;
 mod mcp_models;
 
 mod mcp_workspaces;
+
+mod mcp_queue;

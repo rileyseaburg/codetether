@@ -704,7 +704,11 @@ fn admin_queue_summary_reports_global_counts_notifications_and_capacity() {
         ('old','tf','qb','completed',now()-interval '2 days',now()-interval '2 days','sent',NULL,'sent',NULL);
         INSERT INTO hosted_workers(id,status,max_concurrent_tasks,current_tasks,last_heartbeat) VALUES
         ('a','active',4,2,'2026-01-01'),('b','active',6,3,'2026-01-02'),('stopped','stopped',100,100,'2025-01-01');");
+    db.sql("INSERT INTO users(id,email,password_hash,tenant_id) VALUES ('running-user','running@example.test','unused','qa'); UPDATE task_runs SET runtime_seconds=12 WHERE id='done'; UPDATE task_runs SET user_id='running-user' WHERE id='running'; UPDATE task_runs SET runtime_seconds=100 WHERE id='old';");
     let value = read();
+    assert_eq!(section(&value,"queue").get("users_with_running_tasks"),Some(&Value::from(1u64)));
+    let Some(Value::Number(average)) = section(&value,"queue").get("avg_runtime_seconds") else { panic!("average runtime") };
+    assert_eq!(average.as_str().parse::<f64>().unwrap(),12.0);
     for (group, key, expected) in [
         ("queue","queued",2),("queue","running",1),("queue","completed_24h",1),("queue","failed_24h",1),
         ("notifications","email_failed_ready",1),("notifications","email_pending_stuck",1),

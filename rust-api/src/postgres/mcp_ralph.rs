@@ -41,6 +41,8 @@ pub fn invoke<A>(
             | "list_codebases"
             | "get_codebase"
             | "create_codebase"
+            | "get_queue_stats"
+            | "list_task_runs"
     ) {
         return None;
     }
@@ -63,6 +65,18 @@ pub fn invoke<A>(
             "list_codebases" | "get_codebase" | "create_codebase"
         ) {
             return super::mcp_workspaces::invoke(name, args, runtime, &Verified(user), now);
+        }
+        if matches!(name.as_str(), "get_queue_stats" | "list_task_runs") {
+            return super::mcp_queue::invoke(
+                name,
+                args,
+                &Verified(user),
+                Services {
+                    database: &runtime.database,
+                    opa: &runtime.opa,
+                    roles: &runtime.roles,
+                },
+            );
         }
         if name == "list_models" {
             return super::mcp_models::invoke(
@@ -324,6 +338,7 @@ fn definitions() -> Value {
     if let Value::Array(entries) = &mut tools {
         entries.push(super::mcp_models::definition());
         entries.extend(super::mcp_workspaces::definitions());
+        entries.extend(super::mcp_queue::definitions());
     }
     tools
 }
