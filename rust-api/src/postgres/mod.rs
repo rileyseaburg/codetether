@@ -53,6 +53,7 @@ pub mod conversation_http;
 pub mod conversation_runtime;
 mod application_server;
 pub mod keycloak_auth;
+pub mod keycloak_revocations;
 pub mod keycloak_service;
 pub mod spiffe_auth;
 pub mod authentication;

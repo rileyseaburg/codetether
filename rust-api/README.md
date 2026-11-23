@@ -7460,3 +7460,24 @@ revocation uses the supported standard instead.
 
 Sources: [Keycloak OIDC endpoints](https://www.keycloak.org/securing-apps/oidc-layers)
 and [OAuth 2.0 Token Revocation (RFC 7009)](https://www.rfc-editor.org/rfc/rfc7009.html).
+
+## Local Keycloak access-token revocation
+
+Migration 139 adds `keycloak_token_revocations`, containing SHA-256 token digests
+and revocation timestamps, never bearer tokens. Native Keycloak authentication
+checks this table before returning an identity. Every subsequent identity
+verification checks it again and checks token expiry, so an already-authenticated
+request cannot retain authority after a revocation is observed.
+
+The internal `postgres::keycloak_revocations::revoke` operation requires the
+caller to establish token ownership and supply a current authorization check.
+It commits an idempotent denylist entry. An uncertain commit is reported as such;
+the operation does not silently retry. This is groundwork for the HTTP logout
+coordinator, not a publicly exposed endpoint accepting arbitrary token digests.
+
+A missing or unavailable denylist fails authentication closed. Entries are
+retained permanently for now; expiry-aware cleanup remains future work. The
+check applies to Keycloak access tokens. Local login tokens, SPIFFE credentials,
+and API keys retain their separate authentication paths. Provider revocation,
+refresh-token invalidation and browser SSO logout remain separate operations;
+this table does not claim to complete them.

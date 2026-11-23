@@ -17,9 +17,15 @@ pub struct KeycloakAuthentication {
 /// Request-scoped user context; no public constructor and no bearer credential.
 pub struct AuthenticatedUser {
     context: Object,
+    database: Config,
+    token_digest: String,
+    expires_at: u64,
 }
 impl IdentityVerifier for AuthenticatedUser {
     fn verify(&self) -> Result<Object, AccessError> {
+        let now=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|_|AccessError::Unavailable)?.as_secs();
+        if now>=self.expires_at{return Err(AccessError::Unauthenticated)}
+        super::keycloak_revocations::check(&self.database,&self.token_digest)?;
         Ok(self.context.clone())
     }
 }
@@ -120,7 +126,11 @@ impl KeycloakAuthentication {
         }
         context.insert("email_verified".into(), Value::Bool(claims.get("email_verified") == Some(&Value::Bool(true))));
         context.insert("tenant_id".into(), self.tenant(token.realm())?);
-        Ok(AuthenticatedUser { context })
+        let Some(Value::Number(expires))=claims.get("exp")else{return Err(AccessError::Unauthenticated)};
+        let expires_at=expires.as_str().parse::<u64>().map_err(|_|AccessError::Unauthenticated)?;
+        let user=AuthenticatedUser { context,database:self.database.clone(),token_digest:super::keycloak_revocations::digest(compact),expires_at };
+        user.verify()?;
+        Ok(user)
     }
 }
 fn optional_text<'a>(claims: &'a Object, key: &str, limit: usize) -> Result<&'a str, AccessError> {

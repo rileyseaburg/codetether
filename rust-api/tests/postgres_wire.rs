@@ -7458,6 +7458,24 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
     assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,404);
     setup.query("UPDATE tenants SET realm_name='test' WHERE id='verified-tenant'",&[]).unwrap();
     assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,200);
+    {
+        use codetether_api::postgres::keycloak_revocations;
+        let cfg=usage::Config {endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+        assert!(keycloak_revocations::revoke(&cfg,token("valid"),||false).is_err());
+        assert!(identity.verify().is_ok());
+        keycloak_revocations::revoke(&cfg,token("valid"),||true).unwrap();
+        keycloak_revocations::revoke(&cfg,token("valid"),||true).unwrap();
+        assert!(matches!(identity.verify(),Err(AccessError::Unauthenticated)));
+        assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,401);
+        let row=setup.query("SELECT count(*),min(token_digest) FROM keycloak_token_revocations",&[]).unwrap();
+        assert_eq!(row.rows[0][0].as_deref(),Some("1"));assert_eq!(row.rows[0][1].as_ref().unwrap().len(),64);
+        setup.query("DELETE FROM keycloak_token_revocations",&[]).unwrap();
+        assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,200);
+        setup.query("ALTER TABLE keycloak_token_revocations RENAME TO unavailable_revocations",&[]).unwrap();
+        assert!(matches!(identity.verify(),Err(AccessError::Unavailable)));
+        assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,503);
+        setup.query("ALTER TABLE unavailable_revocations RENAME TO keycloak_token_revocations",&[]).unwrap();
+    }
     setup.query("ALTER TABLE tenants RENAME TO unavailable_tenants",&[]).unwrap();
     assert_eq!(client.get_json("/v1/tenants/me").unwrap().status,503);
 }
