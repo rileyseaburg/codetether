@@ -60,6 +60,7 @@ allow if {
 reasons contains "no matching role permission" if {
     not input.action in role_permissions
     not input.action in data.public_endpoints
+    not self_billing
 }
 
 reasons contains "tenant mismatch" if {
@@ -70,4 +71,21 @@ reasons contains "tenant mismatch" if {
 
 reasons contains reason if {
     some reason in provenance.reasons
+}
+
+# A verified user may manage their own subscription without a platform billing
+# administrator role. API keys remain subject to api_keys scope enforcement.
+self_billing if {
+    input.action in {"billing:read", "billing:write"}
+    input.resource.type == "user_billing"
+    input.resource.owner_id == input.user.user_id
+    input.user.user_id != ""
+    input.resource.tenant_id == input.user.tenant_id
+    input.user.tenant_id != ""
+    input.user.auth_source in {"keycloak", "self-service", "api_key"}
+}
+
+allow if {
+    self_billing
+    provenance.allow
 }

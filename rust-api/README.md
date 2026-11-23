@@ -122,8 +122,12 @@ not interpret a changed constraint as narrower; inherited constraints must remai
 identical. Runtime/output checks establish claim presence only, not cryptographic
 attestation. Absent provenance retains the legacy partial/allowed result; callers
 requiring full provenance must check both `allowed()` and `complete()`.
-The GitHub review handoff and general policy integration still need to call this
-verifier before the Python implementation can be removed.
+The OPA client now derives `native_provenance_allowed` from the authenticated
+policy input on every evaluation, replacing any caller-supplied verdict. The
+canonical and chart-bundled Rego policies require that verdict alongside their
+existing provenance checks. Public authorization routes retain their existing
+exception. The GitHub review handoff still needs the verifier before the Python
+implementation can be removed.
 
 ## Worker release contract
 

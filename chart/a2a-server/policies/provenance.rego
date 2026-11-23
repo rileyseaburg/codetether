@@ -49,10 +49,12 @@ taint_blocked_actions := {
 # Legacy/no-provenance requests remain compatible. If any APF claim is present,
 # failures become deny conditions.
 allow if {
+    native_verification_allowed
     not has_provenance
 }
 
 allow if {
+    native_verification_allowed
     has_provenance
     count(reasons) == 0
 }
@@ -272,4 +274,14 @@ token_has_taint(required) if {
     marker.id == required.id
     marker.source == required.source
     marker.applied_at_turn == required.applied_at_turn
+}
+
+# The Rust control plane derives this field after authenticating the identity.
+# Older clients omit it and continue to use the Rego checks above.
+native_verification_allowed if {
+    object.get(input, "native_provenance_allowed", true) == true
+}
+
+reasons contains "native provenance verification rejected" if {
+    not native_verification_allowed
 }

@@ -71,6 +71,7 @@ fn actual_repository_policies_enforce_roles_tenants_scopes_and_ownership() {
     #[cfg(unix)]
     exercise_admin_queue_access(&opa);
     exercise_request_access(&opa);
+    exercise_native_provenance(&opa);
     exercise_current_a2a_policy(&opa);
     exercise_mcp_dispatch(&opa);
     exercise_mcp_execution_endpoint(&opa);
@@ -3557,4 +3558,24 @@ fn exercise_admin_queue_access(opa: &Opa) {
         let response = queue_admin::handle(&request, &identity, Services { database: &database, opa, roles: &roles });
         assert_eq!(response.status, expected, "{role}/{source}");
     }
+}
+
+fn exercise_native_provenance(opa:&Opa) {
+    let mut request=input("viewer","tasks:read","t1","keycloak",&[]);
+    let valid=json::parse(r#"{"ap_origin":{"intent_hash":"intent"},"ap_inputs":[],"ap_delegation":{"chain":[{"capability":{"root":true}},{"capability":{"operations":["tasks:read"]}}]},"ap_runtime":{"service":"test"},"ap_output":{"action":"tasks:read"}}"#).unwrap();
+    request.insert("provenance".into(),valid);
+    // Caller-provided local verdicts are replaced, in either direction.
+    request.insert("native_provenance_allowed".into(),Value::Bool(false));
+    assert_eq!(opa.evaluate(Rule::Access,&request),Ok(true));
+    let Value::Object(mut p)=request.remove("provenance").unwrap() else {panic!()};
+    p.insert("ap_delegation".into(),json::parse(r#"{"chain":[{"capability":{"operations":["tasks:read"]}},{"capability":{"root":true,"operations":[]}}]}"#).unwrap());
+    request.insert("provenance".into(),Value::Object(p));
+    request.insert("native_provenance_allowed".into(),Value::Bool(true));
+    assert_eq!(opa.evaluate(Rule::Access,&request),Ok(false));
+    assert_eq!(opa.evaluate(Rule::Authorization,&request),Ok(false));
+    request.insert("action".into(),Value::String("health".into()));
+    assert_eq!(opa.evaluate(Rule::Authorization,&request),Ok(true));
+    request.insert("action".into(),Value::String("tasks:read".into()));
+    request.insert("provenance".into(),Value::String("malformed".into()));
+    assert_eq!(opa.evaluate(Rule::Access,&request),Ok(false));
 }

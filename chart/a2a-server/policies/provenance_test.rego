@@ -122,3 +122,16 @@ test_legacy_session_taints_field_detects_stripping if {
         "provenance": base_provenance,
     }
 }
+
+
+test_native_verification_failure_denied if {
+    not provenance.allow with input as {"action":"tasks:read", "resource":{}, "provenance":base_provenance, "native_provenance_allowed":false}
+}
+
+test_native_verification_cannot_override_rego_failure if {
+    not provenance.allow with input as {"action":"mcp:write", "resource":{}, "provenance":base_provenance, "native_provenance_allowed":true}
+}
+
+test_malformed_native_verification_denied if {
+    not provenance.allow with input as {"action":"tasks:read", "resource":{}, "provenance":{}, "native_provenance_allowed":"true"}
+}
