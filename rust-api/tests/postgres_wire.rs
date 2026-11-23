@@ -2317,6 +2317,7 @@ fn exercise_conversation_runtime(
     exercise_stripe_inbox(db, &runtime.database);
     exercise_stripe_user_stage(db, &runtime.database, now);
     exercise_stripe_tenant_stage(db, &runtime.database, now);
+    exercise_stripe_invoice(db, &runtime.database, now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_playbook_admission(db, &runtime, now);
     exercise_funnel_state(db, &runtime, now);
@@ -10110,5 +10111,34 @@ fn exercise_stripe_tenant_stage(db:&Database,config:&codetether_api::postgres::u
     conn.batch("UPDATE tenants SET stripe_customer_id=NULL WHERE id='tenant-billing'").unwrap();
     assert_eq!(process(config,"evt_tenant_unlinked",now,true),Ok(Applied::UnknownCustomer));
     assert_eq!(conn.query("SELECT tenant_processed_at IS NULL FROM stripe_webhook_inbox WHERE event_id='evt_tenant_unlinked'",&[]).unwrap().rows[0][0].as_deref(),Some("t"));
+    conn.batch(r#"INSERT INTO stripe_webhook_inbox(event_id,event_type,payload,received_at,signing_timestamp) VALUES ('evt_tenant_checkout','checkout.session.completed','{"id":"evt_tenant_checkout","type":"checkout.session.completed","data":{"object":{"mode":"subscription","client_reference_id":"tenant-billing","customer":"cus_checkout","subscription":"sub_checkout"}}}',now(),1700000000)"#).unwrap();
+    assert_eq!(process(config,"evt_tenant_checkout",now,true),Ok(Applied::Updated));
+    assert_eq!(process(config,"evt_tenant_checkout",now,true),Ok(Applied::Duplicate));
+    assert_eq!(conn.query("SELECT plan,stripe_customer_id,stripe_subscription_id FROM tenants WHERE id='tenant-billing'",&[]).unwrap().rows[0],vec![Some("free".into()),Some("cus_checkout".into()),Some("sub_checkout".into())]);
+    conn.batch(r#"INSERT INTO stripe_webhook_inbox(event_id,event_type,payload,received_at,signing_timestamp) VALUES ('evt_tenant_fallback','checkout.session.completed','{"id":"evt_tenant_fallback","type":"checkout.session.completed","data":{"object":{"mode":"subscription","client_reference_id":"missing-tenant","customer":"cus_checkout","subscription":"sub_fallback"}}}',now(),1700000000)"#).unwrap();
+    assert_eq!(process(config,"evt_tenant_fallback",now,false),Ok(Applied::Updated));
+    assert_eq!(conn.query("SELECT stripe_subscription_id FROM tenants WHERE id='tenant-billing'",&[]).unwrap().rows[0][0].as_deref(),Some("sub_fallback"));
     conn.batch("DELETE FROM stripe_instance_actions; DELETE FROM stripe_webhook_inbox WHERE event_id LIKE 'evt_tenant%'; DELETE FROM tenants WHERE id='tenant-billing'").unwrap();
+}
+
+fn exercise_stripe_invoice(db:&Database,config:&codetether_api::postgres::usage::Config,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::postgres::{stripe_invoice::{process,Applied},execution_claim::Error};
+    let mut conn=db.connect();
+    conn.batch(r#"INSERT INTO tenants(id,realm_name,plan,stripe_customer_id) VALUES ('invoice-tenant','invoice-tenant','pro','cus_invoice');
+    INSERT INTO stripe_webhook_inbox(event_id,event_type,payload,received_at,signing_timestamp) VALUES
+    ('evt_invoice_paid','invoice.paid','{"id":"evt_invoice_paid","type":"invoice.paid","data":{"object":{"id":"in_paid","customer":"cus_invoice","currency":"usd","amount_paid":4900,"attempt_count":1}}}',now(),1700000000),
+    ('evt_invoice_failed','invoice.payment_failed','{"id":"evt_invoice_failed","type":"invoice.payment_failed","data":{"object":{"id":"in_failed","customer":"cus_missing","currency":"eur","amount_due":1234,"attempt_count":3}}}',now(),1700000000)"#).unwrap();
+    conn.batch("CREATE FUNCTION reject_invoice_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'invoice commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_invoice_commit AFTER UPDATE ON stripe_webhook_inbox DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_invoice_commit();").unwrap();
+    assert_eq!(process(config,"evt_invoice_paid",now),Err(Error::OutcomeUnknown));
+    assert!(conn.query("SELECT event_id FROM stripe_invoice_receipts",&[]).unwrap().rows.is_empty());
+    assert_eq!(conn.query("SELECT status FROM stripe_webhook_inbox WHERE event_id='evt_invoice_paid'",&[]).unwrap().rows[0][0].as_deref(),Some("pending"));
+    conn.batch("DROP TRIGGER reject_invoice_commit ON stripe_webhook_inbox; DROP FUNCTION reject_invoice_commit();").unwrap();
+    assert_eq!(process(config,"evt_invoice_paid",now),Ok(Applied::Recorded));
+    assert_eq!(process(config,"evt_invoice_paid",now),Ok(Applied::Duplicate));
+    assert_eq!(process(config,"evt_invoice_failed",now),Ok(Applied::Recorded));
+    let rows=conn.query("SELECT invoice_id,tenant_id,amount_cents::text,currency,attempt_count::text FROM stripe_invoice_receipts ORDER BY event_id",&[]).unwrap().rows;
+    assert_eq!(rows,vec![vec![Some("in_failed".into()),None,Some("1234".into()),Some("eur".into()),Some("3".into())],vec![Some("in_paid".into()),Some("invoice-tenant".into()),Some("4900".into()),Some("usd".into()),Some("1".into())]]);
+    assert_eq!(conn.query("SELECT count(*)::text FROM stripe_webhook_inbox WHERE event_id LIKE 'evt_invoice%' AND status='completed' AND completed_at IS NOT NULL",&[]).unwrap().rows[0][0].as_deref(),Some("2"));
+    assert_eq!(conn.query("SELECT plan FROM tenants WHERE id='invoice-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some("pro"));
+    conn.batch("DELETE FROM stripe_invoice_receipts; DELETE FROM stripe_webhook_inbox WHERE event_id LIKE 'evt_invoice%'; DELETE FROM tenants WHERE id='invoice-tenant'").unwrap();
 }

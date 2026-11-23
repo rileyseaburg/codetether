@@ -1888,3 +1888,18 @@ is enabled, subscription updates record a scale or suspend action atomically
 with the tenant change. These actions are pending work: no native action executor
 is connected yet. Completing the tenant stage does not complete user billing or
 the overall event. Python billing remains until all stages and dispatch are wired.
+
+The tenant stage also handles subscription checkout completion: it resolves the
+signed session's client reference first, falls back to the linked customer,
+and commits customer/subscription linkage with its stage marker. It leaves the
+tenant plan and the user stage unchanged. Non-subscription checkout modes finish
+the tenant stage without changing billing data.
+
+`postgres::stripe_invoice::process` replaces the effects of the legacy
+`invoice.paid` and `invoice.payment_failed` logging handlers with durable invoice
+receipts (migration 057). It records the invoice/customer, optional tenant,
+integer amount, currency, and attempt count, and completes the inbox event in
+the same transaction. Unknown customers can still be recorded. Neither invoice
+handler changes the plan or charges a customer. Delivery notifications were not
+implemented by the Python handlers and are not added here. User checkout lookup,
+instance action execution, and background dispatch remain pending.

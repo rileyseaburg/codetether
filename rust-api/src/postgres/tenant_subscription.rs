@@ -1,11 +1,14 @@
 //! Tenant subscription stage with durable instance-scaling intent.
 use super::{
-    Transaction,
+    Session, Transaction,
     execution_claim::{Error, command, one, rows, text},
     usage::Config,
     user_subscription::Event,
 };
-use crate::{json::Value, timestamp::Timestamp};
+use crate::{
+    json::{Object, Value},
+    timestamp::Timestamp,
+};
 #[derive(Debug, PartialEq, Eq)]
 pub enum Applied {
     Updated,
@@ -58,6 +61,7 @@ pub fn process(
         "customer.subscription.created"
             | "customer.subscription.updated"
             | "customer.subscription.deleted"
+            | "checkout.session.completed"
     ) {
         return Ok(Applied::NotSubscription);
     }
@@ -73,6 +77,9 @@ pub fn process(
     let Some(Value::Object(subscription)) = data.get("object") else {
         return Err(Error::Invalid);
     };
+    if kind == "checkout.session.completed" {
+        return checkout(&mut conn, event_id, subscription, now);
+    }
     let event = Event::parse(event_id, kind, subscription)?;
     let tenants = rows(
         &mut conn,
@@ -121,7 +128,68 @@ pub fn process(
             one(&mut conn,"WITH added AS (INSERT INTO stripe_instance_actions(event_id,tenant_id,namespace,action,plan,created_at) VALUES ($1,$2,$3,$4,$5,$6::timestamptz) RETURNING event_id) SELECT to_jsonb(added) FROM added",&[Some(event_id),Some(tenant_id),Some(namespace),Some(action),Some(chosen),Some(&now.isoformat())])?.ok_or(Error::Unavailable)?;
         }
     }
-    one(&mut conn,"WITH changed AS (UPDATE stripe_webhook_inbox SET tenant_processed_at=$2::timestamptz WHERE event_id=$1 RETURNING event_id) SELECT to_jsonb(changed) FROM changed",&[Some(event_id),Some(&now.isoformat())])?.ok_or(Error::Unavailable)?;
-    command(&mut conn, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+    finish(&mut conn, event_id, now)
+}
+fn finish(conn: &mut Session, event_id: &str, now: &Timestamp) -> Result<Applied, Error> {
+    one(conn,"WITH changed AS (UPDATE stripe_webhook_inbox SET tenant_processed_at=$2::timestamptz WHERE event_id=$1 RETURNING event_id) SELECT to_jsonb(changed) FROM changed",&[Some(event_id),Some(&now.isoformat())])?.ok_or(Error::Unavailable)?;
+    command(conn, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(Applied::Updated)
+}
+
+fn checkout(
+    conn: &mut Session,
+    event_id: &str,
+    session: &Object,
+    now: &Timestamp,
+) -> Result<Applied, Error> {
+    if text(session, "mode")? != Some("subscription") {
+        return finish(conn, event_id, now);
+    }
+    let id = |key: &str| -> Result<String, Error> {
+        let value = match session.get(key) {
+            Some(Value::String(s)) => s.as_str(),
+            Some(Value::Object(o)) => text(o, "id")?.ok_or(Error::Invalid)?,
+            _ => return Err(Error::Invalid),
+        };
+        if value.is_empty()
+            || value.len() > 255
+            || !value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return Err(Error::Invalid);
+        }
+        Ok(value.into())
+    };
+    let customer = id("customer")?;
+    let subscription = id("subscription")?;
+    let reference = text(session, "client_reference_id")?;
+    if reference.is_some_and(|s| s.len() > 255 || s.chars().any(char::is_control)) {
+        return Err(Error::Invalid);
+    }
+    let mut tenant = if let Some(reference) = reference.filter(|s| !s.is_empty()) {
+        one(
+            conn,
+            "SELECT jsonb_build_object('id',id) FROM tenants WHERE id=$1 FOR UPDATE",
+            &[Some(reference)],
+        )?
+    } else {
+        None
+    };
+    if tenant.is_none() {
+        let candidates = rows(
+            conn,
+            "SELECT jsonb_build_object('id',id) FROM tenants WHERE stripe_customer_id=$1 ORDER BY id LIMIT 2 FOR UPDATE",
+            &[Some(&customer)],
+        )?;
+        tenant = match candidates.as_slice() {
+            [] => return Ok(Applied::UnknownCustomer),
+            [t] => Some(t.clone()),
+            _ => return Err(Error::Conflict),
+        };
+    }
+    let tenant = tenant.ok_or(Error::Unavailable)?;
+    let tenant_id = text(&tenant, "id")?.ok_or(Error::Invalid)?;
+    one(conn,"WITH changed AS (UPDATE tenants SET stripe_customer_id=$2,stripe_subscription_id=$3,updated_at=$4::timestamptz WHERE id=$1 RETURNING id) SELECT to_jsonb(changed) FROM changed",&[Some(tenant_id),Some(&customer),Some(&subscription),Some(&now.isoformat())])?.ok_or(Error::Unavailable)?;
+    finish(conn, event_id, now)
 }
