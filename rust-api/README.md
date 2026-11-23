@@ -9577,3 +9577,35 @@ separate positions retain distinct identities. Publication resumes after the
 highest remote sequence, skips known event IDs, and stops on uncertain writes
 until the remote event list can be reconciled. The remaining Python Forgejo
 client supports legacy task admission, reads, and lifecycle calls only.
+
+### LiveKit voice transport (endpoint wiring pending)
+
+`livekit` implements LiveKit's existing [Twirp JSON room API](https://docs.livekit.io/reference/other/roomservice-api/)
+and [agent dispatch API](https://docs.livekit.io/reference/agents/agent-dispatch-service-api/)
+directly, without an SDK or additional Cargo dependencies. It supports room
+creation, lookup and deletion, named agent dispatch, and participant lookup.
+Control requests go only to an explicitly supplied loopback socket (local
+LiveKit or an operator-managed TLS gateway); remote TLS and the public browser
+WebSocket URL are not configured by this module. There are no automatic retries
+or redirects. A failed or malformed mutation receipt reports an uncertain
+outcome so callers can reconcile before retrying.
+
+HS256 service JWTs expire after 60 seconds and carry only the permission required
+by the operation; room-admin grants are scoped to the requested room. Participant
+JWTs expire after one hour, allow publishing/subscribing, and disallow room
+administration, data publishing, recording, and participant metadata updates,
+matching the existing Python voice participant role. Credentials are explicit
+constructor arguments and are not included in diagnostic errors.
+
+The ownership helper stamps verified user/tenant identifiers and checks the
+room's stored ownership version. Voice state uses only LiveKit's server-assigned
+AGENT participant kind (ProtoJSON string or integer enum), never a participant's
+self-declared metadata. Callers must perform OPA and workspace/session checks
+before invoking this transport. HTTP voice routes and startup configuration are
+not yet wired to it; the Python voice handlers remain until that cutover is tested.
+
+Validation: `cargo test --manifest-path rust-api/Cargo.toml --locked --offline
+--lib livekit::tests` checks real local HTTP requests and responses, minimal grants,
+a fixed independently generated HMAC token, ownership separation, enum handling,
+and uncertain mutation receipts. These tests do not claim an end-to-end deployed
+LiveKit media session.

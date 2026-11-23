@@ -84,3 +84,5 @@ pub mod vault_transit;
 pub mod workspace_events;
 
 pub mod monitor_ui;
+
+pub mod livekit;
