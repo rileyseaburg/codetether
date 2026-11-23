@@ -1058,3 +1058,5 @@ pub mod git_credential_http;
 pub mod git_credential_management;
 
 pub mod workspace_event_source;
+
+pub mod workspace_stream;

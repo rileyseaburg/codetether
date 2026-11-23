@@ -9104,9 +9104,8 @@ are skipped, matching the legacy handling where applicable.
 The `workspace_events` integration test checks 30 frozen payloads produced by
 Python's `transform_agent_event` and `_parse_agent_output_line`, plus frame bounds
 and header injection. The fixture is data only; the Rust tests do not run Python.
-This is the formatter, not a connected workspace stream: the Python workspace
-SSE routes remain until native source polling, replay, live authorization, and
-HTTP routing are implemented and verified.
+The native durable workspace stream uses this formatter. The Python workspace
+SSE routes remain while the local-agent proxy path is still being migrated.
 
 ### Workspace-scoped output replay
 
@@ -9121,7 +9120,7 @@ page preserves its cursor for the next poll.
 This primitive does not create a global workspace cursor: concurrent tasks have
 independent sequences. Stream wiring must retain that distinction and recheck
 identity and authority before delivery, as the task output stream already does.
-The workspace SSE route is not yet replaced. PostgreSQL tests cover the scope
+The native durable workspace SSE handler uses this primitive. PostgreSQL tests cover the scope
 checks, both authorization gates, cursor progression, and task reassignment.
 
 ### Workspace stream task discovery
@@ -9140,5 +9139,28 @@ also repeated before returning. Denied candidates are omitted, while policy
 outages and authorization changes after a payload read fail the whole page.
 The returned task data includes status, title, worker/session IDs, result, and
 latest durable output cursor. Payloads over 2 MiB individually or in aggregate
-fail explicitly. This reader and the scoped replay primitive support the future
-native workspace SSE route; HTTP stream wiring remains incomplete.
+fail explicitly. The native durable workspace SSE handler uses this reader
+and the scoped replay primitive; local-agent proxy migration remains incomplete.
+
+### Native workspace SSE handler
+
+The shared native runtime now serves `GET /v1/agent/workspaces/{id}/events` and
+its `/v1/agent/codebases/{id}/events` alias. It discovers durable tasks in pages,
+replays output with independent task cursors, and sends completed results after
+that task's discovered output. Subsequent scans report status changes and new
+output. The virtual `global` workspace emits the dashboard's idle status and
+keeps the connection open under tenant identity and workspace-read policy.
+
+Both opening and delivering a stream require verified identity and current OPA
+permissions. Task events additionally recheck current workspace membership and
+task-read access immediately before delivery. Streams pull data as the socket
+can consume it, have a 15-minute maximum lifetime, and retain at most 4096 task
+progress records per connection; exceeding the bound closes the stream. Each
+discovery page retains its existing 100-candidate/2-MiB limits.
+
+Reconnect starts a fresh replay. No global output cursor is inferred across
+tasks; `Last-Event-ID`, query parameters, and request bodies are rejected. The
+handler currently covers durable worker/task events. Live local-agent `/event`
+proxying and the remaining Python stream retirement are still outstanding;
+the Python routes have not yet been deleted. This does not complete the overall
+application cutover.

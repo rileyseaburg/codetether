@@ -2542,6 +2542,7 @@ fn exercise_conversation_runtime(
     exercise_spotless_mcp(db,&mut runtime,now);
     let runtime = Arc::new(runtime);
     exercise_ralph_stream(db,&runtime,now);
+    exercise_workspace_stream(db,&runtime,now);
     {
         let mut database=db.connect();
         database.batch("INSERT INTO workers(worker_id,name,tenant_id,status) VALUES ('a2a-stream-worker','A2A','t1','active'); INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('a2a-stream-workspace','A2A','/a2a','t1','a2a-stream-worker');").unwrap();
@@ -21028,4 +21029,38 @@ fn workspace_event_discovery_is_scoped_and_paged() {
     setup.batch("UPDATE tasks SET workspace_id='event-page-pending' WHERE id='event-c';").unwrap();
     let moved=source::page(&config,"event-page-tenant","event-page-workspace",Some("event-b"),2,authorize).unwrap().unwrap();
     assert!(moved.tasks.is_empty());assert!(moved.next_after.is_none());
+}
+
+
+fn exercise_workspace_stream<A:codetether_api::postgres::conversation_runtime::Authenticate+Send+Sync+'static>(db:&Database,runtime:&std::sync::Arc<codetether_api::postgres::conversation_runtime::Runtime<A>>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::http::{Request,Header,Outgoing};
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO workspaces(id,name,path,tenant_id,status) VALUES ('stream-workspace','Stream','/stream','t1','active'),('stream-foreign','Foreign','/foreign','t2','active');
+    INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,result,metadata) VALUES ('workspace-stream-task','t1','stream-workspace','Stream','Prompt','completed','[{"type":"text","content":"completed-result"}]','{"resume_session_id":"stream-session"}');
+    INSERT INTO task_output_chunks(task_id,cursor,worker_id,output,timestamp) VALUES ('workspace-stream-task',1,'worker','first-workspace-output','2026-01-01'),('workspace-stream-task',2,'worker','second-workspace-output','2026-01-02');"#).unwrap();
+    let request=|path:&str|Request{method:"GET".into(),target:path.into(),headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}],body:vec![],trailers:vec![]};
+    let path="/v1/agent/workspaces/stream-workspace/events";
+    let Outgoing::Buffered(r)=runtime.respond_shared(request("/v1/agent/workspaces/stream-foreign/events"),now)else{panic!()};assert_eq!(r.status,404);
+    let mut bad=request(path);bad.headers.clear();let Outgoing::Buffered(r)=runtime.respond_shared(bad,now)else{panic!()};assert_eq!(r.status,401);
+    let mut bad=request(path);bad.method="POST".into();let Outgoing::Buffered(r)=runtime.respond_shared(bad,now)else{panic!()};assert_eq!(r.status,405);
+    let mut bad=request(path);bad.headers.push(Header{name:"last-event-id".into(),value:b"1".to_vec()});let Outgoing::Buffered(r)=runtime.respond_shared(bad,now)else{panic!()};assert_eq!(r.status,422);
+    let Outgoing::Buffered(r)=runtime.respond_shared(request(&format!("{path}?token=secret")),now)else{panic!()};assert_eq!(r.status,422);
+    for path in [path,"/v1/agent/codebases/stream-workspace/events"] {
+        let Outgoing::Events(stream)=runtime.respond_shared(request(path),now)else{panic!("workspace stream did not open")};
+        let body=receive_native_resume_stream(stream.with_deadline(std::time::SystemTime::now()+Duration::from_millis(1400)).unwrap());
+        for needle in ["event: connected","first-workspace-output","second-workspace-output","completed-result","stream-session"] {assert!(body.contains(needle),"missing {needle}: {body}");}
+        assert_eq!(body.matches("first-workspace-output").count(),1);
+        assert_eq!(body.matches("completed-result").count(),1);
+        assert!(body.find("second-workspace-output").unwrap()<body.find("completed-result").unwrap());
+    }
+    let Outgoing::Events(stream)=runtime.respond_shared(request("/v1/agent/workspaces/global/events"),now)else{panic!()};
+    let body=receive_native_resume_stream(stream.with_deadline(std::time::SystemTime::now()+Duration::from_millis(300)).unwrap());assert!(body.contains("idle"));
+    let Outgoing::Events(stream)=runtime.respond_shared(request(path),now)else{panic!()};
+    c.batch("UPDATE workspaces SET tenant_id='t2' WHERE id='stream-workspace'").unwrap();
+    let body=receive_native_resume_stream(stream);assert!(!body.contains("event: connected"));assert!(!body.contains("first-workspace-output"));
+    c.batch("UPDATE workspaces SET tenant_id='t1' WHERE id='stream-workspace'").unwrap();
+    let Outgoing::Events(stream)=runtime.respond_shared(request(path),now)else{panic!()};
+    c.batch("UPDATE tasks SET workspace_id='stream-foreign',tenant_id='t2' WHERE id='workspace-stream-task'").unwrap();
+    let body=receive_native_resume_stream(stream);assert!(!body.contains("first-workspace-output"));assert!(!body.contains("completed-result"));
+    c.batch("DELETE FROM tasks WHERE id='workspace-stream-task'; DELETE FROM workspaces WHERE id IN ('stream-workspace','stream-foreign')").unwrap();
 }
