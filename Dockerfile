@@ -12,14 +12,18 @@ COPY rust-api/migrations ./migrations
 # shipped executable static. Cargo never downloads application dependencies.
 RUN target="$(rustc -vV | sed -n 's/^host: //p')" && \
     RUSTC_WRAPPER='' RUSTC_WORKSPACE_WRAPPER='' RUSTFLAGS='-C target-feature=+crt-static' cargo build \
-      --release --locked --offline --target "$target" --bin codetether-api && \
-    mkdir /out && cp "target/$target/release/codetether-api" /out/codetether-api && \
-    readelf -l /out/codetether-api > /out/program-headers && \
-    ! grep -q INTERP /out/program-headers
+      --release --locked --offline --target "$target" --bin codetether-api --bin codetether-db-diagnostics && \
+    mkdir /out && \
+    for binary in codetether-api codetether-db-diagnostics; do \
+      cp "target/$target/release/$binary" "/out/$binary" && \
+      readelf -l "/out/$binary" > /out/program-headers && \
+      ! grep -q INTERP /out/program-headers || exit 1; \
+    done
 
 FROM scratch
 WORKDIR /app
 COPY --from=builder /out/codetether-api /app/codetether-api
+COPY --from=builder /out/codetether-db-diagnostics /app/codetether-db-diagnostics
 COPY policies/data.json /app/policies/data.json
 USER 65532:65532
 ENV CODETETHER_POLICY_DATA_FILE=/app/policies/data.json

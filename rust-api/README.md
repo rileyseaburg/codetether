@@ -683,8 +683,8 @@ Signature validation must use the unchanged request body before multipart
 parsing. Provider authentication alone must not be treated as user authorization
 for a CodeTether session.
 
-The root `Dockerfile` now builds a static Rust API executable and places it,
-plus policy role data, in a nonroot `scratch` image. Python, pip packages, a
+The root `Dockerfile` builds static Rust API and database-diagnostic executables
+and places them, plus policy role data, in a nonroot `scratch` image. Python, pip packages, a
 shell, and the old Python entry point are not included. The build context is
 restricted by `Dockerfile.dockerignore`; application compilation is offline.
 The default builder is the project's pinned Rust 1.99 image; use
@@ -819,3 +819,18 @@ and `exclude_offline_hours=0` still include stale records; connected workers
 bypass age filters. Model-search filtering remains in Rust. The 4,096-row
 limit applies after database visibility filtering, and active or explicitly
 requested oversized catalogs remain subject to the native transport limits.
+
+`codetether-db-diagnostics --worker-query-check TENANT` runs the same worker
+listing SQL as the API, using its default 24-hour visibility window and no live
+connection overrides. It reports stored/visible row counts, model bytes, and
+response bytes; it fails above 4,096 visible workers or at 5 MB of returned
+JSON. Oversized database frames also fail. It never prints model catalogs.
+The result describes this tenant's default query, not all filter combinations
+or the live connection registry. Both diagnostic modes ship in the native
+container at `/app/codetether-db-diagnostics`.
+
+`scripts/verify_registry_hotfix.cjs` now requires
+`CODETETHER_DIAGNOSTIC_TENANT` and invokes that binary in the API container;
+it no longer uploads Python source. The old Python query-inspection script
+has been deleted. This deployment check still targets the configured production
+URLs/pod selector and must be run explicitly against the intended environment.

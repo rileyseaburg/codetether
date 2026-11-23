@@ -12,6 +12,7 @@ fn diagnostic_help_needs_no_database_and_failures_do_not_echo_credentials() {
     for args in [
         vec!["--worker-registry-size"],
         vec!["unknown-secret-argument"],
+        vec!["--worker-query-check", "tenant"],
     ] {
         let result = Command::new(binary)
             .env_clear()
