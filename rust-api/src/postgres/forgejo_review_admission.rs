@@ -22,6 +22,8 @@ pub struct Options<'a> {
     pub model: &'a str,
     pub priority: u32,
     pub timeout: u32,
+    /// Operator-configured Job workspaces for this tenant and repository.
+    pub job_workspaces: &'a [String],
 }
 pub struct Admitted {
     pub task: AgentTask,
@@ -135,7 +137,7 @@ fn admit_stage(
     } else {
         review_handoff::prepare(&parent, scope.repository, pr)
     };
-    let draft = prepared.map_err(|e| match e {
+    let mut draft = prepared.map_err(|e| match e {
         review_handoff::Error::Invalid => Error::Invalid,
         review_handoff::Error::NotReady => Error::Conflict,
     })?;
@@ -146,11 +148,26 @@ fn admit_stage(
     )?
     .ok_or(Error::Forbidden)?;
     authorize(&parent, &workspace)?;
+    let job_routed = options.job_workspaces.contains(&draft.workspace);
+    let timeout = if job_routed {
+        options.timeout.min(7200)
+    } else {
+        options.timeout
+    };
+    if job_routed {
+        draft.metadata = crate::task_jobs::route(
+            &draft.metadata,
+            &draft.workspace,
+            u64::from(timeout),
+            &std::collections::BTreeSet::from([scope.repository.to_owned()]),
+        )
+        .map_err(|_| Error::Invalid)?;
+    }
     let request = Value::Object(Object::from([
         ("metadata".into(), Value::Object(draft.metadata.clone())),
         ("model".into(), Value::String(options.model.into())),
         ("priority".into(), (options.priority as u64).into()),
-        ("timeout".into(), (options.timeout as u64).into()),
+        ("timeout".into(), (timeout as u64).into()),
         ("user".into(), Value::String(scope.user.into())),
     ]));
     let request = if fix {
@@ -231,7 +248,7 @@ fn admit_stage(
         .hyphenated();
     let date = now.isoformat();
     let task=one(&mut c,"WITH t AS (INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,agent_type,model,priority,metadata,status,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$10,$6,$7::integer,$8::jsonb,'pending',$9::timestamptz,$9::timestamptz) RETURNING *) SELECT to_jsonb(t) FROM t",&[Some(&task_id),Some(scope.tenant),Some(&draft.workspace),Some(&draft.title),Some(&draft.prompt),Some(options.model),Some(&options.priority.to_string()),Some(&json::encode(&Value::Object(draft.metadata.clone()))),Some(&date),Some(if fix {"build"} else {"review"})])?.ok_or(Error::Unavailable)?;
-    c.query("INSERT INTO task_runs(id,task_id,tenant_id,user_id,status,priority,model_ref,task_timeout_seconds,target_agent_name,required_capabilities,created_at,updated_at) VALUES($1,$2,$3,$4,'queued',$5::integer,$6,$7::integer,$8,$9::jsonb,$10::timestamptz,$10::timestamptz)",&[Some(&run_id),Some(&task_id),Some(scope.tenant),Some(scope.user),Some(&options.priority.to_string()),Some(options.model),Some(&options.timeout.to_string()),target,Some(&json::encode(&capabilities)),Some(&date)]).map_err(|_|Error::Unavailable)?;
+    c.query("INSERT INTO task_runs(id,task_id,tenant_id,user_id,status,priority,model_ref,task_timeout_seconds,target_agent_name,required_capabilities,created_at,updated_at) VALUES($1,$2,$3,$4,'queued',$5::integer,$6,$7::integer,$8,$9::jsonb,$10::timestamptz,$10::timestamptz)",&[Some(&run_id),Some(&task_id),Some(scope.tenant),Some(scope.user),Some(&options.priority.to_string()),Some(options.model),Some(&timeout.to_string()),target,Some(&json::encode(&capabilities)),Some(&date)]).map_err(|_|Error::Unavailable)?;
     c.query("INSERT INTO forgejo_review_admissions(tenant_id,work_key,parent_task_id,task_id,run_id,request) VALUES($1,$2,$3,$4,$5,$6::jsonb)",&[Some(scope.tenant),Some(&draft.work_key),Some(scope.parent),Some(&task_id),Some(&run_id),Some(&json::encode(&request))]).map_err(|_|Error::Unavailable)?;
     let task = AgentTask::from_row(&task, now).map_err(|_| Error::Unavailable)?;
     authorize(&parent, &workspace)?;

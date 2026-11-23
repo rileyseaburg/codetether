@@ -113,9 +113,12 @@ impl Worker {
                             Ok(count) => {
                                 if let Some(review) = &job.review {
                                     if stopped(&signal) {return;}
+                                    let job_workspaces: Vec<String> = config.task_jobs.iter()
+                                        .filter(|j| j.tenant == binding.tenant && j.repository == binding.repository)
+                                        .map(|j| j.workspace.clone()).collect();
                                     let target=super::forgejo_review_runtime::Target{
                                         address:config.address,number:review.number,
-                                        options:super::forgejo_review_admission::Options{model:&review.model,priority:review.priority,timeout:review.timeout},
+                                        options:super::forgejo_review_admission::Options{model:&review.model,priority:review.priority,timeout:review.timeout,job_workspaces:&job_workspaces},
                                     };
                                     match host.start_forgejo_followup(&binding,&target,&token,&request){
                                         Ok(Some(result)) if !result.notified=>eprintln!("Forgejo followup committed; worker notification deferred"),

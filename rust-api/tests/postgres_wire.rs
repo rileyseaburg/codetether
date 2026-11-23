@@ -13633,7 +13633,7 @@ fn forgejo_review_admission_is_atomic_scoped_and_deduplicated() {
         INSERT INTO workers(worker_id,name,tenant_id) VALUES('review-worker','Review','review-t');
         INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES('review-parent','review-t','review-w','Code','P','completed','{"source":"forgejo-webhook","repo":"owner/repo","pr_number":9,"workspace_id":"review-w","workflow_stage":"code","target_worker_id":"review-worker","target_agent_name":"reviewer","required_capabilities":["git"],"forgejo_agent_task_id":7}');"#).unwrap();
     let scope=Scope{tenant:"review-t",user:"review-u",parent:"review-parent",repository:"owner/repo"};
-    let options=Options{model:"provider:model",priority:7,timeout:3600};
+    let options=Options{model:"provider:model",priority:7,timeout:3600,job_workspaces:&[]};
     let pr=PullRequest{number:9,open:true,head_sha:"1234567890123456789012345678901234567890".into(),branch:"work".into(),title:"PR".into(),body:"body".into(),url:"https://forgejo.example/pr/9".into()};
     let now=Timestamp::now_naive_utc().unwrap();
     let calls=std::cell::Cell::new(0);
@@ -13654,7 +13654,7 @@ fn forgejo_review_admission_is_atomic_scoped_and_deduplicated() {
     assert_eq!(results.iter().filter(|r|r.created).count(),1);
     assert_eq!(results[0].task.id(),results[1].task.id());assert_eq!(results[0].run_id,results[1].run_id);
     assert_eq!(c.query("SELECT status,model_ref,priority::text,task_timeout_seconds::text,target_agent_name,required_capabilities::text FROM task_runs",&[]).unwrap().rows,vec![vec![Some("queued".into()),Some("provider:model".into()),Some("7".into()),Some("3600".into()),Some("reviewer".into()),Some("[\"git\"]".into())]]);
-    let changed=Options{model:"provider:other",priority:7,timeout:3600};
+    let changed=Options{model:"provider:other",priority:7,timeout:3600,job_workspaces:&[]};
     assert!(matches!(review::admit(&config,&scope,&pr,&changed,&now,|_,_|Ok(())),Err(Error::Conflict)));
     c.batch("UPDATE workspaces SET tenant_id='foreign' WHERE id='review-w'").unwrap();
     assert!(matches!(review::admit(&config,&scope,&pr,&options,&now,|_,_|Ok(())),Err(Error::Forbidden)));
@@ -13697,6 +13697,24 @@ fn forgejo_review_admission_is_atomic_scoped_and_deduplicated() {
     assert_eq!(replay.task.id(),fixes[0].task.id());
     c.query("UPDATE tasks SET result='FINAL VERDICT: CHANGES_REQUESTED: different findings' WHERE id=$1",&[Some(review_id)]).unwrap();
     assert!(matches!(review::admit_fix(&config,&fix_scope,&pr,&options,&now,|_,_|Ok(())),Err(Error::Conflict)));
+
+    // Configured Job followups never reuse a completed worker target.
+    let job_options=Options{timeout:9000,job_workspaces:&["review-w".into()],..options};
+    let new_pr=PullRequest{head_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),..pr};
+    c.batch("UPDATE workers SET tenant_id='foreign' WHERE worker_id='review-worker'").unwrap();
+    let job=review::admit(&config,&scope,&new_pr,&job_options,&now,|_,_|Ok(())).unwrap();
+    let rows=c.query("SELECT (t.metadata->>'job_execution')::text,(t.metadata ? 'target_worker_id')::text,(t.metadata->>'job_name'=r.target_agent_name)::text,r.task_timeout_seconds::text,(r.required_capabilities @> '[\"task-job\"]'::jsonb)::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(job.task.id())]).unwrap().rows;
+    assert_eq!(rows,vec![vec![Some("true".into()),Some("false".into()),Some("true".into()),Some("7200".into()),Some("true".into())]]);
+    let replay=review::admit(&config,&scope,&new_pr,&job_options,&now,|_,_|Ok(())).unwrap();
+    assert!(!replay.created);
+    assert_eq!(replay.task.id(),job.task.id());
+    let wrong=Options{job_workspaces:&["another-workspace".into()],..job_options};
+    assert!(review::admit(&config,&scope,&new_pr,&wrong,&now,|_,_|Ok(())).is_err());
+    c.query("UPDATE tasks SET status='completed',result='FINAL VERDICT: CHANGES_REQUESTED' WHERE id=$1",&[Some(job.task.id())]).unwrap();
+    let job_fix_scope=Scope{parent:job.task.id(),..scope};
+    let job_fix=review::admit_fix(&config,&job_fix_scope,&new_pr,&job_options,&now,|_,_|Ok(())).unwrap();
+    assert_ne!(job_fix.task.id(),job.task.id());
+    assert_eq!(c.query("SELECT (f.metadata->>'job_name'<>r.metadata->>'job_name')::text,(f.metadata->>'job_name'=run.target_agent_name)::text,run.task_timeout_seconds::text FROM tasks f JOIN tasks r ON r.id=$2 JOIN task_runs run ON run.task_id=f.id WHERE f.id=$1",&[Some(job_fix.task.id()),Some(job.task.id())]).unwrap().rows,vec![vec![Some("true".into()),Some("true".into()),Some("7200".into())]]);
 
 }
 

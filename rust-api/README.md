@@ -4433,6 +4433,14 @@ its startup hook and its superseded controller tests have been removed.
 `a2a_server/task_jobs.py` retains only the routing adapter required by the
 remaining Python dispatch caller. The Job template also selects the Rust worker supervisor.
 
+Rust review and fix follow-ups use the same `task_jobs` configuration to route
+new tasks. Only an exact tenant, repository, and workspace match enables Job
+routing. Admission replaces the previous worker target with a name derived from
+the new work key, adds the `task-job` capability, and saves the task and queued
+run atomically. Both use a timeout capped at 7,200 seconds. Retries return the
+existing admission; a changed routing configuration conflicts with an existing
+admission rather than silently retargeting its task.
+
 Enable scheduling through `CODETETHER_FORGEJO_PUBLICATION_FILE`. The legacy
 `HARVESTER_JOB_REPOS` setting still controls Python dispatch routing, but no
 longer starts a Python controller. Configure matching Rust scheduler scopes:
