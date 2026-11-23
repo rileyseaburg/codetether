@@ -15,6 +15,35 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
+## Task-queue health execution in shared Rust runtime (2026-11-23)
+
+The native task-queue probe executes bounded batches of due, enabled checks for
+one authorized tenant. It locks due rows with SKIP LOCKED, counts that tenant's
+pending tasks and running tasks older than five minutes, and records status,
+result, consecutive failures, and next due time atomically. Threshold equality
+is healthy; exceeded stuck limits take precedence over pending limits.
+Malformed thresholds produce a failed check and advance its due time.
+Other check types are left untouched.
+
+Health events are emitted only after confirmed commit, retain the tenant and
+check identity, and can use the existing Redis broker through Event::publish.
+Publication failures are counted separately from committed probe results.
+Delivery remains live pub/sub, not a durable outbox, and threshold-rule dispatch
+is not yet connected.
+
+Runtime::start_health_worker requires both automation:write and proactive:write
+for the verified tenant. The runtime owns the thread, prevents duplicate starts,
+supports status/stop, and joins it during shutdown. Interval waits are
+interruptible. An uncertain commit halts polling until explicitly inspected
+and restarted; callers must stop the service if its persistent grant is revoked.
+The standalone server still needs authenticated startup wiring.
+
+PostgreSQL integration coverage includes strict five-minute boundaries, foreign
+task/check isolation, thresholds, invalid configurations, locked rows, bounded
+batches, future/disabled checks, post-commit event visibility, failed publication,
+rollback, authorization, duplicate start, shutdown, and halt on uncertain commit.
+HTTP, arbitrary SQL, and custom metric probe execution remain unported.
+
 ## Health-check management in shared Rust runtime (2026-11-23)
 
 The shared runtime implements create/list/get/update/delete at

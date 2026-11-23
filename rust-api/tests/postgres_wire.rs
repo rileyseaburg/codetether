@@ -2169,6 +2169,7 @@ fn exercise_conversation_runtime(
     let loop_identity=Identity(runtime.authentication.user.clone());
     exercise_runtime_loops(db,&mut runtime,&loop_identity,now);
     exercise_runtime_maintenance(db,&mut runtime,&loop_identity);
+    exercise_runtime_health(db,&mut runtime,&loop_identity);
     published.lock().unwrap().clear();
     let worker_connections = runtime.workers.clone();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -4117,6 +4118,7 @@ fn exercise_transient_release(db: &Database, now: &codetether_api::timestamp::Ti
 
 fn exercise_loop_feedback(db: &Database, now: &codetether_api::timestamp::Timestamp) {
     exercise_loop_daily_reset(db);
+    exercise_health_queue(db);
     exercise_loop_orphans(db);
     use codetether_api::{conversations::worker_sync::WorkerIdentity, execution::AgentTask, json::Value, postgres::{usage, execution_claim, execution_finish::{finish_and_publish, Completion}, loop_completion}};
     let config=usage::Config { socket:db.dir.join(".s.PGSQL.5432"),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5) };
@@ -4693,4 +4695,125 @@ fn exercise_health_crud(db:&Database,address:std::net::SocketAddr) {
     probe.batch("UPDATE health_checks SET last_result=jsonb_build_object('large',repeat('x',600000)) WHERE id IN ('health-b-own','health-c-own');").unwrap();
     assert_eq!(client.get_json(&format!("{path}?check_type=metric&last_status=degraded")).unwrap().status,413);
     assert_eq!(client.get_json(&format!("{path}?check_type=metric&last_status=degraded&limit=1")).unwrap().status,200);
+}
+
+fn exercise_health_queue(db:&Database) {
+    use codetether_api::{json::{Object,Value},postgres::{usage::Config,health_queue::{sweep,Event,Report},execution_claim::Error},timestamp::Timestamp};
+    let config=Config{socket:db.dir.join(".s.PGSQL.5432"),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    let now=Timestamp::from_value(&Value::String("2026-01-03T00:00:00Z".into())).unwrap();
+    let mut probe=db.connect();
+    probe.batch(r#"INSERT INTO tenants(id,realm_name) VALUES ('queue-health','queue-health');
+        INSERT INTO tasks(id,tenant_id,title,prompt,status,started_at) VALUES
+        ('hq-pending','queue-health','pending','test','pending',NULL),
+        ('hq-stuck','queue-health','stuck','test','running','2026-01-02 23:54:59Z'),
+        ('hq-boundary','queue-health','boundary','test','running','2026-01-02 23:55:00Z'),
+        ('hq-future','queue-health','future','test','running','2026-01-03 00:01:00Z'),
+        ('hq-no-start','queue-health','no-start','test','running',NULL),
+        ('hq-foreign-pending','t2','pending','test','pending',NULL);
+        INSERT INTO health_checks(id,tenant_id,name,check_type,check_config,consecutive_failures,interval_seconds) VALUES
+        ('hq-a-healthy','queue-health','healthy','task_queue','{"max_pending":1,"max_stuck":1}',8,30),
+        ('hq-b-degraded','queue-health','degraded','task_queue','{"max_pending":0,"max_stuck":1}',2,30),
+        ('hq-c-failed','queue-health','failed','task_queue','{"max_pending":0,"max_stuck":0}',4,30),
+        ('hq-d-invalid','queue-health','invalid','task_queue','{"max_pending":-1}',0,30),
+        ('hq-foreign','t2','foreign','task_queue','{}',0,30),
+        ('hq-other-type','queue-health','http','http','{}',0,30),
+        ('hq-disabled','queue-health','disabled','task_queue','{}',0,30),
+        ('hq-later','queue-health','later','task_queue','{}',0,30);
+        UPDATE health_checks SET enabled=false WHERE id='hq-disabled';
+        UPDATE health_checks SET next_check_at='2026-01-03 00:00:01Z' WHERE id='hq-later';"#).unwrap();
+    let events=std::cell::RefCell::new(Vec::<Event>::new());
+    let publish=|event:&Event| {
+        let Value::Object(data)=&event.data else{panic!("object");};
+        assert_eq!(data["tenant_id"],Value::String("queue-health".into()));
+        let Value::String(id)=&data["health_check_id"] else{panic!("id");};
+        let mut check=db.connect();
+        assert_eq!(check.query("SELECT last_status FROM health_checks WHERE id=$1",&[Some(id)]).unwrap().rows,
+            vec![vec![Some(match &data["status"]{Value::String(s)=>s.clone(),_=>panic!("status")})]]);
+        events.borrow_mut().push(event.clone());
+        Err::<(),()>(())
+    };
+    probe.batch("CREATE FUNCTION reject_queue_health() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='hq-a-healthy' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_queue_health AFTER UPDATE ON health_checks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_queue_health();").unwrap();
+    assert_eq!(sweep(&config,"queue-health",&now,100,publish),Err(Error::OutcomeUnknown));
+    assert!(events.borrow().is_empty());
+    assert_eq!(probe.query("SELECT count(*)::text FROM health_checks WHERE tenant_id='queue-health' AND last_checked_at IS NOT NULL",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    probe.batch("DROP TRIGGER reject_queue_health ON health_checks; DROP FUNCTION reject_queue_health();").unwrap();
+    // A locked due row is skipped without blocking the rest of the batch.
+    let mut locked=db.connect();
+    locked.batch("BEGIN; SELECT id FROM health_checks WHERE id='hq-a-healthy' FOR UPDATE;").unwrap();
+    assert_eq!(sweep(&config,"queue-health",&now,1,publish).unwrap(),Report{degraded:1,publication_failed:1,..Default::default()});
+    locked.batch("ROLLBACK;").unwrap();
+    assert_eq!(sweep(&config,"queue-health",&now,100,publish).unwrap(),Report{healthy:1,failed:2,publication_failed:3,..Default::default()});
+    assert_eq!(sweep(&config,"queue-health",&now,100,publish).unwrap(),Report::default());
+    assert_eq!(events.borrow().len(),4);
+    let stored=probe.query("SELECT id,last_status,consecutive_failures::text,(next_check_at='2026-01-03 00:00:30Z'::timestamptz)::text FROM health_checks WHERE id IN ('hq-a-healthy','hq-b-degraded','hq-c-failed','hq-d-invalid') ORDER BY id",&[]).unwrap().rows;
+    assert_eq!(stored,vec![
+        vec![Some("hq-a-healthy".into()),Some("healthy".into()),Some("0".into()),Some("true".into())],
+        vec![Some("hq-b-degraded".into()),Some("degraded".into()),Some("3".into()),Some("true".into())],
+        vec![Some("hq-c-failed".into()),Some("failed".into()),Some("5".into()),Some("true".into())],
+        vec![Some("hq-d-invalid".into()),Some("failed".into()),Some("1".into()),Some("true".into())],
+    ]);
+    assert_eq!(probe.query("SELECT count(*)::text FROM health_checks WHERE id IN ('hq-foreign','hq-disabled','hq-later','hq-other-type') AND last_checked_at IS NOT NULL",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    for event in events.borrow().iter() {
+        let Value::Object(data)=&event.data else{unreachable!()};
+        if data["status"]!=Value::String("failed".into()) {
+            assert_eq!(data["result"],Value::Object(Object::from([("pending_tasks".into(),1_i64.into()),("stuck_tasks".into(),1_i64.into())])));
+        }
+    }
+    assert!(matches!(sweep(&config,"",&now,100,publish),Err(Error::Invalid)));
+    assert!(matches!(sweep(&config,"queue-health",&now,0,publish),Err(Error::Invalid)));
+    probe.batch("DELETE FROM tasks WHERE id LIKE 'hq-%'; DELETE FROM health_checks WHERE id LIKE 'hq-%'; DELETE FROM tenants WHERE id='queue-health';").unwrap();
+}
+
+fn exercise_runtime_health<A>(db:&Database,runtime:&mut codetether_api::postgres::conversation_runtime::Runtime<A>,identity:&impl codetether_api::policy::access::IdentityVerifier){
+    use codetether_api::{json::{Object,Value},policy::access::IdentityVerifier,postgres::{execution_claim::Error,health_queue::Event},protocol::rpc::tasks::AccessError};
+    struct Verified(Object);
+    impl IdentityVerifier for Verified{fn verify(&self)->Result<Object,AccessError>{Ok(self.0.clone())}}
+    let mut claims=identity.verify().unwrap();
+    claims.insert("tenant_id".into(),Value::String("runtime-health".into()));
+    let verified=Verified(claims.clone());
+    claims.insert("roles".into(),Value::Array(vec![Value::String("viewer".into())]));
+    let denied=Verified(claims);
+    let discard=|_:&Event|Ok::<(),()>(());
+    assert!(matches!(runtime.start_health_worker(&denied,Duration::from_millis(20),10,discard),Err(Error::Forbidden)));
+    assert!(matches!(runtime.start_health_worker(&verified,Duration::ZERO,10,discard),Err(Error::Invalid)));
+    let mut probe=db.connect();
+    probe.batch("INSERT INTO tenants(id,realm_name) VALUES ('runtime-health','runtime-health'); INSERT INTO health_checks(id,tenant_id,name,check_type) VALUES ('runtime-health-check','runtime-health','test','task_queue'),('runtime-health-foreign','t2','foreign','task_queue');").unwrap();
+    let calls=std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count=calls.clone();
+    runtime.start_health_worker(&verified,Duration::from_secs(3600),10,move |event:&Event|{
+        assert_eq!(event.kind,"health.check.passed");
+        count.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+        Err::<(),()>(())
+    }).unwrap();
+    assert!(matches!(runtime.start_health_worker(&verified,Duration::from_millis(20),10,discard),Err(Error::Conflict)));
+    let deadline=std::time::Instant::now()+Duration::from_secs(10);
+    loop {
+        if runtime.loops.health_status("runtime-health").unwrap().unwrap().healthy==1{break;}
+        assert!(std::time::Instant::now()<deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let start=std::time::Instant::now();
+    let status=runtime.loops.stop_health("runtime-health").unwrap().unwrap();
+    assert!(start.elapsed()<Duration::from_secs(2));
+    assert_eq!(status.healthy,1);
+    assert_eq!(status.publication_failed,1);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst),1);
+    assert!(runtime.loops.stop_health("runtime-health").unwrap().is_none());
+    assert_eq!(probe.query("SELECT last_checked_at::text FROM health_checks WHERE id='runtime-health-foreign'",&[]).unwrap().rows,vec![vec![None]]);
+    // A failed COMMIT must halt polling and publish no event.
+    probe.batch("UPDATE health_checks SET next_check_at=NULL WHERE id='runtime-health-check'; CREATE FUNCTION reject_runtime_health() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='runtime-health-check' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_runtime_health AFTER UPDATE ON health_checks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_runtime_health();").unwrap();
+    let count=calls.clone();
+    runtime.start_health_worker(&verified,Duration::from_millis(20),10,move |_:&Event|{
+        count.fetch_add(1,std::sync::atomic::Ordering::SeqCst);Ok::<(),()>(())
+    }).unwrap();
+    let deadline=std::time::Instant::now()+Duration::from_secs(10);
+    loop{
+        if runtime.loops.health_status("runtime-health").unwrap().unwrap().halted_unknown_commit{break;}
+        assert!(std::time::Instant::now()<deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    runtime.loops.shutdown().unwrap();
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst),1);
+    assert!(runtime.loops.health_status("runtime-health").unwrap().is_none());
+    probe.batch("DROP TRIGGER reject_runtime_health ON health_checks; DROP FUNCTION reject_runtime_health(); DELETE FROM health_checks WHERE id IN ('runtime-health-check','runtime-health-foreign'); DELETE FROM tenants WHERE id='runtime-health';").unwrap();
 }

@@ -25,6 +25,7 @@ struct Service {
 #[derive(Default)]
 pub struct Services {
     entries: BTreeMap<String, Service>,
+    health: BTreeMap<String, super::health_worker::Worker>,
     maintenance: BTreeMap<String, super::timeout_worker::Worker>,
 }
 pub struct Status {
@@ -32,6 +33,26 @@ pub struct Status {
     pub delivery: Delivery,
 }
 impl Services {
+    pub fn health_status(
+        &self,
+        tenant: &str,
+    ) -> Result<Option<super::health_worker::Status>, Error> {
+        self.health
+            .get(tenant)
+            .map(|worker| worker.status())
+            .transpose()
+    }
+    pub fn stop_health(
+        &mut self,
+        tenant: &str,
+    ) -> Result<Option<super::health_worker::Status>, Error> {
+        let Some(mut worker) = self.health.remove(tenant) else {
+            return Ok(None);
+        };
+        worker.shutdown()?;
+        worker.status().map(Some)
+    }
+
     pub fn maintenance_status(
         &self,
         tenant: &str,
@@ -77,6 +98,9 @@ impl Services {
         for (_, mut entry) in std::mem::take(&mut self.entries) {
             failed |= entry.worker.shutdown().is_err();
         }
+        for (_, mut worker) in std::mem::take(&mut self.health) {
+            failed |= worker.shutdown().is_err();
+        }
         for (_, mut worker) in std::mem::take(&mut self.maintenance) {
             failed |= worker.shutdown().is_err();
         }
@@ -97,6 +121,48 @@ impl IdentityVerifier for Verified {
 }
 
 impl<A> Runtime<A> {
+    /// Authorize a persistent tenant task-queue health monitor. Stop on grant
+    /// revocation. The caller supplies event delivery (for example Event::publish
+    /// through the existing Redis broker), not a tenant override.
+    pub fn start_health_worker<F, E>(
+        &mut self,
+        identity: &impl IdentityVerifier,
+        interval: std::time::Duration,
+        limit: u32,
+        publish: F,
+    ) -> Result<(), Error>
+    where
+        F: Fn(&super::health_queue::Event) -> Result<(), E> + Send + 'static,
+    {
+        let user = identity.verify().map_err(|_| Error::Forbidden)?;
+        let tenant = match user.get("tenant_id") {
+            Some(Value::String(s)) if !s.is_empty() => s,
+            _ => return Err(Error::Forbidden),
+        };
+        let resource = Object::from([("tenant_id".into(), Value::String(tenant.clone()))]);
+        for permission in ["automation:write", "proactive:write"] {
+            let input = build_input(&user, permission, &resource, &self.roles)
+                .map_err(|_| Error::Forbidden)?;
+            match self.opa.evaluate(Rule::Access, &input) {
+                Ok(true) => (),
+                Ok(false) => return Err(Error::Forbidden),
+                Err(_) => return Err(Error::Unavailable),
+            }
+        }
+        if self.loops.health.contains_key(tenant) {
+            return Err(Error::Conflict);
+        }
+        let worker = super::health_worker::Worker::start(
+            self.database.clone(),
+            tenant.clone(),
+            interval,
+            limit,
+            publish,
+        )?;
+        self.loops.health.insert(tenant.clone(), worker);
+        Ok(())
+    }
+
     /// Start tenant-wide recovery under an explicit persistent automation grant.
     /// There is no caller-selected tenant override. Stop the service on revocation.
     pub fn start_tenant_maintenance(
