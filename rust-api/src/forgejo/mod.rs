@@ -34,3 +34,4 @@ pub mod recovery_writer;
 pub mod recovery_progress;
 pub mod merge_gate;
 pub mod merge_observation;
+pub mod merge_transport;

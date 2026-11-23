@@ -4350,3 +4350,12 @@ approved published decision, delivered review/status receipts from the configure
 gateway, and no outstanding next-review signal. Authorization is rechecked for
 the source and owner before returning. This complements remote eligibility;
 merge execution and scheduler integration are still pending.
+
+The native merge transport now submits one head-pinned request, with force merge,
+deferred merge and branch deletion disabled. It requires a matching closed,
+merged PR and a valid merge commit SHA on read-back before reporting success.
+Connection loss, unexpected status, mismatched head/repository, and failed
+read-back remain outcome-unknown. Separate read-only reconciliation distinguishes
+open, closed-unmerged, and confirmed merged state; it never repeats a POST.
+The caller must persist intent and hold merge ownership before submission.
+Durable intent handling, runtime authorization and scheduler wiring remain next.
