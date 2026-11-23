@@ -370,5 +370,87 @@ pub(super) fn exercise(db: &Database, config: &Config, opa: &Opa) {
         .status,
         422
     );
+    let storage = codetether_api::postgres::workspace_download::Config::new(
+        codetether_api::object_storage::Signer::new(
+            "https://storage.example.test",
+            "us-east-1",
+            "fixture-access",
+            "fixture-secret",
+            None,
+        )
+        .unwrap(),
+        "workspace-bucket".into(),
+        300,
+    )
+    .unwrap();
+    let signing_time = codetether_api::timestamp::Timestamp::from_value(&Value::String(
+        "2026-11-23T01:02:03+01:00".into(),
+    ))
+    .unwrap();
+    let download = |path: &str, method: &str, revoke| {
+        codetether_api::postgres::workspace_download::handle(
+            &Request {
+                method: method.into(),
+                target: path.into(),
+                headers: vec![],
+                trailers: vec![],
+                body: vec![],
+            },
+            &Identity {
+                tenant: "runtime-tenant",
+                revoke,
+                calls: Cell::new(0),
+            },
+            Services {
+                database: config,
+                opa,
+                roles: &roles,
+            },
+            Some(&storage),
+            &signing_time,
+        )
+    };
+    let path = "/v1/agent/workspaces/runtime-workspace/download";
+    let response = download(path, "GET", false);
+    assert_eq!(response.status, 200);
+    let body = decode(&response);
+    assert_eq!(body["expires_in"], Value::from(300u64));
+    assert_eq!(body["object_existence_verified"], Value::Bool(false));
+    let Value::String(url) = &body["url"] else {
+        panic!()
+    };
+    assert!(url.starts_with(
+        "https://storage.example.test/workspace-bucket/workspaces/runtime-workspace.tar.gz?"
+    ));
+    assert!(url.contains("X-Amz-Date=20261123T000203Z"));
+    assert!(url.contains("X-Amz-Signature="));
+    assert!(!url.contains("fixture-secret"));
+    assert_eq!(download(path, "GET", true).status, 403);
+    assert_eq!(download(path, "POST", false).status, 405);
+    assert_eq!(
+        download(&format!("{path}?stream=true"), "GET", false).status,
+        410
+    );
+    assert_eq!(
+        download(&format!("{path}?stream=false"), "GET", false).status,
+        200
+    );
+    assert_eq!(
+        download(&format!("{path}?tenant_id=runtime-other"), "GET", false).status,
+        422
+    );
+    assert_eq!(
+        download(
+            "/v1/agent/workspaces/runtime-foreign/download",
+            "GET",
+            false
+        )
+        .status,
+        404
+    );
+    c.batch("UPDATE workspaces SET minio_path='workspaces/runtime-foreign.tar.gz' WHERE id='runtime-workspace'").unwrap();
+    let rejected = download(path, "GET", false);
+    assert_eq!(rejected.status, 409);
+    assert!(!decode(&rejected).contains_key("url"));
     c.batch("DELETE FROM workspaces WHERE id IN ('runtime-workspace','runtime-foreign'); DELETE FROM tenants WHERE id IN ('runtime-tenant','runtime-other')").unwrap();
 }

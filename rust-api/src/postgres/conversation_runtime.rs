@@ -184,6 +184,11 @@ impl<A: Authenticate> Runtime<A> {
         if matches!(path, "/v1/a2a" | "/a2a/jsonrpc") {
             return Some(super::a2a_http::handle(self, request, now));
         }
+        if super::workspace_download::route(path).is_some() {
+            let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
+            let config=super::workspace_download::Config::from_env();
+            return Some(super::workspace_download::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},config.as_ref(),now));
+        }
         if path == "/v1/agent/api-keys/sync" {
             let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
             return Some(super::provider_keys::retired_sync(&identity,&self.opa,&self.roles));

@@ -8480,3 +8480,42 @@ wired and verified. No object-store requests or data migrations are performed by
 the signer itself.
 
 Reference: [AWS S3 query authentication](https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-query-string-auth.html).
+
+### Native workspace downloads
+
+`GET /v1/agent/workspaces/{workspace_id}/download` now runs in Rust. It requires
+`codebases:read`, selects the workspace under the authenticated tenant, holds a
+shared row lock, and rechecks the caller before returning a signed download URL.
+Pending registrations and foreign workspaces are not downloadable.
+
+Set `CODETETHER_OBJECT_STORAGE_FILE` to an operator-owned JSON file:
+
+```json
+{
+  "origin": "https://storage.example.test",
+  "region": "us-east-1",
+  "bucket": "a2a-monitor",
+  "expires_seconds": 300,
+  "access_key_file": "/run/secrets/object-access-key",
+  "secret_key_file": "/run/secrets/object-secret-key"
+}
+```
+
+An optional `session_token_file` supports temporary credentials. Secret file paths
+must be absolute. Files are read with limits, and URL lifetimes must be 1–3600
+seconds. The origin must be a browser-reachable HTTPS S3/MinIO endpoint supporting
+path-style URLs. A URL already issued remains a storage capability until its
+expiry or underlying credential revocation.
+
+The response retains `url`, `expires_in`, and `minio_path`, and adds
+`object_existence_verified:false`. URL generation does not contact storage; the
+actual GET reports missing objects. This route currently accepts only the legacy
+`workspaces/{workspace_id}.tar.gz` convention, including when `minio_path` is absent.
+A different stored path returns 409 and requires an explicit migration rather
+than signing arbitrary objects with the service credential.
+
+No query or `stream=false` returns a URL. `stream=true` returns 410: download the
+returned URL directly instead of routing tarball bytes through the API. Other
+queries and request bodies are rejected. Responses are not cached. The Python
+download handler has been removed; upload/completion handling is still being
+migrated and is not claimed complete by this change.

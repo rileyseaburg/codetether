@@ -1044,3 +1044,5 @@ pub mod okr;
 pub mod runtime_sessions;
 
 pub mod agent_status;
+
+pub mod workspace_download;
