@@ -503,6 +503,16 @@ installation and repository against the trusted service binding.
 Search behavior follows [GitHub's search documentation](https://docs.github.com/en/rest/search/search#search-issues-and-pull-requests),
 including explicit rejection of responses marked `incomplete_results`.
 
+`Client::create_issue` provides a single-attempt issue-creation transport for
+the incident broker. It validates bounded input, runs the caller's live
+authorization gate immediately before sending, and verifies the returned issue
+ID, number, repository URLs, title and body. Lost responses, malformed success
+receipts, redirects and server failures remain uncertain outcomes; the client
+does not retry. Callers must persist the intent before invoking it. GitHub can
+silently omit labels when access is insufficient, so a receipt confirms issue
+creation rather than label application. See [GitHub issue creation](https://docs.github.com/en/rest/issues/issues#create-an-issue).
+The durable incident ledger and HTTP route remain to be connected.
+
 ## Agent provenance verifier
 
 `provenance::verify` implements the local Agent Provenance Framework checks
