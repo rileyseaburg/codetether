@@ -2803,6 +2803,25 @@ fn exercise_conversation_runtime(
     assert_eq!(calls.load(Ordering::SeqCst), 15);
     {
         use codetether_api::json::{self,Value};
+        let args=r#"{"codebase_id":"w1","agent_name":"offline-named-recipient","message":"Named task body","priority":4}"#;
+        assert_eq!(mcp("tools/call",Some("send_to_agent"),args,false,false).status,401);
+        assert_eq!(mcp("tools/call",Some("send_to_agent"),r#"{"codebase_id":"w2","agent_name":"offline-named-recipient","message":"Private"}"#,true,false).status,403);
+        assert_eq!(mcp("tools/call",Some("send_to_agent"),r#"{"codebase_id":"w1","message":"Missing recipient"}"#,true,false).status,400);
+        let sent=mcp("tools/call",Some("send_to_agent"),args,true,false);assert_eq!(sent.status,200);
+        let Value::Object(envelope)=json::parse(std::str::from_utf8(&sent.body).unwrap()).unwrap() else{panic!()};
+        let Value::Object(result)=&envelope["result"] else{panic!()};assert_eq!(result["isError"],Value::Bool(false));
+        let Value::Object(body)=&result["structuredContent"] else{panic!()};
+        assert_eq!(body["target_agent_name"],Value::String("offline-named-recipient".into()));
+        let Value::String(id)=&body["task_id"] else{panic!()};
+        let mut c=db.connect();
+        assert_eq!(c.query("SELECT metadata->>'target_agent_name',prompt FROM tasks WHERE id=$1 AND workspace_id='w1' AND tenant_id='t1'",&[Some(id)]).unwrap().rows,vec![vec![Some("offline-named-recipient".into()),Some("Named task body".into())]]);
+        assert_eq!(client.post_json(&format!("/v1/agent/tasks/{id}/claim"),b"{}").unwrap().status,403);
+        assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(id)]).unwrap().rows[0][0].as_deref(),Some("pending"));
+        c.query("DELETE FROM tasks WHERE id=$1",&[Some(id)]).unwrap();
+    }
+
+    {
+        use codetether_api::json::{self,Value};
         let args=r#"{"codebase_id":"w1","conversation_id":"runtime-session","message":"MCP queued followup"}"#;
         assert_eq!(mcp("tools/call",Some("send_message_async"),args,false,false).status,401);
         assert_eq!(mcp("tools/call",Some("send_message_async"),r#"{"codebase_id":"w2","conversation_id":"runtime-session","message":"Private"}"#,true,false).status,403);

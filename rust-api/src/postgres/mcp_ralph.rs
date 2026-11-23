@@ -54,6 +54,7 @@ pub fn invoke<A>(
             | "get_messages"
             | "send_message"
             | "send_message_async"
+            | "send_to_agent"
     ) {
         return None;
     }
@@ -125,6 +126,9 @@ pub fn invoke<A>(
                     .and_then(|config| config.registry.as_ref()),
                 now,
             );
+        }
+        if name == "send_to_agent" {
+            return super::mcp_send_to_agent::invoke(args, runtime, &Verified(user), now);
         }
         if matches!(name.as_str(), "send_message" | "send_message_async") {
             return super::mcp_send_message::invoke(args, runtime, &Verified(user), now, name == "send_message_async");
@@ -401,6 +405,7 @@ fn definitions() -> Value {
         entries.push(super::mcp_messages::definition());
         entries.push(super::mcp_send_message::definition());
         entries.push(super::mcp_send_message::async_definition());
+        entries.push(super::mcp_send_to_agent::definition());
         entries.extend(super::mcp_workspaces::definitions());
         entries.extend(super::mcp_queue::definitions());
         entries.extend(crate::mcp::catalog::definitions());

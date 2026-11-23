@@ -11,7 +11,6 @@ import asyncio
 import json
 import logging
 import os
-import uuid
 from typing import Any, Dict, List, Optional
 from datetime import datetime
 
@@ -20,7 +19,6 @@ from fastapi.responses import StreamingResponse, JSONResponse
 from pydantic import BaseModel
 import uvicorn
 
-from a2a_server.task_metadata_trust import untrusted_mcp_metadata
 from .monitor_api import (
     monitor_router,
     nextauth_router,
@@ -30,10 +28,7 @@ from .monitor_api import (
 )
 from .worker_sse import (
     worker_sse_router,
-    notify_workers_of_new_task,
-    setup_task_creation_hook,
 )
-from .task_orchestration import orchestrate_task_route
 
 logger = logging.getLogger(__name__)
 
@@ -80,14 +75,6 @@ except ImportError:
     OAUTH_AVAILABLE = False
     oauth_router = None
 
-# Import task queue for hosted workers
-try:
-    from .task_queue import enqueue_task
-
-    TASK_QUEUE_AVAILABLE = True
-except ImportError:
-    TASK_QUEUE_AVAILABLE = False
-    enqueue_task = None
 
 class MCPRequest(BaseModel):
     """MCP JSON-RPC request."""
@@ -155,56 +142,6 @@ class MCPHTTPServer:
         """
         tools = [
             # Core A2A operations exposed as MCP tools
-            {
-                'name': 'send_to_agent',
-                'description': 'Send a message to a specific named agent. The task will be queued until that agent is available to claim it. If the agent is offline, the task queues indefinitely (unless deadline_seconds is set). Use discover_agents to find available agent names. Returns: task_id, run_id, target_agent_name, status.',
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'agent_name': {
-                            'type': 'string',
-                            'description': 'Name of the target agent (must match agent_name used during worker registration)',
-                        },
-                        'message': {
-                            'type': 'string',
-                            'description': 'The message/prompt for the agent to process',
-                        },
-                        'conversation_id': {
-                            'type': 'string',
-                            'description': 'Optional conversation ID for message threading',
-                        },
-                        'codebase_id': {
-                            'type': 'string',
-                            'description': 'Target codebase ID (default: global)',
-                        },
-                        'priority': {
-                            'type': 'integer',
-                            'description': 'Priority level (higher = more urgent, default: 0)',
-                        },
-                        'deadline_seconds': {
-                            'type': 'integer',
-                            'description': 'Optional: fail if not claimed within this many seconds. If not set, task queues indefinitely.',
-                        },
-                        'notify_email': {
-                            'type': 'string',
-                            'description': 'Email to notify when task completes',
-                        },
-                        'model': {
-                            'type': 'string',
-                            'description': 'Optional model selector (friendly name or provider/model). If both model and model_ref are provided, model_ref wins.',
-                        },
-                        'model_ref': {
-                            'type': 'string',
-                            'description': 'Normalized model identifier (provider:model format). If set, only workers supporting this model can claim the task.',
-                        },
-                        'worker_personality': {
-                            'type': 'string',
-                            'description': 'Optional worker personality/profile for orchestration policy routing.',
-                        },
-                    },
-                    'required': ['agent_name', 'message'],
-                },
-            },
             {
                 'name': 'get_current_codebase',
                 'description': "Get the current codebase context. Returns codebase_id, name, and path for the codebase this MCP server is connected to. Use this to get the correct codebase_id for task creation. If no specific codebase is set, returns the default 'global' codebase info.",
@@ -580,17 +517,7 @@ class MCPHTTPServer:
         not requiring an in-process A2A server reference.
         """
         try:
-            if tool_name == 'send_to_agent':
-                return await self._send_to_agent(arguments)
-
-
-
-
-
-
-
-
-            elif tool_name == 'get_current_codebase':
+            if tool_name == 'get_current_codebase':
                 return await self._get_current_codebase()
 
 
@@ -636,364 +563,6 @@ class MCPHTTPServer:
                 return
         except Exception as exc:
             logger.error(f'Error processing notification {method}: {exc}')
-
-    def _resolve_codebase_id(self, codebase_id: Optional[str]) -> Optional[str]:
-        """
-        Resolve a codebase_id, handling the special 'global' case.
-
-        If codebase_id is 'global' (the default), look up the actual codebase
-        with name='global' and return its ID. If no 'global' codebase exists,
-        return None to allow task creation without a specific codebase.
-        """
-        if codebase_id is None or codebase_id == 'global':
-            # Look up the actual 'global' codebase by name
-            bridge = get_agent_bridge()
-            if bridge:
-                codebases = bridge.list_codebases()
-                for cb in codebases:
-                    if cb.name == 'global':
-                        return cb.id
-            # No global codebase found - return None
-            return None
-        return codebase_id
-
-    async def _get_available_models(self) -> Dict[str, List[str]]:
-        """
-        Get all available models from registered workers.
-
-        Returns a dict mapping model_id to list of worker_ids that support it.
-        """
-        from . import database as db
-
-        workers = await db.db_list_workers()
-        model_to_workers: Dict[str, List[str]] = {}
-
-        for worker in workers:
-            worker_id = worker.get('worker_id', 'unknown')
-            models = worker.get('models', [])
-            for model in models:
-                # Models can be dicts with 'id' key or strings
-                if isinstance(model, dict):
-                    model_id = model.get('id', '')
-                else:
-                    model_id = str(model)
-
-                if model_id:
-                    if model_id not in model_to_workers:
-                        model_to_workers[model_id] = []
-                    model_to_workers[model_id].append(worker_id)
-
-        return model_to_workers
-
-    async def _validate_model_ref(
-        self, model_ref: str
-    ) -> Optional[Dict[str, Any]]:
-        """
-        Validate that the requested model_ref is available from at least one worker.
-
-        Returns None if valid, or an error dict if invalid.
-        """
-        if not model_ref:
-            return None
-
-        available_models = await self._get_available_models()
-
-        # Check exact match first
-        if model_ref in available_models:
-            return None
-
-        # Check with colon vs slash normalization (provider:model vs provider/model)
-        normalized_slash = (
-            model_ref.replace(':', '/', 1) if ':' in model_ref else model_ref
-        )
-        normalized_colon = (
-            model_ref.replace('/', ':', 1) if '/' in model_ref else model_ref
-        )
-
-        if (
-            normalized_slash in available_models
-            or normalized_colon in available_models
-        ):
-            return None
-
-        # Model not found - build helpful error
-        # Group models by provider for readability
-        providers: Dict[str, List[str]] = {}
-        for model_id in available_models.keys():
-            if '/' in model_id:
-                provider, model_name = model_id.split('/', 1)
-            elif ':' in model_id:
-                provider, model_name = model_id.split(':', 1)
-            else:
-                provider, model_name = 'unknown', model_id
-
-            if provider not in providers:
-                providers[provider] = []
-            providers[provider].append(model_name)
-
-        # Build suggestions - find similar models
-        suggestions = []
-        search_term = model_ref.lower()
-        for model_id in available_models.keys():
-            if any(part in model_id.lower() for part in search_term.split('/')):
-                suggestions.append(model_id)
-
-        return {
-            'error': f"Model '{model_ref}' not available from any registered worker",
-            'available_providers': list(providers.keys()),
-            'available_models_sample': list(available_models.keys())[:20],
-            'suggestions': suggestions[:5] if suggestions else [],
-            'hint': 'Use format provider/model (e.g., "google/gemini-2.5-flash", "zai-coding-plan/glm-4.7")',
-            'total_models_available': len(available_models),
-        }
-
-    async def _validate_codebase_worker(
-        self, codebase_id: Optional[str], model_ref: Optional[str] = None
-    ) -> Optional[Dict[str, Any]]:
-        """
-        Validate that a worker exists for the codebase and supports the model.
-
-        Returns None if valid, or an error dict if invalid.
-        """
-        from . import database as db
-
-        # Global/None codebase - check if any worker exists with the model
-        if not codebase_id or codebase_id == 'global':
-            if model_ref:
-                return await self._validate_model_ref(model_ref)
-            return None
-
-        # Check if codebase exists and has a worker
-        codebase = await db.db_get_codebase(codebase_id)
-        if not codebase:
-            # List available codebases for helpful error
-            all_codebases = await db.db_list_codebases()
-            return {
-                'error': f"Codebase '{codebase_id}' not found",
-                'available_codebases': [
-                    {
-                        'id': cb.get('id'),
-                        'name': cb.get('name'),
-                        'path': cb.get('path'),
-                    }
-                    for cb in all_codebases[:10]
-                ],
-                'hint': 'Use list_codebases to find valid codebase IDs, or omit codebase_id for global tasks.',
-            }
-
-        worker_id = codebase.get('worker_id')
-        if not worker_id:
-            return {
-                'error': f"Codebase '{codebase_id}' ({codebase.get('name')}) has no worker assigned",
-                'codebase': {
-                    'id': codebase.get('id'),
-                    'name': codebase.get('name'),
-                    'path': codebase.get('path'),
-                },
-                'hint': 'A worker must register this codebase before tasks can be executed. Start a worker with --codebase flag.',
-            }
-
-        # If model_ref specified, check if the worker supports it
-        if model_ref:
-            worker = await db.db_get_worker(worker_id)
-            if not worker:
-                return {
-                    'error': f"Worker '{worker_id}' for codebase '{codebase_id}' not found in registry",
-                    'hint': 'The worker may have gone offline. Check worker status.',
-                }
-
-            models = worker.get('models', [])
-            model_ids = set()
-            for m in models:
-                mid = m.get('id', '') if isinstance(m, dict) else str(m)
-                if mid:
-                    model_ids.add(mid)
-
-            normalized = (
-                model_ref.replace(':', '/', 1)
-                if ':' in model_ref
-                else model_ref
-            )
-            if model_ref not in model_ids and normalized not in model_ids:
-                return {
-                    'error': f"Model '{model_ref}' not supported by worker '{worker_id}' for codebase '{codebase_id}'",
-                    'worker': {
-                        'id': worker_id,
-                        'name': worker.get('name'),
-                        'hostname': worker.get('hostname'),
-                    },
-                    'available_models_on_worker': list(model_ids)[:20],
-                    'hint': 'Use a model supported by this worker, or omit model_ref to use the worker default.',
-                }
-
-        return None
-
-    async def _send_to_agent(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Send a message to a specific named agent.
-
-        The task will be queued until that agent is available to claim it.
-        If the agent is offline, the task queues indefinitely unless
-        deadline_seconds is set.
-
-        This enables explicit agent-to-agent communication where the caller
-        needs work done by a specific agent (not just any available worker).
-        """
-        from .monitor_api import get_agent_bridge
-        from datetime import timedelta
-
-        agent_name = args.get('agent_name')
-        if not agent_name:
-            return {'error': 'agent_name is required'}
-
-        message = args.get('message', '')
-        conversation_id = args.get('conversation_id') or str(uuid.uuid4())
-        codebase_id = self._resolve_codebase_id(
-            args.get('codebase_id', 'global')
-        )
-        priority = args.get('priority', 0)
-        deadline_seconds = args.get('deadline_seconds')
-        notify_email = args.get('notify_email')
-
-        base_metadata = {
-            'conversation_id': conversation_id,
-            'source': 'send_to_agent',
-            'target_agent_name': agent_name,
-        }
-        if isinstance(args.get('metadata'), dict):
-            base_metadata.update(untrusted_mcp_metadata(args, base_metadata))
-
-        routing_decision, routed_metadata = orchestrate_task_route(
-            prompt=message,
-            agent_type='general',
-            metadata=base_metadata,
-            model=args.get('model'),
-            model_ref=args.get('model_ref'),
-            target_agent_name=agent_name,
-            worker_personality=args.get('worker_personality'),
-        )
-        model_ref = routing_decision.model_ref
-
-        # Validate codebase has a worker and worker supports the model
-        validation_error = await self._validate_codebase_worker(
-            codebase_id, model_ref
-        )
-        if validation_error:
-            return validation_error
-
-        bridge = get_agent_bridge()
-        if bridge is None:
-            return {'error': 'Agent bridge not available'}
-
-        # Create a task with the message as the prompt
-        task = await bridge.create_task(
-            codebase_id=codebase_id,
-            title=f'To {agent_name}: {message[:40]}...'
-            if len(message) > 40
-            else f'To {agent_name}: {message}',
-            prompt=message,
-            agent_type='general',
-            priority=priority,
-            model=routed_metadata.get('model'),
-            metadata=routed_metadata,
-            model_ref=model_ref,
-        )
-
-        if task is None:
-            return {'error': 'Failed to create task'}
-
-        # Calculate deadline if specified
-        deadline_at = None
-        if deadline_seconds:
-            from datetime import timezone
-
-            deadline_at = datetime.now(timezone.utc) + timedelta(
-                seconds=deadline_seconds
-            )
-
-        # Build task data for SSE notification (include routing fields)
-        task_data = {
-            'id': task.id,
-            'title': task.title,
-            'description': task.prompt,
-            'codebase_id': task.codebase_id,
-            'agent_type': task.agent_type,
-            'priority': task.priority,
-            'status': task.status.value,
-            'created_at': task.created_at.isoformat(),
-            # Routing fields for notify-time filtering
-            'target_agent_name': agent_name,
-            'metadata': task.metadata,
-            'model': task.model,
-            'model_ref': task.metadata.get('model_ref'),
-        }
-
-        # Notify SSE-connected workers (only the targeted agent will be notified)
-        try:
-            notified = await notify_workers_of_new_task(task_data)
-            if notified:
-                logger.info(
-                    f'Targeted task {task.id} for agent {agent_name}, '
-                    f'notified {len(notified)} workers'
-                )
-            else:
-                logger.info(
-                    f'Targeted task {task.id} for agent {agent_name}, '
-                    f'no matching workers online (will queue)'
-                )
-        except Exception as e:
-            logger.warning(f'Failed to notify workers of task {task.id}: {e}')
-
-        # Enqueue for hosted workers with routing fields
-        run_id = None
-        if TASK_QUEUE_AVAILABLE and enqueue_task:
-            try:
-                user_id = args.get('_user_id')
-                task_run = await enqueue_task(
-                    task_id=task.id,
-                    user_id=user_id,
-                    priority=priority,
-                    notify_email=notify_email,
-                    # Agent routing fields
-                    target_agent_name=agent_name,
-                    deadline_at=deadline_at,
-                    # Model routing
-                    model_ref=model_ref,
-                )
-                if task_run:
-                    run_id = task_run.id
-                    logger.info(
-                        f'Targeted task {task.id} enqueued as run {run_id} '
-                        f'(target={agent_name}, deadline={deadline_at}'
-                        + (f', model_ref={model_ref}' if model_ref else '')
-                        + ')'
-                    )
-            except Exception as e:
-                logger.warning(f'Failed to enqueue task {task.id}: {e}')
-
-        # Build routing info for debugging/UX
-        routing_info = {
-            'target_agent_name': agent_name,
-            'required_capabilities': None,  # Not used in send_to_agent currently
-            'deadline_at': deadline_at.isoformat() if deadline_at else None,
-            'model_ref': model_ref,
-            'complexity': routing_decision.complexity,
-            'model_tier': routing_decision.model_tier,
-            'worker_personality': routing_decision.worker_personality,
-        }
-
-        result = {
-            'success': True,
-            'task_id': task.id,
-            'run_id': run_id,
-            'status': 'queued',
-            'conversation_id': conversation_id,
-            'timestamp': datetime.now().isoformat(),
-            # Routing info for debugging "why is my job stuck?"
-            'routing': routing_info,
-        }
-
-        return result
 
     async def _get_current_codebase(self) -> Dict[str, Any]:
         """Get the current codebase context from the bridge."""

@@ -5829,7 +5829,7 @@ MCP results preserve resume failure details, including `prompt_committed`,
 `task_id`, and `outcome_unknown` when supplied by the underlying operation.
 Notification/cache errors remain visible. No automatic write retry is added;
 callers must reconcile a potentially committed prompt/task before resubmitting.
-The Python `send_to_agent` adapter remains pending migration.
+The native named-agent submission contract is described below.
 
 MCP `send_message_async` now shares the explicit workspace/session/message
 contract of `send_message`, using the native queue-only resume entry point.
@@ -5844,3 +5844,25 @@ persists the prompt and dispatches the resume task using the same notification
 and commit-outcome handling as native session resume. The Python async handler
 and tool registration are removed. The old optional priority, email notification,
 and arbitrary metadata fields are not part of this session-resume contract.
+
+MCP `send_to_agent` now queues through the native task-creation pipeline.
+Required fields are `agent_name`, `codebase_id`, and `message`; optional fields
+are `priority`, `model`, `model_ref`, and `worker_personality`. The exact target
+name is persisted in routing metadata and returned as `target_agent_name`.
+An offline recipient can remain pending; eligibility is enforced again at worker
+claim time, rather than treating a notification as authorization. Results use
+the native creation shape, including `task_id`, status, and `run_id: null`.
+
+The Python named-agent adapter and its now-unused global workspace resolution,
+model-catalog validation, and legacy queue imports are removed. Native routing,
+workspace authorization, notification delivery, and commit-outcome reporting
+are shared with `create_task`. Titles truncate message previews on Unicode
+character boundaries; the complete prompt is preserved.
+
+Remaining migration gaps for this former adapter: `deadline_seconds` and
+`notify_email` are rejected until native deadline and notification support is
+connected to submission. Caller-supplied arbitrary metadata is also rejected.
+The old generated conversation label is not exposed as a persisted session;
+use `send_message` or `send_message_async` with an existing session for
+conversation continuity. These contract changes must be considered during the
+full migration completion audit.
