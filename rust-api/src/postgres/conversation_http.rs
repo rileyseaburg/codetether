@@ -146,6 +146,13 @@ pub struct ResumeEndpoint<'a, I> {
 }
 impl<I: IdentityVerifier> ResumeEndpoint<'_, I> {
     pub fn handle(&mut self, request: &Request, now: &crate::timestamp::Timestamp) -> Option<Response> {
+        self.handle_mode(request, now, false)
+    }
+    /// Queue-only callers must never start or invoke a local agent.
+    pub fn handle_queued(&mut self, request: &Request, now: &crate::timestamp::Timestamp) -> Option<Response> {
+        self.handle_mode(request, now, true)
+    }
+    fn handle_mode(&mut self, request: &Request, now: &crate::timestamp::Timestamp, queued_only: bool) -> Option<Response> {
         use crate::conversations::resume_request;
         let route=resume_request::route(request.path())?;
         let workspace=match access::authorize_workspace(&route.workspace,self.identity,self.reads,self.opa,self.roles) {Ok(w)=>w,Err(e)=>return Some(failure(e))};
@@ -155,13 +162,21 @@ impl<I: IdentityVerifier> ResumeEndpoint<'_, I> {
             if let Some(method)=rejected.allow {response.headers.push(("Allow".into(),method.into()));}
             return Some(response);
         }
+        if queued_only {
+            use crate::conversations::resume_target;
+            match resume_target::resolve(&session, self.reads) {
+                Ok(resume_target::Target::Remote { .. }) => (),
+                Ok(_) => return Some(detail(409, "async_requires_remote_worker")),
+                Err(_) => return Some(detail(503, "resume_target_unavailable")),
+            }
+        }
         let operation=match self.reads.begin_interactive(&session) {
             Ok(id)=>id,
             Err(super::execution_claim::Error::Conflict)=>return Some(detail(409,"workspace_cleanup_in_progress")),
             Err(super::execution_claim::Error::Forbidden)=>return Some(detail(403,"forbidden")),
             Err(_)=>return Some(detail(503,"interactive_admission_unavailable")),
         };
-        let response=self.handle_inner(request,now);
+        let response=self.handle_inner(request,now,queued_only);
         let completed=response.as_ref().is_some_and(|r|(200..300).contains(&r.status));
         if self.reads.finish_interactive(&operation,completed).is_err() {
             return Some(detail(503,"interactive_outcome_unknown"));
@@ -172,6 +187,7 @@ impl<I: IdentityVerifier> ResumeEndpoint<'_, I> {
         &mut self,
         request: &Request,
         now: &crate::timestamp::Timestamp,
+        queued_only: bool,
     ) -> Option<Response> {
         use crate::conversations::{
             resume_notify, resume_remote, resume_remote_http, resume_request, resume_target,
@@ -200,6 +216,7 @@ impl<I: IdentityVerifier> ResumeEndpoint<'_, I> {
         }
         match resume_target::resolve(&session, self.reads) {
             Ok(resume_target::Target::Remote { .. }) => (),
+            Ok(_) if queued_only => return Some(detail(409, "async_requires_remote_worker")),
             Ok(resume_target::Target::Local { port }) => {
                 use crate::conversations::{
                     local_agent::LocalAgent, resume_local, resume_local_http,

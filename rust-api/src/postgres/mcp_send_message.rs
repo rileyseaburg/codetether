@@ -12,6 +12,14 @@ use crate::{
 pub fn definition() -> Value {
     json::parse(r#"{"name":"send_message","description":"Continue an existing session in an explicit workspace. Remote workers return a queued task_id; local agents may return a completed response. Read the same conversation_id with get_messages.","inputSchema":{"type":"object","properties":{"codebase_id":{"type":"string","minLength":1,"maxLength":512},"conversation_id":{"type":"string","minLength":1,"maxLength":512},"message":{"type":"string","minLength":1,"maxLength":524288},"agent":{"type":"string","minLength":1,"maxLength":256},"model":{"type":"string","minLength":1,"maxLength":512},"model_ref":{"type":"string","minLength":1,"maxLength":512},"worker_personality":{"type":"string","minLength":1,"maxLength":256}},"required":["codebase_id","conversation_id","message"],"additionalProperties":false}}"#).expect("static message submission schema")
 }
+pub fn async_definition() -> Value {
+    let Value::Object(mut value) = definition() else {
+        unreachable!()
+    };
+    value.insert("name".into(), Value::String("send_message_async".into()));
+    value.insert("description".into(), Value::String("Queue a message for a remote worker in an existing workspace session. Returns task_id immediately after persistence and notification; never invokes a local agent.".into()));
+    Value::Object(value)
+}
 fn request(args: &Object) -> Result<Request, HandlerError> {
     if args.keys().any(|key| {
         !matches!(
@@ -68,6 +76,7 @@ pub fn invoke<A>(
     runtime: &Runtime<A>,
     identity: &impl IdentityVerifier,
     now: &Timestamp,
+    queued_only: bool,
 ) -> Result<Object, HandlerError> {
     let request = request(args)?;
     let reads = Database::from_config(&runtime.database).map_err(|_| HandlerError::Unavailable)?;
@@ -84,9 +93,12 @@ pub fn invoke<A>(
         local_bearer: runtime.local_bearer.as_deref(),
         local_runtime: runtime.local_runtime.as_ref(),
     };
-    let response = endpoint
-        .handle(&request, now)
-        .ok_or(HandlerError::Unavailable)?;
+    let response = if queued_only {
+        endpoint.handle_queued(&request, now)
+    } else {
+        endpoint.handle(&request, now)
+    }
+    .ok_or(HandlerError::Unavailable)?;
     match response.status {
         401 => return Err(HandlerError::Unauthorized),
         403 => return Err(HandlerError::Forbidden),
@@ -100,6 +112,10 @@ pub fn invoke<A>(
         return Err(HandlerError::Unavailable);
     };
     body.insert("conversation_id".into(), args["conversation_id"].clone());
+    if queued_only && (200..300).contains(&response.status) {
+        body.insert("status".into(), Value::String("queued".into()));
+        body.insert("run_id".into(), Value::Null);
+    }
     for (header, key) in [
         ("X-CodeTether-Notification-Errors", "notification_errors"),
         ("X-CodeTether-Cache-Errors", "cache_errors"),

@@ -5829,5 +5829,18 @@ MCP results preserve resume failure details, including `prompt_committed`,
 `task_id`, and `outcome_unknown` when supplied by the underlying operation.
 Notification/cache errors remain visible. No automatic write retry is added;
 callers must reconcile a potentially committed prompt/task before resubmitting.
-The older Python `send_message_async` and `send_to_agent` adapters remain pending
-migration.
+The Python `send_to_agent` adapter remains pending migration.
+
+MCP `send_message_async` now shares the explicit workspace/session/message
+contract of `send_message`, using the native queue-only resume entry point.
+It validates a remote-worker target before creating an admission record, then
+rechecks routing before execution. A local-agent or unassigned workspace returns
+`async_requires_remote_worker`; no local process is started or contacted.
+The task write rechecks workspace, session, tenant, and worker ownership.
+
+Success returns the queued `task_id`, `conversation_id`, `status: queued`,
+and `run_id: null` (execution begins when a worker claims the task). Submission
+persists the prompt and dispatches the resume task using the same notification
+and commit-outcome handling as native session resume. The Python async handler
+and tool registration are removed. The old optional priority, email notification,
+and arbitrary metadata fields are not part of this session-resume contract.

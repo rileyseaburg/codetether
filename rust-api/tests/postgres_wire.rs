@@ -2803,6 +2803,32 @@ fn exercise_conversation_runtime(
     assert_eq!(calls.load(Ordering::SeqCst), 15);
     {
         use codetether_api::json::{self,Value};
+        let args=r#"{"codebase_id":"w1","conversation_id":"runtime-session","message":"MCP queued followup"}"#;
+        assert_eq!(mcp("tools/call",Some("send_message_async"),args,false,false).status,401);
+        assert_eq!(mcp("tools/call",Some("send_message_async"),r#"{"codebase_id":"w2","conversation_id":"runtime-session","message":"Private"}"#,true,false).status,403);
+        let queued=mcp("tools/call",Some("send_message_async"),args,true,false);assert_eq!(queued.status,200);
+        let Value::Object(envelope)=json::parse(std::str::from_utf8(&queued.body).unwrap()).unwrap() else{panic!()};
+        let Value::Object(result)=&envelope["result"] else{panic!()};assert_eq!(result["isError"],Value::Bool(false));
+        let Value::Object(body)=&result["structuredContent"] else{panic!()};
+        assert_eq!(body["status"],Value::String("queued".into()));assert_eq!(body["run_id"],Value::Null);
+        let Value::String(id)=&body["task_id"] else{panic!()};
+        let mut c=db.connect();
+        assert_eq!(c.query("SELECT metadata->>'resume_session_id' FROM tasks WHERE id=$1 AND workspace_id='w1' AND tenant_id='t1'",&[Some(id)]).unwrap().rows[0][0].as_deref(),Some("runtime-session"));
+        c.query("DELETE FROM tasks WHERE id=$1",&[Some(id)]).unwrap();
+        c.batch("INSERT INTO workspaces(id,name,path,tenant_id) VALUES('mcp-async-local','Local','/local','t1'); INSERT INTO sessions(id,workspace_id,tenant_id) VALUES('mcp-async-session','mcp-async-local','t1')").unwrap();
+        for port in ["NULL","9123"] {
+            c.batch(&format!("UPDATE workspaces SET agent_port={port} WHERE id='mcp-async-local'")).unwrap();
+            let local=mcp("tools/call",Some("send_message_async"),r#"{"codebase_id":"mcp-async-local","conversation_id":"mcp-async-session","message":"Do not run locally"}"#,true,false);assert_eq!(local.status,200);
+            let local=String::from_utf8(local.body).unwrap();assert!(local.contains("async_requires_remote_worker"),"{local}");assert!(local.contains("\"isError\":true"));
+        }
+        assert_eq!(c.query("SELECT count(*)::text FROM session_messages WHERE session_id='mcp-async-session'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+        assert_eq!(c.query("SELECT count(*)::text FROM interactive_session_operations WHERE workspace_id='mcp-async-local'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+        assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE workspace_id='mcp-async-local'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+        c.batch("DELETE FROM sessions WHERE id='mcp-async-session'; DELETE FROM workspaces WHERE id='mcp-async-local'; DELETE FROM session_messages WHERE session_id='runtime-session' AND content='MCP queued followup'; DELETE FROM interactive_session_operations WHERE session_id='runtime-session'").unwrap();
+    }
+
+    {
+        use codetether_api::json::{self,Value};
         let args=r#"{"codebase_id":"w1","conversation_id":"runtime-session","message":"MCP persisted followup"}"#;
         assert_eq!(mcp("tools/call",Some("send_message"),args,false,false).status,401);
         assert_eq!(mcp("tools/call",Some("send_message"),r#"{"codebase_id":"w2","conversation_id":"runtime-session","message":"No access"}"#,true,false).status,403);

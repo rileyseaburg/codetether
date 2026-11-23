@@ -156,48 +156,6 @@ class MCPHTTPServer:
         tools = [
             # Core A2A operations exposed as MCP tools
             {
-                'name': 'send_message_async',
-                'description': 'Send a message asynchronously by creating a task that workers will pick up. Unlike send_message (synchronous), this immediately returns a task_id and run_id, allowing you to poll for results later. Use for long-running operations or when you want fire-and-forget semantics. Returns: task_id, run_id, status, conversation_id.',
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'message': {
-                            'type': 'string',
-                            'description': 'The message/prompt for the agent to process',
-                        },
-                        'conversation_id': {
-                            'type': 'string',
-                            'description': 'Optional conversation ID for message threading',
-                        },
-                        'codebase_id': {
-                            'type': 'string',
-                            'description': 'Target codebase ID (default: global)',
-                        },
-                        'priority': {
-                            'type': 'integer',
-                            'description': 'Priority level (higher = more urgent, default: 0)',
-                        },
-                        'notify_email': {
-                            'type': 'string',
-                            'description': 'Email to notify when task completes',
-                        },
-                        'model': {
-                            'type': 'string',
-                            'description': 'Optional model selector (friendly name or provider/model). If both model and model_ref are provided, model_ref wins.',
-                        },
-                        'model_ref': {
-                            'type': 'string',
-                            'description': 'Normalized model identifier (provider:model format, e.g., "openai:gpt-4.1", "anthropic:claude-3.5-sonnet"). If set, only workers supporting this model can claim the task.',
-                        },
-                        'worker_personality': {
-                            'type': 'string',
-                            'description': 'Optional worker personality/profile (e.g., "reviewer", "builder"). Routing policy may map this to target agent/model preferences.',
-                        },
-                    },
-                    'required': ['message'],
-                },
-            },
-            {
                 'name': 'send_to_agent',
                 'description': 'Send a message to a specific named agent. The task will be queued until that agent is available to claim it. If the agent is offline, the task queues indefinitely (unless deadline_seconds is set). Use discover_agents to find available agent names. Returns: task_id, run_id, target_agent_name, status.',
                 'inputSchema': {
@@ -622,10 +580,7 @@ class MCPHTTPServer:
         not requiring an in-process A2A server reference.
         """
         try:
-            if tool_name == 'send_message_async':
-                return await self._send_message_async(arguments)
-
-            elif tool_name == 'send_to_agent':
+            if tool_name == 'send_to_agent':
                 return await self._send_to_agent(arguments)
 
 
@@ -872,135 +827,6 @@ class MCPHTTPServer:
                 }
 
         return None
-
-    async def _send_message_async(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Send a message asynchronously by creating a task and enqueuing it.
-
-        Unlike _send_message (synchronous), this immediately returns a task_id
-        and run_id, allowing callers to poll for results later.
-
-        This is the primary entry point for the "fire and forget" flow.
-        """
-        from .monitor_api import get_agent_bridge
-
-        message = args.get('message', '')
-        conversation_id = args.get('conversation_id') or str(uuid.uuid4())
-        codebase_id = self._resolve_codebase_id(
-            args.get('codebase_id', 'global')
-        )
-        priority = args.get('priority', 0)
-        notify_email = args.get('notify_email')
-
-        base_metadata = {
-            'conversation_id': conversation_id,
-            'source': 'send_message_async',
-        }
-        if isinstance(args.get('metadata'), dict):
-            base_metadata.update(untrusted_mcp_metadata(args, base_metadata))
-
-        routing_decision, routed_metadata = orchestrate_task_route(
-            prompt=message,
-            agent_type='general',
-            metadata=base_metadata,
-            model=args.get('model'),
-            model_ref=args.get('model_ref'),
-            worker_personality=args.get('worker_personality'),
-        )
-        model_ref = routing_decision.model_ref
-
-        # Validate codebase has a worker and worker supports the model
-        validation_error = await self._validate_codebase_worker(
-            codebase_id, model_ref
-        )
-        if validation_error:
-            return validation_error
-
-        bridge = get_agent_bridge()
-        if bridge is None:
-            return {'error': 'Agent bridge not available'}
-
-        # Create a task with the message as the prompt
-        task = await bridge.create_task(
-            codebase_id=codebase_id,
-            title=f'Async message: {message[:50]}...'
-            if len(message) > 50
-            else f'Async message: {message}',
-            prompt=message,
-            agent_type='general',
-            priority=priority,
-            model=routed_metadata.get('model'),
-            metadata=routed_metadata,
-            model_ref=model_ref,
-        )
-
-        if task is None:
-            return {'error': 'Failed to create task'}
-
-        # Build task data for SSE notification
-        task_data = {
-            'id': task.id,
-            'title': task.title,
-            'description': task.prompt,
-            'codebase_id': task.codebase_id,
-            'agent_type': task.agent_type,
-            'priority': task.priority,
-            'status': task.status.value,
-            'created_at': task.created_at.isoformat(),
-            'metadata': task.metadata,
-            'model': task.model,
-            'model_ref': task.metadata.get('model_ref'),
-            'target_agent_name': task.target_agent_name,
-        }
-
-        # Notify SSE-connected workers
-        try:
-            notified = await notify_workers_of_new_task(task_data)
-            logger.info(
-                f'Async message task {task.id} created, notified {len(notified)} SSE workers'
-            )
-        except Exception as e:
-            logger.warning(
-                f'Failed to notify SSE workers of task {task.id}: {e}'
-            )
-
-        # Enqueue for hosted workers
-        run_id = None
-        if TASK_QUEUE_AVAILABLE and enqueue_task:
-            try:
-                user_id = args.get('_user_id')
-                task_run = await enqueue_task(
-                    task_id=task.id,
-                    user_id=user_id,
-                    priority=priority,
-                    notify_email=notify_email,
-                    target_agent_name=routing_decision.target_agent_name,
-                    model_ref=model_ref,
-                )
-                if task_run:
-                    run_id = task_run.id
-                    logger.info(
-                        f'Async message task {task.id} enqueued as run {run_id}'
-                        + (f' (model_ref={model_ref})' if model_ref else '')
-                    )
-            except Exception as e:
-                logger.warning(f'Failed to enqueue task {task.id}: {e}')
-
-        return {
-            'success': True,
-            'task_id': task.id,
-            'run_id': run_id,
-            'status': 'queued',
-            'conversation_id': conversation_id,
-            'model_ref': model_ref,
-            'routing': {
-                'complexity': routing_decision.complexity,
-                'model_tier': routing_decision.model_tier,
-                'target_agent_name': routing_decision.target_agent_name,
-                'worker_personality': routing_decision.worker_personality,
-            },
-            'timestamp': datetime.now().isoformat(),
-        }
 
     async def _send_to_agent(self, args: Dict[str, Any]) -> Dict[str, Any]:
         """

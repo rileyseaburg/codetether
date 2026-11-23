@@ -53,6 +53,7 @@ pub fn invoke<A>(
             | "create_task"
             | "get_messages"
             | "send_message"
+            | "send_message_async"
     ) {
         return None;
     }
@@ -125,8 +126,8 @@ pub fn invoke<A>(
                 now,
             );
         }
-        if name == "send_message" {
-            return super::mcp_send_message::invoke(args, runtime, &Verified(user), now);
+        if matches!(name.as_str(), "send_message" | "send_message_async") {
+            return super::mcp_send_message::invoke(args, runtime, &Verified(user), now, name == "send_message_async");
         }
         if name == "get_messages" {
             return super::mcp_messages::invoke(args, runtime, &Verified(user));
@@ -399,6 +400,7 @@ fn definitions() -> Value {
         entries.push(super::mcp_task_create::definition());
         entries.push(super::mcp_messages::definition());
         entries.push(super::mcp_send_message::definition());
+        entries.push(super::mcp_send_message::async_definition());
         entries.extend(super::mcp_workspaces::definitions());
         entries.extend(super::mcp_queue::definitions());
         entries.extend(crate::mcp::catalog::definitions());
