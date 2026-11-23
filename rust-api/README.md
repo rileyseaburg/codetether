@@ -788,6 +788,18 @@ has been removed.
 
 ## Durable task output
 
+The native PostgreSQL integration test
+`native_output_survives_backend_crash_during_commit` exercises the real append
+path with a deferred commit blocked on an advisory lock. It kills that backend
+inside an isolated Docker database, verifies PostgreSQL crash-recovery logs,
+and checks that committed output survives, the open append rolls back, and
+cursor allocation resumes without a gap. This covers process-crash recovery;
+it does not simulate storage loss or a host power failure. Run it with:
+
+```sh
+cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test postgres_wire native_output_survives_backend_crash_during_commit -- --ignored
+```
+
 `POST /v1/agent/tasks/{id}/output` commits output to the existing
 `task_output_chunks` table. It requires a verified active worker, the currently
 owned task and live run, and a body containing `run_id`, `output`, and optional

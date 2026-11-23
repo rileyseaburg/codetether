@@ -18111,3 +18111,58 @@ fn exercise_github_incident_runtime<A:codetether_api::postgres::conversation_run
     assert_eq!(codetether_api::postgres::github_incident_http::handle(runtime,binding,&gateway,&http_request).status,403);
     server.join().unwrap();monitor.set_nonblocking(true).unwrap();assert!(monitor.accept().is_err());
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; kills an isolated test backend"]
+fn native_output_survives_backend_crash_during_commit() {
+    use codetether_api::{conversations::worker_sync::WorkerIdentity,json::Value,postgres::{usage,task_output::{self,Chunk},execution_claim},timestamp::Timestamp};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(15)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut setup=db.connect();
+    setup.batch("INSERT INTO tenants(id,realm_name) VALUES('crash-tenant','crash'); INSERT INTO workers(worker_id,name,tenant_id,status) VALUES('crash-worker','Worker','crash-tenant','active'); INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES('crash-task','crash-tenant','Output','Prompt','pending')").unwrap();
+    let worker=WorkerIdentity{id:"crash-worker".into(),tenant:"crash-tenant".into()};
+    let now=Timestamp::now_naive_utc().unwrap();
+    let receipt=execution_claim::claim(&config,&worker,"crash-task",600,&now).unwrap();
+    let Value::String(run)=&receipt["run_id"] else{panic!()};
+    let append=|output|task_output::append(&config,&worker,"crash-task",Chunk{run,output,event:None},&now);
+    assert_eq!(append("committed-before-crash").unwrap()["cursor"],Value::from(1i64));
+    let before=task_output::read(&config,"crash-tenant","crash-task",0,|_|Ok(())).unwrap().unwrap();
+    // Block only the deferred commit trigger. Observe its waiting backend in
+    // pg_locks before sending SIGKILL inside this test's isolated container.
+    setup.batch("SELECT pg_advisory_lock(424242); CREATE FUNCTION stall_output_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM pg_advisory_xact_lock(424242); RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER stall_output_commit AFTER INSERT ON task_output_chunks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION stall_output_commit()").unwrap();
+    std::thread::scope(|scope|{
+        let pending=scope.spawn(||append("must-rollback"));
+        let deadline=Instant::now()+Duration::from_secs(8);
+        let pid=loop {
+            let rows=setup.query("SELECT pid::text FROM pg_locks WHERE locktype='advisory' AND objid=424242 AND NOT granted",&[]).unwrap().rows;
+            if let Some(Some(pid))=rows.first().and_then(|r|r.first()) {break pid.clone();}
+            assert!(Instant::now()<deadline,"native append never reached deferred commit");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(pid.parse::<u32>().is_ok_and(|pid|pid>1));
+        let killed=Command::new("docker").args(["exec",&db.id,"kill","-KILL",&pid]).output().unwrap();
+        assert!(killed.status.success(),"{}",String::from_utf8_lossy(&killed.stderr));
+        assert_eq!(pending.join().unwrap(),Err(execution_claim::Error::OutcomeUnknown));
+    });
+    drop(setup);
+    let deadline=Instant::now()+Duration::from_secs(15);
+    let mut recovered=loop {
+        if let Ok(mut connection)=config.connect()
+            && connection.query("SELECT 1",&[]).is_ok(){break connection;}
+        assert!(Instant::now()<deadline,"isolated PostgreSQL failed to recover");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    recovered.batch("DROP TRIGGER stall_output_commit ON task_output_chunks; DROP FUNCTION stall_output_commit()").unwrap();
+    let after=task_output::read(&config,"crash-tenant","crash-task",0,|_|Ok(())).unwrap().unwrap();
+    assert_eq!(before,after,"committed cursor and content changed across recovery");
+    assert_eq!(append("committed-after-recovery").unwrap()["cursor"],Value::from(2i64));
+    let page=task_output::read(&config,"crash-tenant","crash-task",1,|_|Ok(())).unwrap().unwrap();
+    let Value::Array(outputs)=&page["outputs"] else{panic!()};assert_eq!(outputs.len(),1);
+    let Value::Object(output)=&outputs[0] else{panic!()};assert_eq!(output["output"],Value::String("committed-after-recovery".into()));
+    let logs=Command::new("docker").args(["logs",&db.id]).output().unwrap();
+    let log=format!("{}{}",String::from_utf8_lossy(&logs.stdout),String::from_utf8_lossy(&logs.stderr));
+    assert!(log.contains("was terminated by signal 9"));
+    assert!(log.contains("all server processes terminated; reinitializing"));
+    assert!(log.contains("database system was interrupted"));
+}
