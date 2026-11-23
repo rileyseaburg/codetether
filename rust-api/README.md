@@ -8838,8 +8838,8 @@ workers seen within 300 seconds, then worker-owned entries, then the most recent
 workspace. `include_duplicates=true` returns the ungrouped tenant catalog.
 
 The list route no longer expands a caller-supplied filesystem path against the
-API host's home directory. Workspace registration retains its separate path
-handling. The native catalog returns a storage error above its 4096-row bound;
+API host's home directory. Native registration likewise treats paths as
+worker-side paths. The native catalog returns a storage error above its 4096-row bound;
 it does not silently substitute a stale in-memory catalog.
 
 Workspace detail reads also use Rust's tenant-scoped persisted catalog. The
@@ -8850,11 +8850,11 @@ workspaces requiring a live lookup. Persisted details remain available without
 that option. No live VM-status support is claimed.
 
 The unreachable Python VM-provisioning branch, fallback provisioner, and VM-spec
-builder have also been removed. Both registration implementations accept only
+builder have also been removed. Native registration accepts only
 `runtime:"container"`; requesting VM provisioning is rejected during validation.
 This does not remove a working provisioner: no `vm_workspace_provisioner` module
-exists in this repository. The surviving Python registration handler still supports legacy callers.
-Git credential HTTP delivery has moved exclusively to Rust.
+exists in this repository. Workspace registration and Git credential HTTP delivery now run exclusively
+in Rust.
 
 ### Git workspace admission
 
@@ -8881,7 +8881,7 @@ An uncertain commit returns the allocated IDs for reconciliation.
 
 Integration tests verify admission, capability filtering, duplicate IDs, invalid
 inputs, and rollback after deferred commit failure. They do not exercise a real
-Git server or private-repository credentials. Python Git registration remains for legacy callers pending their cutover.
+Git server or private-repository credentials. The Python registration route has been removed.
 
 ### Git credential request scope
 
@@ -9069,3 +9069,19 @@ Legacy Python Git helpers remain temporarily for internal background callers;
 they are not exposed by the removed HTTP routes. Native credential management,
 GitHub App signing configuration, and the explicit legacy-token importer are
 described above.
+
+
+### Retired Python workspace registration
+
+`POST /v1/agent/workspaces` now belongs to the Rust API for both user requests
+and worker confirmations. The Python route, request model, and server-local
+path normalization have been removed, along with unused legacy Git-token
+write/delete helpers. Internal webhook code still uses the Python workspace
+Redis mirror and generic Git credential-record writer until those callers move.
+
+User admission atomically reserves the workspace and queues registration or
+clone work. Worker confirmation creates a workspace for the authenticated
+worker or updates its existing tenant/path binding, preserves omitted Git fields,
+and records the advertised workspace transactionally. Worker paths are interpreted on the worker, never
+expanded using the API server's home directory. Native PostgreSQL integration
+coverage replaces the removed mocked Python registration tests.

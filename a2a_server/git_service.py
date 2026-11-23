@@ -54,39 +54,6 @@ def validate_git_url(url: str) -> bool:
     )
 
 
-async def store_git_credentials(
-    codebase_id: str,
-    token: str,
-    token_type: str = 'pat',
-) -> bool:
-    """Store Git credentials in Vault.
-
-    Args:
-        codebase_id: The codebase ID to associate credentials with.
-        token: The access token (PAT, deploy key, etc.)
-        token_type: Type of token ('pat', 'deploy_key', 'oauth')
-
-    Returns:
-        True if stored successfully.
-    """
-    try:
-        from .vault_client import get_vault_client
-
-        client = get_vault_client()
-        stored = await client.write_secret(
-            f'codetether/git/{codebase_id}',
-            {'token': token, 'token_type': token_type},
-        )
-        if stored:
-            logger.info(f'Stored Git credentials for codebase {codebase_id}')
-        else:
-            logger.error(f'Vault rejected Git credential write for {codebase_id}')
-        return stored
-    except Exception as e:
-        logger.error(f'Failed to store Git credentials: {e}')
-        return False
-
-
 async def store_git_credential_record(
     codebase_id: str, record: Dict[str, Any]
 ) -> bool:
@@ -119,20 +86,6 @@ async def get_git_credentials(codebase_id: str) -> Optional[Dict[str, str]]:
     except Exception as e:
         logger.debug(f'No Git credentials found for {codebase_id}: {e}')
         return None
-
-
-async def delete_git_credentials(codebase_id: str) -> bool:
-    """Remove Git credentials from Vault."""
-    try:
-        from .vault_client import get_vault_client
-
-        client = get_vault_client()
-        await client.delete_secret(f'codetether/git/{codebase_id}')
-        logger.info(f'Deleted Git credentials for codebase {codebase_id}')
-        return True
-    except Exception as e:
-        logger.warning(f'Failed to delete Git credentials: {e}')
-        return False
 
 
 async def clone_repo(

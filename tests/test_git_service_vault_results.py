@@ -19,27 +19,6 @@ class _VaultClient:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize('write_result', [True, False])
-async def test_store_git_credentials_propagates_vault_result(
-    monkeypatch: pytest.MonkeyPatch, write_result: bool
-) -> None:
-    client = _VaultClient(write_result)
-    monkeypatch.setattr(vault_client, 'get_vault_client', lambda: client)
-
-    stored = await git_service.store_git_credentials(
-        'workspace-1', 'secret-token', 'forgejo_pat'
-    )
-
-    assert stored is write_result
-    assert client.writes == [
-        (
-            'codetether/git/workspace-1',
-            {'token': 'secret-token', 'token_type': 'forgejo_pat'},
-        )
-    ]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize('write_result', [True, False])
 async def test_store_git_credential_record_propagates_vault_result(
     monkeypatch: pytest.MonkeyPatch, write_result: bool
 ) -> None:
