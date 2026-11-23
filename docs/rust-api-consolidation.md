@@ -1933,3 +1933,27 @@ conversation/runtime integration test. The named agent poll and canonical
 worker queue return identical envelopes; anonymous requests, mismatched
 names, duplicate fields, wrong status, and caller-selected worker scope are
 rejected. Existing user-listing tests continue to pass.
+
+### Worker claim request and receipt (2026-11-23)
+
+The current agent's codetether-a2a-http worker/claim/request.rs posts a task_id
+body to /v1/worker/tasks/claim. The native API now recognizes that endpoint
+alongside /v1/agent/tasks/{id}/claim and sends both through the same verified
+worker, routing, ownership, lease, and transaction logic. The body endpoint
+requires a bounded nonempty task ID. On the task-specific endpoint, an
+optional body task_id must agree with the path. X-Worker-ID, when supplied,
+must agree with the credential verifier; duplicate headers are rejected.
+
+The codetether-a2a-worker-core claim/record.rs decoder requires worker_id as
+well as task_id. Native HTTP claim receipts now include worker_id from the
+verified identity in addition to the persisted run/lease receipt. Optional
+provider credentials and attempt identity are not invented. This change does
+not add verification of the agent's optional proof-signing headers; the
+runtime still requires its caller to supply a real credential verifier.
+
+Validation passed: strict all-target Clippy and the isolated PostgreSQL
+conversation/runtime integration test. The agent URL successfully claims
+and reclaims its task with the required receipt fields; malformed/missing
+task IDs, conflicting path IDs, foreign-tenant tasks, mismatched worker
+headers/body fields, unexpected query parameters, and anonymous requests
+are rejected. Existing renewal and completion tests still pass.

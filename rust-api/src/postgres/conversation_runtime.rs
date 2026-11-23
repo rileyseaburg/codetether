@@ -107,7 +107,7 @@ impl<A: Authenticate> Runtime<A> {
         let heartbeat = super::worker_heartbeat::route(path).is_some();
         let unregister = super::worker_unregister::route(path).is_some();
         let execution = super::execution_rest::route(path).is_some();
-        let claim = super::execution_claim_http::route(path).is_some();
+        let claim = super::execution_claim_http::recognizes(path);
         let finish = super::execution_finish_http::route(path).is_some();
         let renew = super::execution_renew_http::route(path).is_some();
         let worker_run = super::worker_run::route(path).is_some();

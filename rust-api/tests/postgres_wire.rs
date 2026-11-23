@@ -2801,6 +2801,28 @@ fn exercise_conversation_runtime(
     assert!(claimed.contains("worker-two"));
     assert!(claimed.contains("http-claim"));
     assert_eq!(client.post_json(claim_path, b"{}").unwrap().status, 200);
+    let worker_claim="/v1/worker/tasks/claim";
+    assert_eq!(anonymous.post_json(worker_claim,br#"{"task_id":"http-claim"}"#).unwrap().status,401);
+    assert_eq!(client.get_json(worker_claim).unwrap().status,405);
+    for body in [br#"{}"#.as_slice(),br#"{"task_id":1}"#,br#"{"task_id":""}"#,br#"{"task_id":"http-claim","lease_seconds":0}"#] {
+        assert_eq!(client.post_json(worker_claim,body).unwrap().status,422);
+    }
+    assert_eq!(client.post_json(claim_path,br#"{"task_id":"http-claim-foreign"}"#).unwrap().status,422);
+    assert_eq!(client.post_json(worker_claim,br#"{"task_id":"http-claim-foreign"}"#).unwrap().status,403);
+    assert_eq!(client.post_json(worker_claim,br#"{"task_id":"http-claim","worker_id":"other"}"#).unwrap().status,403);
+    assert_eq!(client.post_json(&format!("{worker_claim}?worker_id=other"),br#"{"task_id":"http-claim"}"#).unwrap().status,422);
+    let agent_claim=client.post_json(worker_claim,br#"{"task_id":"http-claim"}"#).unwrap();
+    assert_eq!(agent_claim.status,200);
+    let codetether_api::json::Value::Object(agent_claim)=codetether_api::json::parse(std::str::from_utf8(&agent_claim.body).unwrap()).unwrap() else {panic!("claim receipt");};
+    assert_eq!(agent_claim["worker_id"],codetether_api::json::Value::String("worker-two".into()));
+    assert_eq!(agent_claim["task_id"],codetether_api::json::Value::String("http-claim".into()));
+    assert_eq!(agent_claim["tenant_id"],codetether_api::json::Value::String("t1".into()));
+    assert!(matches!(&agent_claim["run_id"],codetether_api::json::Value::String(s) if !s.is_empty()));
+    let mut mismatched=std::net::TcpStream::connect(address).unwrap();
+    mismatched.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let body=r#"{"task_id":"http-claim"}"#;
+    write!(mismatched,"POST {worker_claim} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer synthetic-test-credential\r\nX-Worker-ID: other\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+    assert_eq!(codetether_api::http::client::read_response(&mut std::io::BufReader::new(mismatched)).unwrap().status,403);
     assert_eq!(heartbeat_probe.query("SELECT status,worker_id,tenant_id FROM tasks WHERE id='http-claim'", &[]).unwrap().rows, vec![vec![Some("running".into()),Some("worker-two".into()),Some("t1".into())]]);
     let finish_path = "/v1/agent/tasks/http-claim/complete";
     let run_id = heartbeat_probe.query("SELECT id FROM task_runs WHERE task_id='http-claim'", &[]).unwrap().rows[0][0].clone().unwrap();

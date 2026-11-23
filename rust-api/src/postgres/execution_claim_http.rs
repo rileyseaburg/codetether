@@ -9,6 +9,10 @@ use crate::{
     json::{self, Object, Value},
     timestamp::Timestamp,
 };
+pub const WORKER_PATH: &str = "/v1/worker/tasks/claim";
+pub fn recognizes(path: &str) -> bool {
+    path == WORKER_PATH || route(path).is_some()
+}
 pub fn route(path: &str) -> Option<String> {
     crate::conversations::worker_sync_http::segment(
         path.strip_prefix("/v1/agent/tasks/")?
@@ -21,7 +25,10 @@ pub fn handle(
     database: &Config,
     now: &Timestamp,
 ) -> Option<Response> {
-    let task = route(request.path())?;
+    if !recognizes(request.path()) {
+        return None;
+    }
+    let path_task = route(request.path());
     let worker = match identity.verify_worker() {
         Ok(worker) if !worker.id.is_empty() && !worker.tenant.is_empty() => worker,
         Ok(_) | Err(worker_sync::Error::Unauthenticated) => {
@@ -34,6 +41,18 @@ pub fn handle(
         let mut response = failure(405, "method_not_allowed");
         response.headers.push(("Allow".into(), "POST".into()));
         return Some(response);
+    }
+    if request.target.contains('?') {
+        return Some(failure(422, "unexpected_claim_parameters"));
+    }
+    let mut headers = request.header_values("x-worker-id");
+    if let Some(raw) = headers.next() {
+        if headers.next().is_some() || std::str::from_utf8(raw).is_err() {
+            return Some(failure(422, "invalid_worker_header"));
+        }
+        if raw != worker.id.as_bytes() {
+            return Some(failure(403, "worker_mismatch"));
+        }
     }
     if request.body.len() > 4096 {
         return Some(failure(413, "claim_too_large"));
@@ -63,6 +82,25 @@ pub fn handle(
             _ => return Some(failure(422, "invalid_claim")),
         }
     };
+    let body_task = match body.get("task_id") {
+        None => None,
+        Some(Value::String(s))
+            if !s.is_empty() && s.len() <= 1024 && !s.chars().any(char::is_control) =>
+        {
+            Some(s)
+        }
+        _ => return Some(failure(422, "invalid_task_id")),
+    };
+    if path_task
+        .as_ref()
+        .zip(body_task)
+        .is_some_and(|(path, body)| path != body)
+    {
+        return Some(failure(422, "task_id_mismatch"));
+    }
+    let Some(task) = path_task.as_deref().or(body_task.map(String::as_str)) else {
+        return Some(failure(422, "task_id_required"));
+    };
     if let Some(claimed) = body.get("worker_id")
         && claimed != &Value::String(worker.id.clone())
     {
@@ -77,8 +115,11 @@ pub fn handle(
         _ => return Some(failure(422, "invalid_lease")),
     };
     Some(
-        match execution_claim::claim(database, &worker, &task, lease, now) {
-            Ok(receipt) => no_store(Response::json(200, &Value::Object(receipt))),
+        match execution_claim::claim(database, &worker, task, lease, now) {
+            Ok(mut receipt) => {
+                receipt.insert("worker_id".into(), Value::String(worker.id));
+                no_store(Response::json(200, &Value::Object(receipt)))
+            }
             Err(Error::Invalid) => failure(422, "invalid_claim"),
             Err(Error::Forbidden) => failure(403, "forbidden"),
             Err(Error::Conflict) => failure(409, "claim_conflict"),
