@@ -19,6 +19,10 @@ pub struct Token {
     expires: Timestamp,
 }
 impl Token {
+    /// Public expiry metadata only; the bearer remains private.
+    pub fn expires_at(&self) -> &Timestamp {
+        &self.expires
+    }
     pub fn bearer(&self, now: &Timestamp) -> Result<&str, Error> {
         if self.expires.elapsed_utc_micros(now) <= 30_000_000 {
             Err(Error::Expired)
@@ -115,6 +119,12 @@ mod tests {
         let body = format!(r#"{{"token":"{modern}","expires_at":"2026-11-23T01:00:00Z"}}"#);
         let token = Token::parse(body.as_bytes(), &now()).unwrap();
         assert_eq!(token.bearer(&now()).unwrap(), modern);
+        assert_eq!(
+            crate::timestamp::ProtoTimestamp::from_stored(token.expires_at())
+                .unwrap()
+                .as_str(),
+            "2026-11-23T01:00:00Z"
+        );
         assert_eq!(
             token.bearer(
                 &Timestamp::from_value(&Value::String("2026-11-23T00:59:31Z".into())).unwrap()

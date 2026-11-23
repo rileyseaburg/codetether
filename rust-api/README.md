@@ -559,7 +559,11 @@ responses retain `drafted`, `created_issue` and `updated_existing_issue` actions
 confirmed retries restore the original issue number and URL from the durable
 receipt and return the same success action, without another search or write.
 Uncertain, reserved or rejected publications return HTTP 202 with
-`already_recorded` and their stored publication state. All responses disable caching.
+`already_recorded` and their stored publication state. All responses disable caching. Successful results also carry the installation
+session's public `token_expires_at` timestamp, matching the Python response
+field; no bearer value is included. Rendered text is bounded after escaping,
+titles normalize control characters, and the label limit includes CodeTether's
+two standard incident labels.
 `github_incident_http::handle_session` accepts a host-owned installation-token
 session and signing callback. It shares the workflow's repository binding,
 live identity and workspace checks before token refresh. Invalid request

@@ -29,6 +29,7 @@ pub enum Outcome {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Report {
     pub report_id: String,
+    pub token_expires_at: crate::timestamp::ProtoTimestamp,
     pub plan: Plan,
     pub outcome: Outcome,
 }
@@ -74,6 +75,9 @@ impl<A: Authenticate> Runtime<A> {
         request: &Object,
         credential: &Request,
     ) -> Result<Report, Error> {
+        let token_expires_at =
+            crate::timestamp::ProtoTimestamp::from_stored(gateway.token.expires_at())
+                .map_err(|_| Error::Invalid)?;
         let identity = self
             .authentication
             .authenticate(credential)
@@ -212,6 +216,7 @@ impl<A: Authenticate> Runtime<A> {
         };
         Ok(Report {
             report_id,
+            token_expires_at,
             plan,
             outcome,
         })

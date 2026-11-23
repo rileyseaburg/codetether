@@ -111,6 +111,10 @@ fn response(key: &str, report: Report) -> Response {
         ("request_id".into(), Value::String(key.into())),
         ("report_id".into(), Value::String(report.report_id)),
     ]);
+    body.insert(
+        "token_expires_at".into(),
+        Value::String(report.token_expires_at.as_str().into()),
+    );
     let (status, action) = match report.outcome {
         Outcome::Draft => {
             body.insert("title".into(), Value::String(report.plan.title));
@@ -188,6 +192,8 @@ mod tests {
     fn report(outcome: Outcome) -> Report {
         Report {
             report_id: "report-id".into(),
+            token_expires_at: crate::timestamp::ProtoTimestamp::parse("2026-11-23T01:00:00Z")
+                .unwrap(),
             plan: Plan {
                 action: Action::Comment { number: 42 },
                 title: "Title".into(),
@@ -295,6 +301,10 @@ mod tests {
                 panic!()
             };
             assert_eq!(body["action"], Value::String(action.into()));
+            assert_eq!(
+                body["token_expires_at"],
+                Value::String("2026-11-23T01:00:00Z".into())
+            );
             assert_eq!(body["request_id"], Value::String("report-1".into()));
         }
     }

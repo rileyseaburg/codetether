@@ -76,7 +76,7 @@ fn positive(o: &Object, key: &str) -> Result<u64, Error> {
 }
 fn display(s: &str, limit: usize) -> Result<String, Error> {
     clean::markdown(s, limit)
-        .map(|s| s.replace('`', "&#96;"))
+        .map(|s| clean::truncate(&s.replace('`', "&#96;"), limit))
         .map_err(|_| Error::Limit)
 }
 impl Incident {
@@ -209,7 +209,9 @@ impl Incident {
                     .unwrap_or(&self.severity)
             ))
             .map_err(|_| Error::Limit)?
-            .replace(['\r', '\n'], " "),
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect::<String>(),
             240,
         );
         let mut body = format!(
@@ -243,7 +245,7 @@ impl Incident {
             _ if self.auto_create => Action::Create,
             _ => Action::Draft,
         };
-        let labels = self
+        let labels: Vec<String> = self
             .labels
             .iter()
             .cloned()
@@ -251,6 +253,9 @@ impl Incident {
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
+        if labels.len() > 100 {
+            return Err(Error::Limit);
+        }
         Ok(Plan {
             action,
             title,
@@ -285,6 +290,77 @@ mod tests {
     }
     fn now() -> Timestamp {
         Timestamp::from_epoch_seconds(1000.0).unwrap()
+    }
+    #[test]
+    fn escaped_content_and_title_fit_publication_limits() {
+        let mut o = input();
+        o.insert(
+            "release".into(),
+            Value::String("prod\tworker\nservice".into()),
+        );
+        o.insert("message".into(), Value::String("`".repeat(65536)));
+        o.insert("log_excerpt".into(), Value::String("`".repeat(65536)));
+        let plan = Incident::parse(&o)
+            .unwrap()
+            .plan(&search(), &now())
+            .unwrap();
+        assert!(!plan.title.chars().any(char::is_control));
+        assert!(plan.body.len() <= 60_000);
+        assert!(
+            super::super::issue_create::Issue {
+                title: &plan.title,
+                body: &plan.body,
+                labels: &plan.labels
+            }
+            .payload()
+            .is_ok()
+        );
+    }
+    #[test]
+    fn counts_standard_labels_in_final_label_limit() {
+        let mut o = input();
+        o.insert(
+            "labels".into(),
+            Value::Array(
+                (0..98)
+                    .map(|n| Value::String(format!("label-{n}")))
+                    .collect(),
+            ),
+        );
+        assert_eq!(
+            Incident::parse(&o)
+                .unwrap()
+                .plan(&search(), &now())
+                .unwrap()
+                .labels
+                .len(),
+            100
+        );
+        o.insert(
+            "labels".into(),
+            Value::Array(
+                (0..99)
+                    .map(|n| Value::String(format!("label-{n}")))
+                    .collect(),
+            ),
+        );
+        assert_eq!(
+            Incident::parse(&o).unwrap().plan(&search(), &now()),
+            Err(Error::Limit)
+        );
+        o.insert(
+            "labels".into(),
+            Value::Array(vec![Value::String("rudder".into()); 100]),
+        );
+        assert_eq!(
+            Incident::parse(&o)
+                .unwrap()
+                .plan(&search(), &now())
+                .unwrap()
+                .labels
+                .len(),
+            2
+        );
     }
     #[test]
     fn defaults_to_draft_and_redacts_rendered_evidence() {
