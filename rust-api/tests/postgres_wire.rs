@@ -16762,6 +16762,7 @@ fn exercise_github_review_publish<A:codetether_api::postgres::conversation_runti
     assert!(matches!(runtime.publish_github_review(binding,&gateway,&lost,credential),Err(Error::OutcomeUnknown)));
     assert_eq!(runtime.publish_github_review(binding,&gateway,&lost,credential).unwrap(),Outcome::Existing("unknown".into()));
     server.join().unwrap();
+    exercise_github_review_reconcile(runtime,binding,token,credential,&lost);
     let revoked=codetether_api::http::Request{method:"POST".into(),target:"/".into(),headers:vec![codetether_api::http::Header{name:"Authorization".into(),value:b"Bearer revoked".to_vec()}],trailers:vec![],body:vec![]};
     assert!(matches!(runtime.publish_github_review(binding,&gateway,&lost,&revoked),Err(Error::Forbidden)));
 }
@@ -16798,4 +16799,31 @@ fn exercise_github_completed_review<A:codetether_api::postgres::conversation_run
     assert_eq!(runtime.report_github_review(binding,&gateway,credential).unwrap(),Outcome::Published(completed.task.clone()));
     server.join().unwrap();
     assert_eq!(runtime.report_github_review(binding,&gateway,credential).unwrap(),Outcome::Idle);
+}
+
+fn exercise_github_review_reconcile<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,binding:&codetether_api::postgres::github_inbox::Binding<'_>,
+    token:&codetether_api::github::installation_token::Token,credential:&codetether_api::http::Request,message:&codetether_api::postgres::github_review_publish::Message<'_>,
+) {
+    use codetether_api::postgres::{github_publish::Gateway,github_review_reconcile::Target,github_review_publish::Outcome,execution_claim::Error};
+    use std::io::BufRead;
+    let good=r#"{"id":20,"body":"Verified review","commit_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","state":"APPROVED","pull_request_url":"https://api.github.com/repos/owner/repo/pulls/55","html_url":"https://github.com/owner/repo/pull/55#pullrequestreview-20","user":{"type":"Bot","login":"codetether[bot]"}}"#;
+    let responses=vec![good.replace("codetether[bot]","other[bot]"),good.replace("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),good.into(),good.into()];
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    let server=std::thread::spawn(move||{
+        for body in responses {
+            let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();assert_eq!(line,"GET /repos/owner/repo/pulls/55/reviews/20 HTTP/1.1\r\n");
+            loop {line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n" {break}}
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let gateway=Gateway{address,token};let target=Target{review_id:20,app_slug:"codetether"};
+    for _ in 0..2 {
+        assert!(matches!(runtime.reconcile_github_review(binding,&gateway,message,&target,credential),Err(Error::Conflict)));
+        assert_eq!(runtime.publish_github_review(binding,&gateway,message,credential).unwrap(),Outcome::Existing("unknown".into()));
+    }
+    for _ in 0..2 {assert_eq!(runtime.reconcile_github_review(binding,&gateway,message,&target,credential).unwrap().id,20);}
+    server.join().unwrap();
+    assert_eq!(runtime.publish_github_review(binding,&gateway,message,credential).unwrap(),Outcome::Existing("sent".into()));
 }

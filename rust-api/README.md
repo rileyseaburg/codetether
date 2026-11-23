@@ -33,8 +33,7 @@ pins the caller's tenant and identity, checks the installation token and workspa
 policy during reservation, then checks them again immediately before sending.
 Network I/O runs outside database transactions. It records confirmed, rejected,
 or uncertain results using the private reservation capability; repeated calls
-return the stored state. Review completion orchestration, reconciliation,
-and runtime scheduling remain to be connected before the Python review publisher
+return the stored state. Review completion scheduling and follow-up orchestration remain to be connected before the Python review publisher
 can be removed.
 
 `github::review_result::build` renders the review verdict and stable task marker,
@@ -53,8 +52,17 @@ its head and branch match the admission. A stale head yields no publication.
 It rechecks the local candidate and authorization around the remote read and
 immediately before the write. The POST names the admitted commit explicitly;
 GitHub does not offer an atomic compare-and-set of PR head for review creation.
-Review scheduling, stale-review recovery, reconciliation, and fix/merge follow-ups
+Review scheduling, stale-review recovery, automatic receipt discovery, and fix/merge follow-ups
 remain unfinished.
+
+`Runtime::reconcile_github_review` can confirm a known review ID against an
+existing reserved, unknown, or sent publication. The stored PR, commit, event,
+body, and routing must match. A read-only GitHub fetch verifies the exact receipt
+and configured App bot identity; authorization and token expiry are checked
+before and after the fetch. Only then is the reservation marked sent. Repeated
+confirmation of the same ID is safe; rejected attempts and conflicting receipts
+cannot be rewritten. The unique receipt index prevents one remote review from
+confirming multiple operations. Automatic review-ID discovery is still pending.
 
 ## GitHub comment transport
 

@@ -85,7 +85,7 @@ impl Client {
         }
     }
 }
-fn receipt(bytes: &[u8], repo: &str, review: &Review<'_>) -> Result<Receipt, Error> {
+pub(super) fn receipt(bytes: &[u8], repo: &str, review: &Review<'_>) -> Result<Receipt, Error> {
     let Value::Object(row) =
         json::parse(std::str::from_utf8(bytes).map_err(|_| Error::OutcomeUnknown)?)
             .map_err(|_| Error::OutcomeUnknown)?
