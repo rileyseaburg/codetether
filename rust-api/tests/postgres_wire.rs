@@ -12927,5 +12927,35 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
  c.batch("UPDATE knative_cleanup_operations SET uncertain=false WHERE workspace_id='gc-workspace'").unwrap();
  for (a,b) in [(Phase::TriggerDeleting,Phase::TriggerAbsent),(Phase::TriggerAbsent,Phase::ServiceDeleting),(Phase::ServiceDeleting,Phase::Completed)]{gc::advance(&runtime.database,scope(),a,b).unwrap();}
  c.batch("BEGIN").unwrap();trigger::admit(&mut c,trigger_plan()).unwrap();c.batch("COMMIT").unwrap();
+ // Exercise durable Trigger-before-Service deletion and read-only recovery.
+ c.batch("DELETE FROM agent_trigger_operations WHERE task_id='gc-task'; DELETE FROM knative_cleanup_operations WHERE workspace_id='gc-workspace'").unwrap();
+ gc::admit(&runtime.database,plan(),||true).unwrap();
+ use codetether_api::{http::{self,client::LocalClient},postgres::knative_cleanup_execute::{execute,Outcome}};
+ use std::{net::TcpListener,io::{BufReader,Write}};
+ let resource=|trigger:bool| {
+  let (group,kind,name,uid)=if trigger {("eventing.knative.dev","Trigger","trigger-session-gc-session","trigger-uid")} else {("serving.knative.dev","Service","codetether-session-gc-session","service-uid")};
+  format!(r#"{{"apiVersion":"{group}/v1","kind":"{kind}","metadata":{{"name":"{name}","namespace":"workers","uid":"{uid}","resourceVersion":"42","labels":{{"codetether.run/session":"gc-session","codetether.run/tenant":"t1","codetether.run/codebase":"gc-workspace"}}}}}}"#)
+ };
+ let missing=|trigger:bool|format!(r#"{{"kind":"Status","reason":"NotFound","details":{{"name":"{}"}}}}"#,if trigger {"trigger-session-gc-session"} else {"codetether-session-gc-session"});
+ let attempt=|trigger:bool,steps:Vec<(&'static str,u16,String)>| {
+  let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+  let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap();
+  let server=std::thread::spawn(move||{
+   for (method,status,body) in steps {
+    let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+    let req=http::read_request(&mut BufReader::new(&stream)).unwrap();assert_eq!(req.method,method);
+    assert!(req.target.ends_with(if trigger {"/triggers/trigger-session-gc-session"} else {"/services/codetether-session-gc-session"}));
+    if status!=0 {write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();}
+   }
+  });
+  let result=execute(&runtime.database,&client,scope(),now,||true);server.join().unwrap();result
+ };
+ assert_eq!(attempt(true,vec![("GET",200,resource(true)),("DELETE",202,"{}".into()),("GET",404,missing(true))]).unwrap(),Outcome::Progress);
+ assert!(matches!(attempt(false,vec![("GET",200,resource(false)),("DELETE",0,String::new())]),Err(Error::OutcomeUnknown)));
+ assert_eq!(gc::admit(&runtime.database,plan(),||true).unwrap()["uncertain"],Value::Bool(true));
+ assert_eq!(attempt(false,vec![("GET",200,resource(false))]).unwrap(),Outcome::Pending);
+ assert_eq!(attempt(false,vec![("GET",404,missing(false))]).unwrap(),Outcome::Completed);
+ assert_eq!(c.query("SELECT worker_status,knative_service_name FROM sessions WHERE id='gc-session'",&[]).unwrap().rows,vec![vec![Some("terminated".into()),None]]);
+ assert_eq!(gc::admit(&runtime.database,plan(),||true).unwrap()["uncertain"],Value::Bool(false));
  c.batch("DELETE FROM knative_cleanup_operations WHERE workspace_id='gc-workspace'; DELETE FROM agent_trigger_operations WHERE task_id='gc-task'; DELETE FROM workspaces WHERE id='gc-workspace'; DELETE FROM users WHERE id='gc-user'").unwrap();
 }

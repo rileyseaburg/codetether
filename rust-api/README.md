@@ -3345,9 +3345,9 @@ automatic retries or name-based replacement deletion. Delete the Trigger and
 confirm absence before deleting the Service; persistent workspace volumes are
 outside this adapter. It does not remove finalizers or force deletion.
 
-The GC scheduler, durable deletion journal, and database eligibility checks are
-not yet wired to this primitive. The Python garbage collector remains until
-those parts are implemented and verified. No cluster resources are changed by
+The native journal and executor described below now use this primitive. The GC
+scheduler and interactive-session coordination remain unfinished, so the Python
+garbage collector remains until those parts are implemented and verified. No cluster resources are changed by
 the local tests.
 
 Migration 074 adds `knative_cleanup_operations`, retaining the tenant, workspace,
@@ -3361,14 +3361,13 @@ Native trigger admission takes the same workspace lock and rejects a session
 with unfinished cleanup. The journal advances in order from admitted, to trigger
 deletion, confirmed trigger absence, service deletion, and completion. An
 uncertain attempt keeps the admission block and cannot advance normally. No
-automatic uncertainty-clearing API is provided yet. A retry reads the persisted
+public uncertainty-clearing API is provided. A retry reads the persisted
 state rather than replacing resource identities. Journal records survive
 session/workspace deletion so that cleanup evidence is not cascaded away.
 
-This journal is not yet connected to the deletion adapter or a running GC loop.
-The future executor must recheck eligibility immediately before external
-operations, enforce the block in other execution entry points, and reconcile
-uncertain attempts before the Python collector can be removed. The idle cutoff
+This journal is connected to the deletion adapter by the executor below, but
+not yet to a running GC loop. The remaining execution entry points and scheduler
+must be coordinated before the Python collector can be removed. The idle cutoff
 is supplied by trusted scheduler code; there is no public cleanup endpoint.
 
 The cleanup admission block now also covers native workspace task creation and
@@ -3380,3 +3379,22 @@ cleanup admission rejects running tasks, and its eventual executor must still
 recheck eligibility before deletion. This does not yet cover direct interactive
 session execution or every legacy Python entry point, so GC cutover remains
 unfinished.
+
+`postgres::knative_cleanup_execute::execute` performs one resource stage per
+call. It holds the authoritative workspace write lock and session share lock
+through bounded gateway I/O, and rechecks inactivity and unfinished work around
+requests. The committed journal transition to a deleting phase precedes I/O.
+The Trigger must be confirmed absent before the Service stage can begin.
+
+Restarted or uncertain deleting stages perform only GET requests. A pinned
+resource still present reports Pending and retains the block; a replacement UID
+is never deleted. Confirmed absence advances the journal and clears uncertainty.
+If a crash occurred before sending DELETE, a present resource therefore requires
+operator reconciliation rather than an automatic retry. Final Service absence,
+completed journal state, and clearing the session's worker metadata commit in
+one transaction. A lost final commit acknowledgement remains an unknown outcome
+that a subsequent call can inspect. Persistent volumes are never deleted.
+
+The executor is an internal building block, not a running scheduler or public
+endpoint. Direct interactive execution and legacy Python callers still need
+coordination before automatic cleanup is enabled.

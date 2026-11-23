@@ -171,5 +171,29 @@ pub fn remove(
         State::Pending
     })
 }
+/// Read-only recovery for an interrupted deletion. Presence never triggers a retry.
+pub fn inspect(
+    client: &LocalClient,
+    scope: &Scope<'_>,
+    resource: Resource,
+    expected_uid: &str,
+    mut authorize: impl FnMut() -> bool,
+) -> Result<State, Error> {
+    if !text_ok(expected_uid) {
+        return Err(Error::Invalid);
+    }
+    if !authorize() {
+        return Err(Error::Forbidden);
+    }
+    let found = read(client, scope, resource, expected_uid)?;
+    if !authorize() {
+        return Err(Error::Forbidden);
+    }
+    Ok(if found.is_none() {
+        State::Absent
+    } else {
+        State::Pending
+    })
+}
 #[cfg(test)]
 mod tests;

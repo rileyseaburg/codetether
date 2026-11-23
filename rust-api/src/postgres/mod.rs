@@ -731,3 +731,5 @@ pub mod workspace_message;
 pub mod session_worker_status;
 
 pub mod knative_cleanup;
+
+pub mod knative_cleanup_execute;

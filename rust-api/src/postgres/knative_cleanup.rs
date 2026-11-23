@@ -131,7 +131,7 @@ pub fn advance(config: &Config, s: Scope<'_>, from: Phase, to: Phase) -> Result<
     Ok(())
 }
 /// Uncertain attempts retain the session fence; reconciliation must verify the
-/// pinned resource state before a later implementation can clear this marker.
+/// pinned resource absence before the executor can clear this marker.
 pub fn mark_uncertain(config: &Config, s: Scope<'_>) -> Result<(), Error> {
     if !scope_valid(s) {
         return Err(Error::Invalid);
