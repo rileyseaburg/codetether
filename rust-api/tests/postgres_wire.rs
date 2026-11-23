@@ -2577,6 +2577,7 @@ fn exercise_conversation_runtime(
     exercise_forgejo_owner_progress(db, &runtime);
     exercise_forgejo_owner_scheduler(db, &runtime);
     exercise_forgejo_review_intake(db, &runtime);
+    exercise_github_review_intake(db, &runtime);
     exercise_forgejo_recovery_dispatch(db, &runtime);
     exercise_forgejo_recovery_scheduler(db, &runtime);
     exercise_forgejo_merge_runtime(db, &runtime);
@@ -16212,4 +16213,50 @@ fn github_mention_intake_is_atomic_and_deduplicated() {
         assert!(matches!(inbox::accept(&config,&other,&event,"codetether",&mentions,|_|Ok(())),Err(Error::Forbidden)));
     }
     assert_eq!(c.query("SELECT context->>'body',context->>'fix_requested',model,consumed_at IS NULL FROM github_mention_inbox",&[]).unwrap().rows,vec![vec![Some("@codetether fix this".into()),Some("true".into()),Some("provider:model".into()),Some("t".into())]]);
+}
+
+fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>) {
+    use codetether_api::{http::{Request,Header}};
+    let mut c=db.connect();
+    let added=c.query("INSERT INTO users(id,email,password_hash,tenant_id,status,tasks_limit,concurrency_limit) VALUES('test','inbox@example.test','unused','t1','active',1000,1000) ON CONFLICT(id) DO NOTHING",&[]).unwrap().command=="INSERT 0 1";
+    let mut request=Request{method:"POST".into(),target:"/v1/webhooks/github".into(),trailers:vec![],headers:vec![
+        Header{name:"X-GitHub-Event".into(),value:"issue_comment".into()},
+        Header{name:"X-Hub-Signature-256".into(),value:"sha256=c1d99df0773fc359395c851c4ef8f1a1ee3602ee27cd8cb57a5275af78296898".into()},
+    ],body:br#"{"action":"created","installation":{"id":7},"repository":{"full_name":"owner/repo"},"issue":{"number":42},"comment":{"id":123,"body":"@codetether fix this","user":{"login":"alice"}}}"#.to_vec()};
+    let directory=db.dir.join("github-intake-http");std::fs::create_dir(&directory).unwrap();
+    let secret_path=directory.join("secret");let token_path=directory.join("token");let config_path=directory.join("config.json");
+    std::fs::write(&secret_path,"synthetic-webhook-secret\n").unwrap();
+    std::fs::write(&token_path,"synthetic-test-credential\n").unwrap();
+    let source=format!(r#"{{"app_slug":"codetether","signing_secret_file":"{}","service_token_file":"{}","repositories":[{{"installation_id":7,"tenant_id":"t1","repository":"owner/repo","workspace_id":"w1","worker":"safe-reviewer","model":"provider:model"}}]}}"#,secret_path.display(),token_path.display());
+    std::fs::write(&config_path,&source).unwrap();
+    let config=codetether_api::github::webhook_config::Config::load(&config_path).unwrap();
+    let response=codetether_api::postgres::github_webhook::handle(runtime,&request,&config);
+    assert_eq!(response.status,200);
+    assert!(String::from_utf8(response.body).unwrap().contains("\"accepted\":true"));
+    let duplicate=codetether_api::postgres::github_webhook::handle(runtime,&request,&config);
+    assert!(String::from_utf8(duplicate.body).unwrap().contains("\"duplicate\":true"));
+    assert_eq!(c.query("SELECT count(*)::text FROM github_mention_inbox WHERE tenant_id='t1'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    std::fs::write(&config_path,source.replace("\"installation_id\":7","\"installation_id\":8")).unwrap();
+    let wrong=codetether_api::github::webhook_config::Config::load(&config_path).unwrap();
+    assert_eq!(codetether_api::postgres::github_webhook::handle(runtime,&request,&wrong).status,403);
+    std::fs::write(&config_path,source.replace("\"workspace_id\":\"w1\"","\"workspace_id\":\"w2\"")).unwrap();
+    let wrong=codetether_api::github::webhook_config::Config::load(&config_path).unwrap();
+    assert_eq!(codetether_api::postgres::github_webhook::handle(runtime,&request,&wrong).status,403);
+    std::fs::write(&secret_path,"rotated-secret").unwrap();
+    assert_eq!(codetether_api::postgres::github_webhook::handle(runtime,&request,&config).status,401);
+    std::fs::write(&secret_path,"synthetic-webhook-secret").unwrap();
+    std::fs::write(&token_path,"").unwrap();
+    assert_eq!(codetether_api::postgres::github_webhook::handle(runtime,&request,&config).status,503);
+    std::fs::write(&token_path,"revoked").unwrap();
+    assert_eq!(codetether_api::postgres::github_webhook::handle(runtime,&request,&config).status,403);
+    std::fs::write(&token_path,"synthetic-test-credential").unwrap();
+    std::fs::write(&config_path,source.replace("owner/repo","other/repo")).unwrap();
+    let config=codetether_api::github::webhook_config::Config::load(&config_path).unwrap();
+    assert_eq!(codetether_api::postgres::github_webhook::handle(runtime,&request,&config).status,403);
+    request.method="GET".into();
+    let now=codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
+    assert_eq!(runtime.handle(&request,&now).unwrap().status,405);
+    std::fs::remove_dir_all(directory).unwrap();
+    c.batch("DELETE FROM github_mention_inbox WHERE tenant_id='t1'").unwrap();
+    if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
 }

@@ -2489,19 +2489,18 @@ headers cannot create a different deduplication key. The event header is a hint,
 not an authenticated authorization claim.
 
 Protocol reference: [GitHub webhook validation](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries).
-The native HTTP route is **not enabled** by this change. Installation/repository
-binding, durable admission, installation token acquisition, mention dispatch, and
-result comments remain migration work. Keep the existing Python integration until
-those replacements are usable; envelope validation alone is not delivery acceptance.
+The native HTTP route supports durable intake as configured below. Installation
+token acquisition, task dispatch, and result comments remain migration work.
+Envelope validation alone is not delivery acceptance.
 
 GitHub mention normalization is also available in `github::mention` and
 `github::payload`. It covers the five existing mention event families, bot alias
 boundaries, explicit fix/assignment/retry language, self-authored event exclusion,
 new mentions on edits, review-change requests, and inline review context. A parsed
 context is not permission to execute: the caller still needs configured installation
-and repository ownership checks and durable task admission. These modules are not
-yet attached to the HTTP route; Python mention helpers remain in use until that
-cutover.
+and repository ownership checks and durable task admission. The native HTTP route
+uses these modules; the remaining Python execution integration still uses its
+Python mention helpers.
 
 GitHub mention intake now has a native transactional inbox (migration 104,
 `postgres::github_inbox`). Operator-provided installation/repository bindings are
@@ -2510,5 +2509,37 @@ configured tenant. The runtime wrapper revalidates the service identity and
 workspace write grant before commit. Receipts retain immutable routing and parsed
 context; exact replay is a no-op, while changed routing on replay is a conflict.
 Authorization failure rolls the transaction back, and uncertain commits are
-reported as such. HTTP configuration/wiring and inbox consumption into execution
-remain unfinished; this change does not advertise a functioning GitHub endpoint.
+reported as such. Inbox consumption into execution remains unfinished.
+
+### Configure native GitHub webhook intake
+
+`POST /v1/webhooks/github` now supports durable mention intake. Set
+`CODETETHER_GITHUB_WEBHOOK_FILE` to an operator-owned JSON configuration:
+
+```json
+{
+  "app_slug": "codetether",
+  "signing_secret_file": "/run/secrets/github-webhook",
+  "service_token_file": "/run/secrets/github-intake-service",
+  "repositories": [{
+    "installation_id": 12345,
+    "tenant_id": "your-tenant",
+    "repository": "owner/repo",
+    "workspace_id": "your-workspace",
+    "worker": "your-worker",
+    "model": "provider:model"
+  }]
+}
+```
+
+The service token is a CodeTether identity with write access to the configured
+workspace, not a GitHub installation token. Secret and token files are reloaded
+for each request. Paths must be absolute; unknown fields, invalid installation
+IDs, and ambiguous repository bindings are rejected. Missing configuration
+returns 503. Valid signed pings and non-actionable events return an explicit
+non-accepted response. Actionable mentions require exact installation/repository
+matches and fresh service/workspace authorization before durable acknowledgement.
+A replay returns `duplicate: true`; a changed pinned routing configuration returns
+409. Successful intake means queued only: inbox consumption, GitHub installation
+tokens, execution, and result publication still need implementation. Do not switch
+a working GitHub automation over expecting full task execution yet.
