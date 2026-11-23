@@ -9442,3 +9442,36 @@ methods. Those live monitoring paths are now implemented by the native API.
 The legacy history archive and JSON/CSV export routes remain temporarily for
 migration, along with unrelated bridge and voice functionality. This is not a
 full application cutover or completion of the Python-to-Rust migration.
+
+### Native monitoring export utility
+
+`codetether-export-monitor` exports a tenant's PostgreSQL monitoring history
+without Python. It writes one consistent snapshot of messages, statistics, and
+counts, fetching only 16 records at a time. New concurrent messages are excluded
+from that snapshot. JSON retains the legacy export envelope; CSV retains its
+seven columns and correctly escapes quotes, commas, and line breaks in every
+field. Null CSV values are empty fields.
+
+```sh
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline \
+  --bin codetether-export-monitor -- TENANT monitoring.json
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline \
+  --bin codetether-export-monitor -- TENANT monitoring.csv --csv --limit 10000
+```
+
+All messages are exported by default, newest timestamp first. `--limit` is
+optional and must be positive. The command uses `DATABASE_URL` or
+`A2A_DATABASE_URL` with the existing native transport. It is a privileged
+operator utility: the supplied tenant is an explicit operator selection.
+
+Output is staged in a private file in the destination directory, flushed to
+disk, then published using a new hard link. Existing destinations are never
+replaced, including ones created concurrently. Failed exports do not publish a
+partial destination. Individual JSON records above 1,000,000 bytes fail explicitly; no records are
+silently truncated. The reusable exporter
+checks its authorization callback before batches, records, and completion.
+
+This is the snapshot/export foundation and CLI. The large-download HTTP
+transport and removal of the old Python export routes remain separate work.
+Large JSON exports must be split into bounded message arrays before using the
+current bounded import utility.

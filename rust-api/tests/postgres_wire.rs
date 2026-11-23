@@ -21391,3 +21391,33 @@ fn a2a_completion_monitoring_is_fenced_and_atomic() {
     assert_eq!(c.query("SELECT count(*)::text FROM monitor_messages WHERE metadata->>'task_id' IN ('null-result','other-source')",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     assert_eq!(c.query("SELECT count(*)::text FROM monitor_events",&[]).unwrap().rows,vec![vec![Some("4".into())]]);
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated monitor export"]
+fn monitor_export_is_snapshot_consistent_and_published_atomically() {
+    use codetether_api::{json::{self,Value},postgres::{usage,monitor_export::{self,Format},execution_claim::Error}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name) VALUES ('export-owner','export-owner'),('export-other','export-other'); INSERT INTO monitor_messages(id,tenant_id,type,agent_name,content,timestamp) SELECT 'export-'||i,'export-owner','text','Agent','value-'||i,'2026-01-01'::timestamptz+make_interval(secs=>i) FROM generate_series(1,32) i; INSERT INTO monitor_messages(id,tenant_id,type,agent_name,content) VALUES ('export-foreign','export-other','text','Other','foreign-only')").unwrap();
+    let mut checks=0;let mut bytes=Vec::new();
+    let receipt=monitor_export::write(&config,"export-owner",Format::Json,None,&mut bytes,|_|{
+        checks+=1;if checks==2{c.batch("INSERT INTO monitor_messages(id,tenant_id,type,agent_name,content) VALUES ('export-late','export-owner','text','Late','late-only')").unwrap();}Ok(())
+    }).unwrap();assert_eq!(receipt.messages,32);assert_eq!(receipt.total,32);
+    let output=String::from_utf8(bytes).unwrap();assert!(!output.contains("foreign-only"));assert!(!output.contains("late-only"));
+    let Value::Object(export)=json::parse(&output).unwrap()else{panic!()};assert_eq!(export["message_count"],Value::from(32_i64));let Value::Array(messages)=&export["messages"]else{panic!()};assert_eq!(messages.len(),32);let Value::Object(first)=&messages[0]else{panic!()};assert_eq!(first["id"],Value::String("export-32".into()));assert!(!first.contains_key("tenant_id"));
+    c.query("UPDATE monitor_messages SET agent_name=$1,content=$2 WHERE id='export-late'",&[Some("Agent \"Quoted\""),Some("comma, quote\"\nnewline")]).unwrap();
+    let mut csv=Vec::new();let receipt=monitor_export::write(&config,"export-owner",Format::Csv,Some(1),&mut csv,|_|Ok(())).unwrap();assert_eq!(receipt.messages,1);assert_eq!(receipt.total,33);
+    let csv=String::from_utf8(csv).unwrap();assert!(csv.starts_with("Timestamp,Type,Agent,Content,Response Time,Tokens,Error\r\n"));assert!(csv.contains("\"Agent \"\"Quoted\"\"\""));assert!(csv.contains("\"comma, quote\"\"\nnewline\""));
+    let mut partial=Vec::new();let mut checks=0;assert!(matches!(monitor_export::write(&config,"export-owner",Format::Json,None,&mut partial,|_|{checks+=1;if checks==4{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    let dir=directory("monitor-export");let destination=dir.join("export.json");
+    let usage::Endpoint::Tcp(address)=db.endpoint()else{panic!()};let url=format!("postgresql://postgres@{address}/postgres?sslmode=disable");
+    let run=|tenant:&str,path:&std::path::Path|Command::new(env!("CARGO_BIN_EXE_codetether-export-monitor")).arg(tenant).arg(path).env("DATABASE_URL",&url).output().unwrap();
+    let result=run("export-owner",&destination);assert!(result.status.success(),"{}",String::from_utf8_lossy(&result.stderr));assert!(!String::from_utf8_lossy(&result.stdout).contains("Quoted"));
+    let saved=fs::read(&destination).unwrap();assert_eq!(fs::metadata(&destination).unwrap().permissions().mode()&0o777,0o600);
+    assert!(!run("export-owner",&destination).status.success());assert_eq!(fs::read(&destination).unwrap(),saved);
+    let absent=dir.join("absent.json");assert!(!run("absent",&absent).status.success());assert!(!absent.exists());assert_eq!(fs::read_dir(&dir).unwrap().count(),1);
+    c.batch("UPDATE monitor_messages SET content=repeat('x',1100000) WHERE id='export-1'").unwrap();
+    let failed=dir.join("failed.json");assert!(!run("export-owner",&failed).status.success());assert!(!failed.exists());assert_eq!(fs::read_dir(&dir).unwrap().count(),1);
+    fs::remove_dir_all(dir).unwrap();
+}
