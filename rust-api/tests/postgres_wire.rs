@@ -19447,6 +19447,7 @@ fn tenant_provisioning_journals_imports_and_recovers_database_failures() {
     exercise_signup_intake(&db,&config);
     exercise_signup_admission(&db,&config);
     exercise_signup_http(&db,&config);
+    exercise_tenant_dns(&db,&config);
 }
 
 fn exercise_tenant_signup(db:&Database,config:&codetether_api::postgres::usage::Config) {
@@ -19705,4 +19706,61 @@ fn exercise_signup_admission(db:&Database,config:&codetether_api::postgres::usag
     assert_eq!(signup_admission::admit(config,3),Err(Error::OutcomeUnknown));
     c.batch("DROP TRIGGER reject_signup_quota ON signup_admission; DROP FUNCTION reject_signup_quota()").unwrap();
     assert_eq!(c.query("SELECT count(*) FROM signup_admission",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+}
+
+fn exercise_tenant_dns(db:&Database,database:&codetether_api::postgres::usage::Config) {
+    use codetether_api::{cloudflare::Config,http::{self,client::LocalClient},json::Value,postgres::{tenant_dns,execution_claim::Error}};
+    use std::{io::BufReader,net::TcpListener};
+    let config=Config::new("zone".into(),"account".into(),"tunnel".into(),"example.test".into(),"https://ingress.local".into(),false).unwrap();
+    let listener=TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
+    let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(3)).unwrap();
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name,plan) VALUES('dns-owned','dns-owned.example.test','free'),('dns-unknown','dns-unknown.example.test','free'),('dns-blocked','dns-blocked.example.test','free')").unwrap();
+    let record=|id:&str|format!(r#"{{"id":"record-{id}","type":"CNAME","name":"{id}.example.test","content":"example.test","comment":"Tenant: {id}","proxied":true}}"#);
+    let added=|id:&str|format!(r#"{{"config":{{"ingress":[{{"hostname":"{id}.example.test","service":"https://ingress.local","originRequest":{{"noTLSVerify":false}}}},{{"service":"http_status:404"}}]}}}}"#);
+    let tunnel="/client/v4/accounts/account/cfd_tunnel/tunnel/configurations";
+    let empty=r#"{"config":{"ingress":[{"service":"http_status:404"}]}}"#;
+    let list=|id:&str|format!("/client/v4/zones/zone/dns_records?name={id}.example.test&type=CNAME&per_page=2");
+    let steps=vec![
+        ("GET",list("dns-owned"),Some("[]".into())),
+        ("POST","/client/v4/zones/zone/dns_records".into(),Some(record("dns-owned"))),
+        ("GET",tunnel.into(),Some(empty.into())),
+        ("PUT",tunnel.into(),Some(added("dns-owned"))),
+        ("GET",list("dns-unknown"),Some("[]".into())),
+        ("POST","/client/v4/zones/zone/dns_records".into(),None),
+        ("GET",list("dns-unknown"),Some("[]".into())),
+        ("GET",tunnel.into(),Some(empty.into())),
+        ("GET",list("dns-unknown"),Some("[]".into())),
+        ("GET",list("dns-unknown"),Some(format!("[{}]",record("dns-unknown")))),
+        ("GET",tunnel.into(),Some(added("dns-unknown"))),
+        ("GET",list("dns-unknown"),Some(format!("[{}]",record("dns-unknown")))),
+    ];
+    let server=std::thread::spawn(move||{
+        for (method,path,response) in steps {
+            let deadline=Instant::now()+Duration::from_secs(20);
+            let mut stream=loop{match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline,"missing {method} {path}");std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let request=http::read_request(&mut BufReader::new(&mut stream)).unwrap();assert_eq!(request.method,method);assert_eq!(request.target,path);
+            if let Some(result)=response {let body=format!(r#"{{"success":true,"result":{result}}}"#);write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();}
+        }
+        std::thread::sleep(Duration::from_millis(20));assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+    });
+    assert_eq!(tenant_dns::setup(database,&config,&client,"dns-owned","dns-owned",||false),Err(Error::Forbidden));
+    c.batch("CREATE FUNCTION reject_dns_admission() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected dns admission failure'; END $$; CREATE CONSTRAINT TRIGGER reject_dns_admission AFTER INSERT ON tenant_dns_operations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_dns_admission()").unwrap();
+    assert_eq!(tenant_dns::setup(database,&config,&client,"dns-owned","dns-owned",||true),Err(Error::OutcomeUnknown));
+    c.batch("DROP TRIGGER reject_dns_admission ON tenant_dns_operations; DROP FUNCTION reject_dns_admission()").unwrap();
+    std::thread::scope(|scope|{
+        let a=scope.spawn(||tenant_dns::setup(database,&config,&client,"dns-owned","dns-owned",||true).unwrap());
+        let b=scope.spawn(||tenant_dns::setup(database,&config,&client,"dns-owned","dns-owned",||true).unwrap());
+        let a=a.join().unwrap();let b=b.join().unwrap();assert_eq!(a,b);assert_eq!(a["phase"],Value::String("confirmed".into()));
+    });
+    let changed=Config::new("zone".into(),"account".into(),"tunnel".into(),"example.test".into(),"https://changed.local".into(),false).unwrap();
+    assert_eq!(tenant_dns::setup(database,&changed,&client,"dns-owned","dns-owned",||true),Err(Error::Conflict));
+    assert_eq!(tenant_dns::setup(database,&config,&client,"dns-unknown","dns-unknown",||true),Err(Error::OutcomeUnknown));
+    assert_eq!(tenant_dns::setup(database,&config,&client,"dns-unknown","dns-unknown",||true),Err(Error::OutcomeUnknown));
+    assert_eq!(tenant_dns::setup(database,&config,&client,"dns-blocked","dns-blocked",||true),Err(Error::OutcomeUnknown));
+    assert_eq!(c.query("SELECT count(*) FROM tenant_dns_operations WHERE tenant_id='dns-blocked'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    assert_eq!(tenant_dns::setup(database,&config,&client,"dns-unknown","dns-unknown",||true).unwrap()["phase"],Value::String("confirmed".into()));
+    server.join().unwrap();
+    c.batch("DELETE FROM tenant_dns_operations WHERE tenant_id LIKE 'dns-%'; DELETE FROM tenants WHERE id LIKE 'dns-%'").unwrap();
 }

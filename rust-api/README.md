@@ -6463,3 +6463,31 @@ Validation covers configuration rejection, disabled routing through the real
 application host, configured signup with mock OPA/Vault/Keycloak, CORS preflight,
 policy denial, shared quota concurrency, expiry, and commit failure. This does
 not complete DNS/instance provisioning or the deployment switch from Python.
+
+### Recoverable tenant DNS setup
+
+`cloudflare::inspect` reads the tenant-tagged CNAME, validates the exact expected
+tunnel rule, and rereads DNS to detect a change during inspection. It reports
+complete or partial state without modifying either resource. Foreign ownership,
+conflicting routes, malformed tunnel configuration, and revoked permission fail
+inspection. These separate reads do not constitute an atomic provider snapshot.
+
+`postgres::tenant_dns::setup` journals the exact zone/account/tunnel, hostname,
+service, and TLS settings in migration 131's `tenant_dns_operations` table before
+network writes. A dedicated PostgreSQL connection holds a session advisory lock
+for the shared account/tunnel across reservation, remote work, and receipt
+recording. Every writer to that tunnel must use the same coordination convention
+and database; it cannot fence external Cloudflare writers.
+
+An initial confirmed reservation runs setup once. Replays of unresolved work only
+inspect: complete matching state records confirmation, while absent or partial
+state remains an unknown outcome. Unresolved work blocks new operations on that
+shared tunnel to avoid overwriting a potentially pending configuration write.
+Confirmed identical operations return their retained receipt; changed intent
+conflicts. This is operation recovery, not continuous drift monitoring.
+
+Cloudflare transport tests cover read-only inspection, and the focused PostgreSQL
+provisioning test covers concurrent identical setup, failed reservation commits,
+unknown writes, partial recovery, shared-tunnel blocking, and eventual read-only
+confirmation. The signup route still needs optional DNS configuration and a call
+to this stage before it can advertise a tenant URL. No live DNS was changed.

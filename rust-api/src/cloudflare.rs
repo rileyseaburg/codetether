@@ -190,17 +190,14 @@ fn find(
         _ => Err(Error::Unknown),
     }
 }
-fn tunnel(
+fn routing(
     config: &Config,
-    client: &LocalClient,
+    result: &Value,
     hostname: &str,
-    remove: bool,
-    authorize: &mut impl FnMut() -> bool,
-) -> Result<(), Error> {
-    let result = request(client, "GET", &config.tunnel_path(), None, authorize)?;
-    let current = object(&result)?.get("config").ok_or(Error::Unknown)?;
+) -> Result<(Object, Vec<Value>, Option<usize>), Error> {
+    let current = object(result)?.get("config").ok_or(Error::Unknown)?;
     let mut current = object(current)?.clone();
-    let Some(Value::Array(mut ingress)) = current.remove("ingress") else {
+    let Some(Value::Array(ingress)) = current.remove("ingress") else {
         return Err(Error::Unknown);
     };
     // A valid remotely managed tunnel ends in a catch-all. Never manufacture one
@@ -232,10 +229,23 @@ fn tunnel(
     if matches.len() > 1 {
         return Err(Error::Conflict);
     }
-    if let Some(&i) = matches.first() {
-        if ingress[i] != expected {
-            return Err(Error::Conflict);
-        }
+    let index = matches.first().copied();
+    if index.is_some_and(|i| ingress[i] != expected) {
+        return Err(Error::Conflict);
+    }
+    Ok((current, ingress, index))
+}
+fn tunnel(
+    config: &Config,
+    client: &LocalClient,
+    hostname: &str,
+    remove: bool,
+    authorize: &mut impl FnMut() -> bool,
+) -> Result<(), Error> {
+    let result = request(client, "GET", &config.tunnel_path(), None, authorize)?;
+    let (mut current, mut ingress, index) = routing(config, &result, hostname)?;
+    let expected = config.rule(hostname);
+    if let Some(i) = index {
         if !remove {
             return Ok(());
         }
@@ -338,4 +348,70 @@ pub fn remove(
         }
     }
     Ok(())
+}
+
+/// Read-only evidence for durable provisioning recovery. This is not an atomic
+/// provider snapshot; callers must serialize all writers to the shared tunnel.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Observation {
+    pub hostname: String,
+    pub dns_record_id: Option<String>,
+    pub ingress_configured: bool,
+}
+impl Observation {
+    pub fn complete(&self) -> bool {
+        self.dns_record_id.is_some() && self.ingress_configured
+    }
+}
+/// Inspect exact tenant ownership and ingress intent without creating, updating,
+/// or deleting anything. Missing pieces are reported as partial, never repaired.
+pub fn inspect(
+    config: &Config,
+    client: &LocalClient,
+    subdomain: &str,
+    tenant: &str,
+    mut authorize: impl FnMut() -> bool,
+) -> Result<Observation, Error> {
+    let hostname = config.hostname(subdomain, tenant)?;
+    let first = find(config, client, &hostname, tenant, &mut authorize)?;
+    if !authorize() {
+        return Err(Error::Forbidden);
+    }
+    let result = request(client, "GET", &config.tunnel_path(), None, &mut authorize)?;
+    if !authorize() {
+        return Err(Error::Forbidden);
+    }
+    let (_, _, index) = routing(config, &result, &hostname)?;
+    let last = find(config, client, &hostname, tenant, &mut authorize)?;
+    if !authorize() {
+        return Err(Error::Forbidden);
+    }
+    if first != last {
+        return Err(Error::Conflict);
+    }
+    Ok(Observation {
+        hostname,
+        dns_record_id: last,
+        ingress_configured: index.is_some(),
+    })
+}
+
+impl Config {
+    pub(crate) fn coordination_key(&self) -> String {
+        format!("{}/{}", self.account, self.tunnel)
+    }
+    pub(crate) fn intent(&self, subdomain: &str, tenant: &str) -> Result<Object, Error> {
+        Ok(Object::from([
+            ("zone".into(), Value::String(self.zone.clone())),
+            ("account".into(), Value::String(self.account.clone())),
+            ("tunnel".into(), Value::String(self.tunnel.clone())),
+            ("domain".into(), Value::String(self.domain.clone())),
+            (
+                "hostname".into(),
+                Value::String(self.hostname(subdomain, tenant)?),
+            ),
+            ("service".into(), Value::String(self.service.clone())),
+            ("no_tls_verify".into(), Value::Bool(self.no_tls_verify)),
+        ]))
+    }
 }

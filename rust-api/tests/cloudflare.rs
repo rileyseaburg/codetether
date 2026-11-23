@@ -283,3 +283,83 @@ fn malformed_tunnel_configuration_never_gets_overwritten() {
         .is_err()
     );
 }
+
+#[test]
+fn inspection_reports_complete_and_partial_without_writes() {
+    for (dns, tunnel, complete) in [
+        (true, true, true),
+        (true, false, false),
+        (false, true, false),
+        (false, false, false),
+    ] {
+        let records = if dns {
+            format!("[{RECORD}]")
+        } else {
+            "[]".into()
+        };
+        let (client, server) = gateway(vec![
+            step("GET", LIST, None, &records),
+            step(
+                "GET",
+                TUNNEL,
+                None,
+                &cfg(if tunnel { ADDED } else { INITIAL }),
+            ),
+            step("GET", LIST, None, &records),
+        ]);
+        let observed = cloudflare::inspect(&config(), &client, "tenant", "owner", || true).unwrap();
+        assert_eq!(observed.complete(), complete);
+        assert_eq!(observed.ingress_configured, tunnel);
+        assert_eq!(observed.dns_record_id.as_deref(), dns.then_some("record1"));
+        assert_eq!(observed.hostname, "tenant.example.com");
+        server.join().unwrap();
+    }
+}
+#[test]
+fn inspection_rejects_changed_or_foreign_resources_and_revocation() {
+    let (client, server) = gateway(vec![
+        step("GET", LIST, None, &format!("[{RECORD}]")),
+        step("GET", TUNNEL, None, &cfg(ADDED)),
+        step("GET", LIST, None, "[]"),
+    ]);
+    assert_eq!(
+        cloudflare::inspect(&config(), &client, "tenant", "owner", || true),
+        Err(Error::Conflict)
+    );
+    server.join().unwrap();
+    let (client, server) = gateway(vec![step(
+        "GET",
+        LIST,
+        None,
+        &format!("[{}]", RECORD.replace("owner", "other")),
+    )]);
+    assert_eq!(
+        cloudflare::inspect(&config(), &client, "tenant", "owner", || true),
+        Err(Error::Conflict)
+    );
+    server.join().unwrap();
+    let (client, server) = gateway(vec![
+        step("GET", LIST, None, &format!("[{RECORD}]")),
+        step(
+            "GET",
+            TUNNEL,
+            None,
+            &cfg(&ADDED.replace("https://ingress.local:443", "https://foreign.local")),
+        ),
+    ]);
+    assert_eq!(
+        cloudflare::inspect(&config(), &client, "tenant", "owner", || true),
+        Err(Error::Conflict)
+    );
+    server.join().unwrap();
+    let (client, server) = gateway(vec![step("GET", LIST, None, &format!("[{RECORD}]"))]);
+    let mut checks = 0;
+    assert_eq!(
+        cloudflare::inspect(&config(), &client, "tenant", "owner", || {
+            checks += 1;
+            checks == 1
+        }),
+        Err(Error::Forbidden)
+    );
+    server.join().unwrap();
+}
