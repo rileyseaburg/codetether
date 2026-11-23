@@ -23,6 +23,7 @@ struct Service {
 }
 #[derive(Default)]
 pub struct Services {
+    funnel: Option<super::funnel_worker::Worker>,
     cron_reconcile: BTreeMap<String, super::cron_reconcile_worker::Worker>,
     cronjobs: BTreeMap<String, super::cronjob_worker::Worker>,
     cron: BTreeMap<String, super::cron_worker::Worker>,
@@ -36,6 +37,14 @@ pub struct Status {
     pub delivery: Delivery,
 }
 impl Services {
+    pub fn funnel_status(&self) -> Result<Option<super::funnel_worker::Status>,Error> {
+        self.funnel.as_ref().map(|w|w.status()).transpose()
+    }
+    pub fn stop_funnel(&mut self) -> Result<Option<super::funnel_worker::Status>,Error> {
+        let Some(mut worker)=self.funnel.take() else {return Ok(None);};
+        worker.shutdown()?;worker.status().map(Some)
+    }
+
     pub(super) fn tracked_workspaces(&self) -> Vec<String> {
         self.cron.keys().chain(self.entries.keys()).cloned().collect()
     }
@@ -164,6 +173,7 @@ impl Services {
     }
     pub fn shutdown(&mut self) -> Result<(), Error> {
         let mut failed = false;
+        if let Some(mut worker)=self.funnel.take() {failed |= worker.shutdown().is_err();}
         for (_, mut worker) in std::mem::take(&mut self.cron_reconcile) { failed |= worker.shutdown().is_err(); }
         for (_, mut worker) in std::mem::take(&mut self.cronjobs) {
             failed |= worker.shutdown().is_err();
@@ -193,6 +203,19 @@ impl Services {
 // Worker::drop joins threads when the runtime-owned services are dropped.
 
 impl<A> Runtime<A> {
+    pub fn start_funnel_worker<I,F>(&mut self,identity:Arc<I>,options:super::funnel_worker::Options,fetch:F)->Result<(),Error>
+    where I:IdentityVerifier+Send+Sync+'static,F:FnMut()->Result<super::funnel_snapshot::Report,Error>+Send+'static {
+        options.validate()?;
+        if self.loops.funnel.is_some(){return Err(Error::Conflict);}
+        let context=Runtime {
+            execution_publisher:self.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),
+            database:self.database.clone(),opa:self.opa.clone(),roles:self.roles.clone(),workers:self.workers.clone(),routing:self.routing.clone(),
+            local_bearer:None,local_runtime:None,
+        };
+        self.loops.funnel=Some(super::funnel_worker::Worker::start(context,identity,options,fetch)?);
+        Ok(())
+    }
+
     /// Own one live-authorized cluster reconciliation worker per tenant.
     pub fn start_cron_reconcile_worker<I, C>(&mut self, identity: Arc<I>, options: super::cron_reconcile_worker::Options, cluster: C) -> Result<(), Error>
     where I: IdentityVerifier + Send + Sync + 'static, C: crate::cron::Cluster + Send + 'static {

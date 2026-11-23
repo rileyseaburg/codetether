@@ -600,3 +600,5 @@ pub mod conversion_delivery;
 pub mod conversion_retry;
 
 pub mod funnel_snapshot;
+
+pub mod funnel_worker;

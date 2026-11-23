@@ -9205,6 +9205,38 @@ fn exercise_funnel_state<A: codetether_api::postgres::conversation_runtime::Auth
     assert_eq!(conn.query("SELECT count(*)::text FROM funnel_state_snapshots",&[]).unwrap().rows[0][0].as_deref(),Some("100"));
     assert_eq!(conn.query("SELECT id FROM funnel_state_snapshots WHERE id='snapshot-old-003'",&[]).unwrap().rows.len(),1);
     conn.batch("DROP TRIGGER reject_snapshot_commit ON funnel_state_snapshots; DROP FUNCTION reject_snapshot_commit(); DELETE FROM funnel_state_snapshots WHERE id LIKE 'snapshot-%'").unwrap();
+    use std::sync::{Arc,atomic::{AtomicBool,AtomicUsize,Ordering}};
+    use codetether_api::postgres::{conversation_runtime::Runtime,funnel_worker::Options};
+    struct Live(Arc<AtomicBool>);
+    impl IdentityVerifier for Live {fn verify(&self)->Result<Object,AccessError>{let role=if self.0.load(Ordering::SeqCst){"admin"}else{"viewer"};let Value::Object(v)=json::parse(&format!(r#"{{"user_id":"snapshot-service","tenant_id":"t1","roles":["{role}"],"auth_source":"keycloak","scopes":[]}}"#)).unwrap()else{panic!()};Ok(v)}}
+    let mut worker_runtime=Runtime{execution_publisher:runtime.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:runtime.database.clone(),opa:runtime.opa.clone(),roles:runtime.roles.clone(),workers:runtime.workers.clone(),routing:runtime.routing.clone(),local_bearer:None,local_runtime:None};
+    let live=Arc::new(AtomicBool::new(true));let identity=Arc::new(Live(live.clone()));
+    let report=||Report::parse(br#"{"funnelBrain":{},"adBrain":{}}"#);
+    let options=||Options{interval:Duration::from_secs(3600),initial_delay:Duration::ZERO};
+    let revoked=live.clone();
+    worker_runtime.start_funnel_worker(identity.clone(),options(),move||{revoked.store(false,Ordering::SeqCst);report()}).unwrap();
+    for _ in 0..500{if worker_runtime.loops.funnel_status().unwrap().unwrap().halted.is_some(){break;}std::thread::sleep(Duration::from_millis(10));}
+    let stopped=worker_runtime.loops.stop_funnel().unwrap().unwrap();
+    assert_eq!(stopped.halted,Some(Error::Forbidden));assert_eq!(stopped.saved,0);
+    assert!(conn.query("SELECT id FROM funnel_state_snapshots",&[]).unwrap().rows.is_empty());
+    assert_eq!(worker_runtime.start_funnel_worker(identity.clone(),options(),report),Err(Error::Forbidden));
+    live.store(true,Ordering::SeqCst);
+    let calls=Arc::new(AtomicUsize::new(0));let fetched=calls.clone();
+    worker_runtime.start_funnel_worker(identity.clone(),options(),move||{fetched.fetch_add(1,Ordering::SeqCst);report()}).unwrap();
+    assert_eq!(worker_runtime.start_funnel_worker(identity.clone(),options(),report),Err(Error::Conflict));
+    for _ in 0..500{if worker_runtime.loops.funnel_status().unwrap().unwrap().saved==1{break;}std::thread::sleep(Duration::from_millis(10));}
+    let began=std::time::Instant::now();let stopped=worker_runtime.loops.stop_funnel().unwrap().unwrap();assert!(began.elapsed()<Duration::from_secs(1));assert_eq!(stopped.saved,1);assert_eq!(calls.load(Ordering::SeqCst),1);
+    let saved=stopped.last_snapshot.unwrap();assert_eq!(conn.query("SELECT id FROM funnel_state_snapshots WHERE id=$1",&[Some(&saved)]).unwrap().rows.len(),1);
+    worker_runtime.start_funnel_worker(identity,Options{interval:Duration::from_secs(3600),initial_delay:Duration::from_secs(3600)},||panic!("initial delay must be interruptible")).unwrap();
+    let began=std::time::Instant::now();worker_runtime.loops.shutdown().unwrap();assert!(began.elapsed()<Duration::from_secs(1));
+    conn.query("DELETE FROM funnel_state_snapshots WHERE id=$1",&[Some(&saved)]).unwrap();
+    conn.batch("CREATE FUNCTION reject_worker_snapshot() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test snapshot worker commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_worker_snapshot AFTER INSERT ON funnel_state_snapshots DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_worker_snapshot();").unwrap();
+    worker_runtime.start_funnel_worker(Arc::new(Live(live)),options(),report).unwrap();
+    for _ in 0..500{if worker_runtime.loops.funnel_status().unwrap().unwrap().halted.is_some(){break;}std::thread::sleep(Duration::from_millis(10));}
+    let stopped=worker_runtime.loops.stop_funnel().unwrap().unwrap();assert_eq!(stopped.halted,Some(Error::OutcomeUnknown));assert!(stopped.uncertain_snapshot.is_some());assert_eq!(stopped.saved,0);
+    conn.batch("DROP TRIGGER reject_worker_snapshot ON funnel_state_snapshots; DROP FUNCTION reject_worker_snapshot();").unwrap();
+
+
 
 }
 

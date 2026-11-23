@@ -1708,3 +1708,12 @@ trusted timestamp. Insert and retention share a transaction and serialize writer
 the newest 100 snapshots survive, ordered by timestamp then ID, with null
 timestamps last. A failed commit is reported as uncertain rather than success.
 The Python periodic snapshot loop remains until the native worker is connected.
+
+`Runtime::start_funnel_worker` owns one global snapshot poller, using a live
+identity verifier and OPA `admin:access` before each fetch and again before each
+write. Fetch failures are counted and retried on the next interval; authorization
+failure or uncertain COMMIT stops the poller. Status retains the last saved ID and
+any uncertain snapshot ID for inspection. Shutdown interrupts both the initial
+delay and interval, then joins an in-flight operation. The fetch callback must
+return promptly; the local HTTP client provides bounded requests. This lifecycle
+is not yet enabled by executable startup, so the Python poller remains in place.
