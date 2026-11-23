@@ -3078,3 +3078,22 @@ There is no YAML parsing, cached-template fallback, or automatic retry. Response
 size is limited to 1 MiB and each JSON template to 512 KiB. This connects deployed
 Helm templates to the native renderer, but the durable agent-trigger orchestration
 and API cutover remain unfinished.
+
+Migration `071_agent_trigger_operations.sql` adds the durable journal for the
+remaining agent-trigger orchestration. Admission is composed with task creation
+in one transaction, verifies the user/workspace tenant binding, and records the
+first task/session IDs, request intent, and resolved plan. Replays return that
+original plan. Changed intent conflicts; a different scope cannot read or
+advance the record. The caller must authorize the exact scope before every
+journal operation and include relevant configuration in the intent.
+
+Stages advance in order: admitted, provisioning, provisioned, publishing, and
+published. Compare-and-set updates allow only one caller to claim a stage, and
+require the task to exist in the same tenant/workspace. Provisioned receipts
+require Service and Trigger UIDs; published receipts require a 2xx broker status.
+The caller records attempt stages before external I/O and verified receipt
+stages afterward. An unknown outcome halts advancement. A result can be finalized
+from published state, including recovery after a failed final database write,
+but must match the stored task/session IDs. This journal is tested against
+PostgreSQL; connecting it to the provisioning adapters and public trigger
+endpoint is still pending.

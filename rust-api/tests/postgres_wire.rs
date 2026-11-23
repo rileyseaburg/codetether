@@ -2353,6 +2353,7 @@ fn exercise_conversation_runtime(
     exercise_dispatch_reads(db,&runtime,now);
     exercise_dispatch_journal(db,&runtime,now);
     exercise_dispatch_post(db,&runtime,now);
+    exercise_agent_trigger_journal(db,&runtime);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -12561,4 +12562,51 @@ fn exercise_dispatch_post<A: Sync>(
         vec![vec![Some("4".into())]]
     );
     c.batch("DROP TRIGGER reject_dispatch_http_run ON task_runs; DROP FUNCTION reject_dispatch_http_run(); DELETE FROM dispatch_operations WHERE tenant_id='dispatch-http-tenant'; DELETE FROM task_runs WHERE tenant_id='dispatch-http-tenant'; DELETE FROM tasks WHERE tenant_id='dispatch-http-tenant'; DELETE FROM workers WHERE worker_id='dispatch-http-worker'; DELETE FROM users WHERE id='dispatch-http-user'; DELETE FROM tenants WHERE id='dispatch-http-tenant'").unwrap();
+}
+
+fn exercise_agent_trigger_journal<A>(db: &Database, runtime: &codetether_api::postgres::conversation_runtime::Runtime<A>) {
+    use codetether_api::{json::{Object,Value},postgres::{agent_trigger_operation::{self as journal,Scope,Plan,Phase},execution_claim::Error}};
+    let config=&runtime.database;
+    fn scope(key:&str)->Scope<'_>{Scope{tenant:"t1",user:"trigger-journal-user",workspace:"w1",key}}
+    let mut c=db.connect();
+    c.batch("INSERT INTO users(id,email,password_hash,tenant_id) VALUES('trigger-journal-user','trigger-journal@example.invalid','unused','t1')").unwrap();
+    let intent=Object::from([("prompt".into(),Value::String("Review changes".into()))]);
+    let plan=Object::from([("configmap_version".into(),Value::String("42".into()))]);
+    let admit=|c:&mut Session,key:&str,task:&str| journal::admit(c,Plan{scope:scope(key),task,session:"trigger-session",intent:&intent,plan:&plan});
+    assert!(admit(&mut c,"autocommit","trigger-autocommit").is_err());
+    c.batch("BEGIN").unwrap();
+    assert!(admit(&mut c,"rollback","trigger-rollback").unwrap().inserted);
+    c.batch("ROLLBACK").unwrap();
+    assert!(journal::inspect(config,scope("rollback")).unwrap().is_none());
+    c.batch("BEGIN").unwrap();
+    assert!(admit(&mut c,"key","trigger-journal-task").unwrap().inserted);
+    c.batch("INSERT INTO tasks(id,title,prompt,workspace_id,tenant_id,status) VALUES('trigger-journal-task','Trigger','Review changes','w1','t1','pending'); COMMIT").unwrap();
+    c.batch("BEGIN").unwrap();
+    let replay=admit(&mut c,"key","trigger-unused-task").unwrap();
+    assert!(!replay.inserted);assert_eq!(replay.record["task_id"],Value::String("trigger-journal-task".into()));
+    c.batch("ROLLBACK").unwrap();
+    let other=Scope{tenant:"t2",..scope("key")};
+    assert!(journal::inspect(config,other).unwrap().is_none());
+    assert_eq!(journal::advance(config,other,Phase::Admitted,Phase::Provisioning,&Object::new()),Err(Error::Conflict));
+    let results=std::thread::scope(|threads|{
+        let handles:Vec<_>=(0..2).map(|_|threads.spawn(||journal::advance(config,scope("key"),Phase::Admitted,Phase::Provisioning,&Object::new()))).collect();
+        handles.into_iter().map(|h|h.join().unwrap()).collect::<Vec<_>>()
+    });
+    assert_eq!(results.iter().filter(|r|r.is_ok()).count(),1);
+    assert_eq!(results.iter().filter(|r|**r==Err(Error::Conflict)).count(),1);
+    assert_eq!(journal::advance(config,scope("key"),Phase::Provisioning,Phase::Publishing,&Object::new()),Err(Error::Invalid));
+    let receipts=Object::from([("service_uid".into(),Value::String("service-uid".into())),("trigger_uid".into(),Value::String("trigger-uid".into()))]);
+    journal::advance(config,scope("key"),Phase::Provisioning,Phase::Provisioned,&receipts).unwrap();
+    journal::advance(config,scope("key"),Phase::Provisioned,Phase::Publishing,&Object::new()).unwrap();
+    assert_eq!(journal::advance(config,scope("key"),Phase::Publishing,Phase::Published,&Object::new()),Err(Error::Invalid));
+    journal::advance(config,scope("key"),Phase::Publishing,Phase::Published,&Object::from([("broker_status".into(),Value::from(202_u64))])).unwrap();
+    journal::mark_unknown(config,scope("key")).unwrap();
+    let result=Object::from([("task_id".into(),Value::String("trigger-journal-task".into())),("session_id".into(),Value::String("trigger-session".into()))]);
+    journal::finish(config,scope("key"),&result).unwrap();
+    assert_eq!(journal::inspect(config,scope("key")).unwrap().unwrap()["result"],Value::Object(result));
+    c.batch("BEGIN").unwrap();admit(&mut c,"unknown","trigger-unknown").unwrap();c.batch("INSERT INTO tasks(id,title,prompt,workspace_id,tenant_id,status) VALUES('trigger-unknown','Trigger','Review changes','w1','t1','pending'); COMMIT").unwrap();
+    journal::advance(config,scope("unknown"),Phase::Admitted,Phase::Provisioning,&Object::new()).unwrap();
+    journal::mark_unknown(config,scope("unknown")).unwrap();
+    assert_eq!(journal::advance(config,scope("unknown"),Phase::Provisioning,Phase::Provisioned,&receipts),Err(Error::Conflict));
+    c.batch("DELETE FROM agent_trigger_operations WHERE user_id='trigger-journal-user'; DELETE FROM tasks WHERE id IN ('trigger-journal-task','trigger-unknown'); DELETE FROM users WHERE id='trigger-journal-user'").unwrap();
 }

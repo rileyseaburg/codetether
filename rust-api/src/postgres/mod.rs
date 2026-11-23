@@ -706,3 +706,5 @@ pub mod dispatch_operation;
 
 mod dispatch_input;
 pub mod dispatch_create;
+
+pub mod agent_trigger_operation;
