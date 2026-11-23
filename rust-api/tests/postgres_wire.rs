@@ -2341,6 +2341,7 @@ fn exercise_conversation_runtime(
     exercise_admin_rbac_users(db,&runtime);
     exercise_admin_role_assignment(db,&runtime);
     exercise_agent_identity_binding(db,&runtime);
+    exercise_agent_identity_operation(db,&runtime);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -11442,4 +11443,39 @@ fn exercise_agent_identity_binding<A>(db:&Database,runtime:&codetether_api::post
  c.batch("DELETE FROM agent_identity_bindings WHERE provisioning_id='native-binding-1'; DELETE FROM tenants WHERE id='binding-tenant'").unwrap();
  let absent=save(&runtime.database,&receipt).unwrap();assert_eq!(absent.get("tenant_id"),Some(&Value::Null));
  c.batch("DELETE FROM agent_identity_bindings WHERE provisioning_id='native-binding-1'").unwrap();
+}
+
+fn exercise_agent_identity_operation<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+ use codetether_api::{json::{self,Value},postgres::{agent_identity_operation::{self as operation,Claim,Phase},execution_claim::Error}};
+ let config=&runtime.database;
+ let intent=json::parse(r#"{"request":{"persona_id":"manager"},"policy":{"roles":{"viewer":{}}},"namespace":"a2a-server"}"#).unwrap();
+ let spiffe="spiffe://codetether.run/ns/a2a-server/sa/native-operation";
+ let mut c=db.connect();
+ // Concurrent first attempts: one owns the operation and the other must stop.
+ std::thread::scope(|scope|{
+  let a=scope.spawn(||operation::begin(config,"actor","native-identity-operation",spiffe,&intent));
+  let b=scope.spawn(||operation::begin(config,"actor","native-identity-operation",spiffe,&intent));
+  let outcomes=[a.join().unwrap(),b.join().unwrap()];assert_eq!(outcomes.iter().filter(|o|**o==Ok(Claim::New)).count(),1);assert_eq!(outcomes.iter().filter(|o|**o==Err(Error::Conflict)).count(),1);
+ });
+ let artifact=json::parse(r#"{"uid":"verified-uid"}"#).unwrap();
+ assert_eq!(operation::finish(config,"native-identity-operation",&artifact),Err(Error::Conflict));
+ assert_eq!(operation::checkpoint(config,"native-identity-operation",Phase::Admitted,Phase::Bound,&artifact),Err(Error::Invalid));
+ for (from,to) in [(Phase::Admitted,Phase::Workload),(Phase::Workload,Phase::Keycloak),(Phase::Keycloak,Phase::Bound),(Phase::Bound,Phase::Publishing),(Phase::Publishing,Phase::Published)]{
+  operation::checkpoint(config,"native-identity-operation",from,to,&artifact).unwrap();
+  assert_eq!(operation::checkpoint(config,"native-identity-operation",from,to,&artifact),Err(Error::Conflict));
+ }
+ let state=c.query("SELECT state::text FROM agent_identity_operations WHERE provisioning_id='native-identity-operation'",&[]).unwrap();
+ let Value::Object(state)=json::parse(state.rows[0][0].as_deref().unwrap()).unwrap()else{panic!()};assert_eq!(state.len(),5);assert_eq!(state.get("workload"),Some(&artifact));assert_eq!(state.get("publishing"),Some(&artifact));
+ operation::finish(config,"native-identity-operation",&artifact).unwrap();
+ assert_eq!(operation::begin(config,"actor","native-identity-operation",spiffe,&intent),Ok(Claim::Cached(artifact.clone())));
+ assert_eq!(operation::begin(config,"different-actor","native-identity-operation",spiffe,&intent),Err(Error::Conflict));
+ assert_eq!(operation::begin(config,"actor","native-identity-operation",spiffe,&artifact),Err(Error::Conflict));
+ assert_eq!(operation::begin(config,"actor","new-operation-same-spiffe",spiffe,&intent),Err(Error::Conflict));
+ assert_eq!(operation::mark_unknown(config,"native-identity-operation"),Err(Error::Conflict));
+ let second="spiffe://codetether.run/ns/a2a-server/sa/native-operation-2";
+ assert_eq!(operation::begin(config,"actor","native-identity-unknown",second,&intent),Ok(Claim::New));
+ operation::mark_unknown(config,"native-identity-unknown").unwrap();
+ assert_eq!(operation::begin(config,"actor","native-identity-unknown",second,&intent),Err(Error::Conflict));
+ assert_eq!(operation::checkpoint(config,"native-identity-unknown",Phase::Admitted,Phase::Workload,&artifact),Err(Error::Conflict));
+ c.batch("DELETE FROM agent_identity_operations WHERE provisioning_id IN ('native-identity-operation','native-identity-unknown')").unwrap();
 }

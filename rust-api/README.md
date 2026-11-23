@@ -2913,3 +2913,26 @@ the exact endpoint, token authentication scheme, receipt-field projection,
 creation/replay acknowledgment, conflict handling, malformed IDs, and denied
 requests. Python publication remains until the native endpoint orchestrates
 all steps and its recovery behavior is verified.
+
+### Durable identity provisioning checkpoints
+
+Migration 068 adds `agent_identity_operations`. Its admission step reserves both
+the provisioning ID and SPIFFE ID, recording the actor and approved request,
+policy snapshot, and resolved configuration supplied by the orchestrator.
+A concurrent attempt cannot start the same operation twice. Completed operations
+can replay only when actor, SPIFFE ID, and the complete recorded intent match.
+Running and unknown operations return a conflict rather than retrying effects.
+
+`postgres::agent_identity_operation` advances one checkpoint at a time:
+`admitted → workload → keycloak → bound → publishing → published`.
+Checkpoint artifacts accumulate instead of replacing earlier evidence. The
+orchestrator must record `publishing` before sending the Forgejo request and
+`published` only after its acknowledgment. Completion is permitted only after
+that final checkpoint. An uncertain operation retains its phase and artifacts
+when marked `unknown`; operator reconciliation is required before further work.
+
+The journal does not itself perform external calls or authorize requests. The
+native HTTP orchestrator still needs to connect these checkpoints to the tested
+Kubernetes, Keycloak, binding, and Forgejo steps. Database tests exercise
+concurrent first admission, checkpoint ordering, artifact retention, completion,
+exact replay, changed actor/intent, SPIFFE collisions, and unknown-state blocking.
