@@ -1732,3 +1732,13 @@ A production marketing gateway and remote TLS are not provisioned by this change
 Python retains conversion hooks and a direct snapshot method used by its marketing
 orchestrator playbooks. Its periodic snapshot loop has been deleted; the direct
 method remains until those playbooks migrate.
+
+`GET /v1/proactive/orchestrator/playbooks` now serves the built-in playbook catalog
+from Rust under `proactive:read`; the Python discovery endpoint is removed. The
+catalog preserves the three existing definitions, descriptions, conditions and
+public response shape. The native `marketing` module also defines their typed
+actions and sequential execution: rejected steps skip dependent steps, while
+`always` steps still run; uncertain outcomes halt all later steps without retries.
+The executor is responsible for live authorization, durable admission/audit and
+budget controls. This sequence engine is not yet attached to the run endpoint;
+Python still owns playbook execution until those adapters and controls migrate.

@@ -67,16 +67,3 @@ async def run_playbook(playbook_name: str):
 
     result = await orch.run_playbook(playbook_name, trigger_data={'source': 'manual'})
     return result.to_dict()
-
-
-@router.get('/orchestrator/playbooks')
-async def list_playbooks():
-    """List available orchestration playbooks."""
-    from .marketing_orchestrator import PLAYBOOKS
-    return {
-        name: [
-            {'name': s.name, 'description': s.description, 'action': s.action, 'condition': s.condition}
-            for s in steps
-        ]
-        for name, steps in PLAYBOOKS.items()
-    }

@@ -2305,6 +2305,15 @@ fn exercise_conversation_runtime(
     exercise_external_ingest(db, &runtime, now);
     exercise_stripe_meter(db, &runtime.database, now);
     exercise_billing_usage(db, &runtime, now);
+    {
+        use codetether_api::{http::{Request,Header},json};
+        let mut request=Request{method:"GET".into(),target:"/v1/proactive/orchestrator/playbooks".into(),body:vec![],trailers:vec![],headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}]};
+        let response=runtime.handle(&request,now).unwrap();assert_eq!(response.status,200);
+        assert_eq!(json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap(),json::parse(include_str!("fixtures/marketing-playbooks.json")).unwrap());
+        request.method="POST".into();assert_eq!(runtime.handle(&request,now).unwrap().status,405);
+        request.method="GET".into();request.target.push_str("?execute=true");assert_eq!(runtime.handle(&request,now).unwrap().status,422);
+        request.headers.clear();assert_eq!(runtime.handle(&request,now).unwrap().status,401);
+    }
     exercise_funnel_state(db, &runtime, now);
     exercise_conversion_stats(db, &runtime, now);
     exercise_cronjob_history(db, &runtime, now);

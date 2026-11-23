@@ -44,3 +44,5 @@ pub mod job_process;
 pub mod job_bootstrap;
 
 pub mod job_supervisor;
+
+pub mod marketing;

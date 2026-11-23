@@ -602,3 +602,5 @@ pub mod conversion_retry;
 pub mod funnel_snapshot;
 
 pub mod funnel_worker;
+
+pub mod marketing_playbooks;
