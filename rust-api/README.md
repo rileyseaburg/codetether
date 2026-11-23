@@ -254,9 +254,16 @@ with success, neutral, or skipped conclusions. An empty but complete CI snapshot
 retains the existing policy. Repository merge methods must be explicitly enabled;
 the configured method is honored, otherwise preference is squash, rebase, merge.
 Unlike the Python default, missing method settings do not imply permission.
-These checks still need remote fetching, provenance/authorization, exact-head
-merge execution, and durable outcome handling before the Python merge path can
-be removed. GitHub branch protection remains authoritative.
+`Client::merge_evidence` fetches the feedback GraphQL snapshot, combined commit
+statuses, explicitly latest check runs, and repository settings through the
+fixed gateway. It checks the returned repository, PR number, and head, rejects
+GraphQL errors, and checks authorization around each read. CI totals must match
+the returned arrays; partial scans produce blockers. The fetcher follows the
+[commit-status API](https://docs.github.com/en/rest/commits/statuses) and
+[check-runs API](https://docs.github.com/en/rest/checks/runs?apiVersion=2026-03-10).
+Provenance/authorization integration, merge execution bound to a commit, and
+durable outcome handling remain before the Python merge path can be removed.
+GitHub branch protection remains authoritative.
 
 ## Agent provenance verifier
 

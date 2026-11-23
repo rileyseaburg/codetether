@@ -21,3 +21,5 @@ pub mod review_verify;
 pub mod fix_plan;
 
 pub mod merge_gates;
+
+pub mod merge_evidence;
