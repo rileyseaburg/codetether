@@ -144,3 +144,5 @@ fn default(fields: &mut Object, key: &str, value: Value) {
         fields.insert(key.into(), value);
     }
 }
+
+pub mod authorization;

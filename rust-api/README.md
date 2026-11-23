@@ -7629,3 +7629,29 @@ Tests exercise exact form encoding, invalid verifiers, challenge mismatch,
 redirect restrictions, missing ID tokens, and provider errors. Existing refresh
 transport tests also run against the shared parser. Reference:
 [PKCE, RFC 7636](https://www.rfc-editor.org/rfc/rfc7636.html).
+
+## Saved authorization transactions
+
+`sessions::authorization::Store` provides Redis-backed authorization state for
+the pending native enrollment flow. Begin generates independent 256-bit state,
+browser-binding secret, nonce, and PKCE verifier using operating-system entropy.
+The verifier produces the S256 challenge. Transactions retain the configured
+issuer, realm, client ID and HTTPS redirect URI for ten minutes; Redis `SET NX`
+prevents replacement of an existing state record.
+
+State keys and browser bindings are stored as SHA-256 digests. The nonce and
+verifier stay in the private transaction record. The HTTP initiator must place
+the binding in a Secure, HttpOnly, SameSite cookie, not the authorization URL.
+That HTTP/cookie integration is not implemented by this store. Consumption
+requires both state and binding and atomically deletes the record before
+returning it. A wrong binding does not consume the legitimate transaction;
+concurrent callbacks cannot both succeed. Expired, missing or consumed state
+fails closed. An uncertain Redis response must not be retried as a new login;
+start a fresh authorization flow.
+
+The returned transaction is not an authenticated user. ID-token validation,
+nonce checking, token/tenant verification and durable session enrollment still
+remain to be connected. Entropy generation currently supports Unix; other
+platforms return an unavailable error instead of generating weaker secrets.
+Tests cover restart persistence, single use, concurrency, expiry, secret
+separation and rejected configuration.
