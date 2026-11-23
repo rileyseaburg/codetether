@@ -2391,6 +2391,7 @@ fn exercise_conversation_runtime(
     exercise_dispatch_journal(db,&runtime,now);
     exercise_dispatch_post(db,&runtime,now);
     exercise_stuck_recovery(db,&mut runtime,now);
+    exercise_deadline_recovery(db,&runtime,now);
     exercise_task_requeue(db,&runtime,now);
     exercise_stuck_tasks(db,&runtime,now);
     exercise_ralph_logs(db,&runtime,now);
@@ -19069,4 +19070,25 @@ fn exercise_ralph_worker<A>(db:&Database,runtime:&mut codetether_api::postgres::
  runtime.loops.stop_ralph("ralph-worker-workspace").unwrap();
  assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE tenant_id='ralph-worker-tenant'",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
  c.batch("DELETE FROM tasks WHERE tenant_id='ralph-worker-tenant'; DELETE FROM ralph_runs WHERE workspace_id='ralph-worker-workspace'; DELETE FROM workspaces WHERE id='ralph-worker-workspace'; DELETE FROM tenants WHERE id='ralph-worker-tenant'").unwrap();
+}
+
+fn exercise_deadline_recovery<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{postgres::{execution_claim,stuck_recovery},conversations::worker_sync::WorkerIdentity,timestamp::Timestamp};
+    let mut c=db.connect();
+    c.batch("INSERT INTO workers(worker_id,name,tenant_id,status,capabilities) VALUES('deadline-worker','deadline-worker','t1','active','[]'); INSERT INTO tasks(id,tenant_id,title,prompt,status,agent_type) VALUES('deadline-expired','t1','Expired','Expired','pending','general'),('deadline-future','t1','Future','Future','pending','general')").unwrap();
+    c.query("INSERT INTO task_runs(id,task_id,tenant_id,status,deadline_at,notification_claim_id) VALUES('deadline-run','deadline-expired','t1','queued',$1::timestamptz,'old-receipt'),('deadline-future-run','deadline-future','t1','queued',$1::timestamptz+interval '1 second',NULL)",&[Some(&now.isoformat())]).unwrap();
+    let worker=WorkerIdentity{id:"deadline-worker".into(),tenant:"t1".into()};
+    assert!(matches!(execution_claim::claim(&runtime.database,&worker,"deadline-expired",60,now),Err(execution_claim::Error::Conflict)));
+    let options=stuck_recovery::Options::default();
+    let candidates=stuck_recovery::candidates(&runtime.database,"t1",now,&options).unwrap();assert!(candidates.contains(&"deadline-expired".into()));assert!(!candidates.contains(&"deadline-future".into()));
+    assert!(stuck_recovery::recover(&runtime.database,"t2","deadline-expired",now,&options,||true).unwrap().is_none());
+    assert!(matches!(stuck_recovery::recover(&runtime.database,"t1","deadline-expired",now,&options,||false),Err(execution_claim::Error::Forbidden)));
+    let expired=stuck_recovery::recover(&runtime.database,"t1","deadline-expired",now,&options,||true).unwrap().unwrap();assert!(expired.failed);assert!(!expired.resumed);
+    assert_eq!(c.query("SELECT t.status,r.status,r.notification_claim_id,r.lease_owner FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='deadline-expired'",&[]).unwrap().rows,vec![vec![Some("failed".into()),Some("failed".into()),None,None]]);
+    assert!(stuck_recovery::recover(&runtime.database,"t1","deadline-expired",now,&options,||true).unwrap().is_none());
+    execution_claim::claim(&runtime.database,&worker,"deadline-future",60,now).unwrap();
+    let epoch=Timestamp::from_epoch_seconds(0.0).unwrap();let later=Timestamp::from_epoch_seconds((now.elapsed_utc_micros(&epoch)/1_000_000+2) as f64).unwrap();
+    execution_claim::resume(&runtime.database,&worker,"deadline-future",60,&later).unwrap();
+    assert!(stuck_recovery::recover(&runtime.database,"t1","deadline-future",&later,&options,||true).unwrap().is_none());
+    c.batch("DELETE FROM task_runs WHERE id IN ('deadline-run','deadline-future-run'); DELETE FROM tasks WHERE id IN ('deadline-expired','deadline-future'); DELETE FROM workers WHERE worker_id='deadline-worker'").unwrap();
 }

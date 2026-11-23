@@ -6,6 +6,7 @@ JOIN workers w ON w.worker_id=$1 AND w.tenant_id=$2 AND w.status='active'
 WHERE (r.tenant_id=$2 OR r.tenant_id IS NULL)
     AND t.status IN ('pending','assigned','running')
     AND r.status IN ('queued','running')
+    AND (r.status <> 'queued' OR r.deadline_at IS NULL OR r.deadline_at > $3::timestamptz)
     AND (r.lease_owner IS NULL OR r.lease_expires_at <= $3::timestamptz)
     AND (t.retry_available_at IS NULL OR t.retry_available_at <= $3::timestamptz)
     AND (r.started_at IS NULL OR r.started_at+make_interval(secs=>COALESCE(r.task_timeout_seconds,600)) > $3::timestamptz)

@@ -195,6 +195,13 @@ fn claim_inner(
     {
         return Err(Error::Forbidden);
     }
+    if let Some(run) = &run
+        && text(run, "status")? == Some("queued")
+        && let Some(deadline) = run.get("deadline_at").filter(|v| **v != Value::Null)
+    {
+        let deadline = Timestamp::from_value(deadline).map_err(|_| Error::Unavailable)?;
+        if now.elapsed_utc_micros(&deadline) >= 0 { return Err(Error::Conflict); }
+    }
     let expired = if let Some(run) = &run {
         match run.get("lease_expires_at") {
             Some(Value::String(value)) => {

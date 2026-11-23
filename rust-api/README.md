@@ -5866,3 +5866,20 @@ The old generated conversation label is not exposed as a persisted session;
 use `send_message` or `send_message_async` with an existing session for
 conversation continuity. These contract changes must be considered during the
 full migration completion audit.
+
+Native claims now honor existing `task_runs.deadline_at` values for queued runs.
+The deadline is exclusive: a claim at or after it is rejected, and the extended
+claim candidate query excludes that run. A run already started before its
+claim deadline may resume; this deadline is distinct from its execution timeout.
+
+The existing bounded recovery/reaper sweep also selects pending or assigned
+tasks with expired, unleased queued runs. Recovery locks the parent task and
+active runs, rejects ambiguous or cross-tenant run state, and atomically marks
+both task and run failed. It records the routing failure, clears stale
+notification/webhook receipts, settles the decision audit, and rechecks
+authorization before commit. Existing sweep publication and completion feedback
+then report the committed failure. Unknown commits halt the sweep as before.
+
+This covers enforcement and recovery of stored routing deadlines. Connecting
+`send_to_agent.deadline_seconds` to atomic creation of a deadline-bearing run
+remains a submission migration gap; it is still rejected by the MCP adapter.

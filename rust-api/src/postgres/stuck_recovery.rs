@@ -266,6 +266,9 @@ pub fn recover(
     if text(&task, "worker_id")? != text(&observed, "worker_id")? {
         return Ok(None);
     }
+    if matches!(text(&task, "status")?, Some("pending" | "assigned")) {
+        return super::deadline_recovery::recover_locked(&mut c, &task, tenant, now, authorize);
+    }
     let date = now.isoformat();
     if one(&mut c,"SELECT jsonb_build_object('eligible',true) FROM tasks t LEFT JOIN workers w ON w.worker_id=t.worker_id WHERE t.id=$1 AND t.tenant_id=$2 AND t.status='running' AND t.started_at<$3::timestamptz-make_interval(secs=>$4::integer) AND COALESCE(t.updated_at,t.started_at)<$3::timestamptz-make_interval(secs=>$4::integer) AND (w.worker_id IS NULL OR (w.tenant_id=$2 AND w.last_seen<$3::timestamptz-make_interval(secs=>$4::integer)))",&[Some(id),Some(tenant),Some(&date),Some(&o.timeout.to_string())])?.is_none(){return Ok(None);}
     let active = rows(
