@@ -19488,6 +19488,7 @@ fn tenant_provisioning_journals_imports_and_recovers_database_failures() {
     exercise_signup_http(&db,&config,true,false,true);
     exercise_tenant_dns(&db,&config);
     exercise_tenant_instance_resources(&db,&config);
+    exercise_tenant_secret_journal(&db,&config);
     exercise_tenant_instance_provisioning(&db,&config);
 }
 
@@ -20025,4 +20026,60 @@ fn exercise_signup_instance_lookup(config:&codetether_api::postgres::usage::Conf
     for key in ["instance_namespace","instance_url","provisioning_status"] {assert_eq!(result[key],signup[key]);}
     assert!(matches!(result.get("provisioning_observed_at"),Some(Value::String(_))));
     assert!(!result.contains_key("k8s_internal_url"));assert!(!result.contains_key("instance_cluster_key"));
+}
+
+fn exercise_tenant_secret_journal(db:&Database,database:&codetether_api::postgres::usage::Config) {
+    use codetether_api::{http::{self,client::LocalClient},json::{self,Value},tenant_instance::{Scope,secret::{Plan,Source,Kind}},postgres::{tenant_instance_resources as journal,execution_claim::Error}};
+    use std::{io::BufReader,net::TcpListener};
+    let make=|tenant:&str,version:&str|Plan::new(Source{namespace:"operators",name:"credentials",uid:"source-1",resource_version:version,kind:Kind::Opaque},Scope{tenant,user:"owner",slug:"org"},"runtime-secret","copy-op").unwrap();
+    let owned=make("ks-owned","1");let unknown=make("ks-unknown","1");
+    let secret="c3ludGhldGljLWNyZWRlbnRpYWw=";
+    let source=format!(r#"{{"apiVersion":"v1","kind":"Secret","metadata":{{"namespace":"operators","name":"credentials","uid":"source-1","resourceVersion":"1"}},"type":"Opaque","data":{{"password":"{secret}"}}}}"#);
+    let target=|plan:&Plan,uid:&str|{
+        let Value::Object(intent)=plan.intent() else {panic!()};
+        let Some(Value::Object(mut metadata))=intent.get("target").cloned() else {panic!()};
+        metadata.insert("uid".into(),Value::String(uid.into()));metadata.insert("resourceVersion".into(),Value::String("5".into()));
+        let Value::Object(mut root)=json::parse(&source).unwrap() else {panic!()};root.insert("metadata".into(),Value::Object(metadata));root.insert("immutable".into(),Value::Bool(true));json::encode(&Value::Object(root))
+    };
+    let src="/api/v1/namespaces/operators/secrets/credentials";
+    let col=|p:&Plan|p.path().rsplit_once('/').unwrap().0.to_owned();
+    let steps:Vec<(&str,String,u16,Option<String>)>=vec![
+        ("GET",src.into(),200,Some(source.clone())),
+        ("GET",src.into(),200,Some(source.clone())),("POST",col(&owned),201,Some(target(&owned,"owned-uid"))),
+        ("GET",src.into(),200,Some(source.clone())),("GET",owned.path().into(),200,Some(target(&owned,"owned-uid"))),
+        ("GET",src.into(),200,Some(source.clone())),("GET",owned.path().into(),200,Some(target(&owned,"replaced-uid"))),
+        ("GET",src.into(),200,Some(source.clone())),("POST",col(&unknown),201,None),
+        ("GET",src.into(),200,Some(source.clone())),("GET",unknown.path().into(),404,Some(r#"{"kind":"Status","reason":"NotFound","details":{"name":"runtime-secret","kind":"secrets"}}"#.into())),
+        ("GET",src.into(),200,Some(source.clone())),("GET",unknown.path().into(),200,Some(target(&unknown,"unknown-uid"))),
+    ];
+    let listener=TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(3)).unwrap();
+    let server=std::thread::spawn(move||{
+        for (method,path,status,response) in steps {
+            let deadline=Instant::now()+Duration::from_secs(20);
+            let mut stream=loop{match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline,"missing {method} {path}");std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();let request=http::read_request(&mut BufReader::new(&mut stream)).unwrap();assert_eq!(request.method,method);assert_eq!(request.target,path);
+            if method=="POST" {assert!(std::str::from_utf8(&request.body).unwrap().contains(secret));}
+            if let Some(body)=response {write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();}
+        }
+        std::thread::sleep(Duration::from_millis(20));assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+    });
+    let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name) VALUES('ks-owned','ks-owned.example.test'),('ks-unknown','ks-unknown.example.test')").unwrap();
+    assert_eq!(journal::ensure_secret(database,&client,"cluster-1","ks-owned",&owned,||false),Err(Error::Forbidden));
+    assert_eq!(journal::ensure_secret(database,&client,"cluster-1","ks-unknown",&owned,||true),Err(Error::Conflict));
+    let mut checks=0;assert_eq!(journal::ensure_secret(database,&client,"cluster-1","ks-owned",&owned,||{checks+=1;checks<6}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT count(*) FROM tenant_instance_resources WHERE tenant_id='ks-owned'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    std::thread::scope(|scope|{
+        let a=scope.spawn(||journal::ensure_secret(database,&client,"cluster-1","ks-owned",&owned,||true).unwrap());
+        let b=scope.spawn(||journal::ensure_secret(database,&client,"cluster-1","ks-owned",&owned,||true).unwrap());
+        assert_eq!(a.join().unwrap(),b.join().unwrap());
+    });
+    let changed=make("ks-owned","2");assert_eq!(journal::ensure_secret(database,&client,"cluster-1","ks-owned",&changed,||true),Err(Error::Conflict));
+    assert_eq!(journal::ensure_secret(database,&client,"cluster-1","ks-owned",&owned,||true),Err(Error::Conflict));
+    assert_eq!(journal::ensure_secret(database,&client,"cluster-1","ks-unknown",&unknown,||true),Err(Error::OutcomeUnknown));
+    assert_eq!(journal::ensure_secret(database,&client,"cluster-1","ks-unknown",&unknown,||true),Err(Error::OutcomeUnknown));
+    assert_eq!(journal::ensure_secret(database,&client,"cluster-1","ks-unknown",&unknown,||true).unwrap().uid,"unknown-uid");
+    server.join().unwrap();
+    let saved=c.query("SELECT intent::text FROM tenant_instance_resources WHERE tenant_id LIKE 'ks-%'",&[]).unwrap();assert_eq!(saved.rows.len(),2);
+    for row in saved.rows {let intent=row[0].as_ref().unwrap();assert!(!intent.contains(secret));assert!(!intent.contains("password"));assert!(intent.contains("source-1"));}
+    c.batch("DELETE FROM tenant_instance_resources WHERE tenant_id LIKE 'ks-%'; DELETE FROM tenants WHERE id LIKE 'ks-%'").unwrap();
 }

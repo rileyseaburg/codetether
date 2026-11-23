@@ -6783,3 +6783,20 @@ Until that integration is complete, namespace secret prerequisites remain
 operator supplied. The Python provisioner remains in place for its remaining
 unmigrated behavior. Mock-server tests cover source rotation, prohibited source
 types, copied data, foreign targets, exact absence, and authorization changes.
+
+`postgres::tenant_instance_resources::ensure_secret` now journals secret copies
+using the same admission locks, commit checks, and confirmed UID protection as
+ordinary instance resources. Its private resource dispatcher accepts only the
+native manifest and secret-copy types. Secret journal rows contain the pinned
+source reference and intended target metadata; data is fetched inside the
+secret adapter after admission and is never passed to PostgreSQL.
+
+Concurrent calls serialize into one creation followed by inspection. Lost write
+responses remain unresolved until read-only inspection confirms the owned
+copy. An absent target does not authorize another write. Changed source versions
+or target UIDs conflict. Permission loss before the target POST releases the
+reservation, allowing a later authorized attempt without stranding a copy that
+was never made. The PostgreSQL integration test checks these cases and inspects
+the stored journal to prove fixture credentials are absent. Wiring configured
+secret copies into signup and namespace ordering remains the next integration
+step.

@@ -19,6 +19,71 @@ pub(super) fn remote(error: api::Error) -> Error {
         api::Error::OutcomeUnknown => Error::OutcomeUnknown,
     }
 }
+// Kept private so callers cannot supply an arbitrary implementation that
+// mislabels credentials as a persistable intent or redirects a resource path.
+enum Resource<'a> {
+    Manifest(&'a Prepared),
+    Secret(&'a crate::tenant_instance::secret::Plan),
+}
+impl Resource<'_> {
+    fn intent(&self) -> Value {
+        match self {
+            Self::Manifest(r) => r.intent().clone(),
+            Self::Secret(r) => r.intent(),
+        }
+    }
+    fn metadata_key(&self) -> &'static str {
+        match self {
+            Self::Manifest(_) => "metadata",
+            Self::Secret(_) => "target",
+        }
+    }
+    fn path(&self) -> &str {
+        match self {
+            Self::Manifest(r) => r.path(),
+            Self::Secret(r) => r.path(),
+        }
+    }
+    fn create(
+        &self,
+        client: &LocalClient,
+        authorize: &mut impl FnMut() -> bool,
+    ) -> Result<Receipt, api::Error> {
+        match self {
+            Self::Manifest(r) => r.create(client, authorize),
+            Self::Secret(r) => r.create(client, authorize),
+        }
+    }
+    fn inspect(
+        &self,
+        client: &LocalClient,
+        authorize: &mut impl FnMut() -> bool,
+    ) -> Result<Option<Receipt>, api::Error> {
+        match self {
+            Self::Manifest(r) => r.lookup(client, authorize),
+            Self::Secret(r) => r.inspect(client, authorize),
+        }
+    }
+}
+/// Journal only source/target references for a secret copy. Credential data is
+/// loaded inside the adapter after admission and is never written to PostgreSQL.
+pub fn ensure_secret(
+    database: &usage::Config,
+    client: &LocalClient,
+    cluster: &str,
+    tenant: &str,
+    plan: &crate::tenant_instance::secret::Plan,
+    authorize: impl FnMut() -> bool,
+) -> Result<Receipt, Error> {
+    ensure_inner(
+        database,
+        client,
+        cluster,
+        tenant,
+        Resource::Secret(plan),
+        authorize,
+    )
+}
 /// The policy callback must authorize this tenant, cluster and complete intent.
 /// New writes are admitted only after their reservation commits. Every replay
 /// reads existing state; an absent resource after an uncertain write stays
@@ -30,6 +95,23 @@ pub fn ensure(
     cluster: &str,
     tenant: &str,
     resource: &Prepared,
+    authorize: impl FnMut() -> bool,
+) -> Result<Receipt, Error> {
+    ensure_inner(
+        database,
+        client,
+        cluster,
+        tenant,
+        Resource::Manifest(resource),
+        authorize,
+    )
+}
+fn ensure_inner(
+    database: &usage::Config,
+    client: &LocalClient,
+    cluster: &str,
+    tenant: &str,
+    resource: Resource<'_>,
     mut authorize: impl FnMut() -> bool,
 ) -> Result<Receipt, Error> {
     if cluster.is_empty()
@@ -38,10 +120,11 @@ pub fn ensure(
     {
         return Err(Error::Invalid);
     }
-    let Value::Object(root) = resource.intent() else {
+    let desired = resource.intent();
+    let Value::Object(root) = &desired else {
         return Err(Error::Invalid);
     };
-    let Some(Value::Object(meta)) = root.get("metadata") else {
+    let Some(Value::Object(meta)) = root.get(resource.metadata_key()) else {
         return Err(Error::Invalid);
     };
     let Some(Value::Object(labels)) = meta.get("labels") else {
@@ -50,7 +133,7 @@ pub fn ensure(
     if labels.get("codetether.run/tenant-id") != Some(&Value::String(tenant.into())) {
         return Err(Error::Conflict);
     }
-    let intent = json::encode(resource.intent());
+    let intent = json::encode(&desired);
     let path = resource.path();
     let key = json::encode(&Value::Array(vec![
         Value::String(cluster.into()),
@@ -84,7 +167,7 @@ pub fn ensure(
     let receipt = if initial {
         match resource.create(client, &mut authorize) {
             Ok(receipt) => receipt,
-            // These errors guarantee the adapter sent no request. Release the
+            // These errors guarantee the adapter sent no write. Release the
             // reservation so restoring permission does not strand provisioning.
             Err(error @ (api::Error::Forbidden | api::Error::Invalid)) => {
                 command(&mut c, "BEGIN", Transaction::InTransaction)?;
@@ -96,7 +179,7 @@ pub fn ensure(
         }
     } else {
         resource
-            .lookup(client, &mut authorize)
+            .inspect(client, &mut authorize)
             .map_err(remote)?
             .ok_or(Error::OutcomeUnknown)?
     };
