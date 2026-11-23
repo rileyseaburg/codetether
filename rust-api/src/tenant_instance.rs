@@ -1,6 +1,7 @@
 //! Kubernetes instance manifests from an operator-owned pod spec. Rendering has
 //! no network effects; the provisioning coordinator must journal and authorize it.
 pub mod api;
+pub mod secret;
 use crate::{
     instance_scaling::Plan as Tier,
     json::{self, Object, Value},

@@ -6759,3 +6759,27 @@ and restarted explicitly. The executable integration test verifies startup and
 an authorized scan with a real signed fixture, credential rotation, expired-token
 rejection, and live grant changes. Provisioning still requires operator-provided
 secret/service-account prerequisites and final public reachability validation.
+
+## Native tenant secret copies
+
+`tenant_instance::secret::Plan` copies an operator-selected `Opaque`,
+`kubernetes.io/dockerconfigjson`, or `kubernetes.io/dockercfg` Secret into the
+namespace derived from a tenant ID. Source namespace/name, UID, resourceVersion,
+type, target name, owner, and operation are explicit. The reference-only intent
+contains neither credential values nor hashes of them. Source data is loaded
+only after authorization and must still match the selected UID/version/type.
+
+The adapter creates an immutable Secret with tenant and operation ownership
+metadata. It copies data and the selected type, not the source's annotations,
+owner references, or service-account identity. Read-only inspection requires
+exact credential data and ownership; a same-name Secret is not sufficient.
+Source rotation conflicts, and an uncertain write is never retried by this
+adapter. Authorization is checked around reads and before creation; losing it
+after a write reports an uncertain outcome.
+
+The provisioning coordinator still needs to journal this reference-only intent
+and execute copies after namespace creation but before dependent workloads.
+Until that integration is complete, namespace secret prerequisites remain
+operator supplied. The Python provisioner remains in place for its remaining
+unmigrated behavior. Mock-server tests cover source rotation, prohibited source
+types, copied data, foreign targets, exact absence, and authorization changes.
