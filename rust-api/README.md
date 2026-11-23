@@ -3744,3 +3744,13 @@ the active task for a later sweep; no fix is admitted until delivery is confirme
 The wire contract was checked against Forgejo's upstream
 [review types](https://codeberg.org/forgejo/forgejo/src/branch/forgejo/modules/structs/pull_review.go)
 and [review handlers](https://codeberg.org/forgejo/forgejo/src/branch/forgejo/routers/api/v1/repo/pull_review.go).
+
+The native review-owner evidence module now splits UTF-8 diffs without losing
+bytes, using the existing 20 MB diff limit, 160 KB chunk limit, and 128-chunk
+capacity. Chunk SHA-256 hashes and boundaries are checked against fixtures
+produced by the Python implementation. Prompts include the exact chunk and
+require its hash in the result. Result validation requires exactly one matching
+acknowledgement, a nonempty summary, a supported verdict, and consistent blocking
+findings. Duplicate JSON keys and excessive malformed-output scanning fail
+closed. Evidence capture, snapshot persistence, and owner orchestration still
+need to be connected to this module before the Python owner can be removed.

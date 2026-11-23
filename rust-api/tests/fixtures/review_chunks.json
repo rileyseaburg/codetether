@@ -1,0 +1,54 @@
+[
+  {
+    "unit": "abc",
+    "repeat": 1,
+    "chunks": [
+      {
+        "bytes": 3,
+        "sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+      }
+    ]
+  },
+  {
+    "unit": "diff --git a/one b/one\n+\u5b89\u5168 caf\u00e9\n",
+    "repeat": 7000,
+    "chunks": [
+      {
+        "bytes": 159988,
+        "sha256": "1152ed7d53c0e9e1bc70ddfb688b5c1b8409507e2b7eefc6ed81ed757ff962d5"
+      },
+      {
+        "bytes": 99012,
+        "sha256": "39ea6fa941f62c5fe0c73558743ad666fc996ccdc44f356993b6d93df7c9bd34"
+      }
+    ]
+  },
+  {
+    "unit": "\ud83e\udd80",
+    "repeat": 40001,
+    "chunks": [
+      {
+        "bytes": 160000,
+        "sha256": "1a3bb603f8f093df5b52315eb02a05104795f707b558a2578838622329aceb5f"
+      },
+      {
+        "bytes": 4,
+        "sha256": "7224c588fa9887541bea6fc37a50363ce1c229547ba65c110095ad23b68c902d"
+      }
+    ]
+  },
+  {
+    "unit": "line160k",
+    "repeat": 2,
+    "chunks": [
+      {
+        "bytes": 160000,
+        "sha256": "3b9486120fbe5f9d47174a84995d8168b595e66e11763d0f07cd209d3b9ffe40"
+      },
+      {
+        "bytes": 160000,
+        "sha256": "3b9486120fbe5f9d47174a84995d8168b595e66e11763d0f07cd209d3b9ffe40"
+      }
+    ]
+  }
+]

@@ -1,0 +1,222 @@
+[
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"APPROVED\", \"findings\": []}",
+    "valid": true,
+    "result": {
+      "reviewed_chunk_sha256": "expected",
+      "summary": "Evidence",
+      "verdict": "APPROVED",
+      "findings": []
+    }
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"APPROVED\", \"findings\": [{\"severity\": \"blocking\"}]}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"APPROVED\", \"findings\": [{\"severity\": \"nonblocking\"}]}",
+    "valid": true,
+    "result": {
+      "reviewed_chunk_sha256": "expected",
+      "summary": "Evidence",
+      "verdict": "APPROVED",
+      "findings": [
+        {
+          "severity": "nonblocking"
+        }
+      ]
+    }
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"APPROVED\", \"findings\": [{\"severity\": \"unknown\"}]}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"APPROVED\", \"findings\": null}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"CHANGES_REQUESTED\", \"findings\": []}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"CHANGES_REQUESTED\", \"findings\": [{\"severity\": \"blocking\"}]}",
+    "valid": true,
+    "result": {
+      "reviewed_chunk_sha256": "expected",
+      "summary": "Evidence",
+      "verdict": "CHANGES_REQUESTED",
+      "findings": [
+        {
+          "severity": "blocking"
+        }
+      ]
+    }
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"CHANGES_REQUESTED\", \"findings\": [{\"severity\": \"nonblocking\"}]}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"CHANGES_REQUESTED\", \"findings\": [{\"severity\": \"unknown\"}]}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"CHANGES_REQUESTED\", \"findings\": null}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"BLOCKED\", \"findings\": []}",
+    "valid": true,
+    "result": {
+      "reviewed_chunk_sha256": "expected",
+      "summary": "Evidence",
+      "verdict": "BLOCKED",
+      "findings": []
+    }
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"BLOCKED\", \"findings\": [{\"severity\": \"blocking\"}]}",
+    "valid": true,
+    "result": {
+      "reviewed_chunk_sha256": "expected",
+      "summary": "Evidence",
+      "verdict": "BLOCKED",
+      "findings": [
+        {
+          "severity": "blocking"
+        }
+      ]
+    }
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"BLOCKED\", \"findings\": [{\"severity\": \"nonblocking\"}]}",
+    "valid": true,
+    "result": {
+      "reviewed_chunk_sha256": "expected",
+      "summary": "Evidence",
+      "verdict": "BLOCKED",
+      "findings": [
+        {
+          "severity": "nonblocking"
+        }
+      ]
+    }
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"BLOCKED\", \"findings\": [{\"severity\": \"unknown\"}]}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"BLOCKED\", \"findings\": null}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"unknown\", \"findings\": []}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"unknown\", \"findings\": [{\"severity\": \"blocking\"}]}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"unknown\", \"findings\": [{\"severity\": \"nonblocking\"}]}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"unknown\", \"findings\": [{\"severity\": \"unknown\"}]}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"unknown\", \"findings\": null}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": null, \"findings\": []}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": null, \"findings\": [{\"severity\": \"blocking\"}]}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": null, \"findings\": [{\"severity\": \"nonblocking\"}]}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": null, \"findings\": [{\"severity\": \"unknown\"}]}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": null, \"findings\": null}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"\", \"verdict\": \"APPROVED\", \"findings\": []}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": null, \"verdict\": \"APPROVED\", \"findings\": []}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"  \", \"verdict\": \"APPROVED\", \"findings\": []}",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"wrong\", \"summary\": \"Evidence\", \"verdict\": \"APPROVED\", \"findings\": []}",
+    "valid": false
+  },
+  {
+    "text": "progress\n{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"APPROVED\", \"findings\": []}\ndone",
+    "valid": true,
+    "result": {
+      "reviewed_chunk_sha256": "expected",
+      "summary": "Evidence",
+      "verdict": "APPROVED",
+      "findings": []
+    }
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"APPROVED\", \"findings\": []}{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"APPROVED\", \"findings\": []}",
+    "valid": false
+  },
+  {
+    "text": "{\"nested\": {\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"APPROVED\", \"findings\": []}}",
+    "valid": true,
+    "result": {
+      "reviewed_chunk_sha256": "expected",
+      "summary": "Evidence",
+      "verdict": "APPROVED",
+      "findings": []
+    }
+  },
+  {
+    "text": "{\"nested\": {\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"APPROVED\", \"findings\": []}, \"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"APPROVED\", \"findings\": []}",
+    "valid": false
+  },
+  {
+    "text": "bad { progress\n{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"Evidence\", \"verdict\": \"APPROVED\", \"findings\": []}",
+    "valid": true,
+    "result": {
+      "reviewed_chunk_sha256": "expected",
+      "summary": "Evidence",
+      "verdict": "APPROVED",
+      "findings": []
+    }
+  },
+  {
+    "text": "nothing",
+    "valid": false
+  },
+  {
+    "text": "{\"reviewed_chunk_sha256\": \"expected\", \"summary\": \"brace } and quote \\\" and \\\\\", \"verdict\": \"APPROVED\", \"findings\": []}",
+    "valid": true,
+    "result": {
+      "reviewed_chunk_sha256": "expected",
+      "summary": "brace } and quote \" and \\",
+      "verdict": "APPROVED",
+      "findings": []
+    }
+  }
+]
