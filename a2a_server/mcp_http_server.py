@@ -268,23 +268,6 @@ class MCPHTTPServer:
                 },
             },
             {
-                'name': 'get_messages',
-                'description': 'Retrieve conversation history from the monitoring system. Filter by conversation_id to get a specific thread. Returns messages with: id, timestamp, type (human/agent), agent_name, content, and metadata. Use to review past interactions.',
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'conversation_id': {
-                            'type': 'string',
-                            'description': 'Filter messages by conversation ID',
-                        },
-                        'limit': {
-                            'type': 'number',
-                            'description': 'Maximum number of messages to retrieve (default: 50)',
-                        },
-                    },
-                },
-            },
-            {
                 'name': 'get_current_codebase',
                 'description': "Get the current codebase context. Returns codebase_id, name, and path for the codebase this MCP server is connected to. Use this to get the correct codebase_id for task creation. If no specific codebase is set, returns the default 'global' codebase info.",
                 'inputSchema': {'type': 'object', 'properties': {}},
@@ -669,8 +652,6 @@ class MCPHTTPServer:
                 return await self._send_to_agent(arguments)
 
 
-            elif tool_name == 'get_messages':
-                return await self._get_messages(arguments)
 
 
 
@@ -1464,69 +1445,6 @@ class MCPHTTPServer:
             'path': result.get('path'),
             'worker_id': result.get('worker_id'),
             'status': result.get('status'),
-        }
-
-    async def _get_messages(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """Get messages from the monitoring system."""
-        from .monitor_api import monitoring_service
-
-        conversation_id = args.get('conversation_id')
-        limit_param = args.get('limit', 50)
-
-        # Ensure limit is an integer with robust conversion
-        logger.info(
-            f'get_messages called with limit_param: {limit_param} (type: {type(limit_param)})'
-        )
-        try:
-            limit = int(limit_param)
-            logger.info(f'Converted limit to: {limit} (type: {type(limit)})')
-        except (TypeError, ValueError) as e:
-            logger.warning(
-                f'Invalid limit parameter: {limit_param}, error: {e}, using default 50'
-            )
-            limit = 50
-
-        # Get messages from monitoring service
-        all_messages = monitoring_service.messages
-        logger.info(
-            f'Total messages in monitoring service: {len(all_messages)} (type: {type(all_messages)})'
-        )
-
-        # Filter by conversation_id if provided
-        if conversation_id:
-            filtered_messages = [
-                msg
-                for msg in all_messages
-                if msg.metadata.get('conversation_id') == conversation_id
-            ]
-        else:
-            filtered_messages = list(all_messages)  # Convert to list explicitly
-
-        logger.info(
-            f'Filtered messages: {len(filtered_messages)} (type: {type(filtered_messages)})'
-        )
-
-        # Limit results (ensure limit is positive)
-        if limit > 0:
-            recent_messages = filtered_messages[-limit:]
-            logger.info(f'Recent messages sliced: {len(recent_messages)}')
-        else:
-            recent_messages = filtered_messages
-
-        return {
-            'success': True,
-            'messages': [
-                {
-                    'id': msg.id,
-                    'timestamp': msg.timestamp.isoformat(),
-                    'type': msg.type,
-                    'agent_name': msg.agent_name,
-                    'content': msg.content,
-                    'metadata': msg.metadata,
-                }
-                for msg in recent_messages
-            ],
-            'total': len(recent_messages),
         }
 
     async def start(self):

@@ -2802,6 +2802,17 @@ fn exercise_conversation_runtime(
     );
     assert_eq!(calls.load(Ordering::SeqCst), 15);
     {
+        let args=r#"{"codebase_id":"w1","conversation_id":"runtime-session","limit":50}"#;
+        let messages=mcp("tools/call",Some("get_messages"),args,true,false);assert_eq!(messages.status,200);
+        let messages=String::from_utf8(messages.body).unwrap();assert!(messages.contains("Runtime persisted message"));assert!(messages.contains("runtime-message"));assert!(messages.contains("\"success\":true"));
+        assert_eq!(mcp("tools/call",Some("get_messages"),args,false,false).status,401);
+        assert_eq!(mcp("tools/call",Some("get_messages"),r#"{"codebase_id":"w2","conversation_id":"runtime-session"}"#,true,false).status,403);
+        assert_eq!(mcp("tools/call",Some("get_messages"),r#"{"conversation_id":"runtime-session"}"#,true,false).status,400);
+        assert_eq!(mcp("tools/call",Some("get_messages"),r#"{"codebase_id":"w1","conversation_id":"runtime-session","limit":0}"#,true,false).status,400);
+        let missing=mcp("tools/call",Some("get_messages"),r#"{"codebase_id":"w1","conversation_id":"missing-mcp-session"}"#,true,false);assert_eq!(missing.status,200);assert!(String::from_utf8(missing.body).unwrap().contains("\"isError\":true"));
+    }
+
+    {
         let updates=mcp("tools/call",Some("get_task_updates"),r#"{"task_ids":["runtime-mcp-task","runtime-mcp-foreign"]}"#,true,false);assert_eq!(updates.status,200);
         let updates=String::from_utf8(updates.body).unwrap();
         assert!(updates.contains("runtime-mcp-task"));assert!(!updates.contains("runtime-mcp-foreign"));assert!(updates.contains("updated_at"));

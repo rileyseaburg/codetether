@@ -5796,3 +5796,18 @@ then task ID. The returned snapshot is capped at 1,000 rows and includes
 selection before advancing a polling cutoff. This is a current-state snapshot,
 not an event history. More than 4,096 source records or an encoded result above
 900,000 bytes fails explicitly.
+
+MCP `get_messages` now reads persisted session history through the native web
+history implementation. Its Python monitoring-buffer adapter is removed.
+`codebase_id` and `conversation_id` are required; the latter is a native session
+ID. Each call verifies workspace access and session ownership against the same
+database used for the read. Missing sessions return MCP tool errors; identity,
+permission, and dependency failures retain their explicit error handling.
+
+The result includes `success`, `total`, `messages`, `session_id`, and source
+metadata. Message objects retain the canonical session-history format (`role`,
+`info.content`, `time`, model, cost, and token data), rather than synthetic
+monitor-event fields. Results are chronological, oldest first, with a default
+limit of 50 and an accepted range of 1–1,000. Invalid limits and additional
+arguments are rejected. Encoded results above 900,000 bytes fail explicitly.
+There is no implicit global monitoring feed or process-local history fallback.

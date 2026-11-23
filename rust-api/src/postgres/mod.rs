@@ -966,3 +966,5 @@ mod mcp_registry;
 mod mcp_agent_discovery;
 
 mod mcp_task_create;
+
+mod mcp_messages;
