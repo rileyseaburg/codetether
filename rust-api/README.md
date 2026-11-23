@@ -3475,3 +3475,18 @@ These are observations only: database ownership/activity checks, paired Trigger
 UID discovery, and durable cleanup admission are still required before deleting
 legacy or orphan resources. The Python listing path remains until that wiring
 is complete.
+
+`postgres::knative_cleanup_legacy::admit` can adopt an existing Service/Trigger
+pair into the durable cleanup journal without issuing any DELETE. It verifies
+the database workspace owner and session eligibility, re-reads both Kubernetes
+resources through `knative_worker::delete::discover`, and requires the Service
+UID to match the inventory observation. Namespace, kind, resource name, and
+session/tenant/workspace labels are verified on both resources. Authorization
+and database eligibility are rechecked around discovery. Final journal admission
+again checks eligibility under the workspace lock and records the observed UIDs.
+
+A missing Service or Trigger is not replaced with a synthetic UID; it returns a
+conflict for reconciliation. Missing sessions, orphaned workspaces, and active
+sessions are not adopted by this path. Automatic inventory-to-admission wiring,
+recovery selection for adopted records, and partial/orphan resource cleanup
+remain unfinished. Existing Python GC therefore remains in place.

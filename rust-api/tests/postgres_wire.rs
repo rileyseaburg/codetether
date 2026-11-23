@@ -12924,6 +12924,20 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
  c.batch("UPDATE interactive_session_operations SET status='uncertain' WHERE id='gc-interactive'").unwrap();
  assert!(matches!(gc::admit(&runtime.database,plan(),||true),Err(Error::Conflict)));
  c.batch("UPDATE interactive_session_operations SET status='completed' WHERE id='gc-interactive'").unwrap();
+ {
+  use std::{net::TcpListener,io::{BufReader,Write}};
+  use codetether_api::{http::{self,client::LocalClient},postgres::knative_cleanup_legacy::{self as legacy,Candidate}};
+  let listener=TcpListener::bind("127.0.0.1:0").unwrap();let gateway=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap();
+  let server=std::thread::spawn(move||{
+   for (group,kind,name,uid) in [("serving.knative.dev","Service","codetether-session-gc-session","service-uid"),("eventing.knative.dev","Trigger","trigger-session-gc-session","trigger-uid")] {
+    let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();let req=http::read_request(&mut BufReader::new(&stream)).unwrap();assert_eq!(req.method,"GET");assert!(req.target.ends_with(name));
+    let body=format!(r#"{{"apiVersion":"{group}/v1","kind":"{kind}","metadata":{{"name":"{name}","namespace":"workers","uid":"{uid}","resourceVersion":"42","labels":{{"codetether.run/session":"gc-session","codetether.run/tenant":"t1","codetether.run/codebase":"gc-workspace"}}}}}}"#);
+    write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+   }
+  });
+  let row=legacy::admit(&runtime.database,&gateway,Candidate{scope:scope(),namespace:"workers",service_uid:"service-uid",idle_before:now},||true).unwrap();
+  assert_eq!(row["trigger_uid"],Value::String("trigger-uid".into()));assert_eq!(row["phase"],Value::String("admitted".into()));server.join().unwrap();
+ }
  let first=gc::admit(&runtime.database,plan(),||true).unwrap();assert_eq!(first["phase"],Value::String("admitted".into()));
  assert_eq!(gc::admit(&runtime.database,plan(),||true).unwrap()["service_uid"],Value::String("service-uid".into()));
  let mut changed=plan();changed.service_uid="replacement";assert!(matches!(gc::admit(&runtime.database,changed,||true),Err(Error::Conflict)));

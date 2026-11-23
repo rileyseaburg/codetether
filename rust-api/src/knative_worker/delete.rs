@@ -49,12 +49,34 @@ impl Resource {
 fn text_ok(s: &str) -> bool {
     !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control)
 }
+#[derive(Debug, PartialEq, Eq)]
+pub struct Identity {
+    pub uid: String,
+    pub resource_version: String,
+    pub deleting: bool,
+}
+/// Discover an owned resource identity without modifying it.
+pub fn discover(
+    client: &LocalClient,
+    scope: &Scope<'_>,
+    resource: Resource,
+    mut authorize: impl FnMut() -> bool,
+) -> Result<Option<Identity>, Error> {
+    if !authorize() {
+        return Err(Error::Forbidden);
+    }
+    let result = read(client, scope, resource, None)?;
+    if !authorize() {
+        return Err(Error::Forbidden);
+    }
+    Ok(result)
+}
 fn read(
     client: &LocalClient,
     scope: &Scope<'_>,
     resource: Resource,
-    expected_uid: &str,
-) -> Result<Option<(String, bool)>, Error> {
+    expected_uid: Option<&str>,
+) -> Result<Option<Identity>, Error> {
     let (path, version, name, kind) = resource.identity(scope)?;
     let response = client.get_json(&path).map_err(|_| Error::Unavailable)?;
     if response.body.len() > 1024 * 1024 {
@@ -93,7 +115,11 @@ fn read(
             return Err(Error::Forbidden);
         }
     }
-    if string(metadata, "uid").ok() != Some(expected_uid) {
+    let uid = string(metadata, "uid").map_err(|_| Error::Unavailable)?;
+    if !text_ok(uid) {
+        return Err(Error::Unavailable);
+    }
+    if expected_uid.is_some_and(|expected| uid != expected) {
         return Err(Error::Conflict);
     }
     let rv = string(metadata, "resourceVersion").map_err(|_| Error::Unavailable)?;
@@ -105,7 +131,11 @@ fn read(
         Some(Value::String(s)) if text_ok(s) => true,
         _ => return Err(Error::Unavailable),
     };
-    Ok(Some((rv.into(), deleting)))
+    Ok(Some(Identity {
+        uid: uid.into(),
+        resource_version: rv.into(),
+        deleting,
+    }))
 }
 /// Authorization must recheck tenant ownership, inactivity, and outstanding work.
 /// Accepted deletion is not completion; finalizers can keep the resource present.
@@ -124,14 +154,14 @@ pub fn remove(
     if !authorize() {
         return Err(Error::Forbidden);
     }
-    let observed = read(client, scope, resource, expected_uid)?;
+    let observed = read(client, scope, resource, Some(expected_uid))?;
     if !authorize() {
         return Err(Error::Forbidden);
     }
-    let Some((version, deleting)) = observed else {
+    let Some(identity) = observed else {
         return Ok(State::Absent);
     };
-    if deleting {
+    if identity.deleting {
         return Ok(State::Pending);
     }
     let body = Value::Object(Object::from([
@@ -145,7 +175,10 @@ pub fn remove(
             "preconditions".into(),
             Value::Object(Object::from([
                 ("uid".into(), Value::String(expected_uid.into())),
-                ("resourceVersion".into(), Value::String(version)),
+                (
+                    "resourceVersion".into(),
+                    Value::String(identity.resource_version),
+                ),
             ])),
         ),
     ]));
@@ -161,7 +194,7 @@ pub fn remove(
         return Err(Error::OutcomeUnknown);
     }
     let observed =
-        read(client, scope, resource, expected_uid).map_err(|_| Error::OutcomeUnknown)?;
+        read(client, scope, resource, Some(expected_uid)).map_err(|_| Error::OutcomeUnknown)?;
     if !authorize() {
         return Err(Error::OutcomeUnknown);
     }
@@ -185,7 +218,7 @@ pub fn inspect(
     if !authorize() {
         return Err(Error::Forbidden);
     }
-    let found = read(client, scope, resource, expected_uid)?;
+    let found = read(client, scope, resource, Some(expected_uid))?;
     if !authorize() {
         return Err(Error::Forbidden);
     }

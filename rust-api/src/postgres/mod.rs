@@ -737,3 +737,5 @@ pub mod knative_cleanup_execute;
 pub mod knative_cleanup_cycle;
 
 pub mod knative_cleanup_worker;
+
+pub mod knative_cleanup_legacy;
