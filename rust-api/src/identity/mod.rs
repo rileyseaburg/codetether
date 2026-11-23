@@ -16,3 +16,5 @@ pub mod tenant_realm_inspect;
 pub mod keycloak_service_account;
 
 pub mod local_tokens;
+
+pub mod keycloak_revocation;

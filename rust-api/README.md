@@ -7431,3 +7431,32 @@ replacement returns a conflict without deleting the newer record. Expired access
 sessions can still be removed, with their refresh token returned privately for
 provider revocation. This primitive does not itself revoke a Keycloak token;
 the HTTP logout migration must still perform and report that provider step.
+
+## Keycloak token revocation transport
+
+`identity::keycloak_revocation::revoke` sends RFC 7009 form requests to
+`/realms/{realm}/protocol/openid-connect/revoke`. It supports access and refresh
+token hints, public client IDs, and confidential clients explicitly configured
+for `client_secret_post`. Realm selection and credentials must come from trusted
+configuration, not request-supplied destinations. The local `LocalClient`
+gateway must pin the intended Keycloak HTTPS origin, verify its certificate,
+and forward the form only to that origin. The Rust process never makes a
+plaintext connection to a remote identity provider.
+
+Input is bounded and form encoded. Authorization is checked before transmission;
+requests are sent once, without redirects or automatic retries. HTTP 200 is the
+only acknowledgement, including an already-invalid token as required by RFC
+7009. Provider bodies are ignored and never copied into diagnostics. Other 4xx
+responses report rejection; transport failures and other statuses report an
+unknown outcome. This transport is tested against a local fake provider, not a
+live Keycloak deployment.
+
+This is the provider transport for the pending HTTP logout migration. It does
+not yet connect the logout route, revoke an offline-validated JWT in the native
+API, or end a browser SSO session. Those require local revocation enforcement and
+the appropriate OIDC browser logout flow. Keycloak documents its old direct
+refresh-token logout request as a legacy format; new server-side token
+revocation uses the supported standard instead.
+
+Sources: [Keycloak OIDC endpoints](https://www.keycloak.org/securing-apps/oidc-layers)
+and [OAuth 2.0 Token Revocation (RFC 7009)](https://www.rfc-editor.org/rfc/rfc7009.html).
