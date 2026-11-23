@@ -1,6 +1,6 @@
 //! Tenant-scoped database summary; process health is not inferred from rows.
 use super::{
-    Session, Transaction,
+    Transaction,
     execution_claim::{Error, command, rows},
     execution_rest::{access_failure, failure, no_store},
     loop_http::Services,
@@ -53,12 +53,7 @@ pub fn handle(
     }
     let result = (|| {
         let config = services.database;
-        let mut connection = Session::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let mut connection = config.connect()
         .map_err(|_| Error::Unavailable)?;
         command(&mut connection, "BEGIN", Transaction::InTransaction)?;
         let mut data = rows(

@@ -1,6 +1,6 @@
 //! Current-tenant lookup for authenticated UI startup. Identity is supplied by
 //! the credential verifier; URL/body fields never choose tenant scope.
-use super::{Session, Transaction, usage::Config};
+use super::{Transaction, usage::Config};
 use crate::{
     http::{Request, Response},
     json::{self, Object, Value},
@@ -55,12 +55,7 @@ pub fn handle(
         ));
     }
     let result = (|| {
-        let mut connection = Session::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let mut connection = config.connect()
         .map_err(|_| ())?;
         let result = connection.query(SELECT, &[tenant, realm]).map_err(|_| ())?;
         if result.transaction != Transaction::Idle

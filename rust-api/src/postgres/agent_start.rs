@@ -64,6 +64,9 @@ impl Drop for Managed {
     }
 }
 impl Database {
+    pub fn from_config(config: &super::usage::Config) -> Result<Self, Error> {
+        Ok(Self { connection: config.connect().map_err(|_| Error::Unavailable)? })
+    }
     pub fn connect(
         path: &Path,
         user: &str,

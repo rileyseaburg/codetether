@@ -1,6 +1,6 @@
 //! Discover the verified worker's unfinished runs after process restart.
 use super::{
-    Session, Transaction,
+    Transaction,
     execution_claim::{Error, command, one, rows},
     usage::Config,
 };
@@ -22,12 +22,7 @@ pub fn read(config: &Config, worker: &WorkerIdentity, after: &str) -> Result<Val
     {
         return Err(Error::Invalid);
     }
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let mut connection = config.connect()
     .map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     if one(&mut connection, "SELECT jsonb_build_object('id',worker_id) FROM workers WHERE worker_id=$1 AND tenant_id=$2 AND status='active' FOR SHARE", &[Some(&worker.id),Some(&worker.tenant)])?.is_none() { return Err(Error::Forbidden) }

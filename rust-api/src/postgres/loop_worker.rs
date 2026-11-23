@@ -1,6 +1,6 @@
 //! Owned, bounded polling of loops in one authorized workspace.
 use super::{
-    Session, Transaction,
+    Transaction,
     execution_claim::{Error, command, rows, text},
     loop_dispatch::{self, Iteration},
     usage::Config,
@@ -62,12 +62,7 @@ pub fn poll<P: Publisher>(
     if !options.valid() || after.is_some_and(|v| v.len() > 1024 || v.contains('\0')) {
         return Err(Error::Invalid);
     }
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let mut connection = config.connect()
     .map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     let candidates = rows(
@@ -158,7 +153,7 @@ impl Worker {
             return Err(Error::Forbidden);
         }
         if !options.valid()
-            || !config.socket.is_absolute()
+            || !config.endpoint.is_valid()
             || config.timeout.is_zero()
             || config.timeout > Duration::from_secs(60)
             || config.user.is_empty()

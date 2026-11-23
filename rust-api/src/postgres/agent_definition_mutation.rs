@@ -1,6 +1,6 @@
 //! Owned-worker custom agent definition mutations.
 use super::{
-    Session, Transaction,
+    Transaction,
     execution_claim::{Error, command, one},
     execution_rest::{failure, no_store},
     loop_http::Services,
@@ -104,12 +104,7 @@ pub(super) fn handle(
     };
     let result = (|| {
         let config = services.database;
-        let mut connection = Session::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let mut connection = config.connect()
         .map_err(|_| Error::Unavailable)?;
         command(&mut connection, "BEGIN", Transaction::InTransaction)?;
         if one(&mut connection, "SELECT jsonb_build_object('id',worker_id) FROM workers WHERE worker_id=$1 AND tenant_id=$2 FOR SHARE", &[Some(worker),Some(tenant)])?.is_none() { return Ok(None); }

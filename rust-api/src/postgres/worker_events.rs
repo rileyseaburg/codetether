@@ -1,6 +1,6 @@
 //! Worker event subscription using verified identity and durable registration.
 use super::{
-    Session, Transaction,
+    Transaction,
     execution_claim::{command, one, text},
     usage::Config,
 };
@@ -15,12 +15,7 @@ use crate::{
 pub const PATH: &str = "/v1/worker/tasks/stream";
 
 fn registration(config: &Config, worker: &WorkerIdentity) -> Result<Option<Registration>, ()> {
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let mut connection = config.connect()
     .map_err(|_| ())?;
     command(&mut connection, "BEGIN", Transaction::InTransaction).map_err(|_| ())?;
     let Some(row) = one(&mut connection,
@@ -106,7 +101,7 @@ pub fn handle(
         Err(_) => return failure(401, "worker_credential_expired"),
     };
     let config = Config {
-        socket: config.socket.clone(),
+        endpoint: config.endpoint.clone(),
         user: config.user.clone(),
         database: config.database.clone(),
         timeout: config.timeout,
@@ -185,7 +180,7 @@ mod tests {
             body: vec![],
         };
         let config = Config {
-            socket: "/nonexistent/stream-auth-test".into(),
+            endpoint: crate::postgres::usage::Endpoint::Unix("/nonexistent/stream-auth-test".into()),
             user: "test".into(),
             database: "test".into(),
             timeout: std::time::Duration::from_millis(1),

@@ -49,7 +49,7 @@ impl Worker {
             || interval < Duration::from_millis(10)
             || interval > Duration::from_secs(3600)
             || !(1..=100).contains(&limit)
-            || !config.socket.is_absolute()
+            || !config.endpoint.is_valid()
             || config.user.is_empty()
             || config.database.is_empty()
             || config.timeout.is_zero()

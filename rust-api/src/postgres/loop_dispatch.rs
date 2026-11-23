@@ -1,6 +1,6 @@
 //! Atomic loop iteration/task creation under a verified workspace binding.
 use super::{
-    Session, Transaction,
+    Transaction,
     decision_audit::{self, Decision},
     execution_claim::{Error, command, one, text},
     execution_create::{Created, create_in_transaction},
@@ -52,12 +52,7 @@ pub fn dispatch<P: Publisher>(
     {
         return Err(Error::Invalid);
     }
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let mut connection = config.connect()
     .map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     let row=one(&mut connection,

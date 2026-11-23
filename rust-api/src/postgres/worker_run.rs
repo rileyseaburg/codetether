@@ -1,5 +1,5 @@
 //! Read-only reconciliation of the verified worker's latest recorded run.
-use super::{Session, Transaction, execution_claim::Error, usage::Config};
+use super::{Transaction, execution_claim::Error, usage::Config};
 use crate::{
     conversations::worker_sync::{self, IdentityVerifier, WorkerIdentity},
     http::{Request, Response},
@@ -9,12 +9,7 @@ pub fn read(config: &Config, worker: &WorkerIdentity, task: &str) -> Result<Opti
     if task.is_empty() || task.len() > 1024 || worker.id.is_empty() || worker.tenant.is_empty() {
         return Err(Error::Invalid);
     }
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let mut connection = config.connect()
     .map_err(|_| Error::Unavailable)?;
     let result = connection
         .query(

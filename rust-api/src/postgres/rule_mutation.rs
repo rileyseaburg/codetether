@@ -1,6 +1,6 @@
 //! Rule changes after proactive authorization, serialized with dispatch.
 use super::{
-    Session, Transaction,
+    Transaction,
     conversations::Database,
     execution_claim::{Error, command, one, text},
     execution_rest::{failure, no_store},
@@ -133,12 +133,7 @@ pub(super) fn handle(
             Ok(false) => return failure(403, "forbidden"),
             Err(_) => return failure(503, "policy_unavailable"),
         }
-        let database = match Database::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        ) {
+        let database = match Database::from_config(config) {
             Ok(db) => db,
             Err(_) => return failure(503, "workspace_unavailable"),
         };
@@ -157,12 +152,7 @@ pub(super) fn handle(
         None
     };
     let result = (|| {
-        let mut connection = Session::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let mut connection = config.connect()
         .map_err(|_| Error::Unavailable)?;
         command(&mut connection, "BEGIN", Transaction::InTransaction)?;
         let current = if request.method == "POST" { patch.clone() } else {

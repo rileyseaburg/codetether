@@ -1,6 +1,6 @@
 //! Bounded event/health/cron rule discovery in an authorized workspace.
 use super::{
-    Session, Transaction,
+    Transaction,
     execution_claim::{Error, command, one, rows, text},
     rule_dispatch::{self, Trigger},
     usage::Config,
@@ -75,12 +75,7 @@ pub fn evaluate<P: Publisher>(
             ("threshold", check_id)
         }
     };
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let mut connection = config.connect()
     .map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     one(&mut connection,"SELECT jsonb_build_object('id',id) FROM workspaces WHERE id=$1 AND tenant_id=$2 AND path=$3 FOR SHARE",

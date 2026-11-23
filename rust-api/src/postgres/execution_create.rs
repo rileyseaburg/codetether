@@ -28,12 +28,7 @@ pub fn create<P: Publisher>(
     if !workspace.may_write() {
         return Err(Error::Forbidden);
     }
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let mut connection = config.connect()
     .map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     let task = create_in_transaction(&mut connection, workspace, prepared, id, now)?;

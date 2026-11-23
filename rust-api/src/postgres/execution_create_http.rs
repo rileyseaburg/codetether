@@ -172,12 +172,7 @@ pub fn handle<P: Publisher>(
         Err(()) => return failure(422, "invalid_submission"),
     };
     let config = services.database;
-    let database = match Database::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    ) {
+    let database = match Database::from_config(config) {
         Ok(database) => database,
         Err(_) => return failure(503, "workspace_unavailable"),
     };

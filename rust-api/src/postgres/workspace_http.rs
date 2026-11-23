@@ -1,5 +1,5 @@
 //! Durable workspace listing scoped to the verified caller before deduplication.
-use super::{Session, Transaction, usage::Config};
+use super::{Transaction, usage::Config};
 use crate::{
     http::{Request, Response},
     json::{self, Object, Value},
@@ -91,12 +91,7 @@ pub fn handle(
         }
     }
     let result = (|| {
-        let mut connection = Session::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let mut connection = config.connect()
         .map_err(|_| ())?;
         let now = now.isoformat();
         let result = connection
@@ -223,12 +218,7 @@ fn detail(request: &Request, config: &Config, tenant: &str, id: &str) -> Respons
         });
     }
     let result = (|| {
-        let mut connection = Session::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let mut connection = config.connect()
         .map_err(|_| ())?;
         super::execution_claim::command(&mut connection, "BEGIN", Transaction::InTransaction)
             .map_err(|_| ())?;

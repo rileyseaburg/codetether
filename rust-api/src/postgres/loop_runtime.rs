@@ -330,12 +330,7 @@ impl<A> Runtime<A> {
             Err(_) => return Err(Error::Unavailable),
         }
         let config = &self.database;
-        let database = Database::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let database = Database::from_config(config)
         .map_err(|_| Error::Unavailable)?;
         let binding = access::authorize_workspace(
             workspace,
@@ -359,12 +354,7 @@ impl<A> Runtime<A> {
         let delivery = Arc::new(Mutex::new(Delivery::default()));
         let counters = delivery.clone();
         let publish = move |task: &crate::execution::AgentTask| {
-            let notified = Database::connect(
-                &config.socket,
-                &config.user,
-                &config.database,
-                config.timeout,
-            )
+            let notified = Database::from_config(&config)
             .map_err(|_| ())
             .and_then(|database| {
                 let profiles = |tenant: &str, slug: &str| database.worker_profile(tenant, slug);

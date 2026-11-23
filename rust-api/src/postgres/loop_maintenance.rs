@@ -1,6 +1,6 @@
 //! Bounded daily maintenance for tenant-owned perpetual loops.
 use super::{
-    Session, Transaction,
+    Transaction,
     execution_claim::{Error, command, rows},
     usage::Config,
 };
@@ -21,12 +21,7 @@ pub fn reset_daily(
     {
         return Err(Error::Invalid);
     }
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let mut connection = config.connect()
     .map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     let changed = rows(
@@ -59,12 +54,7 @@ pub fn recover_orphans(
     {
         return Err(Error::Invalid);
     }
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let mut connection = config.connect()
     .map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     let changed = rows(

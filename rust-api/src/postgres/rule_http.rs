@@ -1,6 +1,6 @@
 //! Tenant-scoped rule inspection and execution history.
 use super::{
-    Session, Transaction,
+    Transaction,
     execution_claim::{Error, command, one, rows},
     execution_rest::{access_failure, failure, no_store},
     loop_http::Services,
@@ -179,12 +179,7 @@ fn handle_route(
     };
     let result = (|| {
         let config = services.database;
-        let mut connection = Session::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let mut connection = config.connect()
         .map_err(|_| Error::Unavailable)?;
         command(&mut connection, "BEGIN", Transaction::InTransaction)?;
         let value=match route{

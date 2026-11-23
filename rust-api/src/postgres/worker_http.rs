@@ -1,5 +1,5 @@
 //! Tenant-scoped worker discovery for the dashboard.
-use super::{Session, Transaction, usage::Config};
+use super::{Transaction, usage::Config};
 use crate::{
     http::{Request, Response},
     json::{self, Object, Value},
@@ -103,12 +103,7 @@ pub fn handle(
             .map(|w| w.registration.id)
             .collect();
         let config = services.database;
-        let mut connection = Session::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let mut connection = config.connect()
         .map_err(|_| ())?;
         let result = connection.query("SELECT to_jsonb(worker_view) FROM (SELECT worker_id, name, capabilities, hostname, models, global_workspace_id, registered_at, last_seen, status FROM workers WHERE tenant_id=$1 AND ($2::text IS NULL OR worker_id=$2) ORDER BY worker_id LIMIT 4097) AS worker_view", &[Some(tenant), worker_id.as_deref()]).map_err(|_| ())?;
         if result.transaction != Transaction::Idle

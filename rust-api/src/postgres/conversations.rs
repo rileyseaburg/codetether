@@ -13,6 +13,9 @@ pub struct Database {
     connection: RefCell<Option<Session>>,
 }
 impl Database {
+    pub fn from_config(config: &super::usage::Config) -> Result<Self, super::Error> {
+        Ok(Self { connection: RefCell::new(Some(config.connect()?)) })
+    }
     pub fn connect(
         path: &Path,
         user: &str,

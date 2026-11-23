@@ -1,6 +1,6 @@
 //! Loop creation/deletion after proactive permission checks.
 use super::{
-    Session, Transaction,
+    Transaction,
     conversations::Database,
     execution_claim::{Error, command, one},
     execution_rest::{failure, no_store},
@@ -116,12 +116,7 @@ pub(super) fn create(
         Err(_) => return failure(503, "policy_unavailable"),
     }
     let config = services.database;
-    let database = match Database::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    ) {
+    let database = match Database::from_config(config) {
         Ok(db) => db,
         Err(_) => return failure(503, "workspace_unavailable"),
     };
@@ -147,12 +142,7 @@ pub(super) fn create(
             _ => None,
         });
     let result = (|| {
-        let mut connection = Session::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let mut connection = config.connect()
         .map_err(|_| Error::Unavailable)?;
         command(&mut connection, "BEGIN", Transaction::InTransaction)?;
         one(&mut connection,"SELECT jsonb_build_object('id',id) FROM workspaces WHERE id=$1 AND tenant_id=$2 AND path=$3 FOR SHARE",&[Some(binding.id()),Some(tenant),Some(binding.path())])?.ok_or(Error::Forbidden)?;
@@ -182,12 +172,7 @@ pub(super) fn delete(request: &Request, config: &Config, tenant: &str, id: &str)
         return failure(422, "invalid_loop_request");
     }
     let result = (|| {
-        let mut connection = Session::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let mut connection = config.connect()
         .map_err(|_| Error::Unavailable)?;
         command(&mut connection, "BEGIN", Transaction::InTransaction)?;
         let removed=one(&mut connection,"WITH removed AS (DELETE FROM perpetual_loops WHERE id=$1 AND tenant_id=$2 RETURNING id) SELECT to_jsonb(removed) FROM removed",&[Some(id),Some(tenant)])?.is_some();

@@ -1,6 +1,6 @@
 //! Terminal task/run updates fenced by the current worker lease.
 use super::{
-    Session, Transaction,
+    Transaction,
     execution_claim::{Error, command, one, text},
     usage::Config,
 };
@@ -96,12 +96,7 @@ fn finish_committed(
     {
         return Err(Error::Invalid);
     }
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let mut connection = config.connect()
     .map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     let registered = one(

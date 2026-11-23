@@ -1,6 +1,6 @@
 //! Durable discovery of fresh tasks after a notification gap.
 use super::{
-    Session, Transaction,
+    Transaction,
     conversations::Database,
     execution_claim::{Error, command, one, rows},
     usage::Config,
@@ -19,12 +19,7 @@ pub fn read(config: &Config, worker: &WorkerIdentity, now: &Timestamp) -> Result
     if worker.id.is_empty() || worker.tenant.is_empty() {
         return Err(Error::Invalid);
     }
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let mut connection = config.connect()
     .map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     if one(&mut connection, "SELECT jsonb_build_object('worker_id',worker_id) FROM workers WHERE worker_id=$1 AND tenant_id=$2 AND status='active' FOR SHARE", &[Some(&worker.id),Some(&worker.tenant)])?.is_none() {
@@ -36,12 +31,7 @@ pub fn read(config: &Config, worker: &WorkerIdentity, now: &Timestamp) -> Result
         &[Some(&worker.id), Some(&worker.tenant), Some(&now.isoformat())],
     )?;
     let mut more = candidates.len() > 100;
-    let profiles = Database::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let profiles = Database::from_config(config)
     .map_err(|_| Error::Unavailable)?;
     let mut tasks = Vec::new();
     let mut bytes = 0usize;

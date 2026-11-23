@@ -274,12 +274,7 @@ impl<A: Authenticate> Runtime<A> {
             return super::tenant_http::handle(request, &identity, &self.database, &self.roles);
         }
         let connect = || {
-            Database::connect(
-                &self.database.socket,
-                &self.database.user,
-                &self.database.database,
-                self.database.timeout,
-            )
+            Database::from_config(&self.database)
         };
         let reads = match connect() {
             Ok(database) => database,

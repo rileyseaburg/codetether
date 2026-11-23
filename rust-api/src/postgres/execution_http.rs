@@ -38,12 +38,7 @@ pub fn handle<I: IdentityVerifier, P: Publisher>(
         let Some(crate::json::Value::String(tenant)) = user.get("tenant_id") else {
             return Err(HandlerError::Forbidden);
         };
-        let database = Database::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let database = Database::from_config(config)
         .map_err(|_| HandlerError::Unavailable)?;
         let store =
             Store::new(database, tenant, publisher).map_err(|_| HandlerError::Unavailable)?;

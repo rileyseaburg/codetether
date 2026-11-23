@@ -1,7 +1,7 @@
 //! Tenant-scoped loop inspection and human control.
 use super::execution_rest::{access_failure, failure, no_store};
 use super::{
-    Session, Transaction,
+    Transaction,
     execution_claim::{Error, command, one},
     usage::Config,
 };
@@ -178,12 +178,7 @@ pub fn handle(
     };
     let result = (|| {
         let config = services.database;
-        let mut connection = Session::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let mut connection = config.connect()
         .map_err(|_| Error::Unavailable)?;
         command(&mut connection, "BEGIN", Transaction::InTransaction)?;
         let row = if let Some(patch) = patch {

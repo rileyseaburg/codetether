@@ -1,6 +1,6 @@
 //! Atomic registration for a verified worker. Advertisements never assign
 //! workspace ownership; the authoritative worker/tenant keys are server inputs.
-use super::{Session, Transaction, usage::Config};
+use super::{Transaction, usage::Config};
 use crate::{
     conversations::worker_sync::WorkerIdentity,
     ids::Uuid,
@@ -155,12 +155,7 @@ pub fn register(
         return Err(Error::Forbidden);
     }
     let (worker, agents) = registration.prepare()?;
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let mut connection = config.connect()
     .map_err(|_| Error::Unavailable)?;
     let begun = connection
         .query("BEGIN", &[])

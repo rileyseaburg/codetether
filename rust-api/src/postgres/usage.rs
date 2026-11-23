@@ -108,17 +108,36 @@ impl sql::Connection for Connection {
 
 /// Explicit connection settings; each usage transaction owns a fresh session.
 /// A failed or uncertain charge is returned without automatic retry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Endpoint {
+    Unix(std::path::PathBuf),
+    Tcp(std::net::SocketAddr),
+}
+impl Endpoint {
+    pub fn is_valid(&self) -> bool {
+        match self {
+            Self::Unix(path) => path.is_absolute(),
+            Self::Tcp(address) => address.ip().is_loopback() && address.port()!=0,
+        }
+    }
+}
 #[derive(Clone)]
 pub struct Config {
-    pub socket: std::path::PathBuf,
+    pub endpoint: Endpoint,
     pub user: String,
     pub database: String,
     pub timeout: Duration,
 }
 impl Config {
+    pub fn connect(&self) -> Result<Session, super::Error> {
+        match &self.endpoint {
+            Endpoint::Unix(path) => Session::connect(path, &self.user, &self.database, self.timeout),
+            Endpoint::Tcp(address) => Session::connect_tcp(*address, &self.user, &self.database, self.timeout),
+        }
+    }
     pub fn record(&self, request: &usage::Request) -> Result<usage::Recorded, Error> {
         sql::record(
-            Connection::connect(&self.socket, &self.user, &self.database, self.timeout)?,
+            Connection { session: Some(self.connect().map_err(|_| Error::Unavailable)?) },
             request,
         )
     }

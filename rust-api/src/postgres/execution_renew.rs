@@ -1,6 +1,6 @@
 //! Renew an existing live execution lease; never acquire or resurrect one.
 use super::{
-    Session, Transaction,
+    Transaction,
     execution_claim::{Error, command, one, text},
     usage::Config,
 };
@@ -55,12 +55,7 @@ pub fn renew_with_checkpoint(
         None
     };
     let sequence = checkpoint.map(|checkpoint| checkpoint.sequence.to_string());
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let mut connection = config.connect()
     .map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     let registered = one(

@@ -1,6 +1,6 @@
 //! Atomic tenant-scoped task-queue and task-metric probes. Notifications follow confirmed commit.
 use super::{
-    Session, Transaction,
+    Transaction,
     execution_claim::{Error, command, one, rows, text},
     usage::Config,
 };
@@ -92,12 +92,7 @@ pub fn sweep<E>(
     {
         return Err(Error::Invalid);
     }
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let mut connection = config.connect()
     .map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     let due = rows(

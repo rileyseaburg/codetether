@@ -1,6 +1,6 @@
 //! Tenant-scoped agent definitions and the framework's builtin catalog.
 use super::{
-    Session, Transaction,
+    Transaction,
     execution_claim::{Error, command, one, rows},
     execution_rest::{access_failure, failure, no_store},
     loop_http::Services,
@@ -239,12 +239,7 @@ fn dispatch(
     };
     let result = (|| {
         let config = services.database;
-        let mut connection = Session::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let mut connection = config.connect()
         .map_err(|_| Error::Unavailable)?;
         command(&mut connection, "BEGIN", Transaction::InTransaction)?;
         if let Some(worker) = &filter.worker

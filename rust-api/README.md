@@ -59,8 +59,10 @@ The executable does not start PostgreSQL or read DATABASE_URL. Its database
 transport supports local Unix sockets with peer/trust authentication and
 loopback TCP with trust authentication. Password authentication, remote TCP,
 and TLS are not implemented; password challenges fail without sending
-credentials. The shared application runtime still uses its Unix-socket
-configuration.
+credentials. The shared application runtime accepts the same transport choice
+through postgres::usage::Config.endpoint (Endpoint::Unix or Endpoint::Tcp).
+Handlers, billing transactions, background services, and local-agent
+reservations open connections through that configuration.
 
 ## Shared application runtime
 

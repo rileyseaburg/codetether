@@ -8,9 +8,7 @@ pub struct Config {
     pub bearer: String,
     pub first_port: u16,
     pub last_port: u16,
-    pub database_socket: PathBuf,
-    pub database_user: String,
-    pub database_name: String,
+    pub database: super::usage::Config,
     pub startup_timeout: Duration,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,9 +30,11 @@ impl Runtime {
         if config.first_port == 0
             || config.last_port < config.first_port
             || u32::from(config.last_port) - u32::from(config.first_port) >= 1024
-            || !config.database_socket.is_absolute()
-            || config.database_user.is_empty()
-            || config.database_name.is_empty()
+            || !config.database.endpoint.is_valid()
+            || config.database.user.is_empty()
+            || config.database.database.is_empty()
+            || config.database.timeout.is_zero()
+            || config.database.timeout > Duration::from_secs(60)
             || !config.executable.is_absolute()
             || !config.executable.is_file()
             || config.startup_timeout.is_zero()
@@ -57,12 +57,7 @@ impl Runtime {
             return Err(Error::Registry(agent_registry::Error::Forbidden));
         }
         for port in self.config.first_port..=self.config.last_port {
-            let database = agent_start::Database::connect(
-                &self.config.database_socket,
-                &self.config.database_user,
-                &self.config.database_name,
-                Duration::from_secs(60),
-            )
+            let database = agent_start::Database::from_config(&self.config.database)
             .map_err(Error::Database)?;
             let process = agent_process::Config {
                 executable: self.config.executable.clone(),

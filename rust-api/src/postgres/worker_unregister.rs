@@ -1,5 +1,5 @@
 //! Durable worker removal, followed by generation-bound live registry cleanup.
-use super::{Session, Transaction, usage::Config};
+use super::{Transaction, usage::Config};
 use crate::{
     conversations::worker_sync::{Error, IdentityVerifier},
     http::{Request, Response},
@@ -48,12 +48,7 @@ pub fn handle(
         Err(_) => return Some(failure(503, "registry_unavailable")),
     };
     let removed = (|| {
-        let mut connection = Session::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let mut connection = config.connect()
         .map_err(|_| (503, "unregister_unavailable"))?;
         let begun = connection
             .query("BEGIN", &[])

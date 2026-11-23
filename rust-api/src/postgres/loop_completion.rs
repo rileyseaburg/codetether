@@ -1,7 +1,7 @@
 //! Best-effort loop feedback after a task commit. Iteration/state updates are
 //! atomic and idempotent, so reconciliation can safely call this again.
 use super::{
-    Session, Transaction,
+    Transaction,
     execution_claim::{Error, command, one, rows, text},
     usage::Config,
 };
@@ -83,12 +83,7 @@ pub fn record(
         .get("next_state")
         .cloned()
         .unwrap_or_else(|| Value::Object(state.clone()));
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let mut connection = config.connect()
     .map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     // Recheck durable task linkage and tenant; metadata is never authorization.
@@ -158,12 +153,7 @@ pub fn reconcile(
     {
         return Err(Error::Invalid);
     }
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let mut connection = config.connect()
     .map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     let candidates = rows(

@@ -50,12 +50,7 @@ impl<A> Runtime<A> {
             }
         }
         let config = &self.database;
-        let database = Database::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let database = Database::from_config(config)
         .map_err(|_| Error::Unavailable)?;
         access::authorize_workspace(
             workspace,
@@ -85,12 +80,7 @@ impl<A> Runtime<A> {
         let notified = Cell::new(0_u64);
         let notification_failed = Cell::new(0_u64);
         let publish = |task: &crate::execution::AgentTask| {
-            let delivery = Database::connect(
-                &config.socket,
-                &config.user,
-                &config.database,
-                config.timeout,
-            )
+            let delivery = Database::from_config(config)
             .map_err(|_| ())
             .and_then(|database| {
                 let profiles = |tenant: &str, slug: &str| database.worker_profile(tenant, slug);

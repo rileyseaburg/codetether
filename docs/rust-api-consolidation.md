@@ -1773,3 +1773,30 @@ executable migration startup, and idempotent repeat startup against a real
 disposable PostgreSQL server published only on loopback. Six invalid CLI
 configurations were also checked directly. Full PostgreSQL output is recorded
 in /tmp/pg-tcp-full-postgres.log for this session.
+
+### Shared-runtime PostgreSQL transport selection (2026-11-23)
+
+The shared connection configuration now carries an explicit Unix or TCP
+endpoint. HTTP handlers, worker streams, execution transactions, billing,
+conversation reads, rule and loop dispatch, maintenance and health workers,
+and local-agent reservations use that choice when opening a session.
+Connection creation remains bounded and does not add automatic retries.
+Background worker configuration validation accepts only absolute Unix paths
+or nonzero loopback TCP addresses.
+
+The runtime integration fixture can now run against either transport. Its TCP
+variant exercises the same real database/policy-backed request, task, worker,
+conversation, billing, loop, health, rule, persona, and definition behaviors as
+the Unix variant. Fixture setup and independent database assertions may still
+use the private Unix socket. This change supersedes the previous note that
+application runtime configuration was Unix-only.
+
+This does not provide password authentication, remote TLS transport, or
+production user/workload credential verification. The executable's HTTP
+listener remains probe-only, and make dev has not cut over.
+
+Validation passed: the complete regular check (312 passed, no failures,
+14 PostgreSQL tests skipped by that mode), strict all-target Clippy, and all
+14 isolated PostgreSQL tests (five schema plus nine wire/runtime tests).
+Both Unix and TCP shared-runtime variants passed. Session logs are
+/tmp/runtime-tcp-full-check.log and /tmp/runtime-tcp-full-postgres.log.

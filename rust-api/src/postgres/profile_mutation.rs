@@ -1,6 +1,6 @@
 //! Custom persona writes. Builtins and ownership fields are immutable.
 use super::{
-    Session, Transaction,
+    Transaction,
     execution_claim::{Error, command, one},
     execution_rest::{failure, no_store},
     loop_http::Services,
@@ -110,12 +110,7 @@ pub(super) fn handle(
         });
     let result = (|| {
         let config = services.database;
-        let mut connection = Session::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let mut connection = config.connect()
         .map_err(|_| Error::Unavailable)?;
         command(&mut connection, "BEGIN", Transaction::InTransaction)?;
         if request.method!="POST" && one(&mut connection,

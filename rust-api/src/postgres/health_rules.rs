@@ -123,7 +123,7 @@ impl<A> Runtime<A> {
             }
         }
         let db = &self.database;
-        let database = Database::connect(&db.socket, &db.user, &db.database, db.timeout)
+        let database = Database::from_config(db)
             .map_err(|_| Error::Unavailable)?;
         let verified = Verified(user);
         // Check the complete requested scope before mutating any health row.

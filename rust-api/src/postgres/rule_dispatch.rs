@@ -68,12 +68,7 @@ pub fn dispatch<P: Publisher>(
     {
         return Err(Error::Forbidden);
     }
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let mut connection = config.connect()
     .map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     let row = one(

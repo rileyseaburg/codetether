@@ -1,5 +1,5 @@
 //! Persist heartbeats only for the verified worker's tenant-owned registration.
-use super::{Session, Transaction, usage::Config};
+use super::{Transaction, usage::Config};
 use crate::{
     conversations::worker_sync::{Error, IdentityVerifier},
     http::{Request, Response},
@@ -45,12 +45,7 @@ pub fn handle(
         return Some(response);
     }
     let result = (|| {
-        let mut connection = Session::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let mut connection = config.connect()
         .map_err(|_| "heartbeat_unavailable")?;
         let begin = connection
             .query("BEGIN", &[])

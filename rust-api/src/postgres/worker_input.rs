@@ -1,6 +1,6 @@
 //! Task input retrieval fenced by current worker ownership and execution lease.
 use super::{
-    Session, Transaction,
+    Transaction,
     conversations::Database,
     execution_claim::{Error, command, one},
     usage::Config,
@@ -29,12 +29,7 @@ pub fn read(
     {
         return Err(Error::Invalid);
     }
-    let mut connection = Session::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let mut connection = config.connect()
     .map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     // Match the worker-first lock order used by claims and unregistration.
@@ -59,12 +54,7 @@ pub fn read(
         return Err(Error::Unavailable);
     };
     let task = AgentTask::from_row(&row, now).map_err(|_| Error::Unavailable)?;
-    let profiles = Database::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    )
+    let profiles = Database::from_config(config)
     .map_err(|_| Error::Unavailable)?;
     let scoped = workers::scope_task(
         &task.notification_value(),

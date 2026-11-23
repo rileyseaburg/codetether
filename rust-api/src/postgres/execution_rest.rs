@@ -84,12 +84,7 @@ pub fn handle<P: Publisher>(
         return Some(response);
     }
     let config = services.database;
-    let database = match Database::connect(
-        &config.socket,
-        &config.user,
-        &config.database,
-        config.timeout,
-    ) {
+    let database = match Database::from_config(config) {
         Ok(database) => database,
         Err(_) => return Some(failure(503, "execution_unavailable")),
     };

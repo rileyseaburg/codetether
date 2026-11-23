@@ -1,6 +1,6 @@
 //! Bounded loop/history listing after shared proactive-read authorization.
 use super::{
-    Session, Transaction,
+    Transaction,
     execution_claim::{Error, command, one, rows},
     execution_rest::{failure, no_store},
     loop_http::{Route, response_row},
@@ -87,12 +87,7 @@ pub(super) fn handle(request: &Request, config: &Config, tenant: &str, route: Ro
         _ => return failure(422, "invalid_loop_filter"),
     };
     let result = (|| {
-        let mut connection = Session::connect(
-            &config.socket,
-            &config.user,
-            &config.database,
-            config.timeout,
-        )
+        let mut connection = config.connect()
         .map_err(|_| Error::Unavailable)?;
         command(&mut connection, "BEGIN", Transaction::InTransaction)?;
         let limit = filter.limit.to_string();
