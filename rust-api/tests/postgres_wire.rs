@@ -9221,5 +9221,38 @@ fn exercise_cronjob_create<A: codetether_api::postgres::conversation_runtime::Au
         assert_eq!(cronjob_create::handle(&request(body),&Identity(claims.clone()),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},driver,now).status,503);
     }
     assert_eq!(conn.query("SELECT count(*)::text FROM cronjobs WHERE name='Native scheduled job'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
-    conn.query("DELETE FROM cronjobs WHERE id::text=$1",&[Some(id)]).unwrap();
+    let mutate=|method:&str,path:&str,body:&str| {
+        let mut r=request(body);r.method=method.into();r.target=path.into();runtime.handle(&r,now).unwrap()
+    };
+    let detail=format!("/v1/cronjobs/{id}");
+    let before=conn.query("SELECT next_run_at::text FROM cronjobs WHERE id::text=$1",&[Some(id)]).unwrap().rows;
+    assert_eq!(mutate("PUT",&detail,r#"{"name":"Renamed"}"#).status,200);
+    assert_eq!(conn.query("SELECT next_run_at::text FROM cronjobs WHERE id::text=$1",&[Some(id)]).unwrap().rows,before);
+    assert_eq!(mutate("PUT",&detail,r#"{"timezone":"UTC"}"#).status,200);
+    assert_ne!(conn.query("SELECT next_run_at::text FROM cronjobs WHERE id::text=$1",&[Some(id)]).unwrap().rows,before);
+    for enabled in [true,false] {
+        let response=mutate("POST",&format!("{detail}/toggle"),"");
+        assert_eq!(response.status,200);
+        let Value::Object(row)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};
+        assert_eq!(row["enabled"],Value::Bool(enabled));
+    }
+    for invalid in ["{}",r#"{"tenant_id":"t2"}"#,r#"{"timezone":"Missing/Zone"}"#,r#"{"cron_expression":"invalid"}"#] {
+        assert_eq!(mutate("PUT",&detail,invalid).status,422);
+    }
+    assert_eq!(mutate("PUT",&detail,r#"{"task_template":{"codebase_id":"w2"}}"#).status,403);
+    conn.batch("INSERT INTO cronjobs(id,tenant_id,name,cron_expression) VALUES ('44444444-4444-4444-8444-444444444444','t2','Foreign','* * * * *');").unwrap();
+    for (method,suffix,body) in [("PUT","",r#"{"name":"Stolen"}"#),("DELETE","",""),("POST","/toggle","")] {
+        assert_eq!(mutate(method,&format!("/v1/cronjobs/44444444-4444-4444-8444-444444444444{suffix}"),body).status,404);
+    }
+    conn.query("INSERT INTO cronjob_runs(id,cronjob_id,tenant_id,status) VALUES ('mutation-history',$1,'t1','completed')",&[Some(id)]).unwrap();
+    conn.batch("CREATE FUNCTION reject_cronjob_mutation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.name='Renamed' THEN RAISE EXCEPTION 'test'; END IF; RETURN OLD; END $$; CREATE CONSTRAINT TRIGGER reject_cronjob_mutation AFTER UPDATE OR DELETE ON cronjobs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_cronjob_mutation();").unwrap();
+    assert_eq!(mutate("PUT",&detail,r#"{"name":"Lost"}"#).status,503);
+    assert_eq!(mutate("DELETE",&detail,"").status,503);
+    assert_eq!(conn.query("SELECT count(*)::text FROM cronjob_runs WHERE id='mutation-history'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    conn.batch("DROP TRIGGER reject_cronjob_mutation ON cronjobs; DROP FUNCTION reject_cronjob_mutation();").unwrap();
+    assert_eq!(mutate("DELETE",&detail,"").status,200);
+    assert_eq!(mutate("DELETE",&detail,"").status,404);
+    assert_eq!(conn.query("SELECT count(*)::text FROM cronjob_runs WHERE id='mutation-history'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    conn.batch("DELETE FROM cronjobs WHERE id='44444444-4444-4444-8444-444444444444';").unwrap();
+
 }

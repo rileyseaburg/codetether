@@ -129,10 +129,12 @@ fn parse(request: &Request, now: &Timestamp) -> Option<Object> {
     if request.method != "POST" || request.target.contains('?') || request.body.len() > 256 * 1024 {
         return None;
     }
-    let Value::Object(mut body) = json::parse(std::str::from_utf8(&request.body).ok()?).ok()?
-    else {
+    let Value::Object(body) = json::parse(std::str::from_utf8(&request.body).ok()?).ok()? else {
         return None;
     };
+    validate(body, now)
+}
+pub(super) fn validate(mut body: Object, now: &Timestamp) -> Option<Object> {
     if body.keys().any(|key| {
         !matches!(
             key.as_str(),

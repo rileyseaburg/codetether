@@ -122,6 +122,7 @@ impl<A: Authenticate> Runtime<A> {
         let profiles = super::profile_http::route(path).is_some();
         let rules = super::rule_http::route(path).is_some();
         let health_config = super::health_http::route(path).is_some();
+        let cronjob_mutation = super::cronjob_mutation::route(path).is_some_and(|(_,toggle)| toggle || matches!(request.method.as_str(),"PUT"|"DELETE"));
         let cronjob_read = super::cronjob_read::route(path).is_some();
         let cronjob_history = super::cronjob_history::route(path).is_some();
         let funnel_state = path == super::funnel_state::PATH;
@@ -178,6 +179,7 @@ impl<A: Authenticate> Runtime<A> {
             && !workspace_registration
             && !profile_assignment
             && !health_config
+            && !cronjob_mutation
             && !cronjob_read
             && !cronjob_history
             && !funnel_state
@@ -394,6 +396,11 @@ impl<A: Authenticate> Runtime<A> {
         }
         if cronjob_read && request.path()=="/v1/cronjobs" && request.method=="POST" {
             return Some(super::cronjob_create::handle(request,&identity,super::loop_http::Services {
+                database:&self.database,opa:&self.opa,roles:&self.roles,
+            },super::cronjob_read::configured_driver(),now));
+        }
+        if cronjob_mutation {
+            return Some(super::cronjob_mutation::handle(request,&identity,super::loop_http::Services {
                 database:&self.database,opa:&self.opa,roles:&self.roles,
             },super::cronjob_read::configured_driver(),now));
         }

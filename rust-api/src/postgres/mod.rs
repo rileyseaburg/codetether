@@ -576,3 +576,5 @@ pub mod cronjob_history;
 pub mod cronjob_read;
 
 pub mod cronjob_create;
+
+pub mod cronjob_mutation;

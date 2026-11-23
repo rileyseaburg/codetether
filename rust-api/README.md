@@ -1438,3 +1438,14 @@ the generated job ID with `cronjob_create_outcome_unknown` for reconciliation.
 Saving a job does not prove the execution scheduler is running. Python creation
 is retained for its still-unmigrated Knative reconciliation path; scheduled-job
 execution, remaining mutations, and cluster integration are unfinished.
+
+Native app-backed cronjobs now support `PUT /v1/cronjobs/{id}`,
+`POST /v1/cronjobs/{id}/toggle`, and `DELETE /v1/cronjobs/{id}`. Mutations lock the
+owned job and require the appropriate `cronjobs:write` or `cronjobs:delete`
+permission. Configuration validation is shared with creation. Expression or
+time-zone changes recompute the next run; unrelated edits and toggles preserve
+it. Updated workspace references are checked before commit. Deletion cascades
+run history through the existing foreign key; failed commits roll back both.
+Commit uncertainty includes the job ID for reconciliation. Disabled and Knative
+configurations remain unavailable through these native mutations pending
+cluster integration; the Python mutation handlers are retained for that gap.
