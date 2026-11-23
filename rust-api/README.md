@@ -1353,3 +1353,12 @@ resource counts, not invoice-period Stripe usage; inactive workers are included.
 Unknown plan names use the free limits. Database failures return 503 instead of
 silently presenting zero usage, and caller-supplied tenant query parameters are
 rejected. The superseded Python usage route and response model are removed.
+
+The duplicate Python proactive rule and health-check configuration APIs have been
+removed. Rust owns rule creation, listing, detail, updates, deletion and run
+history, plus health-check creation, listing, detail, updates and deletion.
+Native handlers enforce tenant scope and OPA permissions; rule creation validates
+workspace and health-check references, event/cron/threshold configuration, and
+cron time zones. PostgreSQL integration coverage exercises these HTTP routes,
+foreign-tenant denial, pagination, validation, and transaction rollback. Python
+proactive status, loop, marketing, and audit endpoints still remain to retire.
