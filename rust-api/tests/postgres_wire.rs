@@ -2323,6 +2323,7 @@ fn exercise_conversation_runtime(
     exercise_stripe_instance(db, &runtime, now);
     exercise_billing_worker(db, &mut runtime);
     exercise_conversion_forward(db, &runtime.database, now);
+    exercise_conversion_rules(db, &runtime, now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_playbook_admission(db, &runtime, now);
     exercise_funnel_state(db, &runtime, now);
@@ -10359,4 +10360,30 @@ fn exercise_rule_event_receipts(db:&Database,workspace:&codetether_api::conversa
     assert!(matches!(run("conversion","wrong-workspace","receipt-wrong-workspace",&data),Err(Error::Forbidden)));
     assert!(conn.query("SELECT event_id FROM rule_event_receipts WHERE event_id='wrong-workspace'",&[]).unwrap().rows.is_empty());
     conn.batch("DELETE FROM autonomous_decisions WHERE task_id IN (SELECT id FROM tasks WHERE metadata->>'rule_id'='receipt-rule'); DELETE FROM tasks WHERE metadata->>'rule_id'='receipt-rule'; DELETE FROM agent_rule_runs WHERE rule_id='receipt-rule'; DELETE FROM rule_event_receipts WHERE rule_id='receipt-rule'; DELETE FROM agent_rules WHERE id='receipt-rule'").unwrap();
+}
+
+fn exercise_conversion_rules<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{self,Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{conversion_rules::{batch,Cursor},execution_claim::Error}};
+    struct Identity(&'static str);
+    impl IdentityVerifier for Identity {
+        fn verify(&self)->Result<Object,AccessError>{
+            let Value::Object(mut value)=json::parse(r#"{"user_id":"conversion-service","roles":[],"tenant_id":"t2","auth_source":"keycloak","scopes":[]}"#).unwrap() else {panic!()};
+            value.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(value)
+        }
+    }
+    let mut conn=db.connect();
+    conn.batch(r#"INSERT INTO users(id,email,password_hash,tenant_id,status) VALUES ('conversion-owner','conversion-owner@example.invalid','unused','t1','active');
+    INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action,cooldown_seconds) VALUES
+    ('conversion-owned','t1','Owned','event','{"event_type":"conversion.subscription","filter":{"value_dollars":29}}','{"codebase_id":"w1","prompt":"Inspect conversion"}',0),
+    ('conversion-foreign','t2','Foreign','event','{"event_type":"conversion.subscription"}','{"codebase_id":"w2","prompt":"Must not run"}',0),
+    ('conversion-mismatch','t1','Wrong workspace','event','{"event_type":"conversion.subscription"}','{"codebase_id":"w2","prompt":"Must not run"}',0);"#).unwrap();
+    conn.query("INSERT INTO conversion_events(id,user_id,event_type,email,value_dollars,created_at) VALUES ('conversion-rule-event','conversion-owner','subscription','owner@example.invalid',29.00,$1::timestamptz)",&[Some(&now.isoformat())]).unwrap();
+    let mut cursor=Cursor::default();
+    assert!(matches!(batch(runtime,&Identity("viewer"),now,&mut cursor),Err(Error::Forbidden)));
+    let report=batch(runtime,&Identity("admin"),now,&mut cursor).unwrap();
+    assert_eq!(report.evaluated,1);assert_eq!(report.created,1);assert_eq!(report.failed,0);
+    assert_eq!(batch(runtime,&Identity("admin"),now,&mut cursor).unwrap().created,0);
+    assert_eq!(batch(runtime,&Identity("admin"),now,&mut cursor).unwrap().created,0);
+    assert_eq!(conn.query("SELECT rule_id FROM rule_event_receipts WHERE event_id='conversion-rule-event'",&[]).unwrap().rows,vec![vec![Some("conversion-owned".into())]]);
+    conn.batch("DELETE FROM autonomous_decisions WHERE task_id IN (SELECT id FROM tasks WHERE metadata->>'rule_id'='conversion-owned'); DELETE FROM tasks WHERE metadata->>'rule_id'='conversion-owned'; DELETE FROM agent_rule_runs WHERE rule_id='conversion-owned'; DELETE FROM rule_event_receipts WHERE event_id='conversion-rule-event'; DELETE FROM agent_rules WHERE id IN ('conversion-owned','conversion-foreign','conversion-mismatch'); DELETE FROM conversion_events WHERE id='conversion-rule-event'; DELETE FROM users WHERE id='conversion-owner'").unwrap();
 }

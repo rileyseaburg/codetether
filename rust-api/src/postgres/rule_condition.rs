@@ -10,19 +10,7 @@ pub(super) fn event(config: &Object, kind: &str, data: &Value) -> Result<bool, (
         Some(Value::Object(filter)) => filter,
         _ => return Err(()),
     };
-    if filter.is_empty() {
-        return Ok(true);
-    }
-    let Value::Object(data) = data else {
-        return Ok(false);
-    };
-    Ok(filter.iter().all(|(key, expected)| {
-        let actual = data.get(key).unwrap_or(&Value::Null);
-        match expected {
-            Value::Array(options) => options.contains(actual),
-            _ => actual == expected,
-        }
-    }))
+    crate::rules::matches_filter(Some(&Value::Object(filter.clone())), data).map_err(|_| ())
 }
 pub(super) fn health(
     config: &Object,

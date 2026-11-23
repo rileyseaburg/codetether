@@ -220,3 +220,22 @@ fn enforce(opa: &Opa, input: &Object) -> Result<(), Error> {
         Err(_) => Err(Error::Unavailable),
     }
 }
+
+/// Internal system automation only. Unlike user session access, a live global
+/// admin may act across tenants. The expected tenant comes from authoritative
+/// event storage; the resolver must confirm the workspace still belongs to it.
+pub(crate) fn authorize_system_automation_workspace(
+    id:&str,tenant:&str,identity:&impl IdentityVerifier,resolver:&impl WorkspaceResolver,opa:&Opa,roles:&RoleConfig,
+)->Result<WorkspaceBinding,Error>{
+    let user=identity.verify()?;
+    let global=Object::from([("tenant_id".into(),Value::Null)]);
+    enforce(opa,&build_input(&user,"admin:access",&global,roles).map_err(|_|Error::Unauthenticated)?)?;
+    let workspace=resolver.resolve(id)?.ok_or(Error::NotFound)?;
+    if workspace.id!=id || tenant.is_empty() || workspace.tenant_id.as_deref()!=Some(tenant){return Err(Error::Forbidden);}
+    let resource=Object::from([("tenant_id".into(),Value::String(tenant.into()))]);
+    for permission in ["automation:write","tasks:write","sessions:write"] {
+        enforce(opa,&build_input(&user,permission,&resource,roles).map_err(|_|Error::Unauthenticated)?)?;
+    }
+    let path=workspace.path.filter(|p|!p.trim().is_empty()).ok_or(Error::Unavailable)?;
+    Ok(WorkspaceBinding{id:workspace.id,path,tenant:tenant.into(),may_write:true,may_read:false})
+}

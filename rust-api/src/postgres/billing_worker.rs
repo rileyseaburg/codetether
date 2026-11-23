@@ -39,6 +39,7 @@ pub struct Status {
     pub completed: u64,
     pub errors: u64,
     pub conversions_delivered: u64,
+    pub conversion_rules_created: u64,
     pub conversion_halted: Option<String>,
     pub last_event: Option<String>,
     pub halted: Option<Error>,
@@ -73,6 +74,7 @@ impl Worker {
         let thread=thread::Builder::new().name("billing-inbox".into()).spawn(move||{
             let services=Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles};
             let mut cursor:Option<(String,String)>=None;
+            let mut conversion_cursor=super::conversion_rules::Cursor::default();
             if !options.initial_delay.is_zero() && !matches!(receiver.recv_timeout(options.initial_delay),Err(mpsc::RecvTimeoutError::Timeout)){return;}
             loop {
                 if !matches!(receiver.try_recv(),Err(mpsc::TryRecvError::Empty)){return;}
@@ -111,6 +113,10 @@ impl Worker {
                 }
                 if let Some(marketing)=&marketing {
                     let now=match Timestamp::now_naive_utc(){Ok(t)=>t,Err(_)=>{halt(Error::Unavailable);return;}};
+                    match super::conversion_rules::batch(&runtime,identity.as_ref(),&now,&mut conversion_cursor) {
+                        Ok(report)=>{if let Ok(mut state)=shared.lock(){state.conversion_rules_created=state.conversion_rules_created.saturating_add(report.created);state.errors=state.errors.saturating_add(report.failed+report.publication_failed);}},
+                        Err(e)=>{halt(e);return;}
+                    }
                     let mut sender=super::conversion_delivery::LocalMarketing(marketing.clone());
                     match super::conversion_forward::batch(&runtime.database,&now,&mut sender,||stripe_instance::authorize(&services,identity.as_ref())) {
                         Ok(report)=>{

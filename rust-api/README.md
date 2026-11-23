@@ -2017,4 +2017,12 @@ Disabled, filtered, cooldown, and quota skips are also consumed once. Repeated
 deliveries do not publish another task, even with zero rule cooldown. A failed
 commit rolls back both the receipt and effects. The receipt path checks the
 rule's workspace against the live authorized binding before recording a skip.
-Conversion event discovery and invocation of this entry point remain to be wired.
+The billing worker now discovers stored conversions from the last seven days and
+invokes this entry point. Only rules belonging to the converted user's current
+recorded tenant are eligible, and each rule's workspace must belong to that tenant.
+Conversion and user ownership stay read-locked through dispatch. A live global
+admin service identity is required; ordinary user workspace grants are unchanged.
+The scan uses bounded keyset pages so a failed rule does not starve later events.
+Event receipts suppress replay, including after a task publication failure. This
+pass runs when `CODETETHER_BILLING_CONVERSIONS_ENABLED` is enabled. Numeric rule
+filters use the existing Python-compatible predicates (`29` matches `29.00`).
