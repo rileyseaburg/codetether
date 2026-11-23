@@ -28,21 +28,6 @@ class TaskHeartbeatRequest(BaseModel):
     runner_metadata: Optional[Dict[str, Any]] = None
 
 
-class TaskProgressResponse(BaseModel):
-    """Response for progress retrieval."""
-
-    task_id: str
-    run_id: Optional[str] = None
-    status: Optional[str] = None
-    progress_pct: Optional[float] = None
-    status_message: Optional[str] = None
-    checkpoint: Optional[Dict[str, Any]] = None
-    checkpoint_seq: int = 0
-    last_heartbeat_at: Optional[str] = None
-    worker_id: Optional[str] = None
-    runner_metadata: Optional[Dict[str, Any]] = None
-
-
 class ExtendedHeartbeatRequest(BaseModel):
     """Extended heartbeat for 7-day persistent worker tasks."""
 
@@ -215,66 +200,6 @@ async def post_task_heartbeat(
         'message': 'Heartbeat accepted',
         'timestamp': datetime.now(timezone.utc).isoformat(),
     }
-
-
-@worker_progress_router.get('/tasks/{task_id}/progress')
-async def get_task_progress(
-    request: Request,
-    task_id: str,
-):
-    """Get the latest progress checkpoint for a task."""
-    verify_auth(request)
-
-    from . import database as db
-
-    pool = await db.get_pool()
-    if not pool:
-        raise HTTPException(status_code=503, detail='Database not available')
-
-    try:
-        async with pool.acquire() as conn:
-            row = await conn.fetchrow(
-                """
-                SELECT id, status, task_progress, checkpoint_seq,
-                       last_heartbeat_at, lease_owner
-                FROM task_runs
-                WHERE task_id = $1
-                ORDER BY created_at DESC LIMIT 1
-                """,
-                task_id,
-            )
-    except Exception as e:
-        logger.debug(f'Progress query failed: {e}')
-        row = None
-
-    if not row:
-        raise HTTPException(
-            status_code=404, detail=f'No task run found for task {task_id}'
-        )
-
-    progress = row['task_progress']
-    if isinstance(progress, str):
-        try:
-            progress = json.loads(progress)
-        except (json.JSONDecodeError, TypeError):
-            progress = {}
-    if not progress:
-        progress = {}
-
-    return TaskProgressResponse(
-        task_id=task_id,
-        run_id=row['id'],
-        status=row['status'],
-        progress_pct=progress.get('progress_pct'),
-        status_message=progress.get('status_message'),
-        checkpoint=progress.get('checkpoint'),
-        checkpoint_seq=row['checkpoint_seq'] or 0,
-        last_heartbeat_at=row['last_heartbeat_at'].isoformat()
-        if row['last_heartbeat_at']
-        else None,
-        worker_id=row['lease_owner'] or progress.get('worker_id'),
-        runner_metadata=progress.get('runner_metadata'),
-    )
 
 
 @worker_progress_router.get('/tasks/silent')

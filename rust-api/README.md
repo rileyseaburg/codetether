@@ -30,6 +30,17 @@ Missing/stale run IDs, stale checkpoint sequences, and mismatched worker/task
 assertions fail without renewing a lease. This implements claim, renewal, and
 release transport; other worker lifecycle and application cutover work remains.
 
+## Task progress
+
+`GET /v1/worker/tasks/{id}/progress` and
+`GET /v1/agent/tasks/{id}/progress` return the latest tenant-owned run's status,
+progress, checkpoint, heartbeat, worker, and runner metadata. Reads require
+authenticated `tasks:read` permission on the task, checked again before return.
+The dedicated run checkpoint takes precedence over legacy progress-embedded
+checkpoints. Responses are not cacheable and are capped at 1 MiB. Missing tasks
+or runs return 404; database failures return 503. The Python progress-read route
+has been removed.
+
 ## Durable task output
 
 `POST /v1/agent/tasks/{id}/output` commits output to the existing

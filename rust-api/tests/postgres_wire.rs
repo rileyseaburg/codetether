@@ -3250,6 +3250,19 @@ fn exercise_conversation_runtime(
     let observed = String::from_utf8(client.get_json(run_path).unwrap().body).unwrap();
     assert!(!observed.contains("private_marker"));
     assert!(!observed.contains("foreign-http-run"));
+    for prefix in ["/v1/worker/tasks", "/v1/agent/tasks"] {
+        let path=format!("{prefix}/http-claim/progress");
+        let response=client.get_json(&path).unwrap();
+        assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+        let body=String::from_utf8(response.body).unwrap();
+        assert!(body.contains(&run_id));
+        assert!(!body.contains("private_marker"));
+        assert!(!body.contains("foreign-http-run"));
+        assert_eq!(anonymous.get_json(&path).unwrap().status,401);
+        assert_eq!(client.post_json(&path,b"{}").unwrap().status,405);
+        assert_eq!(client.get_json(&format!("{path}?tenant_id=t2")).unwrap().status,422);
+        assert_eq!(client.get_json(&format!("{prefix}/http-claim-foreign/progress")).unwrap().status,404);
+    }
     heartbeat_probe.query("DELETE FROM task_runs WHERE id='foreign-http-run'", &[]).unwrap();
     let completion = format!(r#"{{"run_id":"{run_id}","status":"completed","result":"finished over HTTP","tenant_id":"t2"}}"#);
     let output_path = "/v1/agent/tasks/http-claim/output";
@@ -4134,6 +4147,19 @@ fn exercise_native_claim(db: &Database, now: &codetether_api::timestamp::Timesta
     ])).unwrap().unwrap();
     assert_eq!(renew_with_update(&config,&a,"claim-checkpoint",checkpoint_run,600,now,&Update{checkpoint:Some(&save),progress:Some(&changed)}),Err(Error::Conflict));
     assert_eq!(probe.query("SELECT task_progress->>'progress_pct',task_progress->>'status_message',task_progress->>'worker_id',last_error FROM task_runs WHERE id=$1",&[Some(checkpoint_run)]).unwrap().rows,vec![vec![Some("42".into()),Some("Building".into()),Some("claim-a".into()),Some("compiled".into())]]);
+    let read_progress=|tenant: &str| codetether_api::postgres::task_progress::read(&config,tenant,"claim-checkpoint",|_|Ok(()));
+    let progress=read_progress("t1").unwrap().unwrap();
+    assert_eq!(progress["progress_pct"],Value::from(42_u64));
+    assert_eq!(progress["checkpoint"],Value::Object(saved_progress.clone()));
+    assert_eq!(progress["checkpoint_seq"],Value::from(4_u64));
+    assert!(read_progress("t2").unwrap().is_none());
+    let calls=std::cell::Cell::new(0);
+    assert_eq!(codetether_api::postgres::task_progress::read(&config,"t1","claim-checkpoint",|_|{
+        let n=calls.get();calls.set(n+1);if n==0 {Ok(())} else {Err(Error::Forbidden)}
+    }),Err(Error::Forbidden));
+    probe.query("UPDATE task_runs SET tenant_id='t2' WHERE id=$1",&[Some(checkpoint_run)]).unwrap();
+    assert!(read_progress("t1").unwrap().is_none());
+    probe.query("UPDATE task_runs SET tenant_id='t1' WHERE id=$1",&[Some(checkpoint_run)]).unwrap();
     // A plain heartbeat leaves progress and log tail intact.
     codetether_api::postgres::execution_renew::renew(&config,&a,"claim-checkpoint",checkpoint_run,600,now).unwrap();
     assert_eq!(probe.query("SELECT task_progress->>'progress_pct',last_error FROM task_runs WHERE id=$1",&[Some(checkpoint_run)]).unwrap().rows,vec![vec![Some("42".into()),Some("compiled".into())]]);
