@@ -2320,6 +2320,7 @@ fn exercise_conversation_runtime(
     exercise_stripe_invoice(db, &runtime.database, now);
     exercise_user_checkout(db, &runtime.database, now);
     exercise_stripe_dispatch(db, &runtime.database, now);
+    exercise_stripe_instance(db, &runtime, now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_playbook_admission(db, &runtime, now);
     exercise_funnel_state(db, &runtime, now);
@@ -10200,4 +10201,38 @@ fn exercise_stripe_dispatch(db:&Database,config:&codetether_api::postgres::usage
     assert_eq!(conn.query("SELECT processing_result->>'outcome' FROM stripe_webhook_inbox WHERE event_id='evt_dispatch_ignored'",&[]).unwrap().rows[0][0].as_deref(),Some("ignored"));
     assert_eq!(conn.query("SELECT processing_result->>'user_applied',processing_result->>'tenant_applied' FROM stripe_webhook_inbox WHERE event_id='evt_dispatch_user'",&[]).unwrap().rows[0],vec![Some("true".into()),Some("false".into())]);
     conn.batch("DELETE FROM stripe_instance_actions WHERE event_id LIKE 'evt_dispatch%'; DELETE FROM stripe_webhook_inbox WHERE event_id LIKE 'evt_dispatch%'; DELETE FROM stripe_events WHERE event_id LIKE 'evt_dispatch%'; DELETE FROM conversion_events WHERE user_id IN ('dispatch-dual-user','dispatch-only-user'); DELETE FROM users WHERE id IN ('dispatch-dual-user','dispatch-only-user'); DELETE FROM tenants WHERE id IN ('dispatch-dual','dispatch-tenant')").unwrap();
+}
+
+fn exercise_stripe_instance<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{self,Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{stripe_instance::{run_with,Outcome},execution_claim::Error,loop_http::Services}};
+    struct Identity(&'static str);
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{let Value::Object(v)=json::parse(&format!(r#"{{"user_id":"instance-admin","roles":["{}"],"tenant_id":"t1","auth_source":"keycloak","scopes":[]}}"#,self.0)).unwrap()else{panic!()};Ok(v)}}
+    let services=Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles};
+    let mut conn=db.connect();conn.batch("INSERT INTO tenants(id,realm_name,plan,k8s_namespace) VALUES ('instance-actions','instance-actions','pro','instance-actions')").unwrap();
+    let seed=|id:&str|{let mut c=db.connect();c.query("INSERT INTO stripe_webhook_inbox(event_id,event_type,payload,received_at,signing_timestamp) VALUES ($1,'customer.subscription.updated','{}',now(),1700000000)",&[Some(id)]).unwrap();c.query("INSERT INTO stripe_instance_actions(event_id,tenant_id,namespace,action,plan,created_at) VALUES ($1,'instance-actions','instance-actions','scale','pro',now())",&[Some(id)]).unwrap();};
+    seed("evt_instance_a");
+    assert_eq!(run_with(&services,&Identity("viewer"),"evt_instance_a",now,|_,_,_|panic!("denied")),Err(Error::Forbidden));
+    assert_eq!(run_with(&services,&Identity("admin"),"evt_instance_a",now,|namespace,_,guard|{
+        assert_eq!(namespace,"instance-actions");guard()?;
+        let mut c=db.connect();assert_eq!(c.query("SELECT status FROM stripe_instance_actions WHERE event_id='evt_instance_a'",&[]).unwrap().rows[0][0].as_deref(),Some("running"));
+        Ok(1)
+    }),Ok(Outcome::Completed));
+    assert_eq!(run_with(&services,&Identity("admin"),"evt_instance_a",now,|_,_,_|panic!("duplicate")),Ok(Outcome::Duplicate));
+    seed("evt_instance_b");seed("evt_instance_c");
+    assert_eq!(run_with(&services,&Identity("admin"),"evt_instance_c",now,|_,_,_|panic!("out of order")),Ok(Outcome::Busy));
+    assert_eq!(run_with(&services,&Identity("admin"),"evt_instance_b",now,|_,_,_|Err(Error::Unavailable)),Err(Error::OutcomeUnknown));
+    assert_eq!(conn.query("SELECT status FROM stripe_instance_actions WHERE event_id='evt_instance_b'",&[]).unwrap().rows[0][0].as_deref(),Some("unknown"));
+    assert_eq!(run_with(&services,&Identity("admin"),"evt_instance_b",now,|_,_,_|panic!("uncertain replay")),Ok(Outcome::Busy));
+    assert_eq!(run_with(&services,&Identity("admin"),"evt_instance_c",now,|_,_,_|panic!("uncertain predecessor")),Ok(Outcome::Busy));
+    conn.batch("UPDATE stripe_instance_actions SET status='completed' WHERE event_id='evt_instance_b'; UPDATE tenants SET k8s_namespace='replacement' WHERE id='instance-actions'").unwrap();
+    assert_eq!(run_with(&services,&Identity("admin"),"evt_instance_c",now,|_,_,_|panic!("stale namespace")),Ok(Outcome::Superseded));
+    conn.batch("UPDATE tenants SET k8s_namespace='instance-actions' WHERE id='instance-actions'").unwrap();seed("evt_instance_d");
+    conn.batch("CREATE FUNCTION reject_instance_finish() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'instance finish failure'; END $$; CREATE CONSTRAINT TRIGGER reject_instance_finish AFTER UPDATE ON stripe_instance_actions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.status='completed') EXECUTE FUNCTION reject_instance_finish();").unwrap();
+    assert_eq!(run_with(&services,&Identity("admin"),"evt_instance_d",now,|_,_,guard|{guard()?;Ok(1)}),Err(Error::OutcomeUnknown));
+    assert_eq!(conn.query("SELECT status FROM stripe_instance_actions WHERE event_id='evt_instance_d'",&[]).unwrap().rows[0][0].as_deref(),Some("running"));
+    assert_eq!(run_with(&services,&Identity("admin"),"evt_instance_d",now,|_,_,_|panic!("unknown commit replay")),Ok(Outcome::Busy));
+    conn.batch("DROP TRIGGER reject_instance_finish ON stripe_instance_actions; DROP FUNCTION reject_instance_finish(); UPDATE stripe_instance_actions SET status='completed' WHERE event_id='evt_instance_d'").unwrap();
+    seed("evt_instance_e");
+    assert_eq!(run_with(&services,&Identity("admin"),"evt_instance_e",now,|_,_,guard|{let mut c=db.connect();c.batch("UPDATE tenants SET plan='free' WHERE id='instance-actions'").unwrap();assert_eq!(guard(),Err(Error::Conflict));Err(Error::Conflict)}),Err(Error::OutcomeUnknown));
+    conn.batch("DELETE FROM stripe_instance_actions WHERE tenant_id='instance-actions'; DELETE FROM stripe_webhook_inbox WHERE event_id LIKE 'evt_instance%'; DELETE FROM tenants WHERE id='instance-actions'").unwrap();
 }

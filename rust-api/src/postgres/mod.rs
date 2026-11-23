@@ -622,3 +622,4 @@ pub mod tenant_subscription;
 pub mod stripe_invoice;
 pub mod user_checkout;
 pub mod stripe_dispatch;
+pub mod stripe_instance;

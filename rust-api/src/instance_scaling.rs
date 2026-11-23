@@ -154,6 +154,15 @@ fn confirmed(o: &Object, action: Action) -> Result<(), Error> {
 /// outcomes return an error; retry re-lists current resourceVersions. Requests
 /// set desired state and never delete resources. Caller owns tenant authorization.
 pub fn apply(client: &LocalClient, namespace: &str, action: Action) -> Result<usize, Error> {
+    apply_checked(client, namespace, action, || Ok(()))
+}
+/// Revalidate caller authorization and target ownership before every request.
+pub fn apply_checked(
+    client: &LocalClient,
+    namespace: &str,
+    action: Action,
+    mut check: impl FnMut() -> Result<(), Error>,
+) -> Result<usize, Error> {
     if !name(namespace, 63) || namespace.contains('.') {
         return Err(Error::Invalid);
     }
@@ -174,6 +183,7 @@ pub fn apply(client: &LocalClient, namespace: &str, action: Action) -> Result<us
                 format!("&continue={}", encode(&token))
             }
         );
+        check()?;
         let response = client.get_json(&path).map_err(|_| Error::Unavailable)?;
         if response.status == 404 && token.is_empty() && matches!(action, Action::Suspend) {
             return Ok(0);
@@ -220,6 +230,7 @@ pub fn apply(client: &LocalClient, namespace: &str, action: Action) -> Result<us
     }
     for (n, uid, rv) in &deployments {
         let patch = json::encode(&desired(action, rv));
+        check()?;
         let response = client
             .strategic_patch_json(&format!("{base}/{n}"), patch.as_bytes())
             .map_err(|_| Error::Unavailable)?;
@@ -333,10 +344,20 @@ mod tests {
                 }
             }
         });
+        let mut checks = 0;
         assert_eq!(
-            apply(&client, "tenant-test", Action::Scale(Plan::Enterprise)),
+            apply_checked(
+                &client,
+                "tenant-test",
+                Action::Scale(Plan::Enterprise),
+                || {
+                    checks += 1;
+                    Ok(())
+                }
+            ),
             Ok(2)
         );
+        assert_eq!(checks, 4);
         server.join().unwrap();
     }
     #[test]

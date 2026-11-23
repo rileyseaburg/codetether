@@ -1945,3 +1945,17 @@ requested settings. Partial failures remain errors and may be reconciled by
 re-listing current state; this is desired-state reconciliation, not an exactly-once
 remote operation. The gateway must authenticate Kubernetes TLS and credentials.
 The billing action queue and worker are not yet connected to this adapter.
+
+`postgres::stripe_instance::run` connects durable billing instance actions to
+that adapter. It requires live global admin authorization, claims actions in
+per-tenant queue order, and checks the tenant's current namespace and plan.
+Stale actions finish as superseded without network requests. A running claim is
+committed before Kubernetes calls. Authorization, claim state, namespace, and
+plan are checked again before every request. Completion is recorded only after
+the adapter confirms all requested changes and the target still matches.
+Migration 059 records attempt times and distinguishes running, unknown, and
+completed actions. Crashes, partial writes, and unconfirmed completion commits
+block automatic replay and subsequent actions for that tenant; reconciliation
+is required. An already sent Kubernetes request cannot be revoked by a later
+policy or ownership change. This is not distributed exactly-once execution.
+The periodic billing worker remains to be connected.
