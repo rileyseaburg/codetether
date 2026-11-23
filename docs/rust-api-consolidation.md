@@ -1685,3 +1685,24 @@ runtime has not been activated in the executable. The Rust README now describes
 that distinction and current run/check commands instead of retaining stale
 incremental implementation notes. The system-service/tool boundary for
 production TLS and credential verification is still awaiting clarification.
+
+### Agent-definition reads (2026-11-23)
+
+The shared Rust runtime now serves GET collection, worker collection, and
+individual agent-definition routes. Reads require verified tenant identity and
+OPA agent:read permission. Database definitions must belong to the tenant, as
+must their worker when assigned. The global collection includes the six builtin
+definitions by default and excludes hidden/native database definitions; worker
+collections include native definitions but exclude hidden ones. Individual
+reads can retrieve hidden definitions owned by the tenant.
+
+Collections support bounded limit/offset pagination and reject unknown or
+duplicate filters. SQL guards reject oversized rows or pages before JSON
+decoding. Builtin IDs can also be read directly. This increment does not provide
+definition mutations or activate these routes in the standalone executable;
+the Python handlers remain until cutover.
+
+Validation: strict all-target Clippy passed, and the isolated PostgreSQL
+conversation/runtime integration test passed with new coverage for tenant and
+worker isolation, builtins, hidden/native filtering, pagination, malformed
+filters, and individual/aggregate response limits.

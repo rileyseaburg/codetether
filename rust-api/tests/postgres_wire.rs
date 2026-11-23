@@ -4506,6 +4506,7 @@ fn exercise_loop_http(db: &Database, address: std::net::SocketAddr) {
     exercise_rule_reads(db,address);
     exercise_rule_mutations(db,address);
     exercise_profile_reads(db,address);
+    exercise_agent_definition_reads(db,address);
     exercise_profile_writes(db,address);
     exercise_profile_assignment(db,address);
 
@@ -5685,4 +5686,55 @@ fn exercise_profile_assignment(db:&Database,address:std::net::SocketAddr) {
     assert_eq!(probe.query("SELECT profile_id FROM workers WHERE worker_id='assign-worker'",&[]).unwrap().rows,vec![vec![None]]);
     assert_eq!(probe.query("SELECT profile_id FROM workers WHERE worker_id='assign-foreign-worker'",&[]).unwrap().rows,vec![vec![None]]);
     probe.batch("DELETE FROM workers WHERE worker_id IN ('assign-worker','assign-foreign-worker'); DELETE FROM worker_profiles WHERE id IN ('assign-builtin','assign-foreign','assign-orphan');").unwrap();
+}
+
+fn exercise_agent_definition_reads(db: &Database, address: std::net::SocketAddr) {
+    use codetether_api::{http::client::LocalClient, json::{self, Value}};
+    let client = LocalClient::new(address, Duration::from_secs(5)).unwrap().with_bearer("synthetic-test-credential").unwrap();
+    let path = "/v1/agent/agents";
+    let mut probe = db.connect();
+    probe.batch("INSERT INTO workers(worker_id,name,tenant_id) VALUES ('defs-own','Own','t1'),('defs-foreign','Foreign','t2');
+      INSERT INTO agent_definitions(id,name,tenant_id,worker_id,native,hidden) VALUES
+      ('defs-a','A','t1','defs-own',false,false),
+      ('defs-b','B','t1','defs-own',true,false),
+      ('defs-c','C','t1','defs-own',false,true),
+      ('defs-d','D','t2','defs-foreign',false,false),
+      ('defs-e','E','t1','defs-foreign',false,false);").unwrap();
+    assert_eq!(LocalClient::new(address, Duration::from_secs(5)).unwrap().get_json(path).unwrap().status, 401);
+    let ids = |target: &str| {
+        let response = client.get_json(target).unwrap();
+        assert_eq!(response.status, 200, "{target}");
+        let Value::Array(values) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else { panic!("array"); };
+        values.into_iter().map(|v| { let Value::Object(o) = v else { panic!("object"); }; o["id"].clone() }).collect::<Vec<_>>()
+    };
+    let custom = ids("/v1/agent/agents?worker_id=defs-own&include_builtins=false");
+    assert_eq!(custom, vec![Value::String("defs-a".into())]);
+    assert_eq!(ids("/v1/agent/workers/defs-own/agents"), vec![Value::String("defs-a".into()), Value::String("defs-b".into())]);
+    let all = ids("/v1/agent/agents?worker_id=defs-own");
+    assert_eq!(all.len(), 7);
+    assert_eq!(ids("/v1/agent/agents?worker_id=defs-own&offset=5&limit=2"), all[5..].to_vec());
+    assert!(ids("/v1/agent/agents?worker_id=defs-own&offset=7").is_empty());
+    for id in ["defs-a", "defs-b", "defs-c", "builtin-build"] {
+        assert_eq!(client.get_json(&format!("{path}/{id}")).unwrap().status, 200);
+    }
+    for id in ["defs-d", "defs-e", "missing"] {
+        assert_eq!(client.get_json(&format!("{path}/{id}")).unwrap().status, 404);
+    }
+    for worker in ["defs-foreign", "missing"] {
+        assert_eq!(client.get_json(&format!("{path}?worker_id={worker}")).unwrap().status, 404);
+        assert_eq!(client.get_json(&format!("/v1/agent/workers/{worker}/agents")).unwrap().status, 404);
+    }
+    for query in ["tenant_id=t2", "limit=0", "limit=201", "offset=-1", "include_builtins=yes", "limit=1&limit=2"] {
+        assert_eq!(client.get_json(&format!("{path}?{query}")).unwrap().status, 422);
+    }
+    assert_eq!(client.get_json(&format!("{path}/defs-a?limit=1")).unwrap().status, 422);
+    assert_eq!(client.post_json(path,b"{}").unwrap().status,405);
+    probe.batch("UPDATE agent_definitions SET system_prompt=repeat('x',1100000) WHERE id='defs-a';").unwrap();
+    assert_eq!(client.get_json(&format!("{path}/defs-a")).unwrap().status, 413);
+    assert_eq!(client.get_json("/v1/agent/workers/defs-own/agents").unwrap().status, 413);
+    assert_eq!(client.get_json(&format!("{path}?limit=1")).unwrap().status, 200);
+    probe.batch("UPDATE agent_definitions SET system_prompt=repeat('x',600000) WHERE id IN ('defs-a','defs-b');").unwrap();
+    assert_eq!(client.get_json("/v1/agent/workers/defs-own/agents").unwrap().status, 413);
+    assert_eq!(client.get_json("/v1/agent/workers/defs-own/agents?limit=1").unwrap().status, 200);
+    probe.batch("DELETE FROM agent_definitions WHERE id LIKE 'defs-%'; DELETE FROM workers WHERE worker_id LIKE 'defs-%';").unwrap();
 }

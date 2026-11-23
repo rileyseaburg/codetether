@@ -93,6 +93,7 @@ impl<A: Authenticate> Runtime<A> {
             || session_details_http::route(path).is_some()
             || session_listing_http::route(path).is_some();
         let profile_assignment = super::profile_assignment::route(path).is_some();
+        let definitions = super::agent_definition_http::route(path).is_some();
         let profiles = super::profile_http::route(path).is_some();
         let rules = super::rule_http::route(path).is_some();
         let health_config = super::health_http::route(path).is_some();
@@ -117,6 +118,7 @@ impl<A: Authenticate> Runtime<A> {
             && !read
             && !rules
             && !profiles
+            && !definitions
             && !profile_assignment
             && !health_config
             && !proactive_status
@@ -144,6 +146,11 @@ impl<A: Authenticate> Runtime<A> {
         };
         if profile_assignment {
             return super::profile_assignment::handle(request, &identity, super::loop_http::Services {
+                database: &self.database, opa: &self.opa, roles: &self.roles,
+            });
+        }
+        if definitions {
+            return super::agent_definition_http::handle(request, &identity, super::loop_http::Services {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
             });
         }
