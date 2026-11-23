@@ -808,3 +808,4 @@ pub mod forgejo_recovery_cancel;
 mod forgejo_recovery_job;
 pub mod forgejo_recovery_diagnostic;
 pub mod forgejo_merge_context;
+pub mod forgejo_merge_journal;

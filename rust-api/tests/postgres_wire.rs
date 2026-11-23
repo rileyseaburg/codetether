@@ -15230,3 +15230,43 @@ fn forgejo_merge_context_requires_tenant_publication_and_delivered_approval() {
     c.batch("UPDATE tasks SET metadata=jsonb_set(metadata,'{forgejo_published_pr,automerge_terminal}','true') WHERE id='merge-source'").unwrap();
     assert!(matches!(inspect(0).unwrap(),State::Ineligible("already-terminal")));
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; durable merge intent"]
+fn forgejo_merge_journal_survives_restart_without_resubmission() {
+    use codetether_api::{postgres::{forgejo_merge_journal::Journal,forgejo_merge_context::Scope,usage,execution_claim::Error},forgejo::merge_transport::Receipt,json::{Object,Value}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let head="A".repeat(40);
+    let scope=Scope{tenant:"merge-tenant",repository:"org/repo",number:9,issue:3,native_task:7,head:&head,review_workspace:Some("review"),gateway:"localhost:3000"};
+    let base="http://localhost:3000/api/v1";
+    let mut journal=Journal::open(&config,&scope,base,||Ok(())).unwrap();
+    assert!(matches!(Journal::open(&config,&scope,base,||Ok(())),Err(Error::Conflict)));
+    let other=Scope{tenant:"other-tenant",..scope};
+    assert!(matches!(Journal::open(&config,&other,base,||Ok(())),Err(Error::Conflict)));
+    let request=Object::from([("proof".into(),Value::String("approved".into()))]);
+    let mut calls=0;
+    assert!(matches!(journal.prepare(&request,||{calls+=1;if calls==2 {Err(Error::Forbidden)} else {Ok(())}}),Err(Error::Forbidden)));
+    assert!(journal.read(||Ok(())).unwrap().is_none());
+    assert!(journal.prepare(&request,||Ok(())).unwrap());
+    assert!(!journal.prepare(&request,||Ok(())).unwrap());
+    drop(journal);
+    let mut journal=Journal::open(&config,&scope,base,||Ok(())).unwrap();
+    assert!(!journal.prepare(&request,||Ok(())).unwrap(),"restarting must never authorize another POST");
+    let changed=Object::from([("proof".into(),Value::String("changed".into()))]);
+    assert!(matches!(journal.prepare(&changed,||Ok(())),Err(Error::Conflict)));
+    let receipt=Receipt{head:head.to_ascii_lowercase(),merge_commit:"b".repeat(40),url:"https://forgejo.example/org/repo/pulls/9".into()};
+    let mut calls=0;
+    assert!(matches!(journal.confirm(&receipt,||{calls+=1;if calls==2 {Err(Error::Forbidden)} else {Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(journal.read(||Ok(())).unwrap().unwrap().get("state"),Some(&Value::String("posting".into())));
+    assert!(journal.confirm(&receipt,||Ok(())).unwrap());
+    assert!(!journal.confirm(&receipt,||Ok(())).unwrap());
+    let wrong=Receipt{merge_commit:"c".repeat(40),..receipt};
+    assert!(matches!(journal.confirm(&wrong,||Ok(())),Err(Error::Conflict)));
+    drop(journal);
+    let different_head="c".repeat(40);
+    let changed_scope=Scope{head:&different_head,..scope};
+    let mut journal=Journal::open(&config,&changed_scope,base,||Ok(())).unwrap();
+    assert!(matches!(journal.read(||Ok(())),Err(Error::Conflict)));
+}

@@ -4358,4 +4358,14 @@ Connection loss, unexpected status, mismatched head/repository, and failed
 read-back remain outcome-unknown. Separate read-only reconciliation distinguishes
 open, closed-unmerged, and confirmed merged state; it never repeats a POST.
 The caller must persist intent and hold merge ownership before submission.
-Durable intent handling, runtime authorization and scheduler wiring remain next.
+Runtime authorization and scheduler wiring remain next.
+
+The PostgreSQL merge journal now persists intent before submission while holding
+the shared Forgejo merge lock across tenants. Only a newly committed intent
+permits a first POST; an existing intent requires read-only reconciliation.
+The journal binds the exact head, native task, issue, gateway, review workspace
+and caller-supplied authorization proof, and stores an immutable confirmed
+receipt. Authorization is rechecked before writes commit. An uncertain commit
+makes the handle unusable, requiring a fresh connection and reconciliation.
+Runtime and scheduler integration remain pending; this journal alone does not
+enable automatic merges.
