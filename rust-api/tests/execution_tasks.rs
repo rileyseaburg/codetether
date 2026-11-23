@@ -254,3 +254,52 @@ fn durable_update_time_survives_hydration_and_local_transitions() {
     row.insert("updated_at".into(), Value::Bool(true));
     assert!(AgentTask::from_row(&row, &now()).is_err());
 }
+
+#[test]
+fn automatic_model_routing_survives_missing_and_null_submission_arguments() {
+    use codetether_api::{
+        dispatch::{self, Job},
+        routing::{Config, Tier},
+    };
+    let config = Config {
+        auto_model: true,
+        tier_models: [Tier::Fast, Tier::Balanced, Tier::Heavy]
+            .into_iter()
+            .map(|tier| (tier, "provider/selected-model".into()))
+            .collect(),
+        ..Default::default()
+    };
+    let template = Value::Object(Object::from([(
+        "prompt".into(),
+        Value::String("Review code".into()),
+    )]));
+    for explicit_null in [false, true] {
+        let mut prepared = dispatch::prepare(
+            &config,
+            Job {
+                id: "job",
+                run_id: "run",
+                name: "review",
+                template: &template,
+                tenant_id: Some("tenant"),
+                user_id: None,
+                trigger_mode: "manual",
+            },
+        )
+        .unwrap();
+        for key in ["model", "model_ref"] {
+            if explicit_null {
+                prepared.arguments.insert(key.into(), Value::Null);
+            } else {
+                prepared.arguments.remove(key);
+            }
+        }
+        let task = AgentTask::from_prepared(&prepared, "routed-task", &now(), |_| true).unwrap();
+        let persisted = AgentTask::from_row(&task.database_values(&now()), &now()).unwrap();
+        let notification = task.notification_value();
+        for key in ["model", "model_ref"] {
+            assert_ne!(obj(&notification)[key], Value::Null);
+            assert_eq!(obj(&notification)[key], obj(&persisted.to_value())[key]);
+        }
+    }
+}

@@ -104,10 +104,12 @@ impl AgentTask {
         let mut task = Self::from_row(&row, now)?;
         task.fields.insert("codebase_id".into(), workspace);
         for key in ["model", "model_ref"] {
-            task.fields.insert(
-                key.into(),
-                arguments.get(key).cloned().unwrap_or(Value::Null),
-            );
+            // Routing may have resolved the model in metadata even when the
+            // original submission had no model argument. Keep that decision
+            // in the immediate worker payload as well as the durable record.
+            if let Some(value) = arguments.get(key).filter(|value| truthy(value)) {
+                task.fields.insert(key.into(), value.clone());
+            }
         }
         task.fields.insert("model_used".into(), Value::Null);
         if !matches!(task.fields.get("target_agent_name"), Some(Value::String(value)) if !value.is_empty())

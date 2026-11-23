@@ -2285,6 +2285,12 @@ fn exercise_conversation_runtime(
     published.lock().unwrap().clear();
     // A2A and worker REST share committed execution rows and the same OPA scope.
     {
+        let previous_routing = std::mem::replace(&mut runtime.routing, codetether_api::routing::Config {
+            auto_model: true,
+            tier_models: [codetether_api::routing::Tier::Fast, codetether_api::routing::Tier::Balanced, codetether_api::routing::Tier::Heavy].into_iter()
+                .map(|tier| (tier, "provider/selected-model".into())).collect(),
+            ..Default::default()
+        });
         use codetether_api::json::{self, Value};
         let mut database = db.connect();
         database.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('native-a2a-own','t1','A2A','private prompt','pending'),('native-a2a-foreign','t2','Foreign','secret','pending');").unwrap();
@@ -2326,6 +2332,13 @@ fn exercise_conversation_runtime(
         assert!(String::from_utf8_lossy(&sent.body).contains("native-message-one"));
         assert_eq!(database.query("SELECT prompt,metadata->'a2a_request'->'message'->>'messageId' FROM tasks WHERE id=$1",&[Some(id)]).unwrap().rows[0],vec![Some("first\nsecond".into()),Some("native-message-one".into())]);
         assert_eq!(published.lock().unwrap().last().unwrap().id(),id);
+        let Value::Object(notification) = published.lock().unwrap().last().unwrap().notification_value() else {panic!()};
+        let stored_model=database.query("SELECT metadata->>'model',metadata->>'model_ref' FROM tasks WHERE id=$1",&[Some(id)]).unwrap();
+        for (index,key) in ["model","model_ref"].into_iter().enumerate() {
+            let Value::String(selected)=&notification[key] else {panic!("missing routed model")};
+            assert_eq!(stored_model.rows[0][index].as_deref(),Some(selected.as_str()));
+        }
+
         let publications=published.lock().unwrap().len();
         let replay=runtime.handle(&request("SendMessage",submission),now).unwrap();
         assert!(String::from_utf8_lossy(&replay.body).contains("Invalid parameters"));
@@ -2343,6 +2356,7 @@ fn exercise_conversation_runtime(
         database.batch("DELETE FROM workspaces WHERE id='a2a-submit-workspace'; DELETE FROM workers WHERE worker_id='a2a-submit-worker';").unwrap();
         published.lock().unwrap().clear();
         database.batch("DELETE FROM tasks WHERE id IN ('native-a2a-own','native-a2a-foreign');").unwrap();
+        runtime.routing=previous_routing;
     }
     let worker_connections = runtime.workers.clone();
     let runtime = Arc::new(runtime);
