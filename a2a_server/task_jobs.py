@@ -354,7 +354,7 @@ async def launch(task):
     if not meta['job_readonly'] and meta.get('agent_type') != 'clone_repo':
         bootstrap = copy.deepcopy(container)
         bootstrap['name'] = 'workspace-prepare'
-        bootstrap['command'] = ['python3', '/runner/job_bootstrap.py']
+        bootstrap['command'] = ['/usr/local/bin/codetether-job-bootstrap']
         bootstrap['env'] += await bootstrap_env(task)
         spec['initContainers'] = [bootstrap]
     return await kube('POST', path, job)

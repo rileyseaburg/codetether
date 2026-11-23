@@ -10,3 +10,11 @@
 !rust-api/src/
 !rust-api/src/bin/
 !rust-api/src/bin/codetether-safe-help.rs
+!rust-api/Cargo.toml
+!rust-api/Cargo.lock
+!rust-api/build.rs
+!rust-api/src/**
+!rust-api/sql/
+!rust-api/sql/**
+!rust-api/migrations/
+!rust-api/migrations/**

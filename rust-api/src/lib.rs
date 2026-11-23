@@ -39,3 +39,6 @@ pub mod notifications;
 
 #[cfg(target_os = "linux")]
 pub mod job_process;
+
+#[cfg(target_os = "linux")]
+pub mod job_bootstrap;

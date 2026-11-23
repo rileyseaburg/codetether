@@ -840,7 +840,7 @@ wrapper. It scrubs credential-named environment variables only for help
 requests and otherwise preserves arguments/environment. On Unix it executes
 the real CLI in place, preserving signal and exit behavior. The harvester
 Dockerfile includes the static helper; its Helm launcher requires a rebuilt
-worker image. Python job bootstrap/supervision have not yet been replaced.
+worker image. Python job supervision has not yet been replaced.
 
 The Linux `job_process` module provides bounded subprocess execution for the
 pending native Job bootstrap. It invokes an absolute executable with explicit
@@ -849,5 +849,15 @@ TERM/KILL escalation. Captured stdout and stderr each have a caller-selected
 limit (at most 4 MiB); errors contain no command output. This requires GNU
 coreutils in the Job image. It is intended for one-shot tools in an isolated
 Job, not for sandboxing hostile commands that escape their process group.
-The existing Python bootstrap and supervisor are not yet switched to this
-module; their replacement remains migration work.
+The native Job bootstrap uses this module; Python job supervision remains
+migration work.
+
+`codetether-job-bootstrap` now replaces the Python Job bootstrap. It reserves
+a fresh directory, verifies the pinned Git head before creating a target
+branch, merges the base branch without rewriting history, aborts actual merge
+conflicts, and installs required repository hooks. Non-conflict Git errors fail
+the bootstrap. Hook installation follows the source script’s current ordering
+(cache gate before pre-commit), removing the drift in the old Helm copy.
+The harvester image contains the executable and the controller invokes it
+directly. This requires rebuilding/selecting that image before deployment.
+Git, GNU timeout/df, Bash, and repository hook tooling remain external tools.

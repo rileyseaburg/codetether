@@ -41,7 +41,7 @@ rather than silently losing unpushed state.
 Harvesters may not commit or push without the repository's own hooks. This is
 enforced at three independent layers, and each one fails closed:
 
-1. **Bootstrap** (`job_bootstrap.py`) merges the default branch
+1. **Bootstrap** (`codetether-job-bootstrap`) merges the default branch
    (`JOB_BASE_BRANCH`) into the work branch before the agent starts, then
    installs every declared hook: `pre-commit install --install-hooks` for
    `.pre-commit-config.yaml` (its `default_install_hook_types`, e.g.
@@ -113,5 +113,13 @@ without requiring Python for help forwarding.
 Rebuild `docker/Dockerfile.harvester-forgejo-cli` and select that resulting
 image before deploying this launcher: older worker images lack the native
 helper. The Dockerfile builds it with the standard library and checks static
-linking. Job bootstrap and supervision still use Python and remain migration
-work.
+linking. Job supervision still uses Python and remains migration work.
+
+The native bootstrap is also included in this image. The Job controller invokes
+`/usr/local/bin/codetether-job-bootstrap` directly; no bootstrap source is
+mounted through the ConfigMap. Git clone and hook timeouts are bounded to
+1–3,600 seconds. Existing workspace directories or symlinks are refused; failed
+clones are retained for diagnosis. Results are written atomically with mode
+0600, and raw Git/hook output is never printed. `JOB_WORKSPACE_ROOT` and
+`JOB_BOOTSTRAP_RESULT_PATH` may override the default workspace root and result
+file for isolated testing. The bootstrap does not pass `--no-verify` to merges.

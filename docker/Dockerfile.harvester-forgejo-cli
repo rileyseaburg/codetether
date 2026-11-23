@@ -7,13 +7,30 @@ RUN mkdir /out && rustc --edition=2024 -D unsafe_code -C opt-level=2 \
     readelf -l /out/codetether-safe-help > /out/program-headers && \
     ! grep -q INTERP /out/program-headers
 
-# Keep the working Astra client and toolchains; replace only the Forgejo wrapper.
+FROM ${RUST_BUILDER} AS bootstrap-builder
+USER root
+WORKDIR /build
+COPY rust-api/Cargo.toml rust-api/Cargo.lock rust-api/build.rs ./
+COPY rust-api/src ./src
+COPY rust-api/sql ./sql
+COPY rust-api/migrations ./migrations
+RUN target="$(rustc -vV | sed -n 's/^host: //p')" && \
+    RUSTC_WRAPPER='' RUSTC_WORKSPACE_WRAPPER='' RUSTFLAGS='-C target-feature=+crt-static' cargo build \
+      --release --locked --offline --target "$target" --bin codetether-job-bootstrap && \
+    mkdir /out && cp "target/$target/release/codetether-job-bootstrap" /out/codetether-job-bootstrap && \
+    readelf -l /out/codetether-job-bootstrap > /out/program-headers && \
+    ! grep -q INTERP /out/program-headers
+
+# Keep the existing worker toolchains while replacing Job helpers.
 FROM registry.quantum-forge.net/cluster-ci-cache/codetether-worker@sha256:c7997d52c0dfc994a25f7019df9e067fadbde3531fac33416480fdb64ae80dc2
 COPY --from=helper-builder /out/codetether-safe-help /usr/local/bin/codetether-safe-help
+COPY --from=bootstrap-builder /out/codetether-job-bootstrap /usr/local/bin/codetether-job-bootstrap
 COPY scripts/harvester/forgejo_auth.py /usr/local/lib/codetether/forgejo_auth.py
 COPY scripts/harvester/forgejo-cli /usr/local/bin/forgejo-cli
 RUN chmod 0755 /usr/local/bin/forgejo-cli \
     && /usr/local/bin/forgejo-cli --help >/dev/null \
     && /usr/local/bin/codetether --version \
+    && /usr/local/bin/codetether-job-bootstrap --help >/dev/null \
+    && command -v timeout && command -v df \
     && command -v rustyroad && command -v git
 LABEL org.opencontainers.image.description="Astra harvester with opaque repo-scoped Forgejo review access"

@@ -89,8 +89,6 @@ metadata:
 data:
   job_worker.py: |
 {{ .Files.Get "files/job_worker.py" | indent 4 }}
-  job_bootstrap.py: |
-{{ .Files.Get "files/job_bootstrap.py" | indent 4 }}
   codetether: |
 {{ .Files.Get "files/codetether-safe-help.sh" | indent 4 }}
 ---
