@@ -2314,6 +2314,7 @@ fn exercise_conversation_runtime(
         request.method="GET".into();request.target.push_str("?execute=true");assert_eq!(runtime.handle(&request,now).unwrap().status,422);
         request.headers.clear();assert_eq!(runtime.handle(&request,now).unwrap().status,401);
     }
+    exercise_user_subscription(db, &runtime.database, now);
     exercise_playbook_admission(db, &runtime, now);
     exercise_funnel_state(db, &runtime, now);
     exercise_conversion_stats(db, &runtime, now);
@@ -9973,4 +9974,40 @@ fn exercise_playbook_admission<A:codetether_api::postgres::conversation_runtime:
     conn.batch("DELETE FROM marketing_playbook_daily_runs").unwrap();
 
 
+}
+
+
+fn exercise_user_subscription(db:&Database,config:&codetether_api::postgres::usage::Config,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{self,Value},postgres::{user_subscription::{self,Event,Applied},execution_claim::Error}};
+    let event=|id:&str,kind:&str,customer:&str,start:u64|{
+        let Value::Object(body)=json::parse(&format!(r#"{{"id":"sub_native","customer":"{customer}","status":"active","items":{{"data":[{{"price":{{"id":"price_pro_monthly"}},"current_period_start":{start},"current_period_end":{}}}]}}}}"#,start+100)).unwrap()else{panic!()};Event::parse(id,kind,&body).unwrap()
+    };
+    let mut conn=db.connect();
+    conn.batch("INSERT INTO users(id,email,password_hash,tenant_id,status,stripe_customer_id,tasks_used_this_month) VALUES ('billing-native','billing-native@example.invalid','unused','t1','active','cus_native',7)").unwrap();
+    let first=event("evt_native_first","customer.subscription.created","cus_native",100);
+    assert!(matches!(user_subscription::apply_verified(config,&first,now),Ok(Applied::Updated{conversion_id:Some(_),..})));
+    let state=conn.query("SELECT tier_id,tasks_used_this_month::text FROM users WHERE id='billing-native'",&[]).unwrap();assert_eq!(state.rows[0],vec![Some("pro".into()),Some("0".into())]);
+    conn.batch("UPDATE users SET tasks_used_this_month=5 WHERE id='billing-native'").unwrap();
+    assert_eq!(user_subscription::apply_verified(config,&first,now),Ok(Applied::Duplicate));
+    let same=event("evt_native_same","customer.subscription.updated","cus_native",100);
+    assert!(matches!(user_subscription::apply_verified(config,&same,now),Ok(Applied::Updated{..})));
+    assert_eq!(conn.query("SELECT tasks_used_this_month::text FROM users WHERE id='billing-native'",&[]).unwrap().rows[0][0].as_deref(),Some("5"));
+    let missing=event("evt_native_missing","customer.subscription.created","cus_missing",100);
+    assert_eq!(user_subscription::apply_verified(config,&missing,now),Ok(Applied::UnknownCustomer));
+    assert!(conn.query("SELECT event_id FROM stripe_events WHERE event_id='evt_native_missing'",&[]).unwrap().rows.is_empty());
+    conn.batch("CREATE FUNCTION reject_subscription_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test billing commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_subscription_commit AFTER INSERT ON stripe_events DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_subscription_commit();").unwrap();
+    let next=event("evt_native_next","customer.subscription.updated","cus_native",300);
+    assert_eq!(user_subscription::apply_verified(config,&next,now),Err(Error::OutcomeUnknown));
+    assert!(conn.query("SELECT event_id FROM stripe_events WHERE event_id='evt_native_next'",&[]).unwrap().rows.is_empty());
+    assert_eq!(conn.query("SELECT tasks_used_this_month::text FROM users WHERE id='billing-native'",&[]).unwrap().rows[0][0].as_deref(),Some("5"));
+    assert_eq!(conn.query("SELECT count(*)::text FROM conversion_events WHERE user_id='billing-native'",&[]).unwrap().rows[0][0].as_deref(),Some("2"));
+    conn.batch("DROP TRIGGER reject_subscription_commit ON stripe_events; DROP FUNCTION reject_subscription_commit();").unwrap();
+    assert!(matches!(user_subscription::apply_verified(config,&next,now),Ok(Applied::Updated{..})));
+    assert_eq!(conn.query("SELECT tasks_used_this_month::text FROM users WHERE id='billing-native'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    let Value::Object(deleted)=json::parse(r#"{"id":"sub_native","customer":"cus_native"}"#).unwrap()else{panic!()};
+    let deleted=Event::parse("evt_native_deleted","customer.subscription.deleted",&deleted).unwrap();
+    assert!(matches!(user_subscription::apply_verified(config,&deleted,now),Ok(Applied::Updated{conversion_id:None,..})));
+    let state=conn.query("SELECT tier_id,stripe_subscription_status,stripe_subscription_id FROM users WHERE id='billing-native'",&[]).unwrap();assert_eq!(state.rows[0],vec![Some("free".into()),Some("canceled".into()),None]);
+    assert_eq!(conn.query("SELECT count(*)::text FROM conversion_events WHERE user_id='billing-native' AND NOT google_forwarded AND NOT funnel_forwarded",&[]).unwrap().rows[0][0].as_deref(),Some("3"));
+    conn.batch("DELETE FROM stripe_events WHERE user_id='billing-native'; DELETE FROM conversion_events WHERE user_id='billing-native'; DELETE FROM users WHERE id='billing-native'").unwrap();
 }

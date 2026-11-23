@@ -1821,3 +1821,19 @@ subscriber: existing broker messages do not authenticate publishers or supply a
 stable event ID. The Python orchestrator, startup hooks, and its last direct
 snapshot helper are now removed. An authenticated event producer still needs to
 be connected to the native dispatcher for automatic event-driven marketing.
+
+`postgres::user_subscription` starts the consumer subscription webhook migration.
+It accepts only already verified subscription-created/updated/deleted events and
+atomically records the Stripe receipt, applies the existing price-to-tier mapping
+and usage reset function, and stores the subscription conversion. Duplicate event
+IDs do not reapply changes. Unknown customers leave no receipt, allowing retry
+after account linking. Multiple users sharing a customer ID are rejected.
+Deletion clears subscription/price state and creates no conversion. Forwarding
+waits for a committed conversion rather than running within the billing write.
+
+The parser preserves first-item price selection, reads item-level billing periods
+introduced by [Stripe's Basil change](https://docs.stripe.com/changelog/basil/2025-03-31/deprecate-subscription-current-period-start-and-end),
+and falls back to legacy subscription-level periods. This is an internal storage
+primitive, not an authenticated webhook endpoint. Signature verification, stale
+or out-of-order event handling, checkout retrieval and producer wiring remain
+before the Python billing hooks can be removed.

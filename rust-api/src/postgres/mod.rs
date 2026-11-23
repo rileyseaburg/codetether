@@ -614,3 +614,5 @@ pub mod playbook_http;
 pub mod playbook_status;
 
 pub mod playbook_events;
+
+pub mod user_subscription;
