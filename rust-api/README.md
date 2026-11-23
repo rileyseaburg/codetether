@@ -6595,3 +6595,21 @@ Both verify resource ownership and authorization before returning an observation
 with its UID and resource version. These are controller observations, not proof
 of public DNS, Gateway programming, TLS, or application health. Ingress readiness
 and the final end-to-end signup readiness gate still need orchestration.
+
+`postgres::tenant_instance_resources::ensure` adds the per-resource durable
+journal (migration 132). Callers supply a stable cluster key shared by every
+writer, the tenant, and a prepared resource intent. A session advisory lock
+serializes that cluster/resource path. The full intent is committed before any
+POST. Replays use GET, verify the intended ownership/configuration, and reject a
+changed UID after confirmation. A missing object after an uncertain write stays
+uncertain; it does not trigger automatic recreation. An explicit pre-send
+permission failure releases the reservation because no write was attempted.
+Confirmed resources are re-read rather than accepted solely from saved state.
+
+The caller must authorize the cluster and complete intent, provision namespace
+prerequisites in order, and retain the original operation/configuration across
+retries. Pod configuration in the journal should use secret references rather
+than inline credentials. This primitive does not yet orchestrate the complete
+instance or attach it to signup. Disposable-PostgreSQL tests cover concurrent
+calls, changed intents/UIDs, admission and receipt commit failures, lost HTTP
+responses, missing resources, and read-only recovery.

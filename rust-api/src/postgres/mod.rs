@@ -1001,3 +1001,5 @@ pub mod signup_admission;
 pub mod signup_runtime;
 
 pub mod tenant_dns;
+
+pub mod tenant_instance_resources;

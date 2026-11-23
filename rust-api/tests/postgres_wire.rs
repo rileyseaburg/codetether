@@ -19450,6 +19450,7 @@ fn tenant_provisioning_journals_imports_and_recovers_database_failures() {
     exercise_signup_http(&db,&config,true,false);
     exercise_signup_http(&db,&config,true,true);
     exercise_tenant_dns(&db,&config);
+    exercise_tenant_instance_resources(&db,&config);
 }
 
 fn exercise_tenant_signup(db:&Database,config:&codetether_api::postgres::usage::Config) {
@@ -19784,4 +19785,67 @@ fn exercise_tenant_dns(db:&Database,database:&codetether_api::postgres::usage::C
     assert_eq!(tenant_dns::setup(database,&config,&client,"dns-unknown","dns-unknown",||true).unwrap()["phase"],Value::String("confirmed".into()));
     server.join().unwrap();
     c.batch("DELETE FROM tenant_dns_operations WHERE tenant_id LIKE 'dns-%'; DELETE FROM tenants WHERE id LIKE 'dns-%'").unwrap();
+}
+
+fn exercise_tenant_instance_resources(db:&Database,database:&codetether_api::postgres::usage::Config) {
+    use codetether_api::{http::{self,client::LocalClient},json::{self,Value},instance_scaling::Plan,tenant_instance::{api,Scope,Config,Routing},postgres::{tenant_instance_resources as journal,execution_claim::Error}};
+    use std::{io::BufReader,net::TcpListener};
+    let Value::Object(pod)=json::parse(r#"{"containers":[{"name":"a2a-server","image":"example/native:test"}]}"#).unwrap() else {panic!()};
+    let prepare=|tenant:&str,op:&str|api::prepare(Scope{tenant,user:"owner",slug:tenant},Config{pod:&pod,domain:"example.test",port:8000,routing:Routing::Gateway{name:"edge",namespace:"network",section:"https"}},Plan::Pro,op).unwrap().remove(0);
+    let owned=prepare("kr-owned","op-1");let unknown=prepare("kr-unknown","op-2");let failed=prepare("kr-failed","op-3");
+    let receipt=|p:&api::Prepared,uid:&str|{
+        let Value::Object(mut root)=p.intent().clone() else {panic!()};
+        let Some(Value::Object(mut meta))=root.get("metadata").cloned() else {panic!()};
+        meta.insert("uid".into(),Value::String(uid.into()));meta.insert("resourceVersion".into(),Value::String("123".into()));root.insert("metadata".into(),Value::Object(meta));json::encode(&Value::Object(root))
+    };
+    let listener=TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
+    let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(3)).unwrap();
+    let steps:Vec<(&str,String,u16,Option<String>)>=vec![
+        ("POST","/api/v1/namespaces".into(),201,Some(receipt(&owned,"uid-owned"))),
+        ("GET",owned.path().into(),200,Some(receipt(&owned,"uid-owned"))),
+        ("GET",owned.path().into(),200,Some(receipt(&owned,"replacement-uid"))),
+        ("POST","/api/v1/namespaces".into(),201,None),
+        ("GET",unknown.path().into(),404,Some(r#"{"kind":"Status","reason":"NotFound","details":{"kind":"namespaces","name":"tenant-kr-unknown"}}"#.into())),
+        ("GET",unknown.path().into(),200,Some(receipt(&unknown,"uid-unknown"))),
+        ("POST","/api/v1/namespaces".into(),201,Some(receipt(&failed,"uid-failed"))),
+        ("GET",failed.path().into(),200,Some(receipt(&failed,"uid-failed"))),
+    ];
+    let server=std::thread::spawn(move||{
+        for (method,path,status,response) in steps {
+            let deadline=Instant::now()+Duration::from_secs(20);
+            let mut stream=loop{match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline,"missing {method} {path}");std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let request=http::read_request(&mut BufReader::new(&mut stream)).unwrap();assert_eq!(request.method,method);assert_eq!(request.target,path);
+            if let Some(body)=response {write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();}
+        }
+        std::thread::sleep(Duration::from_millis(20));assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+    });
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name,plan) VALUES('kr-owned','kr-owned.example.test','pro'),('kr-unknown','kr-unknown.example.test','pro'),('kr-failed','kr-failed.example.test','pro')").unwrap();
+    assert_eq!(journal::ensure(database,&client,"cluster-1","kr-owned",&owned,||false),Err(Error::Forbidden));
+    assert_eq!(journal::ensure(database,&client,"cluster-1","kr-unknown",&owned,||true),Err(Error::Conflict));
+    let mut checks=0;
+    assert_eq!(journal::ensure(database,&client,"cluster-1","kr-owned",&owned,||{checks+=1;checks<4}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT count(*) FROM tenant_instance_resources",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    c.batch("CREATE FUNCTION reject_kr_admission() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected admission failure'; END $$; CREATE CONSTRAINT TRIGGER reject_kr_admission AFTER INSERT ON tenant_instance_resources DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_kr_admission()").unwrap();
+    assert_eq!(journal::ensure(database,&client,"cluster-1","kr-owned",&owned,||true),Err(Error::OutcomeUnknown));
+    c.batch("DROP TRIGGER reject_kr_admission ON tenant_instance_resources; DROP FUNCTION reject_kr_admission()").unwrap();
+    std::thread::scope(|scope|{
+        let a=scope.spawn(||journal::ensure(database,&client,"cluster-1","kr-owned",&owned,||true).unwrap());
+        let b=scope.spawn(||journal::ensure(database,&client,"cluster-1","kr-owned",&owned,||true).unwrap());
+        assert_eq!(a.join().unwrap(),b.join().unwrap());
+    });
+    let changed=prepare("kr-owned","different-op");
+    assert_eq!(journal::ensure(database,&client,"cluster-1","kr-owned",&changed,||true),Err(Error::Conflict));
+    assert_eq!(journal::ensure(database,&client,"cluster-1","kr-owned",&owned,||true),Err(Error::Conflict));
+    assert_eq!(journal::ensure(database,&client,"cluster-1","kr-unknown",&unknown,||true),Err(Error::OutcomeUnknown));
+    assert_eq!(journal::ensure(database,&client,"cluster-1","kr-unknown",&unknown,||true),Err(Error::OutcomeUnknown));
+    assert_eq!(journal::ensure(database,&client,"cluster-1","kr-unknown",&unknown,||true).unwrap().uid,"uid-unknown");
+    c.batch("CREATE FUNCTION reject_kr_receipt() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected receipt failure'; END $$; CREATE CONSTRAINT TRIGGER reject_kr_receipt AFTER UPDATE ON tenant_instance_resources DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_kr_receipt()").unwrap();
+    assert_eq!(journal::ensure(database,&client,"cluster-1","kr-failed",&failed,||true),Err(Error::OutcomeUnknown));
+    c.batch("DROP TRIGGER reject_kr_receipt ON tenant_instance_resources; DROP FUNCTION reject_kr_receipt()").unwrap();
+    assert_eq!(journal::ensure(database,&client,"cluster-1","kr-failed",&failed,||true).unwrap().uid,"uid-failed");
+    server.join().unwrap();
+    assert_eq!(c.query("SELECT count(*) FROM tenant_instance_resources WHERE phase='confirmed'",&[]).unwrap().rows[0][0].as_deref(),Some("3"));
+    c.batch("DELETE FROM tenant_instance_resources WHERE tenant_id LIKE 'kr-%'; DELETE FROM tenants WHERE id LIKE 'kr-%'").unwrap();
 }
