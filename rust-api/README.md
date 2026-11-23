@@ -1472,3 +1472,14 @@ and `notification_failed` when post-commit delivery fails; delivery failure does
 not erase the committed task. Templates without a workspace return 422.
 The Python manual trigger handler is removed. Internal scheduler triggers and
 background scheduling still require migration.
+
+Scheduled cronjob discovery now has a native bounded keyset scan. It selects
+only enabled, due jobs in the granted tenant/workspace, then rechecks each job
+under the dispatch transaction's lock. Pages accept 1–100 jobs and return a
+continuation cursor, dispatch/skip counts, failures, and publication failures.
+An uncertain commit stops the page and retains the job/run/task IDs for
+reconciliation. `Runtime::evaluate_cronjob_page` adds fresh cron/task/workspace
+authorization, tenant budget admission, and worker/event publication. This is a
+callable control-plane operation; background polling and internal scheduler
+HTTP authentication are not wired yet. The Python scheduler remains until those
+execution paths are replaced.

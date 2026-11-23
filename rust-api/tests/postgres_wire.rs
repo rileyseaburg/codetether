@@ -9291,6 +9291,7 @@ fn exercise_cronjob_dispatch(db:&Database,workspace:&codetether_api::conversatio
     assert_eq!(conn.query("SELECT run_count::text FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap().rows,vec![vec![Some("2".into())]]);
     conn.query("DELETE FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap();
     conn.batch("DELETE FROM tasks WHERE id LIKE 'cron-native-%';").unwrap();
+    exercise_cronjob_scan(db, workspace, read_only, now);
 }
 
 fn exercise_cronjob_trigger<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
@@ -9317,8 +9318,54 @@ fn exercise_cronjob_trigger<A:codetether_api::postgres::conversation_runtime::Au
     let mut anonymous=request(job);anonymous.headers.clear();
     assert_eq!(runtime.handle(&anonymous,now).unwrap().status,401);
     assert_eq!(conn.query("SELECT run_count::text FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap().rows,vec![vec![Some("1".into())]]);
+    struct CronIdentity;
+    impl codetether_api::policy::access::IdentityVerifier for CronIdentity {
+        fn verify(&self)->Result<json::Object,codetether_api::protocol::rpc::tasks::AccessError>{
+            let Value::Object(claims)=json::parse(r#"{"user_id":"test","roles":["admin"],"tenant_id":"t1","auth_source":"keycloak","scopes":[]}"#).unwrap()else{panic!()};Ok(claims)
+        }
+    }
+    let page=||codetether_api::postgres::cronjob_runtime::Page{after:None,limit:10,now};
+    assert!(runtime.evaluate_cronjob_page(&CronIdentity,"w2",page()).is_err());
+    conn.batch("UPDATE tenants SET monthly_spend_limit_cents=0 WHERE id='t1';").unwrap();
+    assert!(runtime.evaluate_cronjob_page(&CronIdentity,"w1",page()).is_err());
+    conn.batch("UPDATE tenants SET monthly_spend_limit_cents=NULL WHERE id='t1';").unwrap();
+    conn.query("UPDATE cronjobs SET enabled=true,next_run_at='2000-01-01',task_template=jsonb_build_object('workspace_id','w1','prompt','Scheduled runtime') WHERE id=$1",&[Some(job)]).unwrap();
+    let scheduled=runtime.evaluate_cronjob_page(&CronIdentity,"w1",page()).unwrap();
+    assert_eq!(scheduled.evaluation.dispatched,1);
+    assert_eq!(runtime.evaluate_cronjob_page(&CronIdentity,"w1",page()).unwrap().evaluation.dispatched,0);
+    let scheduled_task=conn.query("SELECT task_id FROM cronjob_runs WHERE cronjob_id=$1 AND task_id<>$2",&[Some(job),Some(task)]).unwrap().rows[0][0].clone().unwrap();
+    conn.query("DELETE FROM tasks WHERE id=$1",&[Some(&scheduled_task)]).unwrap();
     conn.query("DELETE FROM cronjobs WHERE id=$1",&[Some(job)]).unwrap();
     conn.query("DELETE FROM tasks WHERE id=$1",&[Some(task)]).unwrap();
     conn.batch("DELETE FROM users WHERE id='test';").unwrap();
     conn.query("UPDATE tenants SET billing_model=$1,monthly_spend_limit_cents=$2::integer WHERE id='t1'",&[old[0].as_deref(),old[1].as_deref()]).unwrap();
+}
+
+fn exercise_cronjob_scan(db:&Database,workspace:&codetether_api::conversations::access::WorkspaceBinding,read_only:&codetether_api::conversations::access::WorkspaceBinding,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{execution::AgentTask,postgres::{usage::Config,cronjob_scan::{evaluate,Evaluation},execution_claim::Error},routing};
+    let config=Config{password:db.password(),endpoint:db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    let mut conn=db.connect();
+    let ids:Vec<String>=(1..=6).map(|n|format!("77777777-7777-4777-8777-{n:012}")).collect();
+    for (i,id) in ids.iter().enumerate(){
+        conn.query("INSERT INTO cronjobs(id,tenant_id,name,cron_expression,enabled,next_run_at,task_template) VALUES ($1,$2,'Scan test','* * * * *',$3::boolean,$4::timestamptz,jsonb_build_object('workspace_id',$5::text,'prompt','Scheduled scan'))",&[Some(id),Some(if i==2 {"t2"}else{"t1"}),Some(if i==3 {"false"}else{"true"}),Some(if i==4 {"2099-01-01"}else{"2000-01-01"}),Some(if i==5 {"w2"}else{workspace.id()})]).unwrap();
+    }
+    let published=std::cell::RefCell::new(Vec::<String>::new());
+    let publish=|task:&AgentTask|{published.borrow_mut().push(task.id().into());Err::<(),()>(())};
+    let scan=|workspace,after,limit|evaluate(&config,&routing::Config::default(),Evaluation{workspace,after,limit,now},&publish);
+    assert!(matches!(scan(read_only,None,1),Err(Error::Forbidden)));
+    assert!(matches!(scan(workspace,None,0),Err(Error::Invalid)));
+    let first=scan(workspace,None,1).unwrap();
+    assert_eq!(first.dispatched,1);assert_eq!(first.publication_failed,1);assert_eq!(first.next_cursor.as_deref(),Some(ids[0].as_str()));
+    let second=scan(workspace,first.next_cursor.as_deref(),1).unwrap();
+    assert_eq!(second.dispatched,1);assert!(second.next_cursor.is_none());
+    assert_eq!(scan(workspace,None,100).unwrap().dispatched,0);
+    assert_eq!(published.borrow().len(),2);
+    conn.query("UPDATE cronjobs SET next_run_at='2000-01-01' WHERE id=$1",&[Some(&ids[0])]).unwrap();
+    conn.batch("CREATE FUNCTION reject_cron_scan() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name='Scan test' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_cron_scan AFTER UPDATE ON cronjobs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_cron_scan();").unwrap();
+    let uncertain=scan(workspace,None,100).unwrap();
+    let attempt=uncertain.uncertain.unwrap();assert_eq!(attempt.job_id,ids[0]);assert!(uncertain.next_cursor.is_none());assert_eq!(published.borrow().len(),2);
+    assert_eq!(conn.query("SELECT count(*)::text FROM tasks WHERE id=$1",&[Some(&attempt.task_id)]).unwrap().rows,vec![vec![Some("0".into())]]);
+    conn.batch("DROP TRIGGER reject_cron_scan ON cronjobs; DROP FUNCTION reject_cron_scan();").unwrap();
+    for id in &ids {conn.query("DELETE FROM cronjobs WHERE id=$1",&[Some(id)]).unwrap();}
+    for id in published.borrow().iter(){conn.query("DELETE FROM tasks WHERE id=$1",&[Some(id)]).unwrap();}
 }

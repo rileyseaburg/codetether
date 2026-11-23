@@ -582,3 +582,7 @@ pub mod cronjob_mutation;
 pub mod cronjob_dispatch;
 
 pub mod cronjob_trigger;
+
+pub mod cronjob_scan;
+
+pub mod cronjob_runtime;
