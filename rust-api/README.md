@@ -8848,3 +8848,11 @@ optional Python VM provisioner is absent from this repository; its fallback only
 returned `unavailable`. Native `include_runtime_status=true` returns 503 for VM
 workspaces requiring a live lookup. Persisted details remain available without
 that option. No live VM-status support is claimed.
+
+The unreachable Python VM-provisioning branch, fallback provisioner, and VM-spec
+builder have also been removed. Both registration implementations accept only
+`runtime:"container"`; requesting VM provisioning is rejected during validation.
+This does not remove a working provisioner: no `vm_workspace_provisioner` module
+exists in this repository. Git registration and credential delivery remain
+separate migration work; the surviving Python registration handler still serves
+those paths while the native equivalents are completed.

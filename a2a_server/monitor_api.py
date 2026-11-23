@@ -49,40 +49,6 @@ from .git_service import (
     store_git_credential_record,
 )
 
-try:
-    from .vm_workspace_provisioner import (
-        VMWorkspaceSpec,
-        vm_workspace_provisioner,
-        is_enabled as is_vm_workspaces_enabled,
-    )
-except ModuleNotFoundError:
-
-    @dataclass
-    class VMWorkspaceSpec:
-        """Fallback VM spec used when VM workspace support is unavailable."""
-
-        cpu_cores: int = 2
-        memory: str = '8Gi'
-        disk_size: str = '30Gi'
-        image: str = ''
-        ssh_public_key: str = ''
-        ssh_user: str = 'coder'
-
-    class _UnavailableVMWorkspaceProvisioner:
-        """Stub provisioner for environments without VM workspace support."""
-
-        async def provision_workspace_vm(self, **_: Any):
-            raise RuntimeError(
-                'VM workspace provisioning module is unavailable'
-            )
-
-    vm_workspace_provisioner = _UnavailableVMWorkspaceProvisioner()
-
-    def is_vm_workspaces_enabled() -> bool:
-        """Report VM workspace provisioning as disabled when the module is absent."""
-        return False
-
-
 logger = logging.getLogger(__name__)
 
 # Router for monitoring endpoints
@@ -1536,34 +1502,6 @@ async def _rehydrate_workspace_into_bridge(workspace_id: str):
         return None
 
 
-def _build_vm_spec_from_registration(
-    registration: 'WorkspaceRegistration',
-) -> VMWorkspaceSpec:
-    """Create a VMWorkspaceSpec from request payload with safe defaults."""
-    vm_cfg = registration.vm or {}
-    cpu_cores = int(vm_cfg.get('cpu_cores', vm_cfg.get('cpuCores', 2)))
-    memory = str(vm_cfg.get('memory', '8Gi'))
-    disk_size = str(vm_cfg.get('disk_size', vm_cfg.get('diskSize', '30Gi')))
-    image = str(vm_cfg.get('image', '')).strip()
-    ssh_public_key = str(
-        vm_cfg.get('ssh_public_key', vm_cfg.get('sshPublicKey', ''))
-    ).strip()
-    ssh_user = (
-        str(vm_cfg.get('ssh_user', vm_cfg.get('sshUser', 'coder'))).strip()
-        or 'coder'
-    )
-
-    defaults = VMWorkspaceSpec()
-    return VMWorkspaceSpec(
-        cpu_cores=max(1, cpu_cores),
-        memory=memory,
-        disk_size=disk_size,
-        image=image or defaults.image,
-        ssh_public_key=ssh_public_key or defaults.ssh_public_key,
-        ssh_user=ssh_user,
-    )
-
-
 class WorkspaceRegistration(BaseModel):
     """Request model for registering a workspace."""
 
@@ -1577,8 +1515,7 @@ class WorkspaceRegistration(BaseModel):
     git_branch: Optional[str] = None
     git_token: Optional[str] = None  # Access token (stored in Vault, not DB)
     git_auth: Optional[GitAuthConfig] = None
-    runtime: Literal['container', 'vm'] = 'container'
-    vm: Optional[Dict[str, Any]] = None
+    runtime: Literal['container'] = 'container'
 
 
 class GitCredentialRequest(BaseModel):
@@ -1797,120 +1734,6 @@ async def register_workspace(registration: WorkspaceRegistration):
             'pending': True,
             'task_id': task_id,
             'message': f'Repository registration created. A worker will clone {registration.git_url}.',
-        }
-
-    # ── VM workspace registration (KubeVirt/Harvester) ────────────────
-    if registration.runtime == 'vm':
-        if registration.worker_id:
-            raise HTTPException(
-                status_code=400,
-                detail='worker_id cannot be provided when runtime=vm',
-            )
-        if not is_vm_workspaces_enabled():
-            raise HTTPException(
-                status_code=400,
-                detail=(
-                    'VM workspace provisioning is disabled. '
-                    'Set VM_WORKSPACES_ENABLED=true in the server environment.'
-                ),
-            )
-
-        workspace_id = str(uuid.uuid4())[:8]
-        workspace_path = registration.path or '/workspace'
-        try:
-            vm_spec = _build_vm_spec_from_registration(registration)
-        except (TypeError, ValueError) as e:
-            raise HTTPException(
-                status_code=400,
-                detail=f'Invalid VM spec in registration payload: {e}',
-            )
-
-        vm_result = await vm_workspace_provisioner.provision_workspace_vm(
-            workspace_id=workspace_id,
-            workspace_name=registration.name,
-            tenant_id='default',
-            spec=vm_spec,
-        )
-        if not vm_result.success:
-            raise HTTPException(
-                status_code=502,
-                detail=(
-                    vm_result.error_message
-                    or 'Failed to provision VM workspace'
-                ),
-            )
-
-        runtime_agent_config = dict(registration.agent_config or {})
-        runtime_agent_config.update(
-            {
-                'workspace_runtime': 'vm',
-                'vm_provider': 'kubevirt',
-                'vm_name': vm_result.vm_name,
-                'vm_namespace': vm_result.namespace,
-                'vm_status': vm_result.status,
-                'vm_workspace_pvc': vm_result.pvc_name,
-                'vm_ssh_service': vm_result.ssh_service_name,
-                'vm_ssh_host': vm_result.ssh_host,
-                'vm_ssh_port': vm_result.ssh_port,
-                'vm_spec': {
-                    'cpu_cores': vm_spec.cpu_cores,
-                    'memory': vm_spec.memory,
-                    'disk_size': vm_spec.disk_size,
-                    'image': vm_spec.image,
-                },
-            }
-        )
-
-        workspace_data = {
-            'id': workspace_id,
-            'name': registration.name,
-            'path': workspace_path,
-            'description': registration.description,
-            'agent_config': runtime_agent_config,
-            'status': 'active',
-        }
-
-        # Persist to PostgreSQL + Redis first (source of truth)
-        await db.db_upsert_workspace(workspace_data)
-        await _redis_upsert_workspace_meta(workspace_data)
-
-        # Mirror into in-memory bridge for local API workflows.
-        try:
-            workspace = await bridge.register_workspace(
-                name=registration.name,
-                path=workspace_path,
-                description=registration.description,
-                agent_config=runtime_agent_config,
-                workspace_id=workspace_id,
-            )
-            workspace_data = workspace.to_dict()
-            workspace_data['agent_config'] = runtime_agent_config
-            await db.db_upsert_workspace(workspace_data)
-            await _redis_upsert_workspace_meta(workspace_data)
-        except Exception as e:
-            logger.warning(
-                f'VM workspace {workspace_id} provisioned but bridge registration failed: {e}'
-            )
-
-        await monitoring_service.log_message(
-            agent_name='CodeTether Agent',
-            content=f'Provisioned VM workspace: {registration.name}',
-            message_type='system',
-            metadata={
-                'workspace_id': workspace_id,
-                'runtime': 'vm',
-                'vm_name': vm_result.vm_name,
-                'vm_namespace': vm_result.namespace,
-                'vm_status': vm_result.status,
-            },
-        )
-
-        return {
-            'success': True,
-            'workspace_id': workspace_id,
-            'workspace': workspace_data,
-            'runtime': 'vm',
-            'vm': vm_result.to_dict(),
         }
 
     # If worker_id provided, this is a confirmed registration from a worker
