@@ -31,7 +31,12 @@ pub fn invoke<A>(
     };
     if !matches!(
         name.as_str(),
-        "ralph_get_run" | "ralph_list_runs" | "ralph_cancel_run" | "prd_chat" | "prd_list_sessions"
+        "ralph_get_run"
+            | "ralph_list_runs"
+            | "ralph_cancel_run"
+            | "prd_chat"
+            | "prd_list_sessions"
+            | "ralph_create_run"
     ) {
         return None;
     }
@@ -51,14 +56,17 @@ pub fn invoke<A>(
         };
         let target = target(name, args)?;
         let request = Request {
-            method: if matches!(name.as_str(), "ralph_cancel_run" | "prd_chat") {
+            method: if matches!(
+                name.as_str(),
+                "ralph_cancel_run" | "prd_chat" | "ralph_create_run"
+            ) {
                 "POST"
             } else {
                 "GET"
             }
             .into(),
             target,
-            headers: if name == "prd_chat" {
+            headers: if matches!(name.as_str(), "prd_chat" | "ralph_create_run") {
                 vec![Header {
                     name: "content-type".into(),
                     value: b"application/json".to_vec(),
@@ -67,7 +75,9 @@ pub fn invoke<A>(
                 vec![]
             },
             trailers: vec![],
-            body: if name == "prd_chat" {
+            body: if name == "ralph_create_run" {
+                json::encode(&Value::Object(creation(args)?)).into_bytes()
+            } else if name == "prd_chat" {
                 json::encode(&Value::Object(args.clone())).into_bytes()
             } else {
                 vec![]
@@ -78,7 +88,9 @@ pub fn invoke<A>(
             opa: &runtime.opa,
             roles: &runtime.roles,
         };
-        let response = if name == "prd_chat" {
+        let response = if name == "ralph_create_run" {
+            super::ralph_create::handle(runtime, &request, &Verified(user), now)
+        } else if name == "prd_chat" {
             super::prd_chat::handle(runtime, &request, &Verified(user), now)
         } else if name == "prd_list_sessions" {
             super::prd_sessions::handle(&request, &Verified(user), services)
@@ -101,6 +113,9 @@ pub fn invoke<A>(
 }
 fn target(name: &str, args: &Object) -> Result<String, HandlerError> {
     let invalid = || HandlerError::InvalidParams;
+    if name == "ralph_create_run" {
+        return Ok(super::ralph_runs::PATH.into());
+    }
     if name == "prd_chat" {
         return Ok(super::prd_chat::PATH.into());
     }
@@ -177,7 +192,7 @@ fn output(response: Response, name: &str, args: &Object) -> Result<Object, Handl
     match response.status {
         401 => return Err(HandlerError::Unauthorized),
         403 => return Err(HandlerError::Forbidden),
-        500..=599 if !matches!(name, "ralph_cancel_run" | "prd_chat") => {
+        500..=599 if !matches!(name, "ralph_cancel_run" | "prd_chat" | "ralph_create_run") => {
             return Err(HandlerError::Unavailable);
         }
         _ => (),
@@ -227,6 +242,42 @@ fn output(response: Response, name: &str, args: &Object) -> Result<Object, Handl
             object.insert("publication_errors".into(), Value::String(count.clone()));
         }
     }
+    if name == "ralph_create_run"
+        && response.status == 200
+        && let Value::Object(mut object) = body
+    {
+        let project = match args.get("project") {
+            Some(Value::String(s)) => s.as_str(),
+            _ => return Err(HandlerError::Unavailable),
+        };
+        body = Value::Object(Object::from([
+            ("success".into(), Value::Bool(true)),
+            (
+                "run_id".into(),
+                object.remove("id").ok_or(HandlerError::Unavailable)?,
+            ),
+            (
+                "status".into(),
+                object.remove("status").ok_or(HandlerError::Unavailable)?,
+            ),
+            (
+                "current_iteration".into(),
+                object
+                    .remove("current_iteration")
+                    .ok_or(HandlerError::Unavailable)?,
+            ),
+            (
+                "max_iterations".into(),
+                object
+                    .remove("max_iterations")
+                    .ok_or(HandlerError::Unavailable)?,
+            ),
+            (
+                "message".into(),
+                Value::String(format!("Ralph run started for project {project}")),
+            ),
+        ]));
+    }
     Ok(Object::from([
         ("resultType".into(), Value::String("complete".into())),
         ("isError".into(), Value::Bool(response.status != 200)),
@@ -242,6 +293,7 @@ fn output(response: Response, name: &str, args: &Object) -> Result<Object, Handl
 }
 fn definitions() -> Value {
     json::parse(r#"[
+ {"name":"ralph_create_run","description":"Start a PRD-driven development run in an explicitly selected workspace with an active Ralph poller.","inputSchema":{"type":"object","properties":{"project":{"type":"string","minLength":1},"branch_name":{"type":"string","minLength":1},"description":{"type":"string"},"codebase_id":{"type":"string","minLength":1},"user_stories":{"type":"array","minItems":1,"items":{"type":"object","properties":{"id":{"type":"string"},"title":{"type":"string"},"description":{"type":"string"},"acceptance_criteria":{"type":"array","items":{"type":"string"}},"priority":{"type":"integer"}},"required":["title","description"],"additionalProperties":false}},"max_iterations":{"type":"integer","minimum":1,"maximum":50,"default":10},"model":{"type":"string"},"run_mode":{"type":"string","enum":["sequential","parallel"]},"max_parallel":{"type":"integer","minimum":1,"maximum":10}},"required":["project","branch_name","user_stories","codebase_id"],"additionalProperties":false}},
  {"name":"prd_chat","description":"Submit a message for AI-assisted PRD creation. Reuse conversation_id and codebase_id to continue a workspace chat.","inputSchema":{"type":"object","properties":{"message":{"type":"string","minLength":1},"conversation_id":{"type":"string"},"codebase_id":{"type":"string"},"model":{"type":"string"},"worker_id":{"type":"string"},"history":{"type":"array","items":{"type":"object","properties":{"role":{"type":"string"},"content":{"type":"string"}},"additionalProperties":false}}},"required":["message"],"additionalProperties":false}},
  {"name":"prd_list_sessions","description":"List PRD chats in an explicitly selected workspace.","inputSchema":{"type":"object","properties":{"codebase_id":{"type":"string","minLength":1,"maxLength":255},"limit":{"type":"integer","minimum":1,"maximum":200,"default":20}},"required":["codebase_id"],"additionalProperties":false}},
  {"name":"ralph_cancel_run","description":"Cancel a Ralph run and revoke its active child execution leases.","inputSchema":{"type":"object","properties":{"run_id":{"type":"string","minLength":1,"maxLength":512}},"required":["run_id"],"additionalProperties":false}},
@@ -264,4 +316,108 @@ fn encode_id(id: &str) -> Result<String, HandlerError> {
         }
     }
     Ok(encoded)
+}
+
+fn creation(args: &Object) -> Result<Object, HandlerError> {
+    let invalid = || HandlerError::InvalidParams;
+    if args.keys().any(|k| {
+        !matches!(
+            k.as_str(),
+            "project"
+                | "branch_name"
+                | "description"
+                | "user_stories"
+                | "codebase_id"
+                | "max_iterations"
+                | "model"
+                | "run_mode"
+                | "max_parallel"
+        )
+    }) {
+        return Err(invalid());
+    }
+    let required = |key| match args.get(key) {
+        Some(Value::String(s)) if !s.trim().is_empty() => Ok(Value::String(s.clone())),
+        _ => Err(invalid()),
+    };
+    let project = required("project")?;
+    let branch = required("branch_name")?;
+    let workspace = required("codebase_id")?;
+    let Some(Value::Array(stories)) = args.get("user_stories") else {
+        return Err(invalid());
+    };
+    if stories.is_empty() || stories.len() > 1000 {
+        return Err(invalid());
+    }
+    let mut normalized = Vec::new();
+    for (index, story) in stories.iter().enumerate() {
+        let Value::Object(story) = story else {
+            return Err(invalid());
+        };
+        if story.keys().any(|k| {
+            !matches!(
+                k.as_str(),
+                "id" | "title" | "description" | "acceptance_criteria" | "priority"
+            )
+        }) {
+            return Err(invalid());
+        }
+        let mut value = Object::from([
+            (
+                "id".into(),
+                story
+                    .get("id")
+                    .cloned()
+                    .unwrap_or_else(|| Value::String(format!("US-{}", index + 1))),
+            ),
+            (
+                "title".into(),
+                story
+                    .get("title")
+                    .cloned()
+                    .unwrap_or_else(|| Value::String(String::new())),
+            ),
+            (
+                "description".into(),
+                story
+                    .get("description")
+                    .cloned()
+                    .unwrap_or_else(|| Value::String(String::new())),
+            ),
+            (
+                "acceptanceCriteria".into(),
+                story
+                    .get("acceptance_criteria")
+                    .cloned()
+                    .unwrap_or_else(|| Value::Array(vec![])),
+            ),
+        ]);
+        if let Some(priority) = story.get("priority") {
+            value.insert("priority".into(), priority.clone());
+        }
+        normalized.push(Value::Object(value));
+    }
+    let mut body = Object::from([
+        ("codebase_id".into(), workspace),
+        (
+            "prd".into(),
+            Value::Object(Object::from([
+                ("project".into(), project),
+                ("branchName".into(), branch),
+                (
+                    "description".into(),
+                    args.get("description")
+                        .cloned()
+                        .unwrap_or_else(|| Value::String(String::new())),
+                ),
+                ("userStories".into(), Value::Array(normalized)),
+            ])),
+        ),
+    ]);
+    for key in ["max_iterations", "model", "run_mode", "max_parallel"] {
+        if let Some(v) = args.get(key) {
+            body.insert(key.into(), v.clone());
+        }
+    }
+    Ok(body)
 }

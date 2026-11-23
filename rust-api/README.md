@@ -5569,3 +5569,13 @@ workspace history. Uncertain commits remain tool errors with the generated
 `task_id` for reconciliation. Listing requires an explicit `codebase_id` and
 supports limits of 1–200 (default 20); there is no implicit global history.
 The two Python HTTP adapters and tool definitions are removed.
+
+MCP `ralph_create_run` now uses native run admission. Legacy `project`,
+`branch_name`, `description`, `user_stories`, and `acceptance_criteria` fields
+map to the same PRD structure used by the UI. Missing story IDs become `US-1`,
+`US-2`, and so on. The native validator checks limits and duplicate IDs; model,
+run mode, and parallelism overrides are also supported. The workspace must be
+explicit and have an active authorized Ralph poller. MCP does not inherit the
+Python server's process-wide active workspace. Success retains the legacy run
+summary fields, while uncertain commits retain the generated `run_id`. The
+Python Ralph creation adapter is removed.

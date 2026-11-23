@@ -7407,6 +7407,15 @@ fn exercise_executable_service(mode: &str) {
     if ralph {
         let addr=listening.strip_prefix("Rust API listening on http://").unwrap().split(';').next().unwrap().parse().unwrap();
         let client=codetether_api::http::client::LocalClient::new(addr,Duration::from_secs(5)).unwrap();
+        let mcp_create=|arguments:&str,bearer:&str|{
+            let body=format!(r#"{{"jsonrpc":"2.0","id":"create","method":"tools/call","params":{{"_meta":{{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{{}}}},"name":"ralph_create_run","arguments":{arguments}}}}}"#);
+            let mut stream=std::net::TcpStream::connect(addr).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            write!(stream,"POST /mcp HTTP/1.1\r\nHost: {addr}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nMcp-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\nMcp-Name: ralph_create_run\r\nAuthorization: Bearer {bearer}\r\n\r\n{body}",body.len()).unwrap();
+            codetether_api::http::client::read_response(&mut std::io::BufReader::new(stream)).unwrap()
+        };
+        let mcp_arguments=r#"{"project":"MCP","branch_name":"feature/mcp","codebase_id":"cron-space","user_stories":[{"title":"One","description":"Implement","acceptance_criteria":["Works"]}]}"#;
+
         let payload=br#"{"codebase_id":"cron-space","prd":{"project":"HTTP","branchName":"main","description":"Create","userStories":[{"id":"one","title":"One","description":"Implement"}]}}"#;
         assert_eq!(client.post_json("/v1/ralph/runs",payload).unwrap().status,401);
         let viewer=client.clone().with_bearer(token("viewer")).unwrap();
@@ -7505,7 +7514,22 @@ fn exercise_executable_service(mode: &str) {
         assert_eq!(body.get("error"),Some(&Value::String("run_commit_unknown".into())),"{body:?}");
         let Value::String(id)=&body["run_id"]else{panic!()};
         assert_eq!(setup.query("SELECT count(*)::text FROM ralph_runs WHERE id=$1",&[Some(id)]).unwrap().rows[0][0].as_deref(),Some("0"));
+
+        assert_eq!(mcp_create(mcp_arguments,token("viewer")).status,403);
+        assert_eq!(mcp_create("{}",token("valid")).status,400);
+        let failed=mcp_create(mcp_arguments,token("valid"));assert_eq!(failed.status,200);
+        let failed=String::from_utf8(failed.body).unwrap();assert!(failed.contains("run_commit_unknown"),"{failed}");assert!(failed.contains("run_id"));
         setup.batch("DROP TRIGGER fail_ralph_admit ON ralph_runs; DROP FUNCTION fail_ralph_admit()").unwrap();
+        let created=mcp_create(mcp_arguments,token("valid"));assert_eq!(created.status,200);
+        let Value::Object(envelope)=json::parse(std::str::from_utf8(&created.body).unwrap()).unwrap()else{panic!()};
+        let Value::Object(result)=&envelope["result"]else{panic!("{envelope:?}")};
+        let Value::Object(body)=&result["structuredContent"]else{panic!()};
+        assert_eq!(body["success"],Value::Bool(true));
+        let Value::String(id)=&body["run_id"]else{panic!()};
+        assert_eq!(setup.query("SELECT prd->>'branchName',prd->'userStories'->0->>'id',prd->'userStories'->0->'acceptanceCriteria'->>0 FROM ralph_runs WHERE id=$1",&[Some(id)]).unwrap().rows[0],vec![Some("feature/mcp".into()),Some("US-1".into()),Some("Works".into())]);
+        assert_eq!(client.delete_json(&format!("/v1/ralph/runs/{id}"),b"").unwrap().status,200);
+        setup.query("DELETE FROM tasks WHERE metadata->>'ralph_run_id'=$1",&[Some(id)]).unwrap();
+
         let created=client.post_json("/v1/ralph/runs",payload).unwrap();assert_eq!(created.status,200,"{}",String::from_utf8_lossy(&created.body));
         let Value::Object(body)=json::parse(std::str::from_utf8(&created.body).unwrap()).unwrap()else{panic!()};
         assert_eq!(body["status"],Value::String("pending".into()));

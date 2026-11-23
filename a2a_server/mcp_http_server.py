@@ -603,7 +603,7 @@ class MCPHTTPServer:
             },
             {
                 'name': 'set_active_codebase',
-                'description': 'Set the active/default codebase for this session. Subsequent ralph_create_run and task operations will use this codebase automatically if no codebase_id is specified.',
+                'description': 'Set the active/default codebase for this session. Subsequent task operations will use this codebase automatically if no codebase_id is specified.',
                 'inputSchema': {
                     'type': 'object',
                     'properties': {
@@ -619,64 +619,6 @@ class MCPHTTPServer:
                 'name': 'get_active_codebase',
                 'description': 'Get the currently active codebase for this session.',
                 'inputSchema': {'type': 'object', 'properties': {}},
-            },
-            # Ralph (PRD-driven development) tools
-            {
-                'name': 'ralph_create_run',
-                'description': 'Start a Ralph run to implement a PRD (Product Requirements Document). Ralph autonomously implements user stories by iterating until all stories are complete. Returns run_id for tracking progress.',
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'project': {
-                            'type': 'string',
-                            'description': 'Project name (e.g., "User Authentication System")',
-                        },
-                        'branch_name': {
-                            'type': 'string',
-                            'description': 'Git branch name for the implementation (e.g., "feature/user-auth")',
-                        },
-                        'description': {
-                            'type': 'string',
-                            'description': 'High-level description of what to build',
-                        },
-                        'user_stories': {
-                            'type': 'array',
-                            'description': 'List of user stories to implement',
-                            'items': {
-                                'type': 'object',
-                                'properties': {
-                                    'id': {
-                                        'type': 'string',
-                                        'description': 'Unique story ID (e.g., "US-001")',
-                                    },
-                                    'title': {
-                                        'type': 'string',
-                                        'description': 'Story title',
-                                    },
-                                    'description': {
-                                        'type': 'string',
-                                        'description': 'Detailed description',
-                                    },
-                                    'acceptance_criteria': {
-                                        'type': 'array',
-                                        'items': {'type': 'string'},
-                                        'description': 'List of acceptance criteria',
-                                    },
-                                },
-                                'required': ['id', 'title', 'description'],
-                            },
-                        },
-                        'max_iterations': {
-                            'type': 'integer',
-                            'description': 'Maximum iterations before stopping (default: 10)',
-                        },
-                        'codebase_id': {
-                            'type': 'string',
-                            'description': 'Target codebase ID (use list_codebases to find valid IDs)',
-                        },
-                    },
-                    'required': ['project', 'branch_name', 'user_stories'],
-                },
             },
             # Model discovery tool
             {
@@ -1180,10 +1122,6 @@ class MCPHTTPServer:
 
             elif tool_name == 'get_active_codebase':
                 return await self._get_active_codebase()
-
-            # Ralph (PRD-driven development) tools
-            elif tool_name == 'ralph_create_run':
-                return await self._ralph_create_run(arguments)
 
             elif tool_name == 'list_models':
                 return await self._list_models(arguments)
@@ -2429,80 +2367,6 @@ class MCPHTTPServer:
             'worker_id': result.get('worker_id'),
             'status': result.get('status'),
         }
-
-    # =========================================================================
-    # Ralph (PRD-driven development) tool handlers
-    # =========================================================================
-
-    async def _ralph_create_run(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """Create a new Ralph run to implement a PRD."""
-        import aiohttp
-
-        project = args.get('project', '')
-        branch_name = args.get('branch_name', '')
-        description = args.get('description', '')
-        user_stories = args.get('user_stories', [])
-        max_iterations = args.get('max_iterations', 10)
-        codebase_id = args.get('codebase_id')
-
-        # Use active codebase if none specified
-        if not codebase_id and MCPHTTPServer._default_codebase_id:
-            codebase_id = MCPHTTPServer._default_codebase_id
-
-        if not project or not branch_name or not user_stories:
-            return {
-                'error': 'Missing required fields: project, branch_name, and user_stories are required'
-            }
-
-        # Build the PRD payload
-        prd_payload = {
-            'prd': {
-                'project': project,
-                'branchName': branch_name,
-                'description': description,
-                'userStories': [
-                    {
-                        'id': s.get('id', f'US-{i + 1}'),
-                        'title': s.get('title', ''),
-                        'description': s.get('description', ''),
-                        'acceptanceCriteria': s.get('acceptance_criteria', []),
-                        'status': 'pending',
-                    }
-                    for i, s in enumerate(user_stories)
-                ],
-            },
-            'max_iterations': max_iterations,
-        }
-
-        if codebase_id:
-            prd_payload['codebase_id'] = codebase_id
-
-        # Call the Ralph API
-        api_url = f'http://localhost:8001/v1/ralph/runs'
-        try:
-            async with aiohttp.ClientSession() as session:
-                async with session.post(api_url, json=prd_payload) as resp:
-                    if resp.status in (200, 201):
-                        data = await resp.json()
-                        return {
-                            'success': True,
-                            'run_id': data.get(
-                                'id'
-                            ),  # API returns 'id' not 'run_id'
-                            'status': data.get('status'),
-                            'current_iteration': data.get(
-                                'current_iteration', 0
-                            ),
-                            'max_iterations': data.get('max_iterations'),
-                            'message': f'Ralph run started for project "{project}"',
-                        }
-                    else:
-                        error_text = await resp.text()
-                        return {
-                            'error': f'Failed to create Ralph run: {error_text}'
-                        }
-        except Exception as e:
-            return {'error': f'Failed to call Ralph API: {str(e)}'}
 
     async def _discover_agents(self) -> Dict[str, Any]:
         """
