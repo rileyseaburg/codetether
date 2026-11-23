@@ -20278,6 +20278,7 @@ fn native_user_profile_checks_owner_tenant_and_live_authority() {
     exercise_auth_logout(&db,&config,&opa);
     exercise_auth_refresh(&db,&config,&opa);
     auth_enrollment_test::exercise(&db,&config,&opa);
+    okr_test::exercise(&db,&config,&opa);
     mcp_auth_test::exercise(&db,&config);
     exercise_local_password(&db,&config);
     exercise_local_login(&db,&config,&opa);
@@ -20739,3 +20740,6 @@ mod auth_enrollment_test;
 
 #[path = "support/mcp_auth.rs"]
 mod mcp_auth_test;
+
+#[path = "support/okr.rs"]
+mod okr_test;

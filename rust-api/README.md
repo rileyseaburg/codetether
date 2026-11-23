@@ -8118,3 +8118,41 @@ port 9000. Those routes are not mounted by the Python server. The unused
 `AgentCard.add_mcp_interface` helper is removed. This avoids directing clients
 to retired interfaces while the rest of the Python runtime is still being
 migrated; native MCP discovery and execution continue on the native `/mcp` route.
+
+### Native objectives and key results
+
+The native API implements the eight `/v1/okr` endpoints: collection GET/POST,
+`GET /stats`, item GET/PUT/DELETE, and item `/runs` GET/POST. They use the existing
+`okrs`, `okr_key_results`, and `okr_runs` tables. The response shapes retain the
+objective/status/timestamp fields, nested key results, latest run ID, aggregate
+counts and completion rate. Collection reads accept `status`, `limit` (1–500,
+default 100), and `offset` (0–1,000,000), ordered by creation time and ID.
+
+OPA `okr:read` permits tenant-scoped reads; `okr:write` permits creation, updates,
+deletion and run creation. Admin, operator and editor roles have both; viewer
+has read access. Inherited roles retain their normal inheritance. API keys must
+also carry matching scopes. The Helm policy data mirrors the canonical bundle.
+Every database predicate anchors the objective to the verified tenant, and child
+records are read through that parent. Transactions set the RLS tenant context.
+Authorization is rechecked before committing changes or returning results.
+
+Objective text must be nonempty and at most 2,000 characters. Valid statuses are
+`draft`, `approved`, `running`, `completed`, and `denied`; malformed IDs, unknown
+JSON/query fields, duplicate fields and invalid types are rejected. Missing or
+foreign objectives return 404, and unapproved run creation returns 409.
+Creation always starts in `draft`. An update with no changed fields is a read.
+Deletion cascades to the objective's key results and runs using existing FKs.
+
+Run creation locks the objective and atomically inserts a running run record
+and updates the objective to `running`. It requires an approved or already
+running objective. As in the former Python implementation, this operation only
+records a run; it does not dispatch a task or claim that a worker has started.
+Failures roll back both writes; an unconfirmed commit returns 503 and is never
+automatically retried. Responses disable caching.
+
+The Python OKR API module and router mount are removed. The real-PostgreSQL/OPA
+integration test covers creation, projection of key results, updates, filtered
+listing, statistics, run records, viewer write rejection, foreign-tenant reads
+and writes, malformed requests, revocation rollback, and cascading deletion.
+It also injects a database failure between run insertion and objective status
+update and verifies that no partial run survives.

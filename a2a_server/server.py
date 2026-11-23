@@ -58,7 +58,6 @@ from .worker_sse import worker_sse_router
 from .forgejo_webhooks import forgejo_webhook_router
 from .tenant_middleware import TenantContextMiddleware
 from .policy_middleware import PolicyAuthorizationMiddleware
-from .okr_api import okr_router
 
 try:
     from .github_app import (
@@ -435,9 +434,6 @@ class A2AServer:
         # Include agent integration routes (/v1/agent/*)
         self.app.include_router(agent_router)
         logger.info('Agent API router mounted at /v1/agent')
-
-        # Include OKR management routes
-        self.app.include_router(okr_router)
 
         # Include voice session routes
         self.app.include_router(voice_router)

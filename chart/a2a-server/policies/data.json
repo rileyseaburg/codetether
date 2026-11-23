@@ -7,6 +7,8 @@
         "admin": {
             "description": "Full system access",
             "permissions": [
+                "okr:read",
+                "okr:write",
                 "admin:access",
                 "admin:manage_users",
                 "admin:manage_tenants",
@@ -111,6 +113,8 @@
         "operator": {
             "description": "Operations management — deploy, monitor, manage workers",
             "permissions": [
+                "okr:read",
+                "okr:write",
                 "tasks:read",
                 "tasks:write",
                 "tasks:execute",
@@ -151,6 +155,8 @@
         "editor": {
             "description": "Read/write access to tasks, codebases, and agents",
             "permissions": [
+                "okr:read",
+                "okr:write",
                 "tasks:read",
                 "tasks:write",
                 "tasks:execute",
@@ -183,6 +189,7 @@
         "viewer": {
             "description": "Read-only access",
             "permissions": [
+                "okr:read",
                 "tasks:read",
                 "codebases:read",
                 "workers:read",
