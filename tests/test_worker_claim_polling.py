@@ -3,12 +3,9 @@
 import asyncio
 import os
 
-from unittest.mock import AsyncMock
 
 import pytest
 
-from fastapi import FastAPI
-from httpx import ASGITransport, AsyncClient
 from starlette.requests import Request
 
 
@@ -18,10 +15,9 @@ os.environ.setdefault(
 
 from a2a_server import agent_bridge, database, monitor_api, worker_sse
 from a2a_server.worker_claim_routing import normalize_capabilities
-from a2a_server.worker_sse import WorkerRegistry, worker_sse_router
+from a2a_server.worker_sse import WorkerRegistry
 
 
-HTTP_OK = 200
 
 
 def test_normalize_capabilities_expands_persistent_aliases():
@@ -207,50 +203,6 @@ async def test_notify_uses_metadata_required_capabilities(registry):
     )
 
     assert notified == ['worker_persistent']
-
-
-@pytest.mark.asyncio
-async def test_release_task_accepts_db_claim_when_local_registry_misses(
-    monkeypatch, registry
-):
-    class Bridge:
-        async def update_task_status(self, **kwargs):
-            updates.append(kwargs)
-            return object()
-
-    updates = []
-
-    monkeypatch.setattr(agent_bridge, 'get_bridge', Bridge)
-    monkeypatch.setattr(
-        worker_sse,
-        '_db_claim_allows_release',
-        AsyncMock(return_value=True),
-    )
-
-    app = FastAPI()
-    app.include_router(worker_sse_router)
-    transport = ASGITransport(app=app)
-
-    async with AsyncClient(
-        transport=transport, base_url='http://test'
-    ) as client:
-        response = await client.post(
-            '/v1/worker/tasks/release',
-            headers={'X-Worker-ID': 'worker_1'},
-            json={'task_id': 'task_claimed', 'status': 'running'},
-        )
-
-    assert response.status_code == HTTP_OK
-    assert response.json()['success'] is True
-    assert updates == [
-        {
-            'task_id': 'task_claimed',
-            'status': agent_bridge.AgentTaskStatus.RUNNING,
-            'result': None,
-            'error': None,
-            'worker_id': 'worker_1',
-        }
-    ]
 
 
 @pytest.mark.asyncio

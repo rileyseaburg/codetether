@@ -54,8 +54,10 @@ The Python `persistent_worker_pool` module still serves task producers in
 GitHub App and comment workflows, and Temporal activities. GitHub App automation
 has no corresponding Rust implementation yet. These callers must be ported or
 explicitly retired before deleting the shared admission/dispatch module.
-Python release mirroring and its completion hooks also remain. Do not equate
-removing the claim path with completing the worker lifecycle cutover.
+Python release mirroring and the release endpoint are now removed. GitHub
+terminal follow-ups and generic post-clone scheduling still require Rust
+implementations; those old release-time hooks no longer run. Do not equate
+removing the release path with completing the worker lifecycle cutover.
 
 ## Persona catalog reads (2026-11-23)
 

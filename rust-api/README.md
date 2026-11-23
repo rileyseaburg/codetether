@@ -39,6 +39,21 @@ alongside the lease and checkpoint fields. Null checkpoint and sequence values
 mean no checkpoint update; an actual checkpoint requires both fields.
 The Python heartbeat routes and helper have been removed.
 
+## Release cutover and remaining hooks
+
+`POST /v1/worker/tasks/release` and task-specific release requests are served by
+Rust. The Python route, request model, transient-requeue writer, session metadata
+writer, and `worker_task_run_claims.py` are removed. The current run ID and
+verified worker lease are required; there is no separate best-effort write that
+can report success without completing the owned run. Transcript continuity,
+bounded retry, loop feedback, and completion email persistence use the Rust path.
+
+GitHub App terminal follow-ups and generic `post_clone_task` scheduling still
+need Rust implementations. Removing the Python release route removes its calls
+to those hooks. The remaining Python post-clone helper is migration reference
+code, not an active Rust integration. The application cutover is incomplete
+until required follow-ups execute through Rust and are verified end to end.
+
 ## Completion email handoff
 
 On a terminal `completed` or `failed` result, Rust completion copies a valid
@@ -75,8 +90,8 @@ removed.
 
 The ordinary `/v1/worker/tasks/claim` endpoint is also Rust-owned. The Python
 claim route, request model, and separate best-effort task/run claim writers
-have been removed. Python release mirroring remains until its callers are
-retired; it is not used by Rust claims.
+have been removed. The Python release route and task/run mirroring helper are
+also removed; worker releases now use the same Rust execution repository.
 
 ## Extended run claims
 
