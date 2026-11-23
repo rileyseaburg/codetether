@@ -94,5 +94,6 @@ fn client(config: &Config, port: u16) -> Result<LocalAgent, Error> {
     }
     LocalAgent::new(([127, 0, 0, 1], port).into(), Duration::from_secs(30))
         .and_then(|agent| agent.with_bearer(&config.bearer))
+        .map(LocalAgent::with_native_protocol)
         .map_err(|_| Error::InvalidConfig)
 }

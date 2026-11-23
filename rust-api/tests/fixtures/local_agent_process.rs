@@ -1,6 +1,6 @@
 //! Disposable executable for native process-lifecycle integration tests.
 use std::{
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     time::Duration,
 };
@@ -38,14 +38,56 @@ fn main() {
     for socket in listener.incoming() {
         let mut socket = socket.unwrap();
         let mut reader = BufReader::new(socket.try_clone().unwrap());
+        let mut first = String::new();
+        reader.read_line(&mut first).unwrap();
+        let mut length = 0usize;
+        let mut authorized = false;
         loop {
             let mut line = String::new();
             if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
                 break;
             }
+            let (name, value) = line.split_once(':').unwrap();
+            if name.eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().unwrap();
+            }
+            if name.eq_ignore_ascii_case("authorization") {
+                authorized = value.trim() == "Bearer synthetic-process-token";
+            }
         }
-        socket
-            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
-            .unwrap();
+        assert!(length < 1048576);
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        let parts: Vec<_> = first.split_whitespace().collect();
+        let (status, response) = match (parts[0], parts[1]) {
+            ("GET", "/health") => (200, "ok".into()),
+            ("GET", "/api/session/s1") => {
+                assert!(authorized);
+                let directory = std::env::var("EXPECTED_DIRECTORY").unwrap();
+                (
+                    200,
+                    format!(
+                        r#"{{"id":"s1","agent":"build","metadata":{{"directory":{directory:?},"model":null}},"messages":[]}}"#
+                    ),
+                )
+            }
+            ("POST", "/api/session/s1/prompt") => {
+                assert!(authorized);
+                let body = String::from_utf8(body).unwrap();
+                assert!(body.starts_with("{\"message\":"));
+                assert!(!body.contains("\"content\":"));
+                (
+                    200,
+                    r#"{"session_id":"s1","text":"done","budget_exhausted":false}"#.into(),
+                )
+            }
+            _ => (404, "unsupported route".into()),
+        };
+        write!(
+            socket,
+            "HTTP/1.1 {status} Result\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+            response.len()
+        )
+        .unwrap();
     }
 }

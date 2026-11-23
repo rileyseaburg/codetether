@@ -3248,3 +3248,20 @@ This activates local session-resume supervision; the legacy local watch loop
 still needs its task polling and execution moved onto the Rust runtime.
 The superseded Python workspace stop route has been removed; bridge shutdown
 cleanup remains until its other Python callers are migrated.
+
+The configured local supervisor uses the current native session HTTP contract
+from `codetether-session-http`: `GET /api/session/{id}` and
+`POST /api/session/{id}/prompt` with `{"message":"..."}`. It verifies the returned
+session ID and `metadata.directory` before sending a prompt. Resuming requires
+that native session to exist; it does not create a different session under a new
+ID. A prompt response must identify the same session and carry a text result.
+Dropped or malformed acknowledgments remain uncertain and are not retried.
+
+The current blocking prompt route cannot change agent or model settings. A
+requested override must match the stored native session; otherwise the adapter
+rejects it before execution. Native session lists are filtered by directory, and
+history comes from the verified session document. Legacy `/session` transport
+remains only for callers explicitly constructed with the older adapter; the
+configured supervisor does not fall back to it. The local process test fixture
+now rejects legacy routes and checks bearer authentication on native session
+requests. This corrects the earlier fixture's overly permissive 200 responses.

@@ -20,10 +20,16 @@ pub enum Resumed {
     Initialized,
     Message(Value),
 }
+mod native;
 pub struct LocalAgent {
+    native: bool,
     client: LocalClient,
 }
 impl LocalAgent {
+    pub fn with_native_protocol(mut self) -> Self {
+        self.native = true;
+        self
+    }
     pub fn with_bearer(mut self, token: &str) -> Result<Self, Error> {
         self.client = self
             .client
@@ -41,6 +47,9 @@ impl LocalAgent {
         Ok(row)
     }
     fn details_at(&self, id: &str, directory: &str) -> Result<Object, Error> {
+        if self.native {
+            return self.native_details(id, directory);
+        }
         let response = self
             .client
             .get_json(&format!(
@@ -86,6 +95,9 @@ impl LocalAgent {
         Ok(sessions)
     }
     fn sessions_at(&self, directory: &str) -> Result<Vec<Object>, Error> {
+        if self.native {
+            return self.native_sessions(directory);
+        }
         let response = self
             .client
             .get_json(&format!("/session?directory={}", component(directory)))
@@ -116,6 +128,7 @@ impl LocalAgent {
     }
     pub fn new(address: SocketAddr, timeout: Duration) -> Result<Self, Error> {
         Ok(Self {
+            native: false,
             client: LocalClient::new(address, timeout).map_err(|_| Error::InvalidEndpoint)?,
         })
     }
@@ -128,6 +141,19 @@ impl LocalAgent {
         self.history_at(session.id(), session.workspace().path(), limit)
     }
     fn history_at(&self, id: &str, directory: &str, limit: usize) -> Result<Vec<Value>, Error> {
+        if self.native {
+            if !(1..=4096).contains(&limit) {
+                return Err(Error::InvalidHistory);
+            }
+            let mut row = self.native_details(id, directory)?;
+            let Some(Value::Array(mut messages)) = row.remove("messages") else {
+                return Err(Error::InvalidHistory);
+            };
+            if messages.len() > limit {
+                messages.drain(..messages.len() - limit);
+            }
+            return Ok(messages);
+        }
         let path = format!(
             "/session/{}/message?directory={}&limit={limit}",
             component(id),
@@ -171,6 +197,9 @@ impl LocalAgent {
         directory: &str,
         payload: Option<&Object>,
     ) -> Result<Resumed, Error> {
+        if self.native {
+            return self.native_resume(id, directory, payload);
+        }
         let base = format!("/session/{}", component(id));
         let query = format!("directory={}", component(directory));
         let init = self
@@ -460,5 +489,69 @@ mod tests {
         assert!(
             LocalAgent::new("192.168.50.1:8000".parse().unwrap(), Duration::from_secs(2)).is_err()
         );
+    }
+
+    const NATIVE_SESSION: &str = r#"{"id":"s1","agent":"build","metadata":{"directory":"/workspace","model":null},"messages":[]}"#;
+    #[test]
+    fn native_resume_uses_current_routes_and_message_shape() {
+        let (agent, server) = server(vec![
+            Some((200, NATIVE_SESSION)),
+            Some((
+                200,
+                r#"{"session_id":"s1","text":"done","budget_exhausted":false}"#,
+            )),
+        ]);
+        let agent = agent.with_native_protocol();
+        let payload = Object::from([
+            ("content".into(), Value::String("Do work".into())),
+            ("agent".into(), Value::String("build".into())),
+        ]);
+        assert!(matches!(
+            agent.resume_at("s1", "/workspace", Some(&payload)),
+            Ok(Resumed::Message(_))
+        ));
+        let requests = server.join().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].target, "/api/session/s1");
+        assert_eq!(requests[0].method, "GET");
+        assert_eq!(requests[1].target, "/api/session/s1/prompt");
+        assert_eq!(requests[1].method, "POST");
+        assert_eq!(
+            std::str::from_utf8(&requests[1].body).unwrap(),
+            r#"{"message":"Do work"}"#
+        );
+    }
+    #[test]
+    fn native_resume_checks_workspace_and_does_not_drop_overrides() {
+        let (agent, server) = server(vec![Some((200, NATIVE_SESSION))]);
+        assert_eq!(
+            agent.with_native_protocol().resume_at("s1", "/other", None),
+            Err(Error::Forbidden)
+        );
+        server.join().unwrap();
+        let (agent, server) = self::server(vec![Some((200, NATIVE_SESSION))]);
+        let payload = Object::from([
+            ("content".into(), Value::String("Do work".into())),
+            ("model".into(), Value::String("other/model".into())),
+        ]);
+        assert_eq!(
+            agent
+                .with_native_protocol()
+                .resume_at("s1", "/workspace", Some(&payload)),
+            Err(Error::InvalidHistory)
+        );
+        assert_eq!(server.join().unwrap().len(), 1);
+    }
+    #[test]
+    fn native_uncertain_prompt_does_not_retry_or_fallback() {
+        let (agent, server) = server(vec![Some((200, NATIVE_SESSION)), None]);
+        let payload = Object::from([("content".into(), Value::String("Do work".into()))]);
+        assert_eq!(
+            agent
+                .with_native_protocol()
+                .resume_at("s1", "/workspace", Some(&payload)),
+            Err(Error::OutcomeUnknown)
+        );
+        assert_eq!(server.join().unwrap().len(), 2);
     }
 }
