@@ -1,11 +1,9 @@
 """Legacy webhook workspace metadata helpers pending native caller cutover."""
 
 import logging
-import os
 from typing import Any, Dict
 
 logger = logging.getLogger(__name__)
-GIT_CLONE_BASE = os.environ.get('GIT_CLONE_BASE', '/var/lib/codetether/repos')
 
 
 async def store_git_credential_record(
@@ -27,9 +25,3 @@ async def store_git_credential_record(
     except Exception as e:
         logger.error(f'Failed to store Git credential record: {e}')
         return False
-
-
-def default_clone_dir(codebase_id: str) -> str:
-    """Return the default clone location for a workspace."""
-    base = os.environ.get('KNATIVE_WORKSPACE_BASE_PATH') or GIT_CLONE_BASE
-    return os.path.join(base, codebase_id)

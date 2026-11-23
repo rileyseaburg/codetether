@@ -2685,3 +2685,20 @@ The reference audit excluded archived source snapshots and the independent
 are preserved. Screenshot capture remains a separate Python tool pending
 migration. HTTP/SQL health probes, event/threshold rule callbacks, and the
 optional Agents SDK runner also remain live Python paths and were not removed.
+
+## Duplicate Python GitHub webhook path retired
+
+Removed the unmounted `a2a_server/github_webhooks.py` router and its only
+task implementation, `github_comment_tasks.py`. The application imports
+`github_app.github_webhook_router`, implemented in `github_app/router.py`;
+no runtime caller imports the retired router or task helper. Removed their
+dedicated `test_github_check_failure_tasks.py` tests and the now-unused
+`git_service.default_clone_dir` helper. Worker deployment settings named
+`GIT_CLONE_BASE` remain because workers have their own configuration.
+
+The mounted Python router, failed-check handling, progress reporter and
+GitHub authentication remain until their native caller cutover is complete.
+The native ingress is `postgres/github_webhook.rs`, mounted by
+`postgres/conversation_runtime.rs`. This removes duplicate Python code; it
+does not claim that the remaining GitHub integration has completed cutover.
+`git_service.store_git_credential_record` remains for Forgejo's active caller.
