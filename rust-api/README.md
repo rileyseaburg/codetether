@@ -4118,3 +4118,22 @@ attempt. Closed PRs cancel live owners and drain receipts without starting
 another review. Per-PR failures are deferred independently. Static
 `review_owners` and repository enrollment scheduling cannot overlap for the same
 repository in one configuration.
+
+The native recovery planner now ports the review-owner recovery decision rules.
+Only terminal blocked/changes-requested reviews are candidates; infrastructure
+and empty-diff failures are classified for operator input. A blocked chunk must
+have freshly validated blocked evidence before it can justify a repair.
+
+Planning requires the existing managed issue request, matching tenant, native
+request ID, fix operation, issue number, current PR branch/head, and same-repository
+head. Cancelled requests, active or duplicate recovery attempts, and the
+three-recovery limit prevent a new draft. The writer workspace comes from the
+managed source and may differ from the reviewer's workspace; admission must
+authorize it independently.
+
+Drafts retain the existing recovery work key and persistent-workspace capability.
+Feedback is encoded as a JSON string, bounded after encoding, and kept separate
+from the repair instructions. Credentials and arbitrary API destinations are not
+copied from source metadata. This planner is not yet wired to recovery admission:
+live source lookup, native execution ownership, atomic task/run creation,
+dispatch, and outcome reconciliation still require migration.
