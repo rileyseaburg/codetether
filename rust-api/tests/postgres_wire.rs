@@ -2327,6 +2327,7 @@ fn exercise_conversation_runtime(
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_billing_portal(db, &runtime, now);
+    exercise_billing_checkout(db, &runtime, now);
     {
         let request=codetether_api::http::Request{method:"POST".into(),target:codetether_api::postgres::billing_portal_http::PATH.into(),headers:vec![],trailers:vec![],body:br#"{"return_url":"https://app.example/account"}"#.to_vec()};
         assert_eq!(runtime.handle(&request,now).unwrap().status,401);
@@ -10493,4 +10494,44 @@ fn exercise_billing_portal<A>(db:&Database,runtime:&codetether_api::postgres::co
         req.method="GET".into();assert_eq!(run(&req).status,405);
     }
     c.batch("DELETE FROM stripe_creation_operations WHERE user_id='portal-native'; DELETE FROM users WHERE id='portal-native'").unwrap();
+}
+
+fn exercise_billing_checkout<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{self,Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,billing::stripe_sessions::{Session,Checkout,Error as RemoteError},postgres::{billing_checkout::{create_with,Request,Sender},loop_http::Services,execution_claim::Error}};
+    struct Identity;
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{let Value::Object(o)=json::parse(r#"{"user_id":"checkout-native","tenant_id":"t1","auth_source":"keycloak","roles":["viewer"],"scopes":[]}"#).unwrap() else{panic!()};Ok(o)}}
+    struct Fake<'a>{db:&'a Database,customers:usize,sessions:usize,fail:bool}
+    impl Sender for Fake<'_>{
+        fn customer(&mut self,key:&str,user:&str,email:&str,name:Option<&str>)->Result<String,RemoteError>{
+            self.customers+=1;assert!(key.starts_with("customer-"));assert_eq!(user,"checkout-native");assert_eq!(email,"checkout-native@example.invalid");assert_eq!(name,Some("Native Buyer"));
+            if self.fail{return Err(RemoteError::OutcomeUnknown)}
+            Ok("cus_checkout_native".into())
+        }
+        fn checkout(&mut self,key:&str,request:Checkout<'_>)->Result<Session,RemoteError>{
+            self.sessions+=1;assert_eq!(key,"checkout-native-session");assert_eq!(request.user,"checkout-native");assert_eq!(request.customer,"cus_checkout_native");assert_eq!(request.price,"price_pro_monthly");
+            let mut c=self.db.connect();assert_eq!(c.query("SELECT stripe_customer_id FROM users WHERE id='checkout-native'",&[]).unwrap().rows[0][0].as_deref(),Some("cus_checkout_native"));
+            Ok(Session{id:"cs_native".into(),url:"https://checkout.stripe.com/native".into()})
+        }
+    }
+    let services=Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles};let identity=Identity;
+    let mut c=db.connect();c.batch("INSERT INTO users(id,email,password_hash,tenant_id,status,first_name,last_name) VALUES ('checkout-native','checkout-native@example.invalid','unused','t1','active','Native','Buyer')").unwrap();
+    let request=||Request{operation:"checkout-native-session",tier:"pro",success_url:"https://app.example/success",cancel_url:"https://app.example/cancel",allowed_origins:&["https://app.example"]};
+    let mut sender=Fake{db,customers:0,sessions:0,fail:false};
+    assert!(matches!(create_with(&services,&identity,Request{tier:"invalid",..request()},now,&mut sender),Err(Error::Invalid)));
+    let result=create_with(&services,&identity,request(),now,&mut sender).unwrap();assert_eq!(result.id,"cs_native");assert_eq!((sender.customers,sender.sessions),(1,1));
+    assert_eq!(create_with(&services,&identity,request(),now,&mut sender).unwrap().id,"cs_native");assert_eq!((sender.customers,sender.sessions),(1,1));
+    assert!(matches!(create_with(&services,&identity,Request{success_url:"https://app.example/different",..request()},now,&mut sender),Err(Error::Conflict)));
+    c.batch("DELETE FROM stripe_creation_operations WHERE user_id='checkout-native'; UPDATE users SET stripe_customer_id=NULL WHERE id='checkout-native'").unwrap();
+    sender.fail=true;
+    assert!(matches!(create_with(&services,&identity,request(),now,&mut sender),Err(Error::OutcomeUnknown)));
+    assert!(matches!(create_with(&services,&identity,Request{operation:"another-checkout-key",..request()},now,&mut sender),Err(Error::Conflict)));
+    assert_eq!((sender.customers,sender.sessions),(2,1));
+    c.batch("DELETE FROM stripe_creation_operations WHERE user_id='checkout-native'").unwrap();
+    struct Revoked(std::cell::Cell<usize>);
+    impl IdentityVerifier for Revoked {fn verify(&self)->Result<Object,AccessError>{self.0.set(self.0.get()+1);if self.0.get()>=3{Err(AccessError::Unauthenticated)}else{Identity.verify()}}}
+    sender.fail=false;
+    assert!(matches!(create_with(&services,&Revoked(std::cell::Cell::new(0)),request(),now,&mut sender),Err(Error::Forbidden)));
+    assert_eq!((sender.customers,sender.sessions),(3,1));
+    assert_eq!(c.query("SELECT stripe_customer_id FROM users WHERE id='checkout-native'",&[]).unwrap().rows,vec![vec![None]]);
+    c.batch("DELETE FROM stripe_creation_operations WHERE user_id='checkout-native'; DELETE FROM users WHERE id='checkout-native'").unwrap();
 }

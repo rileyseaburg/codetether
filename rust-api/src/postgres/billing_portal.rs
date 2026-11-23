@@ -17,7 +17,7 @@ pub struct Request<'a> {
     pub return_url: &'a str,
     pub allowed_origins: &'a [&'a str],
 }
-fn subject(
+pub(super) fn subject(
     services: &Services<'_>,
     identity: &impl IdentityVerifier,
 ) -> Result<(String, String), Error> {

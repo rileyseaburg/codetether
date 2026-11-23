@@ -632,3 +632,5 @@ pub mod stripe_creation;
 pub mod billing_portal;
 
 pub mod billing_portal_http;
+
+pub mod billing_checkout;

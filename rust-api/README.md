@@ -2108,3 +2108,19 @@ it cannot deduplicate a retry that omits the original key. The response includes
 the operation key and uses `Cache-Control: no-store`. Conflicting or previously
 uncertain operations return 409; unknown remote outcomes return 503. Never log
 returned session URLs.
+
+`postgres::billing_checkout::create` now orchestrates consumer subscription
+checkout through the native Stripe adapter and creation ledger. It accepts the
+existing `pro` and `agency` tiers, resolves active prices from `stripe_price_map`,
+and checks both redirect URLs against configured origins. When several prices
+are active for a tier, selection is deterministic by price ID; operators should
+configure one intended checkout price per tier.
+
+A missing customer is created under a stable per-user operation ID and linked
+atomically with the completed operation before checkout creation begins. Unknown
+customer outcomes block even a request using a new checkout key. Every remote
+stage rechecks live authorization and user/customer state. Completed checkout
+requests return their stored result; mismatched parameters conflict. The
+PostgreSQL fixture verifies customer linkage before checkout, replay suppression,
+unknown outcomes, and revocation after remote customer creation. Public checkout
+routing and removal of its Python endpoint are still pending.
