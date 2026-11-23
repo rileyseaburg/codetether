@@ -2576,3 +2576,12 @@ following destinations or retrying. Response sizes inherit the bounded local HTT
 transport. Branch names are encoded as path components. Installation token
 acquisition, configured background consumption, duplicate-open-PR lookup, and task
 admission are still required before this executes GitHub work end to end.
+
+Issue checkout preparation now queries open PRs for the exact
+`owner:codetether/issue-N` head with `per_page=1`. This is an existence query, not a
+complete-list query: one valid match is enough to return `OpenPullRequest(number)`
+instead of preparing more work. Returned repository, head branch, state, and PR
+number are validated; malformed responses and authorization revocation fail the
+lookup. The query's head parameter is encoded. A later admission transaction must
+still serialize local tasks, and remote state must be checked again before PR
+creation; this read alone cannot prevent concurrent external PR creation.

@@ -10,6 +10,7 @@ pub enum Error {
     Invalid,
     Forbidden,
     Unavailable,
+    OpenPullRequest(u64),
     Snapshot(checkout::Error),
 }
 pub struct Client {
@@ -31,11 +32,11 @@ impl Client {
             path: format!("/repos/{repository}"),
         })
     }
-    fn read(
+    fn read_value(
         &self,
         path: &str,
         authorize: &mut impl FnMut() -> Result<(), Error>,
-    ) -> Result<Object, Error> {
+    ) -> Result<Value, Error> {
         authorize()?;
         let response = self
             .http
@@ -44,13 +45,65 @@ impl Client {
         if response.status != 200 {
             return Err(Error::Unavailable);
         }
-        let Value::Object(row) =
-            json::parse(std::str::from_utf8(&response.body).map_err(|_| Error::Unavailable)?)
-                .map_err(|_| Error::Unavailable)?
-        else {
+        json::parse(std::str::from_utf8(&response.body).map_err(|_| Error::Unavailable)?)
+            .map_err(|_| Error::Unavailable)
+    }
+    fn read(
+        &self,
+        path: &str,
+        authorize: &mut impl FnMut() -> Result<(), Error>,
+    ) -> Result<Object, Error> {
+        match self.read_value(path, authorize)? {
+            Value::Object(row) => Ok(row),
+            _ => Err(Error::Unavailable),
+        }
+    }
+    /// Existence query: one match suffices, without claiming a complete PR list.
+    pub fn existing_issue_pull_request(
+        &self,
+        issue: u64,
+        mut authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<Option<u64>, Error> {
+        valid_number(issue)?;
+        let owner = self.repository.split_once('/').ok_or(Error::Invalid)?.0;
+        let branch = format!("codetether/issue-{issue}");
+        let path = format!(
+            "{}/pulls?head={}&state=open&per_page=1",
+            self.path,
+            segment(&format!("{owner}:{branch}"))
+        );
+        let Value::Array(rows) = self.read_value(&path, &mut authorize)? else {
             return Err(Error::Unavailable);
         };
-        Ok(row)
+        if rows.len() > 1 {
+            return Err(Error::Unavailable);
+        };
+        let result = match rows.first() {
+            None => None,
+            Some(Value::Object(row)) => {
+                let Some(Value::Number(id)) = row.get("number") else {
+                    return Err(Error::Unavailable);
+                };
+                let id = id.as_str().parse::<u64>().map_err(|_| Error::Unavailable)?;
+                valid_number(id).map_err(|_| Error::Unavailable)?;
+                let Some(Value::Object(head)) = row.get("head") else {
+                    return Err(Error::Unavailable);
+                };
+                let Some(Value::Object(repo)) = head.get("repo") else {
+                    return Err(Error::Unavailable);
+                };
+                if row.get("state") != Some(&Value::String("open".into()))
+                    || head.get("ref") != Some(&Value::String(branch))
+                    || repo.get("full_name") != Some(&Value::String(self.repository.clone()))
+                {
+                    return Err(Error::Unavailable);
+                }
+                Some(id)
+            }
+            Some(_) => return Err(Error::Unavailable),
+        };
+        authorize()?;
+        Ok(result)
     }
     pub fn pull_request(
         &self,
@@ -85,6 +138,9 @@ impl Client {
         let issue = self.read(&format!("{}/issues/{number}", self.path), &mut authorize)?;
         let checkout = Checkout::issue(&self.repository, number, &repo, &issue, &reference)
             .map_err(Error::Snapshot)?;
+        if let Some(existing) = self.existing_issue_pull_request(number, &mut authorize)? {
+            return Err(Error::OpenPullRequest(existing));
+        }
         authorize()?;
         Ok(checkout)
     }
@@ -148,21 +204,80 @@ mod tests {
     }
     #[test]
     fn issue_fetches_fixed_paths_and_rechecks_authorization() {
-        let (address,server)=server(vec![
+        for existing in [false, true] {
+            let response = if existing {
+                r#"[{"number":55,"state":"open","head":{"ref":"codetether/issue-42","repo":{"full_name":"owner/repo"}}}]"#
+            } else {
+                "[]"
+            };
+            let (address,server)=server(vec![
             ("/repos/owner/repo",200,r#"{"full_name":"owner/repo","default_branch":"release/v1"}"#.into()),
             ("/repos/owner/repo/git/ref/heads/release%2Fv1",200,r#"{"ref":"refs/heads/release/v1","object":{"type":"commit","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#.into()),
             ("/repos/owner/repo/issues/42",200,r#"{"number":42,"state":"open"}"#.into()),
+            ("/repos/owner/repo/pulls?head=owner%3Acodetether%2Fissue-42&state=open&per_page=1",200,response.into()),
         ]);
-        let client = Client::new(address, "synthetic-installation-token", "owner/repo").unwrap();
-        let mut checks = 0;
-        let checkout = client
-            .issue(42, || {
+            let client =
+                Client::new(address, "synthetic-installation-token", "owner/repo").unwrap();
+            let mut checks = 0;
+            let checkout = client.issue(42, || {
                 checks += 1;
                 Ok(())
-            })
-            .unwrap();
-        assert_eq!(checks, 4);
-        assert_eq!(checkout.work_branch, "codetether/issue-42");
+            });
+            if existing {
+                assert_eq!(checks, 5);
+                assert_eq!(checkout, Err(Error::OpenPullRequest(55)));
+            } else {
+                assert_eq!(checks, 6);
+                assert_eq!(checkout.unwrap().work_branch, "codetether/issue-42");
+            }
+            server.join().unwrap();
+        }
+    }
+    #[test]
+    fn existing_issue_pr_checks_identity_and_authorization() {
+        let good = r#"[{"number":55,"state":"open","head":{"ref":"codetether/issue-42","repo":{"full_name":"owner/repo"}}}]"#;
+        for (body, expected) in [
+            (good.to_owned(), Ok(Some(55))),
+            (
+                good.replace("owner/repo", "other/repo"),
+                Err(Error::Unavailable),
+            ),
+            (
+                good.replace("issue-42", "issue-43"),
+                Err(Error::Unavailable),
+            ),
+            (good.replace("open", "closed"), Err(Error::Unavailable)),
+            ("{}".into(), Err(Error::Unavailable)),
+            ("[]".into(), Ok(None)),
+        ] {
+            let (address, server) = server(vec![(
+                "/repos/owner/repo/pulls?head=owner%3Acodetether%2Fissue-42&state=open&per_page=1",
+                200,
+                body,
+            )]);
+            let client =
+                Client::new(address, "synthetic-installation-token", "owner/repo").unwrap();
+            assert_eq!(client.existing_issue_pull_request(42, || Ok(())), expected);
+            server.join().unwrap();
+        }
+        let (address, server) = server(vec![(
+            "/repos/owner/repo/pulls?head=owner%3Acodetether%2Fissue-42&state=open&per_page=1",
+            200,
+            good.into(),
+        )]);
+        let client = Client::new(address, "synthetic-installation-token", "owner/repo").unwrap();
+        let mut checks = 0;
+        assert_eq!(
+            client.existing_issue_pull_request(42, || {
+                checks += 1;
+                if checks == 2 {
+                    Err(Error::Forbidden)
+                } else {
+                    Ok(())
+                }
+            }),
+            Err(Error::Forbidden)
+        );
         server.join().unwrap();
     }
     #[test]
