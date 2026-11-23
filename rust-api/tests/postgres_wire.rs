@@ -19444,6 +19444,7 @@ fn tenant_provisioning_journals_imports_and_recovers_database_failures() {
     exercise_tenant_signup(&db,&config);
     exercise_tenant_provisioning_workflow(&db,&config);
     exercise_stored_signup(&db,&config);
+    exercise_signup_intake(&db,&config);
 }
 
 fn exercise_tenant_signup(db:&Database,config:&codetether_api::postgres::usage::Config) {
@@ -19547,4 +19548,40 @@ fn exercise_stored_signup(db:&Database,config:&codetether_api::postgres::usage::
     c.query("DELETE FROM tenant_provisioning_operations WHERE user_id=$1",&[Some(&attempt.user_id)]).unwrap();
     c.query("DELETE FROM users WHERE id=$1",&[Some(&attempt.user_id)]).unwrap();
     c.query("DELETE FROM tenants WHERE id=$1",&[Some(&attempt.tenant_id)]).unwrap();
+}
+
+fn exercise_signup_intake(db:&Database,config:&codetether_api::postgres::usage::Config) {
+    use codetether_api::{http::client::LocalClient,tenant_signup::{Input,storage},vault::Store,postgres::{signup_intake,execution_claim::Error}};
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();
+    let vault=Store::new(LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(1)).unwrap(),"synthetic-token".into(),"secret".into()).unwrap();
+    let new=||Input::parse(br#"{"org_name":"Intake Example","admin_email":"intake@example.test","admin_password":"synthetic-password"}"#).unwrap().new_attempt().unwrap();
+    let a=new();let b=new();let key="signup-intake-test-key";
+    let mut c=db.connect();
+    assert_eq!(signup_intake::reserve(config,"short",&a,&vault,||true),Err(Error::Invalid));
+    assert_eq!(signup_intake::reserve(config,key,&a,&vault,||false),Err(Error::Forbidden));
+    let mut checks=0;
+    assert_eq!(signup_intake::reserve(config,key,&a,&vault,||{checks+=1;checks==1}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT count(*) FROM signup_intakes WHERE request_key=$1",&[Some(key)]).unwrap().rows[0][0].as_deref(),Some("0"));
+    c.batch("CREATE FUNCTION reject_signup_intake() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected intake failure'; END $$; CREATE CONSTRAINT TRIGGER reject_signup_intake AFTER INSERT ON signup_intakes DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_signup_intake()").unwrap();
+    assert_eq!(signup_intake::reserve(config,key,&a,&vault,||true),Err(Error::OutcomeUnknown));
+    assert_eq!(c.query("SELECT count(*) FROM signup_intakes WHERE request_key=$1",&[Some(key)]).unwrap().rows[0][0].as_deref(),Some("0"));
+    c.batch("DROP TRIGGER reject_signup_intake ON signup_intakes; DROP FUNCTION reject_signup_intake()").unwrap();
+    let (r1,r2)=std::thread::scope(|scope|{
+        let r1=scope.spawn(||signup_intake::reserve(config,key,&a,&vault,||true).unwrap());
+        let r2=scope.spawn(||signup_intake::reserve(config,key,&b,&vault,||true).unwrap());
+        (r1.join().unwrap(),r2.join().unwrap())
+    });
+    assert_ne!(r1.initial,r2.initial);assert_eq!(r1.operation_id,r2.operation_id);assert_eq!(r1.vault_reference,r2.vault_reference);
+    let winner=if r1.initial {&a} else {&b};let loser=if r1.initial {&b} else {&a};
+    assert!(r1.matches(winner));assert!(!r1.matches(loser));
+    assert_eq!(r1.vault_reference,storage::reference(&vault,winner).unwrap().reference());
+    let replay=signup_intake::reserve(config,key,&new(),&vault,||true).unwrap();
+    assert!(!replay.initial);assert!(replay.matches(winner));
+    let mut changed=new();changed.input.plan=codetether_api::tenant_signup::Plan::Enterprise;
+    assert_eq!(signup_intake::reserve(config,key,&changed,&vault,||true),Err(Error::Conflict));
+    assert_eq!(signup_intake::reserve(config,"another-intake-test-key",winner,&vault,||true),Err(Error::Conflict));
+    let row=c.query("SELECT row_to_json(s)::text FROM signup_intakes s WHERE request_key=$1",&[Some(key)]).unwrap().rows[0][0].clone().unwrap();
+    assert!(!row.contains(winner.input.password()));assert!(!row.contains(winner.api_secret()));
+    assert!(matches!(listener.accept(),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock));
+    c.query("DELETE FROM signup_intakes WHERE request_key=$1",&[Some(key)]).unwrap();
 }

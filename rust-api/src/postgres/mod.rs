@@ -992,3 +992,5 @@ pub mod tenant_provisioning_secrets;
 pub mod tenant_signup;
 
 pub mod tenant_signup_stored;
+
+pub mod signup_intake;

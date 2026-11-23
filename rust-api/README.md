@@ -6366,3 +6366,29 @@ service-token exchange, realm import, tenant linkage, and replay. It asserts a
 single realm import, preserved subject/plan, denial before enrollment, and no
 credential values in the journal. This completes the stored-attempt service path;
 public HTTP intake and its durable reference storage still need wiring.
+
+### Retaining the initial Vault reference
+
+Migration 129 adds `signup_intakes`. `postgres::signup_intake::reserve` atomically
+binds a retry key to the first proposed attempt's operation/user/tenant IDs, exact
+Vault reference, and public signup input. It stores no password or API secret.
+It performs no Vault I/O. Request authorization runs before the transaction and
+before commit; callers must bind it to the retry key and submitted signup intent.
+
+Only a confirmed initial commit returns `initial=true`, granting the caller the
+initial bundle-write claim. Concurrent or later calls with the same public input
+return the original reference and `initial=false`, even if they propose freshly
+generated IDs. They must load that reference rather than write another bundle.
+Changed public input or identifier collisions conflict. A commit failure is an
+unknown outcome and never grants a write claim.
+
+Before resuming, the intake layer must check `Reservation::matches` against the
+recovered bundle and verify the submitted credentials against it. Public input
+matching alone does not authenticate a retry. If a reservation exists but its
+bundle is missing after a crash, the outcome remains unresolved; this primitive
+does not infer permission to resend a potentially completed write. HTTP request
+handling and that recovery/error response remain to be connected.
+
+The focused PostgreSQL provisioning test covers concurrent claims, replay with
+new proposals, authorization revocation, deferred commit failure, collisions,
+and absence of credentials in the retained row.
