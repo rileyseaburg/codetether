@@ -2650,3 +2650,16 @@ are mandatory, and changed workspace/worker/model bindings fail explicitly.
 The runtime uses the same pinned service identity and OPA workspace checks as
 admission, including a recheck before returning results. Discovery is advisory:
 competing consumers must still use the atomic admission transaction.
+
+`process_github_task` now connects one pending event to remote checkout reads and
+atomic task admission. It pins the service subject, rechecks workspace access and
+installation-token expiry before each HTTP read, and performs no remote calls
+inside a database transaction. Successful admission consumes the receipt; the
+next step returns idle when the queue is empty. Non-fix mentions return an explicit
+guidance outcome, and an existing issue PR returns its number; both remain pending
+until their user-facing notices are handled. Snapshot conflicts and transient
+failures also leave events pending.
+
+This operation accepts an explicitly supplied installation token and configured
+gateway. Startup scheduling, credential refresh/signing, guidance/result delivery,
+and GitHub clone completion still need wiring before full execution is available.

@@ -40,7 +40,7 @@ impl<A: Authenticate> Runtime<A> {
             |workspace| self.authorize_github_workspace(binding, credential, subject, workspace),
         )
     }
-    fn authorize_github_workspace(
+    pub(super) fn authorize_github_workspace(
         &self,
         binding: &Binding<'_>,
         credential: &Request,

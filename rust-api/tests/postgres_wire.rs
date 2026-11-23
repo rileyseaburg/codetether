@@ -16305,7 +16305,35 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
     assert!(matches!(runtime.pending_github_tasks(&changed,&credential,10),Err(Error::Conflict)));
     let mut reads=0;
     assert!(matches!(codetether_api::postgres::github_pending::list(&runtime.database,&binding,10,|_|{reads+=1;if reads==2 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
-    let admitted=runtime.admit_github_task(&binding,&digest,&checkout,&credential,&now).unwrap();
+    use std::io::BufRead;
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    let epoch=codetether_api::timestamp::Timestamp::from_epoch_seconds(0.0).unwrap();
+    let expiry=codetether_api::timestamp::Timestamp::from_epoch_seconds(now.elapsed_utc_micros(&epoch) as f64/1_000_000.0+3600.0).unwrap().isoformat();
+    let expiry=if expiry.ends_with("+00:00") {expiry.replace("+00:00","Z")} else {expiry};
+    let server=std::thread::spawn(move|| {
+        let replies=vec![
+            ("POST /app/installations/7/access_tokens",format!(r#"{{"token":"synthetic-installation-token","expires_at":"{expiry}"}}"#),201),
+            ("GET /repos/owner/repo",r#"{"full_name":"owner/repo","default_branch":"main"}"#.into(),200),
+            ("GET /repos/owner/repo/git/ref/heads/main",r#"{"ref":"refs/heads/main","object":{"type":"commit","sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}"#.into(),200),
+            ("GET /repos/owner/repo/issues/42",r#"{"number":42,"title":"Fix parser","body":"Preserve behavior","state":"open"}"#.into(),200),
+            ("GET /repos/owner/repo/pulls?head=owner%3Acodetether%2Fissue-42&state=open&per_page=1","[]".into(),200),
+        ];
+        for (index,(target,body,status)) in replies.into_iter().enumerate() {
+            let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();assert_eq!(line,format!("{target} HTTP/1.1\r\n"));
+            let mut headers=String::new();let mut length=0;loop{line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}
+            if let Some(n)=line.strip_prefix("Content-Length: "){length=n.trim().parse::<usize>().unwrap();}headers.push_str(&line);}
+            let mut bytes=vec![0;length];reader.read_exact(&mut bytes).unwrap();
+            if index==0 {assert_eq!(bytes,br#"{"repositories":["repo"]}"#);}else{assert!(headers.contains("Authorization: Bearer synthetic-installation-token\r\n"));}
+            write!(stream,"HTTP/1.1 {status} Response\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let token=codetether_api::github::installation_token::exchange(address,"synthetic.app.jwt",7,"owner/repo",||Ok(()),||Ok(now.clone())).unwrap();
+    let outcome=runtime.process_github_task(&binding,address,&token,&credential).unwrap();
+    let codetether_api::postgres::github_process::Outcome::Admitted(admitted)=outcome else{panic!("expected admission")};
+    server.join().unwrap();
+    assert_eq!(runtime.process_github_task(&binding,address,&token,&credential).unwrap(),codetether_api::postgres::github_process::Outcome::Idle);
+
     assert!(runtime.pending_github_tasks(&binding,&credential,10).unwrap().is_empty());
     assert!(admitted.created);
     let replay=runtime.admit_github_task(&binding,&digest,&checkout,&credential,&now).unwrap();

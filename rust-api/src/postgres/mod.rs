@@ -834,3 +834,4 @@ pub mod github_webhook;
 pub mod github_admission;
 pub mod github_runtime;
 pub mod github_pending;
+pub mod github_process;
