@@ -44,6 +44,12 @@ impl Worker {
             let user=verified(&host,&request,&binding.tenant).map_err(|_|"Forgejo enrollment service credential rejected")?;
             repository_subjects.push(user.get("user_id").cloned().ok_or("Forgejo enrollment service identity missing")?);
         }
+        let mut merge_subjects=Vec::new();
+        for job in &config.merges {
+            let user=verified(&host,&request,&job.tenant).map_err(|_|"Forgejo merge service credential rejected")?;
+            merge_subjects.push(user.get("user_id").cloned().ok_or("Forgejo merge service identity missing")?);
+        }
+        let mut merge_cursors=vec![String::new();config.merges.len()];
         let mut cursors=vec![0_u64;config.repositories.len()];
         token(&config).map_err(|_| "Forgejo token unavailable")?;
         drop(host);
@@ -197,6 +203,26 @@ impl Worker {
                                 if let Err(error)=host.tick_forgejo_recoveries(&job,&client,base,&token,&request) {
                                     eprintln!("Forgejo enrolled recovery deferred: {error:?}");
                                 }
+                            }
+                        }
+                    }
+                    for ((job,subject),cursor) in config.merges.iter().zip(&merge_subjects).zip(&mut merge_cursors) {
+                        if stopped(&signal) {return;}
+                        let Some(host)=runtime.upgrade() else {return;};
+                        let Ok(request)=credential(&config) else {eprintln!("Forgejo merge worker halted: credential unavailable");return;};
+                        let Ok(user)=verified(&host,&request,&job.tenant) else {eprintln!("Forgejo merge worker halted: credential rejected");return;};
+                        if user.get("user_id")!=Some(subject) {eprintln!("Forgejo merge worker halted: identity changed");return;}
+                        let Ok(token)=token(&config) else {eprintln!("Forgejo merge worker halted: token unavailable");return;};
+                        let sources=match host.forgejo_merge_sources(job,cursor,&request) {
+                            Ok(sources)=>sources,
+                            Err(error)=>{eprintln!("Forgejo merge scan deferred: {error:?}");continue;}
+                        };
+                        if sources.is_empty() {cursor.clear();}
+                        for id in sources {
+                            if stopped(&signal) {return;}
+                            *cursor=id.clone();
+                            if let Err(error)=host.tick_forgejo_merge(job,&id,config.address,&token,&request) {
+                                eprintln!("Forgejo merge deferred: {error:?}");
                             }
                         }
                     }

@@ -811,3 +811,5 @@ pub mod forgejo_merge_context;
 pub mod forgejo_merge_journal;
 
 pub mod forgejo_merge_runtime;
+
+mod forgejo_merge_job;

@@ -42,6 +42,14 @@ pub(crate) struct ReviewRepository {
     pub(crate) tenant:String, pub(crate) workspace:String, pub(crate) repository:String,
     pub(crate) worker:String, pub(crate) model:String,
 }
+pub(crate) struct AutoMerge {
+    pub(crate) tenant: String,
+    pub(crate) workspace: String,
+    pub(crate) repository: String,
+    pub(crate) review_workspace: Option<String>,
+    pub(crate) api_base: String,
+    pub(crate) required: Vec<String>,
+}
 pub struct Config {
     pub(crate) address: SocketAddr,
     pub(crate) forgejo_token: PathBuf,
@@ -51,6 +59,7 @@ pub struct Config {
     pub(crate) owners: Vec<OwnerReview>,
     pub(crate) repositories: Vec<ReviewRepository>,
     pub(crate) recovery_api_base: Option<String>,
+    pub(crate) merges: Vec<AutoMerge>,
 }
 impl Config {
     pub fn from_environment() -> Result<Option<Self>, String> {
@@ -68,6 +77,11 @@ impl Config {
     fn parse(source: &str) -> Result<Self, ()> {
         let Value::Object(mut root) = json::parse(source).map_err(|_| ())? else {
             return Err(());
+        };
+        let merge_rows = match root.remove("auto_merge") {
+            None => Vec::new(),
+            Some(Value::Array(rows)) if rows.len() <= 128 => rows,
+            _ => return Err(()),
         };
         let recovery_api_base = match root.remove("recovery_api_base") {
             None => None,
@@ -116,7 +130,7 @@ impl Config {
         let Some(Value::Array(rows)) = root.get("bindings") else {
             return Err(());
         };
-        if (rows.is_empty() && owner_rows.is_empty() && repository_rows.is_empty()) || rows.len()+owner_rows.len()+repository_rows.len() > 128 {
+        if (rows.is_empty() && owner_rows.is_empty() && repository_rows.is_empty() && merge_rows.is_empty()) || rows.len()+owner_rows.len()+repository_rows.len()+merge_rows.len() > 128 {
             return Err(());
         }
         let mut bindings = Vec::new();
@@ -261,6 +275,37 @@ impl Config {
                 || bindings.iter().any(|b|b.repository.eq_ignore_ascii_case(&repository) && b.review.is_some()) { return Err(()) }
             repositories.push(ReviewRepository{tenant,workspace,repository,worker,model});
         }
+        let mut merges = Vec::new();
+        let mut merge_keys = std::collections::BTreeSet::new();
+        for row in merge_rows {
+            let Value::Object(row) = row else { return Err(()) };
+            fields(&row, &["tenant_id","workspace_id","repository","review_workspace_id","api_base","required_checks"])?;
+            let tenant = string(&row,"tenant_id")?.to_owned();
+            let workspace = string(&row,"workspace_id")?.to_owned();
+            let repository = string(&row,"repository")?.to_owned();
+            let review_workspace = match row.get("review_workspace_id") {
+                Some(Value::Null) => None,
+                Some(Value::String(_)) => Some(string(&row,"review_workspace_id")?.to_owned()),
+                _ => return Err(()),
+            };
+            if matches!(workspace.as_str(), "global" | "__pending__")
+                || review_workspace.as_deref().is_some_and(|w| matches!(w, "global" | "__pending__"))
+                || !merge_keys.insert(repository.to_ascii_lowercase()) { return Err(()); }
+            super::client::Client::new(address,"validation-only",&repository,1).map_err(|_|())?;
+            let api_base = string(&row,"api_base")?.trim_end_matches('/').to_owned();
+            let rest = api_base.strip_prefix("https://").or_else(||api_base.strip_prefix("http://")).ok_or(())?;
+            if rest.is_empty() || rest.starts_with('/') || api_base.chars().any(|c|c.is_whitespace() || "?#@".contains(c)) { return Err(()); }
+            let policies = Value::Object(Object::from([(repository.clone(),row.get("required_checks").ok_or(())?.clone())]));
+            let required = super::merge_gate::required(&json::encode(&policies),&repository);
+            if required.is_empty() { return Err(()); }
+            // An explicit merge entry cannot bypass this file's native review policy.
+            for (t,w,r) in owners.iter().map(|o|(&o.tenant,&o.workspace,&o.repository))
+                .chain(repositories.iter().map(|r|(&r.tenant,&r.workspace,&r.repository))) {
+                if r.eq_ignore_ascii_case(&repository) && (t!=&tenant || review_workspace.as_ref()!=Some(w)) { return Err(()); }
+            }
+            if bindings.iter().any(|b| b.repository.eq_ignore_ascii_case(&repository) && b.review.is_some()) { return Err(()); }
+            merges.push(AutoMerge{tenant,workspace,repository,review_workspace,api_base,required});
+        }
         Ok(Self {
             address,
             forgejo_token,
@@ -270,6 +315,7 @@ impl Config {
             owners,
             repositories,
             recovery_api_base,
+            merges,
         })
     }
 }
@@ -415,5 +461,33 @@ mod recovery_tests {
         for bad in ["", "ftp://forgejo.example", "https://", "https:///missing", "https://user@host", "https://host/#fragment", "https://host/?query", "https://bad host"] {
             assert!(Config::parse(&configured.replace("https://forgejo.example/",bad)).is_err(),"{bad}");
         }
+    }
+}
+
+
+#[cfg(test)]
+mod merge_tests {
+    use super::*;
+    const VALID: &str = r#"{"address":"127.0.0.1:3000","forgejo_token_file":"/run/f","service_token_file":"/run/s","interval_seconds":1,"bindings":[],"auto_merge":[{"tenant_id":"t","workspace_id":"writer","repository":"owner/repo","review_workspace_id":null,"api_base":"https://forgejo.example/api/v1","required_checks":["CI"]}]}"#;
+    #[test]
+    fn merges_require_explicit_scoped_policy() {
+        let config=Config::parse(VALID).unwrap();
+        assert_eq!(config.merges.len(),1);
+        assert_eq!(config.merges[0].required,vec!["CI"]);
+        for bad in [
+            VALID.replace(r#""required_checks":["CI"]"#,r#""required_checks":[]"#),
+            VALID.replace(r#""review_workspace_id":null,"#,""),
+            VALID.replace(r#""workspace_id":"writer""#,r#""workspace_id":"global""#),
+            VALID.replace("https://forgejo.example/api/v1","https://user@host"),
+            VALID.replace("owner/repo","owner/../repo"),
+        ] { assert!(Config::parse(&bad).is_err()); }
+        let review=r#""review_repositories":[{"tenant_id":"t","workspace_id":"review","repository":"owner/repo","worker":"worker","model":"model"}],"#;
+        let configured=VALID.replacen(r#""auto_merge":"#,&format!("{review}\"auto_merge\":"),1);
+        assert!(Config::parse(&configured).is_err());
+        assert!(Config::parse(&configured.replace(r#""review_workspace_id":null"#,r#""review_workspace_id":"review""#)).is_ok());
+        let Value::Object(mut root)=json::parse(VALID).unwrap() else {panic!()};
+        let Some(Value::Array(mut rows))=root.remove("auto_merge") else {panic!()};
+        rows.push(rows[0].clone());root.insert("auto_merge".into(),Value::Array(rows));
+        assert!(Config::parse(&json::encode(&Value::Object(root))).is_err());
     }
 }

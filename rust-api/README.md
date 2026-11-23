@@ -4329,9 +4329,8 @@ and review ID, independent of response order.
 The resulting plan uses Forgejo's existing head-pinned merge request fields
 (see the [Forgejo merge handler](https://codeberg.org/forgejo/forgejo/src/branch/forgejo/routers/api/v1/repo/pull.go)).
 It disables force merge, deferred merge, and branch deletion. A plan is not an
-execution authorization: the native transport, tenant-owned publication and
-review receipt checks, serialized delivery, and scheduler integration remain to
-be connected. Python auto-merge remains until that replacement is verified.
+execution authorization: the runtime additionally checks tenant-owned publication
+and review receipts and serializes delivery through a durable journal.
 
 `Client::observe_merge` now collects merge evidence read-only from its configured
 Forgejo destination. It fetches repository settings, complete commit-bound CI
@@ -4339,7 +4338,7 @@ statuses, the configured native request, and up to 1,000 reviews, requiring an
 empty pagination terminator and rejecting duplicate review IDs. Each request
 rechecks authorization. After evaluating eligibility, it re-reads the PR and
 rejects changed heads, bases, or readiness. No merge is sent by this method;
-local ownership/approval checks and durable merge execution remain to be wired.
+the runtime supplies local ownership/approval checks and durable merge execution.
 
 `postgres::forgejo_merge_context::load` now provides the local merge proof under
 transaction-held row locks. It selects only a matching tenant-owned publication
@@ -4348,8 +4347,7 @@ rejects an already-terminal publication. With native review enabled, it requires
 the deterministic current-head owner in the configured review workspace, an
 approved published decision, delivered review/status receipts from the configured
 gateway, and no outstanding next-review signal. Authorization is rechecked for
-the source and owner before returning. This complements remote eligibility;
-scheduler integration is still pending.
+the source and owner before returning. This complements remote eligibility.
 
 The native merge transport now submits one head-pinned request, with force merge,
 deferred merge and branch deletion disabled. It requires a matching closed,
@@ -4358,7 +4356,6 @@ Connection loss, unexpected status, mismatched head/repository, and failed
 read-back remain outcome-unknown. Separate read-only reconciliation distinguishes
 open, closed-unmerged, and confirmed merged state; it never repeats a POST.
 The caller must persist intent and hold merge ownership before submission.
-Scheduler wiring remains next.
 
 The PostgreSQL merge journal now persists intent before submission while holding
 the shared Forgejo merge lock across tenants. Only a newly committed intent
@@ -4367,8 +4364,7 @@ The journal binds the exact head, native task, issue, gateway, review workspace
 and caller-supplied authorization proof, and stores an immutable confirmed
 receipt. Authorization is rechecked before writes commit. An uncertain commit
 makes the handle unusable, requiring a fresh connection and reconciliation.
-Scheduler integration remains pending; this journal alone does not
-enable automatic merges.
+The explicit scheduler configuration below enables automatic merges.
 
 The authenticated Rust merge runtime now combines local publication/review proof,
 complete remote eligibility checks, the merge journal and head-pinned submission.
@@ -4377,5 +4373,51 @@ and repeats eligibility after committing intent, immediately before the POST.
 Existing intents take a read-only recovery path, including when the remote PR is
 still open: an uncertain submission is never retried automatically. A confirmed
 merge receipt and the source publication's terminal marker commit together.
-The scheduler does not yet call this runtime; the Python auto-merge loop remains
-until that final cutover.
+The publication worker calls this runtime for explicitly configured merge jobs.
+The Python auto-merge implementation and startup hook have been removed.
+
+To schedule automatic merges in Rust, add an explicit `auto_merge` array to
+`CODETETHER_FORGEJO_PUBLICATION_FILE`. For example:
+
+```json
+{
+  "address": "127.0.0.1:3000",
+  "forgejo_token_file": "/run/secrets/forgejo-token",
+  "service_token_file": "/run/secrets/codetether-service-token",
+  "interval_seconds": 60,
+  "bindings": [],
+  "auto_merge": [{
+    "tenant_id": "your-tenant",
+    "workspace_id": "writer-workspace",
+    "repository": "owner/repo",
+    "review_workspace_id": "review-workspace",
+    "api_base": "https://forgejo.example/api/v1",
+    "required_checks": ["CI"]
+  }]
+}
+```
+
+The loopback address is the configured Forgejo gateway. Set `api_base` to the
+canonical Forgejo API base (the legacy `FORGEJO_API_URL` value when migrating);
+it identifies shared merge ownership, not a task-controlled transport URL.
+The worker scans only managed publications in the named tenant and writer
+workspace, in pages of 50. Each failed record advances the cursor so it cannot
+starve later work. Credentials are reloaded between ticks and the service
+identity remains pinned for the worker's lifetime.
+
+`review_workspace_id` is mandatory: a workspace requires a delivered native
+approval for the exact head; explicit `null` disables that local approval
+requirement. A merge entry cannot disable or change a native review workspace
+configured for that repository in the same file, or overlap a legacy review
+binding. Remote reviews and required CI checks still apply in either mode.
+Missing or empty `auto_merge` disables scheduled merging; malformed or empty
+required-check policies reject configuration. The older
+`FORGEJO_AUTO_MERGE_REQUIRED_CHECKS` environment mapping still supplies CI retry
+policy to review/recovery jobs, but does not enable Rust auto-merge.
+
+On restart the worker uses any existing intent's recorded head and performs
+read-only reconciliation. It never submits that intent again, including when
+the PR still appears open. Successful receipt recovery also finishes the source
+checkpoint atomically. PR/issue automation pauses and source cancellation block
+new submissions; authorized receipt recovery can still record a merge that
+already happened.

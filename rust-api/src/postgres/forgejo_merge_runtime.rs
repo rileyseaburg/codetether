@@ -19,6 +19,8 @@ pub struct Target<'a> {
     pub address: SocketAddr,
     pub api_base: &'a str,
     pub required: &'a [String],
+    /// Pin scheduled work to the configured writer source, including recovery.
+    pub source_task: Option<(&'a str, &'a str)>,
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
@@ -156,6 +158,11 @@ impl<A: Authenticate> Runtime<A> {
         };
         let source = object(&frozen, "source")?;
         let source_id = text(source, "id")?.ok_or(Error::Invalid)?;
+        if let Some((expected, workspace)) = target.source_task
+            && (expected != source_id || text(source, "workspace_id")? != Some(workspace))
+        {
+            return Err(Error::Conflict);
+        }
         // Reconciliation checks current authority and bindings but does not
         // require a PR that was already merged to remain eligible for merging.
         let check_source = |current: &Object| -> Result<(), Error> {
