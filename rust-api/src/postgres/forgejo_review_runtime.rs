@@ -37,6 +37,9 @@ impl<A: Authenticate> Runtime<A> {
         let user = verified(self, credential, binding.tenant).map_err(|_| Error::Forbidden)?;
         let user_id = text(&user, "user_id")?.ok_or(Error::Forbidden)?;
         let authorize = |parent: &Object, workspace: &Object| -> Result<(), Error> {
+            if text(parent, "workspace_id")? != text(workspace, "id")? {
+                return Err(Error::Forbidden);
+            }
             let user = verified(self, credential, binding.tenant).map_err(|_| Error::Forbidden)?;
             if text(&user, "user_id")? != Some(user_id) {
                 return Err(Error::Forbidden);
@@ -97,12 +100,6 @@ impl<A: Authenticate> Runtime<A> {
             return Ok(None);
         }
         let fix = text(meta, "workflow_stage")? == Some("review");
-        if fix
-            && crate::forgejo::review::verdict(text(&parent, "result")?.unwrap_or(""))
-                != Some("CHANGES_REQUESTED")
-        {
-            return Ok(None);
-        }
         let client = Client::new(
             target.address,
             token,
@@ -122,6 +119,39 @@ impl<A: Authenticate> Runtime<A> {
             return Err(e);
         }
         let snapshot = snapshot.map_err(|_| Error::Unavailable)?;
+        let authorize_followup = |task: &Object, workspace: &Object| {
+            authorize(task, workspace)?;
+            if fix
+                && (task.get("result") != parent.get("result")
+                    || task.get("error") != parent.get("error"))
+            {
+                return Err(Error::Conflict);
+            }
+            Ok(())
+        };
+        if fix {
+            if !snapshot.open
+                || text(meta, "pr_head_sha")?
+                    .is_none_or(|head| !head.eq_ignore_ascii_case(&snapshot.head_sha))
+            {
+                return Ok(None);
+            }
+            let destination = super::forgejo_review_delivery::Destination {
+                binding: Binding { ..*binding },
+                address: target.address,
+                issue: target.number,
+            };
+            super::forgejo_review_delivery::deliver(&self.database, &destination, token, |task| {
+                let (_, workspace) = load(self, binding)?;
+                authorize_followup(task, &workspace)
+            })?;
+        }
+        if fix
+            && crate::forgejo::review::verdict(text(&parent, "result")?.unwrap_or(""))
+                != Some("CHANGES_REQUESTED")
+        {
+            return Ok(None);
+        }
         let scope = Scope {
             tenant: binding.tenant,
             user: user_id,
@@ -140,7 +170,7 @@ impl<A: Authenticate> Runtime<A> {
             &snapshot,
             &target.options,
             &now,
-            authorize,
+            authorize_followup,
         )?;
         let notified = if admitted.task.status() == Status::Pending {
             let (parent, workspace) = load(self, binding)?;

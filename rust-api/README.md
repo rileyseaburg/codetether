@@ -3716,8 +3716,8 @@ distinguished by workflow stage and work key. Retries return the original
 attempt; altered review evidence or options conflict. Completed legacy fixes
 count toward the five-attempt limit, and active fixes prevent a second review
 from starting overlapping work. The publication worker dispatches committed
-fixes and follows their sessions on later sweeps. Posting formal PR reviews
-and review-owner orchestration remain separate migration work.
+fixes and follows their sessions on later sweeps. Review-owner orchestration
+remains separate migration work.
 
 Native PR review transport now renders the existing review-task marker and
 verdict body, pins `commit_id`, and uses Forgejo's `APPROVED`, `REQUEST_CHANGES`,
@@ -3731,8 +3731,15 @@ requested and actual event, destination, and receipt. The native delivery path
 rechecks task ownership and the rendered review before every request and before
 recording acceptance. Retries of uncertain writes only reconcile remote reviews;
 absence never authorizes another POST. A confirmed own-PR rejection durably
-enables one COMMENT fallback, claimed by a later invocation. Worker integration
-is still pending.
+enables one COMMENT fallback, claimed by a later invocation.
+
+The publication worker now delivers formal reviews before admitting fixes.
+It first checks that the configured PR is open at the reviewed head, then
+publishes the review with fresh service, policy, and workspace checks. Changes
+to the review result or error during publication or admission cause a conflict.
+Approved and blocked reviews are also published, but do not start a fix. An
+uncertain publication or a pending COMMENT fallback leaves the review task as
+the active task for a later sweep; no fix is admitted until delivery is confirmed.
 
 The wire contract was checked against Forgejo's upstream
 [review types](https://codeberg.org/forgejo/forgejo/src/branch/forgejo/modules/structs/pull_review.go)
