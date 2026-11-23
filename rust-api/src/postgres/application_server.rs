@@ -80,6 +80,9 @@ impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
                 "application listener requires a loopback address",
             ));
         }
+        let discovery =
+            crate::protocol::v1::discovery::Discovery::from_environment(listener.local_addr()?)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
         let runtime = Arc::new(self);
         let mut worker = publication
             .map(|config| super::forgejo_worker::Worker::start(Arc::downgrade(&runtime), config))
@@ -96,25 +99,24 @@ impl<A: Authenticate + Send + Sync + 'static> Runtime<A> {
                     .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?,
             );
         }
-        let result =
-            http::serve(
-                listener,
-                config,
-                shutdown,
-                move |request| match Timestamp::now_naive_utc() {
-                    Ok(now) => runtime.respond_shared(request, &now),
-                    Err(_) => {
-                        let mut response = Response::json(
-                            503,
-                            &crate::json::Value::String("server_clock_unavailable".into()),
-                        );
-                        response
-                            .headers
-                            .push(("Cache-Control".into(), "no-store".into()));
-                        response.into()
-                    }
-                },
-            );
+        let result = http::serve(listener, config, shutdown, move |request| {
+            if let Some(response) = discovery.handle(&request) {
+                return response.into();
+            }
+            match Timestamp::now_naive_utc() {
+                Ok(now) => runtime.respond_shared(request, &now),
+                Err(_) => {
+                    let mut response = Response::json(
+                        503,
+                        &crate::json::Value::String("server_clock_unavailable".into()),
+                    );
+                    response
+                        .headers
+                        .push(("Cache-Control".into(), "no-store".into()));
+                    response.into()
+                }
+            }
+        });
         for worker in &notifications {
             worker.request_stop();
         }

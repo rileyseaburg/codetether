@@ -129,3 +129,5 @@ pub mod execution_services;
 pub mod submission;
 
 pub mod polling_subscription;
+
+pub mod discovery;

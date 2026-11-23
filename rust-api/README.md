@@ -780,3 +780,15 @@ A task that finishes before the stream opens returns its terminal snapshot and
 closes normally. A failed worker notification is logged; the committed task
 remains available to workers and the stream continues to read persisted state.
 The subscription limits above also apply to streaming submissions.
+
+The native application host serves public A2A 1.0 discovery at
+`/.well-known/agent-card.json` (GET/HEAD). `A2A_BASE_URL` sets the advertised
+base URL, including an optional proxy path prefix; otherwise it uses the actual
+loopback listener address and port. External URLs must use HTTPS. Credentials,
+query strings, fragments, and ambiguous paths are rejected at startup. Host
+and forwarding headers never change the card. Configure a reachable HTTPS
+proxy URL for external clients; setting this value does not enable TLS on the
+Rust listener. The card advertises JSON-RPC, streaming, text execution, and JWT
+authentication, and describes the required workspace metadata and remaining
+protocol limitations. The superseded Python discovery module and routes have
+been removed. Probe-only mode does not advertise an application card.

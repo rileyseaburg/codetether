@@ -68,7 +68,6 @@ from .billing_webhooks import billing_webhook_router
 from .user_auth import router as user_auth_router
 from .token_billing_api import router as token_billing_router
 from .finops_api import router as finops_router
-from .a2a_agent_card import a2a_agent_card_router
 from .opencode_deprecated import router as opencode_deprecated_router
 from .ralph_api import ralph_router
 from .okr_api import okr_router
@@ -589,11 +588,6 @@ class A2AServer:
     def _setup_routes(self) -> None:
         """Setup FastAPI routes."""
 
-        @self.app.get('/.well-known/agent-card.json')
-        async def get_agent_card():
-            """Serve the agent card for discovery."""
-            return JSONResponse(content=self.agent_card.to_dict())
-
         @self.app.post('/')
         async def handle_jsonrpc(
             request: Request,
@@ -724,10 +718,6 @@ class A2AServer:
             logger.info(
                 'OAuth 2.1 provider mounted (/.well-known/oauth-*, /oauth/*)'
             )
-
-        # Include A2A protocol compliant agent card endpoint
-        # This serves the standard /.well-known/agent-card.json for discovery
-        self.app.include_router(a2a_agent_card_router)
 
         # Include admin API for system overview dashboard
         if ADMIN_API_AVAILABLE and admin_router:

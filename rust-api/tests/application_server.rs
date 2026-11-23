@@ -82,6 +82,7 @@ fn application_host_routes_probes_and_authenticated_apis_and_stops() {
         std::thread::spawn(move || runtime.serve(listener, ServerConfig::default(), shutdown));
     // Collect results before assertions so a failure still shuts down the host.
     let paths = [
+        "/.well-known/agent-card.json",
         "/health/live",
         "/health/ready",
         "/missing",
@@ -96,8 +97,12 @@ fn application_host_routes_probes_and_authenticated_apis_and_stops() {
     let responses: Vec<_> = paths.iter().map(|path| client.get_json(path)).collect();
     stop.store(true, Ordering::Release);
     server.join().unwrap().unwrap();
+    let card = &responses[0].as_ref().unwrap().body;
+    let card = std::str::from_utf8(card).unwrap();
+    assert!(card.contains("/v1/a2a"));
+    assert!(card.contains("protocolVersion"));
     let statuses: Vec<_> = responses.into_iter().map(|r| r.unwrap().status).collect();
-    assert_eq!(statuses, [200, 503, 404, 401, 401, 401, 401, 401, 401, 401]);
+    assert_eq!(statuses, [200, 200, 503, 404, 401, 401, 401, 401, 401, 401, 401]);
     assert_eq!(calls.load(Ordering::SeqCst), 7);
     assert!(dropped.load(Ordering::SeqCst));
 }

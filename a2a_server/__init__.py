@@ -21,13 +21,10 @@ def get_agent_bridge():
 
 
 __all__ = [
-    'A2AAgentCard',
     'A2AServer',
     'AgentCard',
     'MessageBroker',
     'TaskManager',
-    'a2a_agent_card_router',
-    'create_a2a_agent_card',
     'get_agent_bridge',
 ]
 
@@ -37,9 +34,6 @@ _LAZY_ATTRS = {
     'AgentCard': ('.agent_card', 'AgentCard'),
     'MessageBroker': ('.message_broker', 'MessageBroker'),
     'TaskManager': ('.task_manager', 'TaskManager'),
-    'A2AAgentCard': ('.a2a_agent_card', 'A2AAgentCard'),
-    'create_a2a_agent_card': ('.a2a_agent_card', 'create_a2a_agent_card'),
-    'a2a_agent_card_router': ('.a2a_agent_card', 'a2a_agent_card_router'),
 }
 
 
