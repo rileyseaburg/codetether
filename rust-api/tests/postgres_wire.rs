@@ -16281,6 +16281,28 @@ fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtim
     std::fs::write(&config_path,source.replace("owner/repo","other/repo")).unwrap();
     let config=codetether_api::github::webhook_config::Config::load(&config_path).unwrap();
     assert_eq!(codetether_api::postgres::github_webhook::handle(runtime,&request,&config).status,403);
+
+    use codetether_api::{github::{checkout::Checkout,webhook},postgres::{github_inbox::Binding,execution_claim::Error}};
+    let envelope=webhook::verify(&request,b"synthetic-webhook-secret").unwrap();
+    let digest=envelope.body_digest().iter().map(|b|format!("{b:02x}")).collect::<String>();
+    let binding=Binding{tenant:"t1",installation:7,repository:"owner/repo",workspace:"w1",worker:"safe-reviewer",model:"provider:model"};
+    let checkout=Checkout{repository:"owner/repo".into(),title:"Fix parser".into(),description:"Preserve behavior".into(),clone_url:"https://github.com/owner/repo.git".into(),checkout_branch:"main".into(),work_branch:"codetether/issue-42".into(),base_branch:"main".into(),head_sha:"a".repeat(40),number:42,pull_request:false};
+    let now=codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
+    let mut credential=Request{method:"POST".into(),target:"/".into(),headers:vec![],trailers:vec![],body:vec![]};
+    assert!(matches!(runtime.admit_github_task(&binding,&digest,&checkout,&credential,&now),Err(Error::Forbidden)));
+    credential.headers.push(Header{name:"Authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()});
+    let foreign=Binding{tenant:"t2",..binding};
+    assert!(matches!(runtime.admit_github_task(&foreign,&digest,&checkout,&credential,&now),Err(Error::Forbidden)));
+    let foreign=Binding{workspace:"w2",..binding};
+    assert!(matches!(runtime.admit_github_task(&foreign,&digest,&checkout,&credential,&now),Err(Error::Forbidden)));
+    let admitted=runtime.admit_github_task(&binding,&digest,&checkout,&credential,&now).unwrap();
+    assert!(admitted.created);
+    let replay=runtime.admit_github_task(&binding,&digest,&checkout,&credential,&now).unwrap();
+    assert!(!replay.created);assert_eq!(replay.task,admitted.task);
+    credential.headers[0].value=b"Bearer revoked".to_vec();
+    assert!(matches!(runtime.admit_github_task(&binding,&digest,&checkout,&credential,&now),Err(Error::Forbidden)));
+    c.query("DELETE FROM task_runs WHERE id=$1",&[Some(&admitted.run)]).unwrap();
+    c.query("DELETE FROM tasks WHERE id=$1",&[Some(&admitted.task)]).unwrap();
     request.method="GET".into();
     let now=codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
     assert_eq!(runtime.handle(&request,&now).unwrap().status,405);

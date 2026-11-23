@@ -2635,6 +2635,9 @@ before admission and before commit. No external calls or worker notifications
 occur inside this transaction.
 
 The admission callback must enforce service identity, task-create permission,
-and workspace-write permission. The production runtime wrapper, background inbox
-consumer, and GitHub post-clone completion are still not connected. This database
-primitive does not by itself complete the GitHub execution cutover.
+and workspace-write permission. The runtime wrapper `admit_github_task` now pins the authenticated service
+subject and rechecks automation, task-write, and workspace-write permissions
+through OPA before admission and commit. It compares the authorized workspace
+path with the locked database snapshot. The background inbox consumer and
+GitHub post-clone completion are still not connected; this does not complete
+the GitHub execution cutover.
