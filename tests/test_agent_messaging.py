@@ -4,7 +4,7 @@ Tests for agent-to-agent messaging functionality.
 
 import asyncio
 import pytest
-from a2a_server.enhanced_agents import EnhancedAgent, initialize_agent_registry, ENHANCED_AGENTS
+from a2a_server.enhanced_agents import EnhancedAgent, MemoryAgent
 from a2a_server.message_broker import InMemoryMessageBroker
 from a2a_server.models import Message, Part
 
@@ -176,46 +176,23 @@ async def test_event_aggregation():
 
 
 @pytest.mark.asyncio
-async def test_built_in_agents_messaging():
-    """Test messaging with built-in enhanced agents."""
+async def test_remaining_memory_agent():
+    """Exercise the remaining legacy memory agent without a stale registry alias."""
     broker = InMemoryMessageBroker()
     await broker.start()
-
-    # Initialize built-in agents
-    initialize_agent_registry(broker)
-
-    calculator = ENHANCED_AGENTS.get("calculator")
-    memory = ENHANCED_AGENTS.get("memory")
-
-    # Skip test if agents aren't initialized
-    if calculator is None or memory is None:
-        pytest.skip("Built-in agents not available")
-        return
-
-    await calculator.initialize(broker)
-    await memory.initialize(broker)
-
-    # Create a test agent to receive responses
-    test_agent = TestAgent("Test Agent", message_broker=broker)
-    await test_agent.initialize(broker)
-
-    # Send a calculation message
-    calc_msg = Message(parts=[Part(type="text", content="add 5 and 3")])
-    response = await calculator.process_message(calc_msg)
-
-    # Verify response
-    assert response is not None
-    assert len(response.parts) > 0
-
-    # Send a memory storage message
-    store_msg = Message(parts=[Part(type="text", content="store 'test value' as test_key")])
-    store_response = await memory.process_message(store_msg)
-
-    # Verify storage response
-    assert store_response is not None
-    assert len(store_response.parts) > 0
-
-    await broker.stop()
+    try:
+        memory = MemoryAgent(message_broker=broker)
+        await memory.initialize(broker)
+        stored = await memory.process_message(Message(parts=[
+            Part(type="text", content="store test value as test_key")
+        ]))
+        assert stored.parts[0].text == "Stored 'test value' with key 'test_key'"
+        recalled = await memory.process_message(Message(parts=[
+            Part(type="text", content="get test_key")
+        ]))
+        assert recalled.parts[0].text == "Retrieved 'test_key': test value"
+    finally:
+        await broker.stop()
 
 
 @pytest.mark.asyncio

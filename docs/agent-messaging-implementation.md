@@ -21,8 +21,8 @@ This document summarizes the implementation of agent-to-agent messaging capabili
 - Agents now track message handlers for cleanup
 
 **Updated Agent Classes:**
-- `CalculatorAgent` - Now supports messaging
-- `AnalysisAgent` - Now supports messaging
+- Calculation uses the authenticated Rust `calculate` MCP tool.
+- Text analysis uses the authenticated Rust `analyze_text` MCP tool.
 - `MemoryAgent` - Now supports messaging
 - Media commands now use the authenticated Rust `media_session` MCP tool; the legacy `MediaAgent` broker callback is retired.
 

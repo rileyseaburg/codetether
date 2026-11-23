@@ -43,3 +43,10 @@ pub(crate) fn parse_integer(text: &str) -> Option<Value> {
     ))
     .ok()
 }
+
+pub(crate) fn decimal_digit(ch: char) -> Option<u8> {
+    decimal::ZEROES.iter().find_map(|zero| {
+        let value = (ch as u32).wrapping_sub(*zero);
+        (value < 10).then_some(value as u8)
+    })
+}

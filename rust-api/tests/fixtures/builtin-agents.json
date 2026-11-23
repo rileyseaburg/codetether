@@ -1,0 +1,112 @@
+[
+  {
+    "tool": "calculate",
+    "text": "add 5 and 3",
+    "result": "Calculation: 5.0 add 3.0 = 8.0"
+  },
+  {
+    "tool": "calculate",
+    "text": "subtract 8 from 2",
+    "result": "Calculation: 8.0 subtract 2.0 = 6.0"
+  },
+  {
+    "tool": "calculate",
+    "text": "multiply 2.5 times 4",
+    "result": "Calculation: 2.5 multiply 4.0 = 10.0"
+  },
+  {
+    "tool": "calculate",
+    "text": "divide 10 by 4",
+    "result": "Calculation: 10.0 divide 4.0 = 2.5"
+  },
+  {
+    "tool": "calculate",
+    "text": "square 3",
+    "result": "3.0 squared = 9.0"
+  },
+  {
+    "tool": "calculate",
+    "text": "sqrt 9",
+    "result": "Square root of 9.0 = 3.0"
+  },
+  {
+    "tool": "calculate",
+    "text": "divide 4 by 0",
+    "result": "Cannot divide by zero."
+  },
+  {
+    "tool": "calculate",
+    "text": "add 1",
+    "result": "I need two numbers to perform add. Please provide both numbers."
+  },
+  {
+    "tool": "calculate",
+    "text": "sqrt",
+    "result": "I need a number to find its square root."
+  },
+  {
+    "tool": "calculate",
+    "text": "add ٢ and ３",
+    "result": "Calculation: 2.0 add 3.0 = 5.0"
+  },
+  {
+    "tool": "calculate",
+    "text": "1 2",
+    "result": "I found numbers ['1', '2'] in your message. Please specify what operation you'd like me to perform (add, subtract, multiply, divide)."
+  },
+  {
+    "tool": "calculate",
+    "text": "17",
+    "result": "I found the number 17. I can square it, find its square root, or perform operations with another number."
+  },
+  {
+    "tool": "calculate",
+    "text": "",
+    "result": "I'm a calculator agent. I can help you with mathematical operations like addition, subtraction, multiplication, division, squares, and square roots. Please provide numbers and specify the operation."
+  },
+  {
+    "tool": "calculate",
+    "text": "add 10000000000000000 1",
+    "result": "Calculation: 1e+16 add 1.0 = 1e+16"
+  },
+  {
+    "tool": "calculate",
+    "text": "divide 1 100000000",
+    "result": "Calculation: 1.0 divide 100000000.0 = 1e-08"
+  },
+  {
+    "tool": "calculate",
+    "text": "square 0.125",
+    "result": "0.125 squared = 0.015625"
+  },
+  {
+    "tool": "analyze_text",
+    "text": "",
+    "result": "Text Analysis: 0 words, 0 sentences, 0 characters. Average word length: 0.0 characters."
+  },
+  {
+    "tool": "analyze_text",
+    "text": "Hello world. Next.",
+    "result": "Text Analysis: 3 words, 2 sentences, 18 characters. Average word length: 5.3 characters."
+  },
+  {
+    "tool": "analyze_text",
+    "text": "é\u001c猫 😀.",
+    "result": "Text Analysis: 3 words, 1 sentences, 6 characters. Average word length: 1.3 characters."
+  },
+  {
+    "tool": "analyze_text",
+    "text": "one...two!",
+    "result": "Text Analysis: 1 words, 2 sentences, 10 characters. Average word length: 10.0 characters."
+  },
+  {
+    "tool": "analyze_text",
+    "text": "a bb ccc ddd",
+    "result": "Text Analysis: 4 words, 1 sentences, 12 characters. Average word length: 2.2 characters."
+  },
+  {
+    "tool": "analyze_text",
+    "text": "\t\n",
+    "result": "Text Analysis: 0 words, 0 sentences, 2 characters. Average word length: 0.0 characters."
+  }
+]

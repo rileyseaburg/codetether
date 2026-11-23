@@ -5,7 +5,6 @@ Enhanced A2A agents that perform tasks and communicate with other agents.
 import asyncio
 import json
 import logging
-import math
 import re
 import uuid
 from typing import Any, Dict, List, Optional, Union
@@ -168,121 +167,7 @@ class EnhancedAgent:
         return " ".join(text_parts)
 
 
-class CalculatorAgent(EnhancedAgent):
-    """Agent that performs mathematical calculations."""
-
-    def __init__(self, message_broker=None):
-        super().__init__(
-            name="Calculator Agent",
-            description="Performs mathematical calculations and data analysis",
-            message_broker=message_broker
-        )
-
-    async def process_message(self, message: Message) -> Message:
-        """Process calculation requests."""
-        text = self._extract_text_content(message)
-
-        if not self._initialized:
-            await self.initialize()
-
-        result_text = await self._handle_calculation_request(text)
-
-        return Message(parts=[Part(type="text", content=result_text)])
-
-    async def _handle_calculation_request(self, text: str) -> str:
-        """Handle various types of calculation requests."""
-        text_lower = text.lower()
-
-        try:
-            if "add" in text_lower or "+" in text:
-                return self._arithmetic(text, "add")
-            elif "subtract" in text_lower or "-" in text:
-                return self._arithmetic(text, "subtract")
-            elif "multiply" in text_lower or "*" in text or "times" in text_lower:
-                return self._arithmetic(text, "multiply")
-            elif "divide" in text_lower or "/" in text:
-                return self._arithmetic(text, "divide")
-            elif "square root" in text_lower or "sqrt" in text_lower:
-                return self._square_root(text)
-            elif "square" in text_lower:
-                return self._square(text)
-            else:
-                numbers = re.findall(r'-?\d+\.?\d*', text)
-                if len(numbers) >= 2:
-                    return f"I found numbers {numbers} in your message. Please specify what operation you'd like me to perform (add, subtract, multiply, divide)."
-                elif len(numbers) == 1:
-                    return f"I found the number {numbers[0]}. I can square it, find its square root, or perform operations with another number."
-                else:
-                    return "I'm a calculator agent. I can help you with mathematical operations like addition, subtraction, multiplication, division, squares, and square roots. Please provide numbers and specify the operation."
-
-        except Exception as e:
-            logger.error(f"Error in calculation: {e}")
-            return f"Sorry, I encountered an error while processing your calculation: {str(e)}"
-
-    def _arithmetic(self, text: str, operation: str) -> str:
-        """Handle basic arithmetic operations."""
-        numbers = re.findall(r'-?\d+\.?\d*', text)
-        if len(numbers) < 2:
-            return f"I need two numbers to perform {operation}. Please provide both numbers."
-        a, b = float(numbers[0]), float(numbers[1])
-        ops = {"add": a + b, "subtract": a - b, "multiply": a * b}
-        if operation == "divide":
-            if b == 0:
-                return "Cannot divide by zero."
-            result = a / b
-        else:
-            result = ops[operation]
-        return f"Calculation: {a} {operation} {b} = {result}"
-
-    def _square_root(self, text: str) -> str:
-        """Handle square root operations."""
-        numbers = re.findall(r'-?\d+\.?\d*', text)
-        if not numbers:
-            return "I need a number to find its square root."
-        a = float(numbers[0])
-        if a < 0:
-            return "Cannot take square root of a negative number."
-        return f"Square root of {a} = {math.sqrt(a)}"
-
-    def _square(self, text: str) -> str:
-        """Handle square operations."""
-        numbers = re.findall(r'-?\d+\.?\d*', text)
-        if not numbers:
-            return "I need a number to square it."
-        a = float(numbers[0])
-        return f"{a} squared = {a ** 2}"
-
-
-class AnalysisAgent(EnhancedAgent):
-    """Agent that analyzes text."""
-
-    def __init__(self, message_broker=None):
-        super().__init__(
-            name="Analysis Agent",
-            description="Analyzes text and provides statistics",
-            message_broker=message_broker
-        )
-
-    async def process_message(self, message: Message) -> Message:
-        """Process analysis requests."""
-        text = self._extract_text_content(message)
-
-        if not self._initialized:
-            await self.initialize()
-
-        result_text = self._analyze_text(text)
-        return Message(parts=[Part(type="text", content=result_text)])
-
-    def _analyze_text(self, text: str) -> str:
-        """Analyze text and return statistics."""
-        words = text.split()
-        sentences = [s for s in text.split('.') if s.strip()]
-        chars = len(text)
-        avg_word_len = sum(len(w) for w in words) / len(words) if words else 0
-        return (
-            f"Text Analysis: {len(words)} words, {len(sentences)} sentences, "
-            f"{chars} characters. Average word length: {avg_word_len:.1f} characters."
-        )
+# Calculation and text analysis use the native calculate/analyze_text MCP tools.
 
 
 class MemoryAgent(EnhancedAgent):
@@ -374,8 +259,6 @@ def initialize_agent_registry(message_broker=None):
     """Initialize the agent registry with message broker support."""
     global ENHANCED_AGENTS
     ENHANCED_AGENTS = {
-        "calculator": CalculatorAgent(message_broker=message_broker),
-        "analysis": AnalysisAgent(message_broker=message_broker),
         "memory": MemoryAgent(message_broker=message_broker),
     }
 

@@ -1085,3 +1085,5 @@ pub mod voice_http;
 pub mod livekit_token;
 
 pub mod mcp_media;
+
+pub mod mcp_builtin;

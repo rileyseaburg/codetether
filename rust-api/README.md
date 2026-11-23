@@ -9683,9 +9683,46 @@ roles require `voice:delete` in addition to `voice:write`. Room inspection requi
 `voice:read`. Generic media room creation does not dispatch a voice worker.
 
 The Python `MediaAgent`, bridge module, and their superseded tests are removed.
-The unrelated calculator, analysis, and memory agents remain until their own
-migration. Python LiveKit package dependencies remain because `apps/voice-agent`
+The legacy memory agent remains until its own migration. Python LiveKit package dependencies remain because `apps/voice-agent`
 and `apps/remote_employee` still use them. Native LiveKit unit tests and the
 PostgreSQL/OPA integration test cover command parsing, generic room creation,
 join/inspection, spoofed identities, foreign rooms, and restricted API keys;
 they do not establish deployed audio/video connectivity.
+
+
+### Stateless built-in agent tools
+
+The authenticated MCP tools `calculate` and `analyze_text` replace the Python
+calculator and analysis agents. Each accepts exactly `{"text":"..."}` and
+returns the existing text response in `structuredContent.text`. Both require
+`agent:execute`, an authenticated tenant, and a second authorization check before
+successful output. They do not access the database or invoke an external model.
+
+`calculate` supports add, subtract, multiply, divide, square, and square root.
+It consumes the first one or two decimal numbers, as the original agent did;
+it is not a general expression evaluator. Explicit operation words now take
+precedence over minus signs in negative operands, and compact `2-3` subtraction
+produces -1. Division by zero and negative square roots retain their explanatory
+responses. Inputs and results must be finite; overflow returns an MCP tool error.
+Inputs are limited to 16 KiB and at most 1,024 numeric tokens. Unicode decimal
+digits are supported using the repository's existing decimal-character table.
+
+`analyze_text` counts Unicode characters, whitespace-separated words, nonempty
+period-separated sentences, and average word length to one decimal place.
+The Python whitespace control characters U+001C–U+001F are retained. Input is
+limited to 16 KiB. Example tool calls:
+
+```json
+{"name":"calculate","arguments":{"text":"multiply -2 and 3"}}
+{"name":"analyze_text","arguments":{"text":"Hello world. Next."}}
+```
+
+`tests/fixtures/builtin-agents.json` captures responses from the replaced Python
+implementations for 22 cases. Native unit tests separately exercise signed
+operands and bounded/non-finite inputs. The ignored OPA integration test verifies
+role permissions, API-key scopes, and authorization revocation; run
+`cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test builtin_tools -- --include-ignored`.
+The remaining Python memory-agent test now exercises storage/retrieval directly
+instead of skipping because of a stale imported registry dictionary. Historical
+Python examples that select calculator or analysis registry entries should use
+the MCP tools above; they no longer start these removed local agents.
