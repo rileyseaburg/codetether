@@ -9128,6 +9128,34 @@ fn exercise_cronjob_history<A: codetether_api::postgres::conversation_runtime::A
     let path="/v1/cronjobs/11111111-1111-4111-8111-111111111111/runs";
     let mut conn=db.connect();
     conn.batch("INSERT INTO cronjobs(id,tenant_id,name,cron_expression) VALUES ('11111111-1111-4111-8111-111111111111','t1','History','* * * * *'),('22222222-2222-4222-8222-222222222222','t2','Foreign','* * * * *'); INSERT INTO cronjob_runs(id,cronjob_id,tenant_id,status,started_at,output) VALUES ('history-a','11111111-1111-4111-8111-111111111111','t1','completed','2026-01-01','one'),('history-b','11111111-1111-4111-8111-111111111111','t1','failed','2026-01-01','two'),('history-null','11111111-1111-4111-8111-111111111111','t1','pending',NULL,NULL),('history-mismatch','11111111-1111-4111-8111-111111111111','t2','completed','2027-01-01','secret'),('history-private','22222222-2222-4222-8222-222222222222','t1','completed','2027-01-01','secret');").unwrap();
+    conn.batch("INSERT INTO cronjobs(id,tenant_id,name,cron_expression,enabled,created_at) VALUES ('33333333-3333-4333-8333-333333333333','t1','Disabled','@daily',false,'2000-01-01'); UPDATE cronjobs SET created_at='2000-01-01' WHERE id='11111111-1111-4111-8111-111111111111';").unwrap();
+    let read_job=|path:&str| {
+        let response=runtime.handle(&request(path),now).unwrap();
+        assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+        let Value::Object(row)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};row
+    };
+    let list=read_job("/v1/cronjobs?page=2&page_size=1");
+    assert_eq!(list["total"],Value::from(2_i64));
+    let Value::Array(items)=&list["items"]else{panic!()};
+    let Value::Object(item)=&items[0]else{panic!()};
+    assert_eq!(item["name"],Value::String("Disabled".into()));
+    assert_eq!(read_job("/v1/cronjobs?enabled_only=true")["total"],Value::from(1_i64));
+    let job=read_job("/v1/cronjobs/11111111-1111-4111-8111-111111111111");
+    assert_eq!(job["name"],Value::String("History".into()));
+    assert_eq!(job["error_count"],Value::from(0_i64));
+    assert_eq!(job["scheduler_namespace"],Value::Null);
+    assert!(matches!(&job["execution_backend"],Value::String(s) if ["app","knative","disabled"].contains(&s.as_str())));
+    for other in ["22222222-2222-4222-8222-222222222222","missing"] {
+        assert_eq!(runtime.handle(&request(&format!("/v1/cronjobs/{other}")),now).unwrap().status,404);
+    }
+    for query in ["enabled_only=bad","page_size=0","page=-1","page=1&page=2","tenant_id=t2"] {
+        assert_eq!(runtime.handle(&request(&format!("/v1/cronjobs?{query}")),now).unwrap().status,422);
+    }
+    let mut anonymous_list=request("/v1/cronjobs");anonymous_list.headers.clear();
+    assert_eq!(runtime.handle(&anonymous_list,now).unwrap().status,401);
+    conn.batch("UPDATE cronjobs SET task_template=jsonb_build_object('large',repeat('x',1000000)) WHERE id='33333333-3333-4333-8333-333333333333';").unwrap();
+    assert_eq!(runtime.handle(&request("/v1/cronjobs"),now).unwrap().status,413);
+    conn.batch("DELETE FROM cronjobs WHERE id='33333333-3333-4333-8333-333333333333';").unwrap();
     conn.batch("UPDATE cronjob_runs SET error='legacy failure',error_message=NULL,created_at=NULL WHERE id='history-b';").unwrap();
     conn.batch(include_str!("../migrations/048_cronjob_history_fields.sql")).unwrap();
     assert_eq!(conn.query("SELECT error_message,(created_at=started_at)::text FROM cronjob_runs WHERE id='history-b'",&[]).unwrap().rows,vec![vec![Some("legacy failure".into()),Some("true".into())]]);

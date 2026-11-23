@@ -572,3 +572,5 @@ pub mod billing_usage;
 pub mod funnel_state;
 
 pub mod cronjob_history;
+
+pub mod cronjob_read;

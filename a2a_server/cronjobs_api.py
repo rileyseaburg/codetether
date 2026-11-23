@@ -8,9 +8,9 @@ import logging
 import os
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from . import database as db
@@ -108,15 +108,6 @@ class CronjobResponse(CronjobBase):
 
     class Config:
         from_attributes = True
-
-
-class CronjobListResponse(BaseModel):
-    """Model for list response."""
-
-    items: List[CronjobResponse]
-    total: int
-    page: int
-    page_size: int
 
 
 # ============================================================================
@@ -352,88 +343,6 @@ async def create_cronjob(
                 scheduler_namespace=sync_namespace,
                 scheduler_resource_name=sync_name,
             )
-        )
-
-
-@router.get('', response_model=CronjobListResponse)
-async def list_cronjobs(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
-    enabled_only: bool = Query(False),
-    current_user: Dict[str, Any] = Depends(require_user),
-):
-    """List cronjobs with pagination."""
-    driver = _active_cron_driver(strict=False)
-    pool = await db.get_pool()
-    if not pool:
-        raise HTTPException(status_code=500, detail='Database not available')
-
-    offset = (page - 1) * page_size
-
-    async with pool.acquire() as conn:
-        # Build query with filters
-        where_clause = 'WHERE tenant_id = $1'
-        params = [current_user.get('tenant_id')]
-
-        if enabled_only:
-            where_clause += ' AND enabled = true'
-
-        # Get total count
-        count_row = await conn.fetchrow(
-            f'SELECT COUNT(*) FROM cronjobs {where_clause}',
-            *params,
-        )
-        total = count_row['count'] if count_row else 0
-
-        # Get items
-        rows = await conn.fetch(
-            f"""
-            SELECT * FROM cronjobs
-            {where_clause}
-            ORDER BY created_at DESC
-            LIMIT ${len(params) + 1} OFFSET ${len(params) + 2}
-            """,
-            *params,
-            page_size,
-            offset,
-        )
-
-        items = [
-            CronjobResponse(**_with_runtime_metadata(dict(row), driver=driver))
-            for row in rows
-        ]
-
-        return CronjobListResponse(
-            items=items,
-            total=total,
-            page=page,
-            page_size=page_size,
-        )
-
-
-@router.get('/{job_id}', response_model=CronjobResponse)
-async def get_cronjob(
-    job_id: str,
-    current_user: Dict[str, Any] = Depends(require_user),
-):
-    """Get a single cronjob by ID."""
-    driver = _active_cron_driver(strict=False)
-    pool = await db.get_pool()
-    if not pool:
-        raise HTTPException(status_code=500, detail='Database not available')
-
-    async with pool.acquire() as conn:
-        row = await conn.fetchrow(
-            'SELECT * FROM cronjobs WHERE id = $1 AND tenant_id = $2',
-            job_id,
-            current_user.get('tenant_id'),
-        )
-
-        if not row:
-            raise HTTPException(status_code=404, detail='Cronjob not found')
-
-        return CronjobResponse(
-            **_with_runtime_metadata(dict(row), driver=driver)
         )
 
 

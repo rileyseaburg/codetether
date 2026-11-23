@@ -1414,3 +1414,15 @@ missing history fields from older bootstrap schemas and carries legacy error
 text and start timestamps forward without changing UUID or text identifiers.
 The Python history route and its response models are removed. Cronjob CRUD and
 execution still remain to migrate.
+
+Cronjob listing and detail reads (`GET /v1/cronjobs` and
+`GET /v1/cronjobs/{id}`) now run in Rust under `cronjobs:read`. They preserve the
+dashboard response fields and list pagination, support enabled-only filtering,
+and use stable creation-time/ID ordering. The selected backend follows
+`CRON_DRIVER` and `KNATIVE_ENABLED`, as in the legacy read API; it describes
+configuration, not verified scheduler health. Stored scheduler metadata is
+returned when present, and older schemas without `error_count` read as zero.
+Counts and items share one SQL snapshot. Responses are bounded to 900,000
+serialized item bytes before transfer. The Python read handlers and list model
+are removed; creating, editing, deleting, toggling, and triggering jobs remain
+on the migration list.
