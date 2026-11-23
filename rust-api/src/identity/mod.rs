@@ -4,3 +4,4 @@ pub mod jwt;
 pub mod keycloak;
 pub mod keycloak_verify;
 mod rsa;
+pub mod spiffe;

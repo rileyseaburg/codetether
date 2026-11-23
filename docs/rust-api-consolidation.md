@@ -2364,3 +2364,31 @@ and completion-page short-circuiting. The broader SCRAM-authenticated runtime
 regression passed in 85.30 seconds, including normal recovery and the updated
 post-commit feedback assertions. Strict all-target Clippy and scoped whitespace
 checks also passed.
+
+## Native SPIFFE JWT-SVID verification foundation (2026-11-23)
+
+Reviewed the current upstream [JWT-SVID specification](https://github.com/spiffe/spiffe/blob/main/standards/JWT-SVID.md)
+and [SPIFFE ID specification](https://github.com/spiffe/spiffe/blob/main/standards/SPIFFE-ID.md).
+The new verifier uses that existing protocol. Its separate JOSE profile allows
+only `alg`, optional `kid`, and optional `typ` (`JWT` or `JOSE`). Bundle selection
+requires `use=jwt-svid`; ordinary OIDC signing keys are not substituted.
+
+The URI parser canonicalizes scheme/domain case while preserving path case,
+rejects ambiguous paths, userinfo, ports, escaping, query/fragment components,
+and enforces the domain/URI size limits. `TrustedBundle` binds trusted key
+material to a configured domain and audience, with snapshot expiry and optional
+issuer enforcement. Missing key IDs search only the bounded trusted key set.
+Signature verification uses the existing native RSA implementation, followed by
+required audience/expiration and optional not-before/issued-at checks.
+
+The initial algorithm support is RS256 only. There is no claim of complete
+algorithm support, live SPIRE interoperability, bundle discovery/refresh,
+transport security, tenant/role authorization, or executable worker-auth wiring.
+The Python SPIFFE path remains until those replacements are implemented and
+verified. Synthetic signed fixtures exercise accepted tokens and rejected
+headers, signatures, claims, domains, keys and identity strings.
+
+Validation: all 13 SPIFFE, JWT, and Keycloak policy/verification tests passed,
+including independently generated RSA signatures and existing padding-rejection
+cases. Strict all-target Clippy and scoped whitespace checks passed. No live
+SPIRE service or worker authentication route was exercised in this change.

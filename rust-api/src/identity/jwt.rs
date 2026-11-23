@@ -20,6 +20,13 @@ pub struct UnverifiedToken<'a> {
 }
 impl<'a> UnverifiedToken<'a> {
     pub fn parse(token: &'a str) -> Result<Self, Error> {
+        Self::parse_profile(token, false)
+    }
+    /// SPIFFE's JOSE profile permits only alg, kid and typ; kid is optional.
+    pub fn parse_svid(token: &'a str) -> Result<Self, Error> {
+        Self::parse_profile(token, true)
+    }
+    fn parse_profile(token: &'a str, svid: bool) -> Result<Self, Error> {
         if token.len() > 65536 {
             return Err(Error::Limit);
         }
@@ -42,10 +49,16 @@ impl<'a> UnverifiedToken<'a> {
         {
             return Err(Error::Header);
         }
-        let Some(Value::String(kid)) = header.get("kid") else {
+        if svid && (header.iter().any(|(key, _)| !matches!(key.as_str(), "alg" | "kid" | "typ"))
+            || header.get("typ").is_some_and(|value| !matches!(value, Value::String(s) if s=="JWT" || s=="JOSE"))) {
             return Err(Error::Header);
+        }
+        let kid = match header.get("kid") {
+            Some(Value::String(kid)) if !kid.is_empty() => kid.clone(),
+            None if svid => String::new(),
+            _ => return Err(Error::Header),
         };
-        if kid.is_empty() || kid.len() > 256 || kid.chars().any(char::is_control) {
+        if kid.len() > 256 || kid.chars().any(char::is_control) {
             return Err(Error::Header);
         }
         let claims = object(&decode(payload, 32768)?).map_err(|_| Error::Claims)?;
@@ -56,7 +69,7 @@ impl<'a> UnverifiedToken<'a> {
         Ok(Self {
             signing_input: &token[..token.len() - signature.len() - 1],
             signature: signature_bytes,
-            kid: kid.clone(),
+            kid,
             claims,
         })
     }
@@ -123,10 +136,19 @@ impl RsaPublicKey {
         &self.exponent
     }
     fn parse(key: &Object) -> Result<Self, Error> {
+        Self::parse_use(key, "sig")
+    }
+    pub(super) fn parse_svid(key: &Object) -> Result<Self, Error> {
+        if key.get("use") != Some(&Value::String("jwt-svid".into())) {
+            return Err(Error::Key);
+        }
+        Self::parse_use(key, "jwt-svid")
+    }
+    fn parse_use(key: &Object, purpose: &str) -> Result<Self, Error> {
         if key.get("kty") != Some(&Value::String("RSA".into())) {
             return Err(Error::Key);
         }
-        for (name, expected) in [("alg", "RS256"), ("use", "sig")] {
+        for (name, expected) in [("alg", "RS256"), ("use", purpose)] {
             if key
                 .get(name)
                 .is_some_and(|v| v != &Value::String(expected.into()))

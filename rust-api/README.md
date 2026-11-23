@@ -214,3 +214,13 @@ mapping remain unfinished. The normal executable now uses this user authenticato
 The executable must still start its remaining background services, add workload authentication, and expose dependency-based readiness. Remaining Python endpoints, integrations, and services still need implementation and wiring; HTTP/database health probes are among those gaps. Development commands and UI/worker callers need end-to-end verification against the Rust executable before their Python paths are removed.
 
 See the [consolidation record](../docs/rust-api-consolidation.md), [worker execution contract](../docs/rust-worker-execution.md), and [agent/server protocol boundary](../docs/rust-agent-protocol-boundary.md) for detailed status and remaining integration work.
+
+### SPIFFE verification in progress
+
+`identity::spiffe` parses canonical SPIFFE IDs and verifies RS256 JWT-SVIDs against
+an explicitly trusted, expiring bundle snapshot. It enforces the SPIFFE header
+profile, selects only `use=jwt-svid` keys, and checks trust domain, audience, time,
+and an optional configured issuer. A verified SVID grants no tenant or role by
+itself. This verifier is not yet connected to executable worker authentication.
+Other signing algorithms, bundle refresh, transport security, and application
+identity bindings remain required work before replacing the Python SPIFFE path.
