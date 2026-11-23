@@ -27,6 +27,8 @@ pub struct Prepared {
 pub(super) struct Snapshot {
     pub suffix: String,
     pub plan: check_plan::Plan,
+    pub run: Object,
+    pub metadata: Object,
 }
 pub fn prepare(
     config: &Config,
@@ -121,6 +123,8 @@ pub(super) fn prepare_plan(
     let prepared = Snapshot {
         suffix: format!("{task_id}:{run_id}:{label}"),
         plan,
+        run,
+        metadata: metadata.clone(),
     };
     authorize(&workspace)?;
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;

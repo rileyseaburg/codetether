@@ -471,9 +471,14 @@ from stored run progress: a 20-cell bar, UTC elapsed time, resume count, and the
 last five checkpoint steps. Display text is redacted and bounded; unrelated
 checkpoint fields are omitted. Malformed scalar fields fail explicitly, and
 out-of-range percentages are clamped. This renderer does not establish task
-ownership or route a comment. Its authorized scan/publication path remains to
-be wired; the Python service currently calls `find_runs_needing_github_comment`,
-for which the repository's SQL contains no definition.
+ownership or route a comment.
+`Runtime::report_github_task_progress` binds that output to the immutable
+admission and recorded running task/run. It uses one comment-ledger operation
+per task run and configured UTC window (60–3600 seconds), rechecks the snapshot
+before reserving and posting, and suppresses repeat writes even when checkpoint
+text changes within the window. Periodic discovery remains to be connected; the
+Python service currently calls `find_runs_needing_github_comment`, for which the
+repository's SQL contains no definition.
 
 ## Agent provenance verifier
 

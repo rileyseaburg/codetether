@@ -908,3 +908,5 @@ pub mod github_check_task;
 pub mod github_check_scheduler;
 
 pub mod github_worker;
+
+pub mod github_progress;

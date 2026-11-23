@@ -17678,6 +17678,7 @@ fn exercise_github_task_check<A:codetether_api::postgres::conversation_runtime::
         c.query("UPDATE task_runs SET status=$2 WHERE id=$1",&[Some(&completed.run),Some(run_state)]).unwrap();
         assert!(matches!(runtime.report_github_task_check(binding,&gateway,&completed.task,"codetether",credential).unwrap(),Outcome::Sent(r) if r.id==921));
         assert_eq!(runtime.report_github_task_check(binding,&gateway,&completed.task,"codetether",credential).unwrap(),Outcome::Existing("sent".into()));
+        if task_state=="running" {exercise_github_progress(runtime,binding,token,credential,completed);}
     }
     server.join().unwrap();
     assert!(matches!(runtime.report_github_task_check(binding,&gateway,&completed.task,"other-app",credential),Err(Error::Conflict)));
@@ -17759,5 +17760,48 @@ fn exercise_github_check_batch<A:codetether_api::postgres::conversation_runtime:
     server.join().unwrap();
     let Publications::Checks(outcomes)=runtime.publish_github_progress(binding,&gateway,credential,&options).unwrap() else{panic!("checks mode")};
     assert!(outcomes.checks.is_empty());assert!(outcomes.fallback.is_empty());
+    monitor.set_nonblocking(true).unwrap();assert!(monitor.accept().is_err());
+}
+
+fn exercise_github_progress<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,binding:&codetether_api::postgres::github_inbox::Binding<'_>,
+    token:&codetether_api::github::installation_token::Token,credential:&codetether_api::http::Request,
+    completed:&codetether_api::postgres::github_review_completed::Completed,
+) {
+    use codetether_api::{json::{self,Value},timestamp::Timestamp,postgres::{github_progress::prepare,github_publish::{Gateway,Outcome},execution_claim::Error}};
+    use std::io::BufRead;
+    let mut c=runtime.database.connect().unwrap();
+    c.query("UPDATE task_runs SET task_progress='{\"progress_pct\":50,\"status_message\":\"Testing token=hidden-secret\"}'::jsonb,checkpoint='{\"completed_steps\":[{\"name\":\"Build\",\"status\":\"done\",\"result\":\"private-result\"}]}'::jsonb WHERE id=$1",&[Some(&completed.run)]).unwrap();
+    let first=prepare(&runtime.database,binding,&completed.task,300,&Timestamp::from_epoch_seconds(1000.0).unwrap(),|_|Ok(())).unwrap();
+    let same=prepare(&runtime.database,binding,&completed.task,300,&Timestamp::from_epoch_seconds(1100.0).unwrap(),|_|Ok(())).unwrap();
+    let next=prepare(&runtime.database,binding,&completed.task,300,&Timestamp::from_epoch_seconds(1200.0).unwrap(),|_|Ok(())).unwrap();
+    assert_eq!(first.operation,same.operation);assert_ne!(first.operation,next.operation);assert_eq!(first.number,55);
+    assert!(first.body.contains("50%"));assert!(first.body.contains("Build"));assert!(!first.body.contains("hidden-secret"));assert!(!first.body.contains("private-result"));
+    assert!(matches!(prepare(&runtime.database,binding,&completed.task,0,&Timestamp::from_epoch_seconds(1000.0).unwrap(),|_|Ok(())),Err(Error::Invalid)));
+    assert!(matches!(prepare(&runtime.database,binding,&completed.task,300,&Timestamp::from_epoch_seconds(1000.0).unwrap(),|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();let monitor=listener.try_clone().unwrap();
+    let server=std::thread::spawn(move||{
+        let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();
+        assert_eq!(line,"POST /repos/owner/repo/issues/55/comments HTTP/1.1\r\n");
+        let mut length=0;loop{line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}
+            if let Some(n)=line.strip_prefix("Content-Length: "){length=n.trim().parse::<usize>().unwrap();}}
+        let mut bytes=vec![0;length];reader.read_exact(&mut bytes).unwrap();
+        let Value::Object(mut payload)=json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap() else{panic!()};
+        let Value::String(body)=&payload["body"] else{panic!()};assert!(body.contains("50%"));assert!(!body.contains("hidden-secret"));
+        payload.insert("id".into(),Value::from(1201u64));
+        payload.insert("issue_url".into(),Value::String("https://api.github.com/repos/owner/repo/issues/55".into()));
+        payload.insert("html_url".into(),Value::String("https://github.com/owner/repo/issues/55#issuecomment-1201".into()));
+        let body=json::encode(&Value::Object(payload));
+        write!(stream,"HTTP/1.1 201 Created\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+    });
+    let gateway=Gateway{address,token};
+    assert!(matches!(runtime.report_github_task_progress(binding,&gateway,&completed.task,3600,credential).unwrap(),Outcome::Sent(r) if r.id==1201));
+    server.join().unwrap();
+    c.query("UPDATE task_runs SET task_progress='{\"progress_pct\":75}'::jsonb WHERE id=$1",&[Some(&completed.run)]).unwrap();
+    assert_eq!(runtime.report_github_task_progress(binding,&gateway,&completed.task,3600,credential).unwrap(),Outcome::Existing("sent".into()));
+    c.query("UPDATE task_runs SET status='completed' WHERE id=$1",&[Some(&completed.run)]).unwrap();
+    assert!(matches!(runtime.report_github_task_progress(binding,&gateway,&completed.task,3600,credential),Err(Error::Conflict)));
+    c.query("UPDATE task_runs SET status='running',task_progress=NULL,checkpoint=NULL WHERE id=$1",&[Some(&completed.run)]).unwrap();
     monitor.set_nonblocking(true).unwrap();assert!(monitor.accept().is_err());
 }

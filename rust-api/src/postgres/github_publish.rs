@@ -47,6 +47,24 @@ impl<A: Authenticate> Runtime<A> {
         credential: &Request,
         expected_status: Option<&str>,
     ) -> Result<Outcome, Error> {
+        self.publish_github_comment_guarded(
+            binding,
+            gateway,
+            message,
+            credential,
+            expected_status,
+            || Ok(()),
+        )
+    }
+    pub(super) fn publish_github_comment_guarded(
+        &self,
+        binding: &Binding<'_>,
+        gateway: &Gateway<'_>,
+        message: &Message<'_>,
+        credential: &Request,
+        expected_status: Option<&str>,
+        mut check_current: impl FnMut() -> Result<(), Error>,
+    ) -> Result<Outcome, Error> {
         let identity = self
             .authentication
             .authenticate(credential)
@@ -68,6 +86,7 @@ impl<A: Authenticate> Runtime<A> {
             binding.repository,
         )
         .map_err(|_| Error::Invalid)?;
+        check_current()?;
         let admission = github_comments::reserve_checked(
             &self.database,
             binding,
@@ -89,7 +108,8 @@ impl<A: Authenticate> Runtime<A> {
         };
         let mut gate_error = None;
         let response = client.post_issue_comment(message.number, message.body, || {
-            let check = || {
+            let mut check = || {
+                check_current()?;
                 gateway
                     .token
                     .bearer(&current()?)
