@@ -591,3 +591,18 @@ the hashed task ID, tenant/session/workspace IDs and timestamp, not email bodies
 or sender addresses. This writer queues the prompt in the task,
 as the Python inbound flow did, without separately appending a conversation
 message before the task commits.
+
+`Runtime::receive_email_reply` is the authenticated application entry point for
+normalized, user-submitted replies. It verifies the actual request credential,
+requires a signed boolean `email_verified: true` and matching sender mailbox,
+then checks session-write and task-write permissions through OPA. It binds the
+session to authoritative workspace ownership before the atomic receipt/task
+write. Keycloak authentication now retains the verified-email boolean from the
+validated token. Local mailbox spelling is case-sensitive; domains ignore case.
+Recipients must include the workspace for this entry point.
+
+This is not yet a public SendGrid webhook route. Provider ingress must verify
+its transport and map sender identity to an authorized user before submitting a
+reply; neither an email From header nor a provider service identity alone grants
+user session access. The HTTP form/MIME adapter and provider identity mapping
+remain unfinished, so the Python inbound handler is still present.

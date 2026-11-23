@@ -7150,7 +7150,7 @@ fn exercise_notification_dispatch(db: &Database, config: &codetether_api::postgr
     struct Identity;
     impl IdentityVerifier for Identity {
         fn verify(&self) -> Result<Object, AccessError> {
-            Ok(Object::from([("user_id".into(),Value::String("service".into())),("tenant_id".into(),Value::String("nt".into())),("roles".into(),Value::Array(vec![Value::String("admin".into())]))]))
+            Ok(Object::from([("email".into(),Value::String("sender@example.test".into())),("email_verified".into(),Value::Bool(true)),("user_id".into(),Value::String("service".into())),("tenant_id".into(),Value::String("nt".into())),("roles".into(),Value::Array(vec![Value::String("admin".into())]))]))
         }
     }
     impl worker_sync::IdentityVerifier for Identity {
@@ -7336,4 +7336,24 @@ fn exercise_notification_dispatch(db: &Database, config: &codetether_api::postgr
     assert_eq!(setup.query("SELECT notification_status FROM task_runs WHERE id='email-revoked'",&[]).unwrap().rows,vec![vec![Some("none".into())]]);
     let config=codetether_api::postgres::email_config::Config::load(&config_file).unwrap();
     assert!(codetether_api::postgres::notification_worker::Worker::start(Arc::downgrade(&runtime),config).is_err());
+
+    // Authenticated ingress binds the sender to the verified user before any write.
+    setup.batch("INSERT INTO workers(worker_id,name,tenant_id) VALUES ('email-worker','Email worker','nt');
+        INSERT INTO workspaces(id,name,path,tenant_id,worker_id) VALUES ('email-ws','Email workspace','/email','nt','email-worker'),('foreign-email-ws','Foreign workspace','/foreign-email','foreign',NULL);
+        INSERT INTO sessions(id,workspace_id,tenant_id) VALUES ('email-session','email-ws','nt'),('foreign-email-session','foreign-email-ws','foreign');").unwrap();
+    let routing=codetether_api::notifications::reply::Routing::new("inbound.example.test","task").unwrap();
+    let now=codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
+    let receive=|from,to|runtime.receive_email_reply(&request,codetether_api::postgres::email_inbound::Message {
+        delivery_id:"authenticated-email-one",from,to,subject:"Re: continue",text:"Please continue",
+    },&routing,&std::collections::BTreeMap::new(),&now);
+    let to="task+email-session+email-ws@inbound.example.test";
+    assert!(matches!(receive("impostor@example.test",to),Err(codetether_api::postgres::email_inbound::Error::Forbidden)));
+    assert!(matches!(receive("sender@example.test","task+foreign-email-session+foreign-email-ws@inbound.example.test"),Err(codetether_api::postgres::email_inbound::Error::Access(_))));
+    assert_eq!(setup.query("SELECT count(*)::text FROM email_delivery_receipts",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    let created=receive("sender@example.test",to).unwrap();
+    assert!(created.publication.is_err()); // The durable task survives a publication failure.
+    assert_eq!(setup.query("SELECT tenant_id,metadata->>'resume_session_id' FROM tasks WHERE id=$1",&[Some(created.task.id())]).unwrap().rows,vec![vec![Some("nt".into()),Some("email-session".into())]]);
+    assert!(matches!(receive("sender@example.test",to),Err(codetether_api::postgres::email_inbound::Error::Commit(_))));
+    allowed.store(false,Ordering::SeqCst);
+    assert!(matches!(receive("sender@example.test",to),Err(codetether_api::postgres::email_inbound::Error::Identity(_))));
 }

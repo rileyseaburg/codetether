@@ -118,6 +118,7 @@ impl KeycloakAuthentication {
                 Value::String(optional_text(claims, source, 4096)?.into()),
             );
         }
+        context.insert("email_verified".into(), Value::Bool(claims.get("email_verified") == Some(&Value::Bool(true))));
         context.insert("tenant_id".into(), self.tenant(token.realm())?);
         Ok(AuthenticatedUser { context })
     }

@@ -502,3 +502,5 @@ pub mod notification_job;
 pub mod email_config;
 
 pub mod notification_email;
+
+pub mod email_inbound;
