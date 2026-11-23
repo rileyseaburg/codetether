@@ -5755,7 +5755,7 @@ workspace. Optional fields are `agent_type`, `priority`, `model`, `model_ref`,
 `worker_personality`, and `target_agent_name`.
 
 The native contract rejects unrecognized fields, including arbitrary metadata,
-identity overrides, and the old email/template/automation enqueue arguments.
+identity overrides, and the old template/automation enqueue arguments.
 Verified tenant and user identity supply routing metadata. Workers claim the
 persisted task through the native execution lifecycle; submission does not
 independently enqueue a second legacy task run. The response contains `task_id`,
@@ -5848,7 +5848,8 @@ and arbitrary metadata fields are not part of this session-resume contract.
 
 MCP `send_to_agent` now queues through the native task-creation pipeline.
 Required fields are `agent_name`, `codebase_id`, and `message`; optional fields
-are `priority`, `model`, `model_ref`, and `worker_personality`. The exact target
+are `priority`, `model`, `model_ref`, `worker_personality`, `deadline_seconds`,
+and `notify_email`. The exact target
 name is persisted in routing metadata and returned as `target_agent_name`.
 An offline recipient can remain pending; eligibility is enforced again at worker
 claim time, rather than treating a notification as authorization. Results use
@@ -5860,8 +5861,6 @@ workspace authorization, notification delivery, and commit-outcome reporting
 are shared with `create_task`. Titles truncate message previews on Unicode
 character boundaries; the complete prompt is preserved.
 
-The remaining delivery migration gap for this former adapter is `notify_email`,
-which is rejected until notification support is connected to submission.
 Caller-supplied arbitrary metadata is also rejected.
 The old generated conversation label is not exposed as a persisted session;
 use `send_message` or `send_message_async` with an existing session for
@@ -5890,7 +5889,18 @@ the authorized task. No task is published before that combined commit succeeds.
 
 The task metadata records the generated `initial_run_id`; MCP and the legacy
 creation response expose it as `run_id`. That ID reserves a queued run and does
-not mean execution has begun. Without a deadline, the existing lazy run-creation
+not mean execution has begun. Without a deadline or notification email, the existing lazy run-creation
 behavior is retained. Invalid durations fail before storage, and an uncertain
 commit still returns the task ID for reconciliation. There is no automatic
 retry that could create duplicate task/run pairs.
+
+Task submission also accepts `notify_email` on both HTTP creation routes and
+MCP `create_task` / `send_to_agent`. The address must pass the same validation
+as native email delivery; null, empty, malformed, and non-string values fail
+before storage. An email request reserves a queued run even without a deadline.
+The run, its destination, and the task commit together; an unknown commit is
+reported with the task ID for reconciliation. The existing native notification
+worker handles eligible completion/failure messages, including expired queued
+runs, using its durable delivery receipts and retry policy. Submission itself
+does not send email. Delivery requires the notification worker and provider
+configuration.

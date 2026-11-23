@@ -30,7 +30,7 @@ pub fn create<P: Publisher>(
     }
     let mut connection = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
-    let task = create_in_transaction(&mut connection, workspace, prepared, id, now)?;
+    let task = create_inner(&mut connection, workspace, prepared, id, now, true)?;
     command(&mut connection, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     drop(connection);
     Ok(Created {
@@ -46,6 +46,17 @@ pub(super) fn create_in_transaction(
     prepared: &Prepared,
     id: &str,
     now: &Timestamp,
+) -> Result<AgentTask, Error> {
+    create_inner(connection, workspace, prepared, id, now, false)
+}
+
+fn create_inner(
+    connection: &mut Session,
+    workspace: &WorkspaceBinding,
+    prepared: &Prepared,
+    id: &str,
+    now: &Timestamp,
+    reserve_email_run: bool,
 ) -> Result<AgentTask, Error> {
     if !workspace.may_write() {
         return Err(Error::Forbidden);
@@ -94,9 +105,14 @@ pub(super) fn create_in_transaction(
         return Err(Error::Forbidden);
     }
     let deadline = deadline_seconds(metadata)?;
+    let email = if reserve_email_run {
+        notification_email(metadata)?
+    } else {
+        None
+    };
     let mut stored_metadata = metadata.clone();
     stored_metadata.remove("initial_run_id");
-    let run_id = if deadline.is_some() {
+    let run_id = if deadline.is_some() || email.is_some() {
         let id = crate::ids::Uuid::generate()
             .map_err(|_| Error::Unavailable)?
             .hyphenated();
@@ -137,16 +153,18 @@ pub(super) fn create_in_transaction(
         ],
     )?
     .ok_or(Error::Conflict)?;
-    if let (Some(run_id), Some(seconds)) = (run_id, deadline) {
+    if let Some(run_id) = run_id {
+        let seconds = deadline.map(|value| value.to_string());
         one(
             connection,
-            include_str!("../../sql/create_deadline_run.sql"),
+            include_str!("../../sql/create_submission_run.sql"),
             &[
                 Some(&run_id),
                 Some(id),
                 Some(workspace.tenant_id()),
                 Some(&timestamp),
-                Some(&seconds.to_string()),
+                seconds.as_deref(),
+                email,
             ],
         )?
         .ok_or(Error::Unavailable)?;
@@ -169,9 +187,46 @@ pub(super) fn deadline_seconds(metadata: &Object) -> Result<Option<u32>, Error> 
         _ => Err(Error::Invalid),
     }
 }
+pub(super) fn notification_email(metadata: &Object) -> Result<Option<&str>, Error> {
+    match metadata.get("notify_email") {
+        None => Ok(None),
+        Some(Value::String(email)) => {
+            crate::notifications::email::address(email).map_err(|_| Error::Invalid)?;
+            Ok(Some(email))
+        }
+        _ => Err(Error::Invalid),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn submission_email_uses_delivery_validation() {
+        assert_eq!(notification_email(&Object::new()), Ok(None));
+        let valid = Object::from([(
+            "notify_email".into(),
+            Value::String("user+tag@example.test".into()),
+        )]);
+        assert_eq!(
+            notification_email(&valid),
+            Ok(Some("user+tag@example.test"))
+        );
+        for raw in [
+            r#""""#,
+            r#""missing-at""#,
+            r#""bad\r\naddress@example.test""#,
+            "null",
+            "17",
+            "true",
+        ] {
+            let value = json::parse(raw).unwrap();
+            assert_eq!(
+                notification_email(&Object::from([("notify_email".into(), value)])),
+                Err(Error::Invalid)
+            );
+        }
+    }
     #[test]
     fn deadlines_are_bounded_integral_durations() {
         assert_eq!(deadline_seconds(&Object::new()), Ok(None));

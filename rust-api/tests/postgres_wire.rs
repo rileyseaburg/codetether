@@ -2804,7 +2804,7 @@ fn exercise_conversation_runtime(
     assert_eq!(calls.load(Ordering::SeqCst), 15);
     {
         use codetether_api::json::{self,Value};
-        let args=r#"{"codebase_id":"w1","agent_name":"offline-named-recipient","message":"Named task body","priority":4,"deadline_seconds":60}"#;
+        let args=r#"{"codebase_id":"w1","agent_name":"offline-named-recipient","message":"Named task body","priority":4,"deadline_seconds":60,"notify_email":"submission@example.test"}"#;
         assert_eq!(mcp("tools/call",Some("send_to_agent"),args,false,false).status,401);
         assert_eq!(mcp("tools/call",Some("send_to_agent"),r#"{"codebase_id":"w2","agent_name":"offline-named-recipient","message":"Private"}"#,true,false).status,403);
         assert_eq!(mcp("tools/call",Some("send_to_agent"),r#"{"codebase_id":"w1","message":"Missing recipient"}"#,true,false).status,400);
@@ -2825,11 +2825,39 @@ fn exercise_conversation_runtime(
         c.query("UPDATE task_runs SET deadline_at=created_at WHERE task_id=$1",&[Some(id)]).unwrap();
         assert_eq!(client.post_json("/v1/agent/tasks/stuck/recover",b"").unwrap().status,200);
         assert_eq!(c.query("SELECT t.status,r.status FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(id)]).unwrap().rows,vec![vec![Some("failed".into()),Some("failed".into())]]);
+        {
+            use codetether_api::{postgres::{notifications::{self,Channel,Outcome},usage::Config},timestamp::Timestamp};
+            let config=Config { password:db.password(),endpoint:db.endpoint(),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5) };
+            let now=Timestamp::from_value(&Value::String("2030-01-01T00:00:00Z".into())).unwrap();
+            assert!(notifications::claim(&config,"t2",run_id,Channel::Email,&now).is_err());
+            let receipt=notifications::claim(&config,"t1",run_id,Channel::Email,&now).unwrap().expect("expired submission email eligible");
+            assert_eq!(receipt.destination(),"submission@example.test");
+            notifications::finish(&config,&receipt,Outcome::Sent,&now).unwrap();
+            assert!(notifications::claim(&config,"t1",run_id,Channel::Email,&now).unwrap().is_none());
+        }
         c.query("DELETE FROM task_runs WHERE task_id=$1",&[Some(id)]).unwrap();
         c.query("DELETE FROM tasks WHERE id=$1",&[Some(id)]).unwrap();
         for deadline in ["0","-1","604801","1.5","null"] {
             let bad=format!(r#"{{"codebase_id":"w1","agent_name":"offline-named-recipient","message":"Bad deadline","deadline_seconds":{deadline}}}"#);
             assert_eq!(mcp("tools/call",Some("send_to_agent"),&bad,true,false).status,400);
+        }
+        for email in [r#""""#,r#""missing-at""#,r#""two@example.test,other@example.test""#,r#""bad\r\naddress@example.test""#,"null","42"] {
+            let bad=format!(r#"{{"codebase_id":"w1","agent_name":"offline-named-recipient","message":"Bad email","notify_email":{email}}}"#);
+            assert_eq!(mcp("tools/call",Some("send_to_agent"),&bad,true,false).status,400);
+        }
+        for (method,args) in [
+            ("create_task",r#"{"codebase_id":"w1","title":"Email-only submission","notify_email":"only@example.test"}"#),
+            ("send_to_agent",r#"{"codebase_id":"w1","agent_name":"offline-named-recipient","message":"Email-only submission","notify_email":"only@example.test"}"#)
+        ] {
+            let sent=mcp("tools/call",Some(method),args,true,false);assert_eq!(sent.status,200);
+            let Value::Object(envelope)=json::parse(std::str::from_utf8(&sent.body).unwrap()).unwrap() else{panic!()};
+            let Value::Object(result)=&envelope["result"] else{panic!()};assert_eq!(result["isError"],Value::Bool(false));
+            let Value::Object(body)=&result["structuredContent"] else{panic!()};
+            let Value::String(id)=&body["task_id"] else{panic!()};
+            let Value::String(run)=&body["run_id"] else{panic!()};
+            assert_eq!(c.query("SELECT id,notify_email,deadline_at::text,status FROM task_runs WHERE task_id=$1",&[Some(id)]).unwrap().rows,vec![vec![Some(run.clone()),Some("only@example.test".into()),None,Some("queued".into())]]);
+            c.query("DELETE FROM task_runs WHERE task_id=$1",&[Some(id)]).unwrap();
+            c.query("DELETE FROM tasks WHERE id=$1",&[Some(id)]).unwrap();
         }
         let before=c.query("SELECT count(*)::text FROM task_runs",&[]).unwrap().rows;
         c.batch("CREATE FUNCTION fail_deadline_submission() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER fail_deadline_submission AFTER INSERT ON task_runs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION fail_deadline_submission()").unwrap();

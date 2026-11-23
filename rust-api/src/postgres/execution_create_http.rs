@@ -60,6 +60,7 @@ pub(super) fn prepare(
             "target_agent_name",
             "worker_personality",
             "deadline_seconds",
+            "notify_email",
         ]
         .contains(&key.as_str())
     }) {
@@ -86,6 +87,11 @@ pub(super) fn prepare(
         let candidate = Object::from([("deadline_seconds".into(), value.clone())]);
         super::execution_create::deadline_seconds(&candidate).map_err(|_| ())?;
         metadata.insert("deadline_seconds".into(), value.clone());
+    }
+    if let Some(value) = body.get("notify_email") {
+        let candidate = Object::from([("notify_email".into(), value.clone())]);
+        super::execution_create::notification_email(&candidate).map_err(|_| ())?;
+        metadata.insert("notify_email".into(), value.clone());
     }
     for key in ["tenant_id", "user_id"] {
         if let Some(value) = user.get(key) {

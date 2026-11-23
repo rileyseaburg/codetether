@@ -8,7 +8,7 @@ use crate::{
     timestamp::Timestamp,
 };
 pub fn definition() -> Value {
-    json::parse(r#"{"name":"create_task","description":"Queue a task in an explicitly selected workspace. Workers claim the durable task and create execution runs. Returns task_id for polling; do not retry an unknown commit without reconciling that ID.","inputSchema":{"type":"object","properties":{"codebase_id":{"type":"string","minLength":1,"maxLength":1024},"title":{"type":"string","minLength":1,"maxLength":1024},"description":{"type":"string","maxLength":524288},"agent_type":{"type":"string","minLength":1,"maxLength":256},"priority":{"type":"integer"},"deadline_seconds":{"type":"integer","minimum":1,"maximum":604800},"model":{"type":"string"},"model_ref":{"type":"string"},"worker_personality":{"type":"string"},"target_agent_name":{"type":"string"}},"required":["codebase_id","title"],"additionalProperties":false}}"#).expect("static task schema")
+    json::parse(r#"{"name":"create_task","description":"Queue a task in an explicitly selected workspace. Workers claim the durable task and create execution runs. Returns task_id for polling; do not retry an unknown commit without reconciling that ID.","inputSchema":{"type":"object","properties":{"codebase_id":{"type":"string","minLength":1,"maxLength":1024},"title":{"type":"string","minLength":1,"maxLength":1024},"description":{"type":"string","maxLength":524288},"agent_type":{"type":"string","minLength":1,"maxLength":256},"priority":{"type":"integer"},"notify_email":{"type":"string","format":"email","maxLength":254},"deadline_seconds":{"type":"integer","minimum":1,"maximum":604800},"model":{"type":"string"},"model_ref":{"type":"string"},"worker_personality":{"type":"string"},"target_agent_name":{"type":"string"}},"required":["codebase_id","title"],"additionalProperties":false}}"#).expect("static task schema")
 }
 pub(super) fn normalize(args: &Object) -> Result<Object, ()> {
     if args.keys().any(|key| {
@@ -20,6 +20,7 @@ pub(super) fn normalize(args: &Object) -> Result<Object, ()> {
                 | "agent_type"
                 | "priority"
                 | "deadline_seconds"
+                | "notify_email"
                 | "model"
                 | "model_ref"
                 | "worker_personality"
@@ -136,13 +137,7 @@ mod tests {
         let mut missing = base.clone();
         missing.remove("codebase_id");
         assert!(normalize(&missing).is_err());
-        for key in [
-            "tenant_id",
-            "_user_id",
-            "metadata",
-            "workspace_id",
-            "notify_email",
-        ] {
+        for key in ["tenant_id", "_user_id", "metadata", "workspace_id"] {
             let mut forged = base.clone();
             forged.insert(key.into(), Value::String("forged".into()));
             assert!(normalize(&forged).is_err());
