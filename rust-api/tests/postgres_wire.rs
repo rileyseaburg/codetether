@@ -13783,3 +13783,46 @@ fn forgejo_review_delivery_recovers_without_reposting() {
     assert_eq!(forgejo_review_delivery::deliver(&config,&own,"synthetic",|_|Ok(())).unwrap(),92);
 
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; immutable review snapshots"]
+fn forgejo_review_snapshots_are_atomic_scoped_and_complete() {
+    use codetether_api::{postgres::{forgejo_review_snapshot::{self as snapshots,Scope,Snapshot},usage,execution_claim::Error},forgejo::review_evidence,json::{Value,Object}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('snapshot-tenant','snapshots');
+        INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES('owner','snapshot-tenant','T','P','working','{"source":"forgejo-review-owner","review_owner":true,"repo":"owner/repo","pr_number":9,"pr_head_sha":"1234567890123456789012345678901234567890"}');"#).unwrap();
+    let scope=Scope{tenant:"snapshot-tenant",owner:"owner",repository:"owner/repo",number:9,head:"1234567890123456789012345678901234567890"};
+    let data="+安全 café\n".repeat(100000);
+    assert!(data.len()>1024*1024);
+    let snapshot=Snapshot{context:Object::from([
+        ("repo".into(),Value::String(scope.repository.into())),("pr".into(),9u64.into()),("head".into(),Value::String(scope.head.into())),
+        ("complete_diff_bytes".into(),(data.len() as u64).into()),("complete_diff_sha256".into(),Value::String(review_evidence::digest(data.as_bytes()))),
+    ]),chunks:review_evidence::split_diff(data.as_bytes()).unwrap()};
+    assert!(snapshots::load(&config,&scope,|_|Ok(())).unwrap().is_none());
+    let calls=std::cell::Cell::new(0);
+    assert!(matches!(snapshots::save(&config,&scope,&snapshot,|_|{let n=calls.get();calls.set(n+1);if n==0 {Ok(())}else{Err(Error::Forbidden)}}),Err(Error::Forbidden)));
+    assert!(snapshots::load(&config,&scope,|_|Ok(())).unwrap().is_none());
+    let results=std::thread::scope(|threads|{
+        let a=threads.spawn(||snapshots::save(&config,&scope,&snapshot,|_|Ok(())).unwrap());
+        let b=threads.spawn(||snapshots::save(&config,&scope,&snapshot,|_|Ok(())).unwrap());
+        [a.join().unwrap(),b.join().unwrap()]
+    });
+    assert_eq!(results.iter().filter(|v|**v).count(),1);
+    let loaded=snapshots::load(&config,&scope,|_|Ok(())).unwrap().unwrap();
+    assert_eq!(loaded.context,snapshot.context);
+    assert_eq!(loaded.chunks.iter().map(|c|c.text.as_str()).collect::<String>(),data);
+    let foreign=Scope{tenant:"foreign",..scope};
+    assert!(matches!(snapshots::load(&config,&foreign,|_|Ok(())),Err(Error::Forbidden)));
+    let mut altered=loaded;
+    altered.context.insert("title".into(),Value::String("different capture".into()));
+    assert!(matches!(snapshots::save(&config,&scope,&altered,|_|Ok(())),Err(Error::Conflict)));
+    altered.chunks[0].text.push_str("tampered");
+    assert!(matches!(snapshots::save(&config,&scope,&altered,|_|Ok(())),Err(Error::Invalid)));
+    c.batch("UPDATE forgejo_review_snapshots SET chunks=jsonb_set(chunks,'{0,sha256}','\"wrong\"') WHERE owner_task_id='owner'").unwrap();
+    assert!(matches!(snapshots::load(&config,&scope,|_|Ok(())),Err(Error::Invalid)));
+    c.batch("DELETE FROM forgejo_review_snapshots; UPDATE tasks SET status='cancelled' WHERE id='owner'").unwrap();
+    assert!(matches!(snapshots::save(&config,&scope,&snapshot,|_|Ok(())),Err(Error::Conflict)));
+}

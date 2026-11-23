@@ -3773,3 +3773,14 @@ review-owner fields, including complete diff hash/size and CI evidence.
 This uses Forgejo's existing
 [combined-status handler](https://codeberg.org/forgejo/forgejo/src/branch/forgejo/routers/api/v1/repo/status.go);
 no new wire protocol is introduced.
+
+Native review snapshots now use the existing `forgejo_review_snapshots` format
+with an explicit tenant binding added by migration 086. Existing rows inherit
+their owner task's tenant; unbound rows cannot be read through the native path.
+Save/load lock and authorize the current owner and verify repository, PR number,
+head, sequential chunk indices, byte counts, every chunk hash, and the complete
+diff hash. Each chunk is transferred separately within one transaction, so a
+20 MB snapshot does not require increasing the PostgreSQL value limit. Repeated
+saves must match the immutable context and chunks exactly. A cancelled owner
+cannot create a new snapshot. CI refresh belongs in current owner metadata, not
+in the immutable snapshot. Review-owner activities still need to use this path.

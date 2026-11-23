@@ -762,3 +762,5 @@ pub mod forgejo_review_runtime;
 pub mod forgejo_active_task;
 
 pub mod forgejo_review_delivery;
+
+pub mod forgejo_review_snapshot;
