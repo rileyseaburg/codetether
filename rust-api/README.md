@@ -3396,5 +3396,22 @@ one transaction. A lost final commit acknowledgement remains an unknown outcome
 that a subsequent call can inspect. Persistent volumes are never deleted.
 
 The executor is an internal building block, not a running scheduler or public
-endpoint. Direct interactive execution and legacy Python callers still need
-coordination before automatic cleanup is enabled.
+endpoint. Native resume coordination is described below. Direct agent clients and legacy
+Python callers still need coordination before automatic cleanup is enabled.
+
+Migration 075 adds durable `interactive_session_operations`. The native
+`ResumeEndpoint` authorizes and validates each request, then locks the workspace,
+checks for unfinished cleanup, and records active execution before starting a
+local process, sending a prompt, or creating a remote resume task. Workspace
+follow-up messages use the same endpoint. Cleanup admission and its executor
+reject any active or uncertain interactive operation in that workspace.
+
+Successful endpoint responses mark the operation completed. Error responses or
+a lost completion write preserve uncertainty; a crashed API leaves an active
+record. Neither state expires automatically, since the agent may still be
+executing. This deliberately favors retaining a worker over deleting it while
+execution is unconfirmed. A reconciliation mechanism is still required for
+these records. Malformed requests rejected during initial validation never
+create an operation. This coordination covers the native resume HTTP path;
+legacy Python and direct agent clients remain outside it, so automatic GC
+cutover is still unfinished.

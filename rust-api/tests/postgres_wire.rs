@@ -931,6 +931,10 @@ fn exercise_runtime_authentication(tcp: bool, scram: bool) {
             trailers: vec![],
             body: br#"{"prompt":"Autostart and continue"}"#.to_vec(),
         };
+        setup.batch("INSERT INTO knative_cleanup_operations(tenant_id,workspace_id,session_id,operation_key,namespace,service_uid,trigger_uid) VALUES('t1','w1','s1','interactive-block','workers','service-uid','trigger-uid')").unwrap();
+        assert_eq!(endpoint.handle(&request,&now).unwrap().status,409);
+        assert_eq!(setup.query("SELECT count(*)::text FROM interactive_session_operations WHERE workspace_id='w1'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+        setup.batch("DELETE FROM knative_cleanup_operations WHERE operation_key='interactive-block'").unwrap();
         assert_eq!(endpoint.handle(&request, &now).unwrap().status, 200);
         let before = setup.query("SELECT agent_port::text, agent_generation::text, session_id FROM workspaces WHERE id='w1'", &[]).unwrap().rows;
         assert_eq!(before[0][0], Some(port.to_string()));
@@ -12914,6 +12918,11 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
  c.batch("UPDATE sessions SET last_activity_at='2000-01-01' WHERE id='gc-session'").unwrap();
  let mut calls=0;assert!(matches!(gc::admit(&runtime.database,plan(),||{calls+=1;calls==1}),Err(Error::Forbidden)));
  assert_eq!(c.query("SELECT count(*)::text FROM knative_cleanup_operations WHERE workspace_id='gc-workspace'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+ c.batch("INSERT INTO interactive_session_operations(id,tenant_id,workspace_id,session_id) VALUES('gc-interactive','t1','gc-workspace','gc-session')").unwrap();
+ assert!(matches!(gc::admit(&runtime.database,plan(),||true),Err(Error::Conflict)));
+ c.batch("UPDATE interactive_session_operations SET status='uncertain' WHERE id='gc-interactive'").unwrap();
+ assert!(matches!(gc::admit(&runtime.database,plan(),||true),Err(Error::Conflict)));
+ c.batch("UPDATE interactive_session_operations SET status='completed' WHERE id='gc-interactive'").unwrap();
  let first=gc::admit(&runtime.database,plan(),||true).unwrap();assert_eq!(first["phase"],Value::String("admitted".into()));
  assert_eq!(gc::admit(&runtime.database,plan(),||true).unwrap()["service_uid"],Value::String("service-uid".into()));
  let mut changed=plan();changed.service_uid="replacement";assert!(matches!(gc::admit(&runtime.database,changed,||true),Err(Error::Conflict)));
@@ -12957,5 +12966,5 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
  assert_eq!(attempt(false,vec![("GET",404,missing(false))]).unwrap(),Outcome::Completed);
  assert_eq!(c.query("SELECT worker_status,knative_service_name FROM sessions WHERE id='gc-session'",&[]).unwrap().rows,vec![vec![Some("terminated".into()),None]]);
  assert_eq!(gc::admit(&runtime.database,plan(),||true).unwrap()["uncertain"],Value::Bool(false));
- c.batch("DELETE FROM knative_cleanup_operations WHERE workspace_id='gc-workspace'; DELETE FROM agent_trigger_operations WHERE task_id='gc-task'; DELETE FROM workspaces WHERE id='gc-workspace'; DELETE FROM users WHERE id='gc-user'").unwrap();
+ c.batch("DELETE FROM interactive_session_operations WHERE id='gc-interactive'; DELETE FROM knative_cleanup_operations WHERE workspace_id='gc-workspace'; DELETE FROM agent_trigger_operations WHERE task_id='gc-task'; DELETE FROM workspaces WHERE id='gc-workspace'; DELETE FROM users WHERE id='gc-user'").unwrap();
 }

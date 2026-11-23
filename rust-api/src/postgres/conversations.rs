@@ -453,3 +453,5 @@ impl crate::protocol::v1::submission::Database for Database {
         self.commit_ids(crate::protocol::v1::submission::SQL, parameters, 9, 0, "INSERT ")
     }
 }
+
+mod interactive;

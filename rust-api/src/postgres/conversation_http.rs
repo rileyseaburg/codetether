@@ -145,7 +145,30 @@ pub struct ResumeEndpoint<'a, I> {
     pub local_runtime: Option<&'a super::agent_runtime::Runtime>,
 }
 impl<I: IdentityVerifier> ResumeEndpoint<'_, I> {
-    pub fn handle(
+    pub fn handle(&mut self, request: &Request, now: &crate::timestamp::Timestamp) -> Option<Response> {
+        use crate::conversations::resume_request;
+        let route=resume_request::route(request.path())?;
+        let workspace=match access::authorize_workspace(&route.workspace,self.identity,self.reads,self.opa,self.roles) {Ok(w)=>w,Err(e)=>return Some(failure(e))};
+        let session=match workspace.bind_session(&route.session,self.reads) {Ok(s)=>s,Err(e)=>return Some(failure(e))};
+        if let Err(rejected)=resume_request::validate(request,&session) {
+            let mut response=detail(rejected.status,rejected.code);
+            if let Some(method)=rejected.allow {response.headers.push(("Allow".into(),method.into()));}
+            return Some(response);
+        }
+        let operation=match self.reads.begin_interactive(&session) {
+            Ok(id)=>id,
+            Err(super::execution_claim::Error::Conflict)=>return Some(detail(409,"workspace_cleanup_in_progress")),
+            Err(super::execution_claim::Error::Forbidden)=>return Some(detail(403,"forbidden")),
+            Err(_)=>return Some(detail(503,"interactive_admission_unavailable")),
+        };
+        let response=self.handle_inner(request,now);
+        let completed=response.as_ref().is_some_and(|r|(200..300).contains(&r.status));
+        if self.reads.finish_interactive(&operation,completed).is_err() {
+            return Some(detail(503,"interactive_outcome_unknown"));
+        }
+        response
+    }
+    fn handle_inner(
         &mut self,
         request: &Request,
         now: &crate::timestamp::Timestamp,
