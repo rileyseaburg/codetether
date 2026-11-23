@@ -5,14 +5,14 @@ Provides endpoints for subscription billing, customer management, and usage trac
 - Setup Stripe customers for tenants
 - Create checkout and billing portal sessions
 - Manage subscriptions (view, cancel, change)
-- Track usage metrics and invoices
+- Usage and invoice reads have moved to rust-api
 """
 
 import logging
 from datetime import datetime
-from typing import List, Optional
+from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .billing_service import (
@@ -112,32 +112,6 @@ class ChangeSubscriptionRequest(BaseModel):
     new_plan: str = Field(
         ..., description='New plan to switch to (free, pro, enterprise)'
     )
-
-
-class InvoiceResponse(BaseModel):
-    """Response model for invoice."""
-
-    id: str = Field(..., description='Invoice ID')
-    number: Optional[str] = Field(None, description='Invoice number')
-    status: str = Field(
-        ..., description='Status (draft, open, paid, void, uncollectible)'
-    )
-    amount_due: int = Field(..., description='Amount due in cents')
-    amount_paid: int = Field(..., description='Amount paid in cents')
-    currency: str = Field(..., description='Currency code')
-    created: datetime = Field(..., description='Invoice creation date')
-    period_start: datetime = Field(..., description='Billing period start')
-    period_end: datetime = Field(..., description='Billing period end')
-    pdf_url: Optional[str] = Field(None, description='URL to download PDF')
-    hosted_invoice_url: Optional[str] = Field(
-        None, description='URL to view invoice online'
-    )
-
-
-class InvoiceListResponse(BaseModel):
-    """Response model for invoice listing."""
-
-    invoices: List[InvoiceResponse]
 
 
 # ========================================
@@ -494,67 +468,3 @@ async def change_subscription(
     except BillingServiceError as e:
         logger.error(f'Failed to change subscription: {e}')
         raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.get('/invoices', response_model=InvoiceListResponse)
-async def get_invoices(
-    limit: int = Query(default=10, ge=1, le=100, description='Max invoices'),
-    user: UserSession = Depends(require_auth),
-    billing: BillingService = Depends(get_billing_service),
-):
-    """
-    Get invoices for the tenant.
-    """
-    tenant_id = getattr(user, 'tenant_id', None)
-    if not tenant_id:
-        raise HTTPException(
-            status_code=400, detail='No tenant associated with this user'
-        )
-
-    tenant = await get_tenant_by_id(tenant_id)
-    if not tenant:
-        raise HTTPException(status_code=404, detail='Tenant not found')
-
-    customer_id = tenant.get('stripe_customer_id')
-    if not customer_id:
-        # No billing set up, return empty list
-        return InvoiceListResponse(invoices=[])
-
-    try:
-        # Fetch invoices from Stripe
-        import stripe
-
-        await billing._ensure_initialized()
-        invoices_response = stripe.Invoice.list(
-            customer=customer_id,
-            limit=limit,
-        )
-
-        invoices = []
-        for inv in invoices_response.data:
-            invoices.append(
-                InvoiceResponse(
-                    id=inv.id,
-                    number=inv.number,
-                    status=inv.status,
-                    amount_due=inv.amount_due,
-                    amount_paid=inv.amount_paid,
-                    currency=inv.currency,
-                    created=datetime.fromtimestamp(inv.created),
-                    period_start=datetime.fromtimestamp(inv.period_start),
-                    period_end=datetime.fromtimestamp(inv.period_end),
-                    pdf_url=inv.invoice_pdf,
-                    hosted_invoice_url=inv.hosted_invoice_url,
-                )
-            )
-
-        return InvoiceListResponse(invoices=invoices)
-
-    except CustomerNotFoundError:
-        return InvoiceListResponse(invoices=[])
-    except BillingServiceError as e:
-        logger.error(f'Failed to get invoices: {e}')
-        raise HTTPException(status_code=500, detail=str(e))
-    except Exception as e:
-        logger.error(f'Failed to get invoices: {e}')
-        return InvoiceListResponse(invoices=[])

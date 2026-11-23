@@ -2149,3 +2149,20 @@ legacy zero/null defaults and `datetime.isoformat()`-compatible UTC timestamps.
 This read-only route needs PostgreSQL and OPA, but no Stripe gateway or billing
 worker enable flag. Responses disable caching. The separate tenant billing API
 remains in Python.
+
+`GET /v1/billing/invoices` now runs in Rust; the Python invoice route and models
+are removed. Set `CODETETHER_TENANT_BILLING_ENABLED=true` with the explicit
+`CODETETHER_STRIPE_GATEWAY_ADDR` and `CODETETHER_STRIPE_GATEWAY_TOKEN` to enable
+remote tenant billing reads. The current flag enables invoice listing; remaining
+tenant subscription/setup mutations still reside in Python.
+
+Invoice listing requires `billing:read`, derives the customer from the verified
+tenant, and sends Stripe's standard customer-filtered
+[invoice list request](https://docs.stripe.com/api/invoices/list). It preserves
+`limit` (default 10, range 1–100), the `invoices` wrapper, legacy field names, and
+naive UTC timestamp strings. An unlinked tenant returns an empty list. Returned
+invoice customer IDs, object types, counts, and duplicate IDs are checked before
+publication. Live authorization and the tenant's customer link are checked again
+after the network read. A replaced link returns 409. Upstream errors and malformed
+responses return 503 rather than presenting an empty invoice history. Responses
+are not cached. No live Stripe account was used for the integration fixtures.

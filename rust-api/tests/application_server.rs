@@ -61,7 +61,7 @@ fn runtime(calls: Arc<AtomicUsize>, dropped: Arc<AtomicBool>) -> Runtime<Authent
         opa: Opa::new("127.0.0.1:1".parse().unwrap()).unwrap(),
         roles: Default::default(),
         loops: Default::default(),
-        billing_portal:None,execution_publisher: Arc::new(|_: &codetether_api::execution::AgentTask| Err(())),
+        tenant_billing:None,billing_portal:None,execution_publisher: Arc::new(|_: &codetether_api::execution::AgentTask| Err(())),
         mcp: None,
         workers: codetether_api::workers::ConnectedRegistry::new(3, 8).unwrap(),
         routing: Default::default(),

@@ -2267,7 +2267,7 @@ fn exercise_conversation_runtime(
     let events = published.clone();
     let mut runtime = Runtime {
         loops: Default::default(),
-        billing_portal:None,execution_publisher: Arc::new(move |task: &codetether_api::execution::AgentTask| {
+        tenant_billing:None,billing_portal:None,execution_publisher: Arc::new(move |task: &codetether_api::execution::AgentTask| {
             events.lock().unwrap().push(task.clone());
             Err(())
         }),
@@ -2329,6 +2329,7 @@ fn exercise_conversation_runtime(
     exercise_billing_portal(db, &runtime, now);
     exercise_billing_checkout(db, &runtime, now);
     exercise_user_billing_status(db, &runtime);
+    exercise_tenant_invoices(db, &runtime);
     {
         let request=codetether_api::http::Request{method:"POST".into(),target:codetether_api::postgres::billing_portal_http::PATH.into(),headers:vec![],trailers:vec![],body:br#"{"return_url":"https://app.example/account"}"#.to_vec()};
         assert_eq!(runtime.handle(&request,now).unwrap().status,401);
@@ -6582,7 +6583,7 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
     assert!(matches!(unavailable.authenticate(&duplicate),Err(AccessError::Unauthenticated)));
     let runtime=Runtime {
         authentication:auth,database:config,opa:Opa::new("127.0.0.1:1".parse().unwrap()).unwrap(),roles:Default::default(),loops:Default::default(),
-        billing_portal:None,execution_publisher:Arc::new(|_:&codetether_api::execution::AgentTask|Err(())),mcp:None,
+        tenant_billing:None,billing_portal:None,execution_publisher:Arc::new(|_:&codetether_api::execution::AgentTask|Err(())),mcp:None,
         workers:codetether_api::workers::ConnectedRegistry::new(3,8).unwrap(),routing:Default::default(),local_bearer:None,local_runtime:None,
     };
     let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -7568,7 +7569,7 @@ fn exercise_notification_dispatch(db: &Database, config: &codetether_api::postgr
     let allowed=Arc::new(AtomicBool::new(true));
     let runtime=Runtime {
         authentication:Auth(allowed.clone()), database:config.clone(), opa, roles:Default::default(), loops:Default::default(),
-        billing_portal:None,execution_publisher:Arc::new(|_: &codetether_api::execution::AgentTask|Err(())), mcp:None,
+        tenant_billing:None,billing_portal:None,execution_publisher:Arc::new(|_: &codetether_api::execution::AgentTask|Err(())), mcp:None,
         workers:codetether_api::workers::ConnectedRegistry::new(3,8).unwrap(), routing:Default::default(),local_bearer:None,local_runtime:None,
     };
     let mut setup=db.connect();
@@ -9320,7 +9321,7 @@ fn exercise_funnel_state<A: codetether_api::postgres::conversation_runtime::Auth
     use codetether_api::postgres::{conversation_runtime::Runtime,funnel_worker::Options};
     struct Live(Arc<AtomicBool>);
     impl IdentityVerifier for Live {fn verify(&self)->Result<Object,AccessError>{let role=if self.0.load(Ordering::SeqCst){"admin"}else{"viewer"};let Value::Object(v)=json::parse(&format!(r#"{{"user_id":"snapshot-service","tenant_id":"t1","roles":["{role}"],"auth_source":"keycloak","scopes":[]}}"#)).unwrap()else{panic!()};Ok(v)}}
-    let mut worker_runtime=Runtime{billing_portal:None,execution_publisher:runtime.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:runtime.database.clone(),opa:runtime.opa.clone(),roles:runtime.roles.clone(),workers:runtime.workers.clone(),routing:runtime.routing.clone(),local_bearer:None,local_runtime:None};
+    let mut worker_runtime=Runtime{tenant_billing:None,billing_portal:None,execution_publisher:runtime.execution_publisher.clone(),loops:Default::default(),mcp:None,authentication:(),database:runtime.database.clone(),opa:runtime.opa.clone(),roles:runtime.roles.clone(),workers:runtime.workers.clone(),routing:runtime.routing.clone(),local_bearer:None,local_runtime:None};
     let live=Arc::new(AtomicBool::new(true));let identity=Arc::new(Live(live.clone()));
     let report=||Report::parse(br#"{"funnelBrain":{},"adBrain":{}}"#);
     let options=||Options{interval:Duration::from_secs(3600),initial_delay:Duration::ZERO};
@@ -10584,4 +10585,32 @@ fn exercise_user_billing_status<A>(db:&Database,runtime:&codetether_api::postgre
     let response=run(&req,&Identity("t1","keycloak",""));assert_eq!(response.status,200);
     assert_eq!(json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap(),json::parse(r#"{"tier":"free","tier_name":"Free","stripe_subscription_status":null,"current_period_end":null,"tasks_used":0,"tasks_limit":10,"concurrency_limit":1,"max_runtime_seconds":600}"#).unwrap());
     c.batch("DELETE FROM users WHERE id='billing-status-user'").unwrap();
+}
+
+fn exercise_tenant_invoices<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+    use codetether_api::{json::{self,Object,Value},http::{self,client::LocalClient},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{tenant_invoices::{handle,PATH},loop_http::Services}};
+    use std::io::{BufReader,Write};
+    struct Identity(&'static str);
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{let Value::Object(mut o)=json::parse(r#"{"user_id":"invoice-reader","tenant_id":"invoice-native","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap() else{panic!()};o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)}}
+    let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name,stripe_customer_id) VALUES ('invoice-native','invoice-native','cus_invoice')").unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(5)).unwrap().with_bearer("test-gateway").unwrap();
+    let mut req=http::Request{method:"GET".into(),target:PATH.into(),headers:vec![],trailers:vec![],body:vec![]};
+    let run=|req:&http::Request,role|handle(req,&Identity(role),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},Some(&client));
+    assert_eq!(run(&req,"viewer").status,403);
+    req.target=format!("{PATH}?limit=101");assert_eq!(run(&req,"admin").status,422);req.target=PATH.into();
+    std::thread::scope(|scope|{
+        let gateway=scope.spawn(||{
+            for index in 0..3 {
+                let (mut socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();let request=http::read_request(&mut BufReader::new(&mut socket)).unwrap();assert_eq!(request.target,"/v1/invoices?customer=cus_invoice&limit=10");
+                if index==2{let mut c=db.connect();c.batch("UPDATE tenants SET stripe_customer_id='cus_replaced' WHERE id='invoice-native'").unwrap();}
+                let customer=if index==1{"cus_foreign"}else{"cus_invoice"};
+                let body=format!(r#"{{"object":"list","data":[{{"id":"in_one","object":"invoice","customer":"{customer}","status":"paid","amount_due":2900,"amount_paid":2900,"currency":"usd","created":0,"period_start":0,"period_end":86400,"number":null,"invoice_pdf":null,"hosted_invoice_url":null}}]}}"#);
+                write!(socket,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        let response=run(&req,"admin");assert_eq!(response.status,200);let value=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap();assert!(json::encode(&value).contains("1970-01-02T00:00:00"));assert!(!json::encode(&value).contains("cus_invoice"));
+        assert_eq!(run(&req,"admin").status,503);assert_eq!(run(&req,"admin").status,409);gateway.join().unwrap();
+    });
+    c.batch("UPDATE tenants SET stripe_customer_id=NULL WHERE id='invoice-native'").unwrap();assert_eq!(run(&req,"admin").body,br#"{"invoices":[]}"#);
+    c.batch("DELETE FROM tenants WHERE id='invoice-native'").unwrap();
 }

@@ -32,6 +32,7 @@ struct FunnelSnapshots {
 }
 
 pub struct Application {
+    tenant_billing: Option<codetether_api::http::client::LocalClient>,
     billing_portal: Option<codetether_api::postgres::billing_portal_http::Config>,
     billing: Option<Billing>,
     funnel: Option<FunnelSnapshots>,
@@ -124,6 +125,11 @@ impl Application {
         let loop_scope = optional("CODETETHER_LOOP_WORKSPACES")?;
         let token = optional("CODETETHER_SERVICE_TOKEN_FILE")?;
         let enabled=|name:&str|->Result<bool,String>{match optional(name)?.as_deref(){None|Some("false")=>Ok(false),Some("true")=>Ok(true),_=>Err(format!("{name} must be true or false"))}};
+        let tenant_billing=if enabled("CODETETHER_TENANT_BILLING_ENABLED")? {
+            let address=required("CODETETHER_STRIPE_GATEWAY_ADDR")?.parse::<std::net::SocketAddr>().map_err(|_|"invalid Stripe gateway address")?;
+            if address.port()==0{return Err("Stripe gateway port must be nonzero".into())}
+            Some(codetether_api::http::client::LocalClient::new(address,std::time::Duration::from_secs(15)).map_err(|_|"Stripe gateway must be loopback")?.with_bearer(&required("CODETETHER_STRIPE_GATEWAY_TOKEN")?).map_err(|_|"invalid Stripe gateway token")?)
+        }else{None};
         let portal_enabled=enabled("CODETETHER_BILLING_PORTAL_ENABLED")?;
         let checkout_enabled=enabled("CODETETHER_BILLING_CHECKOUT_ENABLED")?;
         let billing_portal=if portal_enabled || checkout_enabled {
@@ -272,6 +278,7 @@ impl Application {
             None
         };
         Ok(Self {
+            tenant_billing,
             billing_portal,
             billing,
             funnel,
@@ -292,6 +299,7 @@ impl Application {
         database: Config,
     ) -> Result<Runtime<codetether_api::postgres::authentication::Authentication>, String> {
         let mut runtime = Runtime {
+            tenant_billing:self.tenant_billing,
             billing_portal: self.billing_portal,
             authentication: codetether_api::postgres::authentication::Authentication {
                 users: Arc::new(KeycloakAuthentication::new(self.issuer, database.clone())),
