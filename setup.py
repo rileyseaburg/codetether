@@ -46,7 +46,6 @@ setup(
         # Worker runtime
         'aiohttp>=3.9.0',
         'redis>=5.0.0',
-        'mcp>=1.0.0',
         # LiveKit integration for real-time media
         'livekit>=0.15.0',
         'livekit-api>=1.0.0',

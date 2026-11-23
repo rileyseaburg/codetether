@@ -8094,3 +8094,18 @@ Provider-specific inbound signature verification remains in the native Forgejo
 and GitHub webhook parsers. Removing an uncalled timestamp-check helper does not
 establish replay protection for external recipients; they must verify the signed
 body and apply their own replay policy.
+
+### Retirement of the standalone Python MCP demo
+
+The unreferenced `a2a_server/mcp_server.py` demo server is removed, along with
+its direct `mcp` SDK requirements in `requirements.txt` and `setup.py`. It was
+not the application task API: it offered calculator/text-statistics functions,
+process-local key/value memory, and a weather tool that always reported missing
+configuration or unimplemented integration. These demo tools are retired.
+Native `/mcp` continues to advertise the real configured execution catalog;
+clients should use its discovery response instead of assuming demo tool names.
+
+The development guide now points to this native API. The separately used
+voice-agent client, agent submodule, and other remaining Python application
+components are not declared migrated by this change. Other Python packages may
+still depend transitively on the MCP SDK until their own migration is complete.
