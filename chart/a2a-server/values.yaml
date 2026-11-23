@@ -908,3 +908,16 @@ reviewHarvester:
 
 taskJobs:
   enabled: false
+
+# Public verification keys only. Mounted directories support atomic rotation.
+# Deadlines are fixed UTC epoch seconds; key rotation does not extend them.
+nativeIdentity:
+  keycloak:
+    existingSecret: ""
+    key: jwks.json
+    validUntil: ""
+    audience: "" # Defaults to keycloak.clientId.
+  spiffe:
+    existingSecret: ""
+    key: bundle.json
+    validUntil: ""

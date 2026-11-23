@@ -177,8 +177,10 @@ Intended for use under a container `env:` list.
   value: "true"
 - name: SPIFFE_TRUST_DOMAIN
   value: {{ .Values.spiffe.trustDomain | quote }}
+{{- if .Values.spiffe.issuer }}
 - name: SPIFFE_ISSUER
-  value: {{ .Values.spiffe.issuer | default "" | quote }}
+  value: {{ .Values.spiffe.issuer | quote }}
+{{- end }}
 - name: SPIFFE_WORKER_IDS
   value: {{ join "," (.Values.spiffe.workerIds | default list) | quote }}
 - name: SPIFFE_AUDIENCE

@@ -705,3 +705,19 @@ Readiness remains unsuccessful while the application cutover is incomplete.
 Cluster networking and mounted native authentication configuration still need
 migration before deploying this image there. Existing values files overriding
 HTTP probes must be updated to the native exec probes.
+
+For chart-managed key mounts, set `nativeIdentity.keycloak.existingSecret` to
+an existing Secret containing `jwks.json` (override the key with
+`nativeIdentity.keycloak.key`) and set `nativeIdentity.keycloak.validUntil` to
+its explicit UTC epoch deadline. The chart sets the native issuer and realm
+from `keycloak.issuer` and `keycloak.realm`; the audience defaults to
+`keycloak.clientId`, with `nativeIdentity.keycloak.audience` as an override.
+
+For workloads, enable `spiffe.enabled`, configure its trust domain and
+audience, then set `nativeIdentity.spiffe.existingSecret` and
+`nativeIdentity.spiffe.validUntil`. The default Secret key is `bundle.json`;
+`nativeIdentity.spiffe.key` overrides it. An empty `spiffe.issuer` omits the
+optional issuer restriction. Both mounts use read-only directories without
+`subPath`, allowing Kubernetes to project updated keys for the runtime to
+reload. These Secrets are not created by the chart. Missing or expired keys
+still fail closed; replacing keys does not extend the configured deadline.
