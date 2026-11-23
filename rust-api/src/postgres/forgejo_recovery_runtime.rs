@@ -145,10 +145,26 @@ impl<A: Authenticate> Runtime<A> {
         {
             return Err(Error::Conflict);
         }
+        let diagnose = |blocker: String, domain: &'static str| -> Result<Outcome, Error> {
+            super::forgejo_recovery_diagnostic::record(
+                &self.database,
+                scope,
+                &owner,
+                &blocker,
+                domain,
+                |current| {
+                    if paused(scope.repository, scope.number) {
+                        return Err(Error::Forbidden);
+                    }
+                    task_auth(current)
+                },
+            )?;
+            Ok(Outcome::NeedsInput { blocker, domain })
+        };
         match crate::forgejo::recovery_plan::gate(&owner, true).map_err(|_| Error::Invalid)? {
             Gate::Skip => return Ok(Outcome::Skipped),
             Gate::NeedsInput { blocker, domain } => {
-                return Ok(Outcome::NeedsInput { blocker, domain });
+                return diagnose(blocker, domain);
             }
             Gate::Eligible => (),
         }
@@ -165,10 +181,10 @@ impl<A: Authenticate> Runtime<A> {
         )?;
         command(&mut c, "ROLLBACK", Transaction::Idle)?;
         let Some(source) = source else {
-            return Ok(Outcome::NeedsInput {
-                blocker: "writer_authorization_missing".into(),
-                domain: "writer_authorization",
-            });
+            return diagnose(
+                "writer_authorization_missing".into(),
+                "writer_authorization",
+            );
         };
         task_auth(&source)?;
         let source_id = text(&source, "id")?.ok_or(Error::Invalid)?;

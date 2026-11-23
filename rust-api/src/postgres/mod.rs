@@ -806,3 +806,4 @@ pub mod forgejo_recovery_runtime;
 pub mod forgejo_recovery_outcome;
 pub mod forgejo_recovery_cancel;
 mod forgejo_recovery_job;
+pub mod forgejo_recovery_diagnostic;

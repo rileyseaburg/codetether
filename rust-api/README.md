@@ -4270,3 +4270,10 @@ terminal review owner for the current remote head for repair admission. Existing
 receipts prevent duplicate tasks and outcomes. Service credentials retain the
 review worker's identity pinning and reload behavior. The legacy Python recovery
 path remains until the remaining migration and cutover checks are complete.
+
+Pre-admission recovery blockers are also durable. Infrastructure/scope blockers
+and a missing managed writer source are recorded on the review owner as
+`recovery_state=needs_input`, with `recovery_blocker` and `recovery_domain`.
+Recording rechecks task authorization under the owner lock and rejects an
+observation made before the owner's metadata, status, workspace, or result
+changed. Repeated identical diagnostics do not change `updated_at`.

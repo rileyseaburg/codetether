@@ -14956,6 +14956,13 @@ fn exercise_forgejo_recovery_dispatch<A:codetether_api::postgres::conversation_r
     let mut credential=Request{method:"POST".into(),target:"/".into(),headers:vec![],trailers:vec![],body:vec![]};
     assert!(matches!(runtime.start_forgejo_recovery(&scope,&target,"synthetic",&credential),Err(Error::Forbidden)));
     credential.headers.push(Header{name:"Authorization".into(),value:"Bearer synthetic-test-credential".into()});
+    c.batch("UPDATE tasks SET metadata=metadata || '{\"review_verdict\":\"BLOCKED\",\"review_error_reason\":\"review_diff_empty\"}'::jsonb WHERE id='runtime-recovery-owner'").unwrap();
+    assert!(matches!(runtime.start_forgejo_recovery(&scope,&target,"synthetic",&credential).unwrap(),Outcome::NeedsInput{..}));
+    assert_eq!(c.query("SELECT metadata->>'recovery_blocker' FROM tasks WHERE id='runtime-recovery-owner'",&[]).unwrap().rows,vec![vec![Some("review_diff_empty".into())]]);
+    c.batch("UPDATE tasks SET metadata=(metadata - 'review_error_reason') || '{\"review_verdict\":\"CHANGES_REQUESTED\"}'::jsonb WHERE id='runtime-recovery-owner'; UPDATE tasks SET metadata=metadata - 'forgejo_published_pr' WHERE id='runtime-recovery-source'").unwrap();
+    assert!(matches!(runtime.start_forgejo_recovery(&scope,&target,"synthetic",&credential).unwrap(),Outcome::NeedsInput{..}));
+    assert_eq!(c.query("SELECT metadata->>'recovery_state',metadata->>'recovery_blocker' FROM tasks WHERE id='runtime-recovery-owner'",&[]).unwrap().rows,vec![vec![Some("needs_input".into()),Some("writer_authorization_missing".into())]]);
+    c.batch("UPDATE tasks SET metadata=metadata || '{\"forgejo_published_pr\":{\"number\":9}}'::jsonb WHERE id='runtime-recovery-source'").unwrap();
     let Outcome::Dispatched(first)=runtime.start_forgejo_recovery(&scope,&target,"synthetic",&credential).unwrap() else {panic!()};
     assert!(first.created);assert!(!first.notified);
     let Outcome::Dispatched(replay)=runtime.start_forgejo_recovery(&scope,&target,"synthetic",&credential).unwrap() else {panic!()};
@@ -15145,4 +15152,33 @@ fn exercise_forgejo_recovery_scheduler<A: codetether_api::postgres::conversation
     c.query("DELETE FROM tasks WHERE id IN ($1,$2,'scheduled-source')",&[Some(&owner),Some(&task)]).unwrap();
     if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
     fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; durable recovery diagnostics"]
+fn forgejo_recovery_diagnostics_reject_stale_or_unauthorized_updates() {
+    use codetether_api::{postgres::{forgejo_recovery_diagnostic::record,forgejo_review_snapshot::Scope,usage,execution_claim::Error},json::{self,Value}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('diagnostic-tenant','diagnostic');
+        INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES('diagnostic-owner','diagnostic-tenant','Review','P','failed','{"source":"forgejo-review-owner","review_owner":true,"repo":"org/repo","pr_number":9,"pr_head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","review_attempt":1,"review_verdict":"BLOCKED"}');"#).unwrap();
+    let scope=Scope{tenant:"diagnostic-tenant",owner:"diagnostic-owner",repository:"org/repo",number:9,head:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"};
+    let mut load=||{
+        let rows=c.query("SELECT to_jsonb(t)::text FROM tasks t WHERE id='diagnostic-owner'",&[]).unwrap().rows;
+        let Value::Object(row)=json::parse(rows[0][0].as_ref().unwrap()).unwrap() else {panic!()};row
+    };
+    let expected=load();
+    let mut checks=0;
+    assert!(matches!(record(&config,&scope,&expected,"writer_authorization_missing","writer_authorization",|_|{
+        checks+=1;if checks==2 {Err(Error::Forbidden)}else{Ok(())}
+    }),Err(Error::Forbidden)));
+    assert_eq!(load(),expected);
+    record(&config,&scope,&expected,"writer_authorization_missing","writer_authorization",|_|Ok(())).unwrap();
+    let saved=load();
+    record(&config,&scope,&saved,"writer_authorization_missing","writer_authorization",|_|Ok(())).unwrap();
+    assert_eq!(load(),saved,"an identical diagnostic should not churn timestamps");
+    assert!(matches!(record(&config,&scope,&expected,"different","review_infrastructure",|_|Ok(())),Err(Error::Conflict)));
+    assert_eq!(load(),saved);
 }
