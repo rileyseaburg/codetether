@@ -2406,6 +2406,7 @@ fn exercise_conversation_runtime(
     exercise_deadline_recovery(db,&runtime,now);
     exercise_workspace_removal(db,&runtime);
     exercise_spotless_operations(db,&runtime);
+    exercise_tenant_provision(db,&runtime);
     exercise_task_requeue(db,&runtime,now);
     exercise_stuck_tasks(db,&runtime,now);
     exercise_ralph_logs(db,&runtime,now);
@@ -19321,4 +19322,40 @@ fn exercise_spotless_mcp<A:codetether_api::postgres::conversation_runtime::Authe
     server.join().unwrap();
     c.batch("DELETE FROM spotless_operations WHERE operation_key IN ('mcp-create-automation','mcp-unknown-campaign')").unwrap();
     runtime.mcp.as_mut().unwrap().spotless=None;
+}
+
+fn exercise_tenant_provision<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>) {
+    use codetether_api::postgres::{tenant_provision::{self,Intent},execution_claim::Error};
+    let config=&runtime.database;
+    let mut c=db.connect();
+    c.batch("INSERT INTO users(id,email,password_hash,status) VALUES('provision-user','provision@example.test','unused','active'),('provision-other','provision-other@example.test','unused','pending_verification'),('provision-suspended','provision-suspended@example.test','unused','suspended')").unwrap();
+    let intent=Intent{user:"provision-user",tenant:"provision-tenant",realm:"provision.example.test",display_name:"Provisioned Workspace"};
+    assert_eq!(tenant_provision::create_and_link(config,intent,||false),Err(Error::Forbidden));
+    assert_eq!(tenant_provision::create_and_link(config,Intent{user:"missing-user",..intent},||true),Err(Error::Forbidden));
+    assert_eq!(tenant_provision::create_and_link(config,Intent{user:"provision-suspended",..intent},||true),Err(Error::Forbidden));
+    let mut checks=0;
+    assert_eq!(tenant_provision::create_and_link(config,intent,||{checks+=1;checks==1}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT count(*) FROM tenants WHERE id='provision-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    assert!(c.query("SELECT tenant_id FROM users WHERE id='provision-user'",&[]).unwrap().rows[0][0].is_none());
+    c.batch("CREATE FUNCTION reject_provision_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected provisioning failure'; END $$; CREATE CONSTRAINT TRIGGER reject_provision_commit AFTER INSERT ON tenants DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.id='provision-tenant') EXECUTE FUNCTION reject_provision_commit()").unwrap();
+    assert_eq!(tenant_provision::create_and_link(config,intent,||true),Err(Error::OutcomeUnknown));
+    assert_eq!(c.query("SELECT count(*) FROM tenants WHERE id='provision-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
+    assert!(c.query("SELECT tenant_id FROM users WHERE id='provision-user'",&[]).unwrap().rows[0][0].is_none());
+    c.batch("DROP TRIGGER reject_provision_commit ON tenants; DROP FUNCTION reject_provision_commit()").unwrap();
+    let race=std::thread::scope(|threads|{
+        let a=threads.spawn(||tenant_provision::create_and_link(config,intent,||true).unwrap());
+        let b=threads.spawn(||tenant_provision::create_and_link(config,intent,||true).unwrap());
+        vec![a.join().unwrap(),b.join().unwrap()]
+    });
+    assert_eq!(race.iter().filter(|r|r.created).count(),1);
+    assert_eq!(race[0].tenant,race[1].tenant);
+    assert_eq!(c.query("SELECT tenant_id FROM users WHERE id='provision-user'",&[]).unwrap().rows[0][0].as_deref(),Some("provision-tenant"));
+    for changed in [Intent{user:"provision-other",..intent},Intent{tenant:"other-tenant",..intent},Intent{realm:"other.example.test",..intent},Intent{display_name:"other",..intent}] {
+        assert_eq!(tenant_provision::create_and_link(config,changed,||true),Err(Error::Conflict));
+    }
+    assert_eq!(tenant_provision::create_and_link(config,Intent{user:"provision-other",tenant:"other-tenant",..intent},||true),Err(Error::Conflict));
+    assert!(c.query("SELECT tenant_id FROM users WHERE id='provision-other'",&[]).unwrap().rows[0][0].is_none());
+    let other=Intent{user:"provision-other",tenant:"other-tenant",realm:"other.example.test",..intent};
+    assert!(tenant_provision::create_and_link(config,other,||true).unwrap().created);
+    c.batch("DELETE FROM users WHERE id IN ('provision-user','provision-other','provision-suspended'); DELETE FROM tenants WHERE id IN ('provision-tenant','other-tenant')").unwrap();
 }

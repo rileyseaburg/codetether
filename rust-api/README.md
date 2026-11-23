@@ -6072,3 +6072,22 @@ reconciliation before another write. The existing Python provisioning caller
 and DNS module remain until that workflow is migrated. The native loopback
 integration tests cover setup, record reuse, removal, ownership conflicts,
 permission revocation, uncertain writes, and preservation of unrelated settings.
+
+`postgres::tenant_provision::create_and_link` provides the database stage of
+instance provisioning. Given an existing active/pending user, a stable tenant
+ID, confirmed realm name, and display name, it creates the free tenant and links
+the user in one transaction. It locks the user first, rejects reassignment or
+adoption of another existing tenant, and checks authorization before admission
+and commit. A concurrent/repeated identical call returns the existing tenant
+with `created=false`; a changed tenant, realm, or display name conflicts.
+Suspended/deleted users and missing users cannot create tenants.
+
+The orchestrator must authorize the complete user/tenant/realm binding and
+retain the intent before calling. A commit failure returns `OutcomeUnknown`;
+replaying that same intent reconciles whether creation committed. There is no
+unconditional unlink/delete compensation that could erase another attempt's
+state. Real PostgreSQL integration tests cover concurrent replay, revoked
+permission, foreign-tenant conflicts, and deferred commit failure without an
+orphan tenant or partial user link. Keycloak realm provisioning, Kubernetes
+provisioning, and their durable orchestration still need to be connected before
+the Python instance-provisioning service can be removed.
