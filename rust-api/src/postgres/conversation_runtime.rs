@@ -392,6 +392,11 @@ impl<A: Authenticate> Runtime<A> {
                 database:&self.database,opa:&self.opa,roles:&self.roles,
             },now);
         }
+        if cronjob_read && request.path()=="/v1/cronjobs" && request.method=="POST" {
+            return Some(super::cronjob_create::handle(request,&identity,super::loop_http::Services {
+                database:&self.database,opa:&self.opa,roles:&self.roles,
+            },super::cronjob_read::configured_driver(),now));
+        }
         if cronjob_read {
             return Some(super::cronjob_read::handle(request,&identity,super::loop_http::Services {
                 database:&self.database,opa:&self.opa,roles:&self.roles,

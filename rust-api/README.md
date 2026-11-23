@@ -1426,3 +1426,15 @@ Counts and items share one SQL snapshot. Responses are bounded to 900,000
 serialized item bytes before transfer. The Python read handlers and list model
 are removed; creating, editing, deleting, toggling, and triggering jobs remain
 on the migration list.
+
+Native `POST /v1/cronjobs` now supports the configured `app` backend with
+`cronjobs:write` authorization. It validates the editor payload, computes the
+next occurrence with the native scheduler, verifies any supplied workspace's
+tenant ownership, and commits the job before returning its dashboard fields.
+Tenant/user/ID fields come from verified identity and server generation, not the
+request. Disabled and Knative backends return 503 without a database write until
+native cluster reconciliation is wired. A commit acknowledgement failure returns
+the generated job ID with `cronjob_create_outcome_unknown` for reconciliation.
+Saving a job does not prove the execution scheduler is running. Python creation
+is retained for its still-unmigrated Knative reconciliation path; scheduled-job
+execution, remaining mutations, and cluster integration are unfinished.

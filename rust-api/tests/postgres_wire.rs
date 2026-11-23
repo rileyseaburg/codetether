@@ -2307,6 +2307,7 @@ fn exercise_conversation_runtime(
     exercise_billing_usage(db, &runtime, now);
     exercise_funnel_state(db, &runtime, now);
     exercise_cronjob_history(db, &runtime, now);
+    exercise_cronjob_create(db, &runtime, now);
     exercise_workflow_monitor(db, &runtime, now);
     exercise_analytics_reports(db, &runtime, now);
     exercise_crash_reports(db, &runtime, now);
@@ -9185,4 +9186,40 @@ fn exercise_cronjob_history<A: codetether_api::postgres::conversation_runtime::A
     conn.batch("UPDATE cronjob_runs SET output=repeat('x',1000000) WHERE id='history-a';").unwrap();
     assert_eq!(runtime.handle(&request(path),now).unwrap().status,413);
     conn.batch("DELETE FROM cronjobs WHERE id IN ('11111111-1111-4111-8111-111111111111','22222222-2222-4222-8222-222222222222');").unwrap();
+}
+
+fn exercise_cronjob_create<A: codetether_api::postgres::conversation_runtime::Authenticate>(
+    db: &Database,runtime: &codetether_api::postgres::conversation_runtime::Runtime<A>,now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{http::{Header,Request},json::{self,Value,Object},cron::Driver,postgres::{cronjob_create,loop_http::Services},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError};
+    let request=|body:&str|Request{method:"POST".into(),target:"/v1/cronjobs".into(),body:body.as_bytes().to_vec(),trailers:vec![],headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}]};
+    let body=r#"{"name":"Native scheduled job","cron_expression":"0 0 * * *","timezone":"Asia/Kathmandu","task_template":{"codebase_id":"w1","prompt":"Check health"},"enabled":false}"#;
+    for invalid in ["{}",r#"{"name":"Bad","cron_expression":"invalid"}"#,r#"{"name":"Bad","cron_expression":"* * * * *","timezone":"Missing/Zone"}"#,r#"{"name":"Bad","cron_expression":"* * * * *","tenant_id":"t2"}"#] {
+        assert_eq!(runtime.handle(&request(invalid),now).unwrap().status,422);
+    }
+    assert_eq!(runtime.handle(&request(&body.replace("w1","w2")),now).unwrap().status,403);
+    let mut conn=db.connect();
+    conn.batch("CREATE FUNCTION reject_cronjob_create() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.name='Native scheduled job' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_cronjob_create AFTER INSERT ON cronjobs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_cronjob_create();").unwrap();
+    let failed=runtime.handle(&request(body),now).unwrap();
+    assert_eq!(failed.status,503);
+    assert!(String::from_utf8(failed.body).unwrap().contains("cronjob_create_outcome_unknown"));
+    assert_eq!(conn.query("SELECT count(*)::text FROM cronjobs WHERE name='Native scheduled job'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    conn.batch("DROP TRIGGER reject_cronjob_create ON cronjobs; DROP FUNCTION reject_cronjob_create();").unwrap();
+    let created=runtime.handle(&request(body),now).unwrap();
+    assert_eq!(created.status,201,"{}",String::from_utf8_lossy(&created.body));
+    let Value::Object(row)=json::parse(std::str::from_utf8(&created.body).unwrap()).unwrap()else{panic!()};
+    assert_eq!(row["enabled"],Value::Bool(false));
+    assert_eq!(row["tenant_id"],Value::String("t1".into()));
+    assert_eq!(row["user_id"],Value::String("test".into()));
+    assert_eq!(row["run_count"],Value::from(0_i64));
+    let Value::String(id)=&row["id"]else{panic!()};
+    assert_eq!(conn.query("SELECT (next_run_at>$2::timestamptz)::text FROM cronjobs WHERE id::text=$1",&[Some(id),Some(&now.isoformat())]).unwrap().rows,vec![vec![Some("true".into())]]);
+    struct Identity(Object);
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{Ok(self.0.clone())}}
+    let Value::Object(claims)=json::parse(r#"{"user_id":"test","roles":["admin"],"tenant_id":"t1","auth_source":"keycloak","scopes":[]}"#).unwrap()else{panic!()};
+    for driver in [Driver::Disabled,Driver::Knative] {
+        assert_eq!(cronjob_create::handle(&request(body),&Identity(claims.clone()),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles},driver,now).status,503);
+    }
+    assert_eq!(conn.query("SELECT count(*)::text FROM cronjobs WHERE name='Native scheduled job'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    conn.query("DELETE FROM cronjobs WHERE id::text=$1",&[Some(id)]).unwrap();
 }

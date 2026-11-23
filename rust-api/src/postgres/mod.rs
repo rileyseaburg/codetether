@@ -574,3 +574,5 @@ pub mod funnel_state;
 pub mod cronjob_history;
 
 pub mod cronjob_read;
+
+pub mod cronjob_create;
