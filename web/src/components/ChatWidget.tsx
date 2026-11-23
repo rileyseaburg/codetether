@@ -142,10 +142,11 @@ Watch agents think in real-time with SSE streaming.
 ## Quick Start
 
 \`\`\`bash
-pip install codetether
-codetether-worker --api-url https://api.codetether.run
-codetether-server --host 0.0.0.0 --port 8000
+cargo build --manifest-path rust-api/Cargo.toml --locked --offline --bin codetether-api
+./rust-api/target/debug/codetether-api --help
 \`\`\`
+
+The Python package and worker console scripts are retired. Configure PostgreSQL, Keycloak verification keys and OPA before starting the Rust API. The separate codetether-agent repository supplies the Rust agent command.
 
 ## Pricing
 CodeTether is open source (Apache 2.0). The hosted API at api.codetether.run is free for development use.

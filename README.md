@@ -163,24 +163,20 @@ curl -X POST https://api.codetether.run/a2a/jsonrpc \
 
 ## 🚀 Quick Start
 
-### Install from PyPI
+### Build the Rust API
+
+The Python distribution and its console commands are retired. From an existing
+checkout, build the API without downloading application dependencies:
 
 ```bash
-pip install codetether
+cargo build --manifest-path rust-api/Cargo.toml --locked --offline --bin codetether-api
+./rust-api/target/debug/codetether-api --help
 ```
 
-### Or Install from Source
-
-```bash
-git clone https://github.com/rileyseaburg/codetether.git
-cd A2A-Server-MCP && pip install -e .
-
-# For production (PostgreSQL persistence):
-export DATABASE_URL=postgresql://user:password@host:5432/a2a_server
-
-# Start the server (defaults to `run`)
-codetether --port 8000
-```
+Configure PostgreSQL, Keycloak verification keys and OPA using the
+[Rust API setup guide](rust-api/README.md) before normal startup. The separate
+`codetether-agent/` repository supplies the Rust `codetether` agent command;
+it is not a Python package or an alias for `codetether-api`.
 
 ### Docker
 

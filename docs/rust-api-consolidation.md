@@ -2881,3 +2881,18 @@ The remaining Python runner only constructs its legacy echo server;
 now describes the echo servers it actually constructs. Python process-local
 broadcast subscriptions are deliberately retired, not emulated. This does
 not remove the remaining Python root server, broker or worker implementation.
+
+## Retire the Python distribution and console entrypoints
+
+Removed root setuptools packaging, the `codetether` Python wrapper package,
+its server/worker console entrypoints, the Python virtual-environment installers,
+and the PyPI publishing workflow. No published package or installed environment
+is deleted. This prevents future releases from reinstalling a Python command
+under the same name as the separate Rust agent.
+
+Installation guides and the chat widget's embedded setup instructions now point
+to `rust-api` for `codetether-api`, and distinguish the `codetether-agent` repository.
+The native API still requires configured identity, policy and PostgreSQL services;
+its readiness gate remains incomplete. Remaining Python application modules and
+requirements are retained for the ongoing migration, but are no longer packaged
+as an installable CodeTether distribution.
