@@ -9241,3 +9241,22 @@ suppress repeats within a connection while allowing changed failure details to
 be delivered. Reconnect replays stored history, as described above. Native
 PostgreSQL integration covers remote and offline delivery, failures, aliases,
 and access changes; Python tests cover the remaining webhook/completion callers.
+
+### Durable monitoring storage
+
+`postgres::monitor_messages` adds a tenant-owned PostgreSQL log for the remaining
+monitoring migration. Migration 140 preserves historic rows with an unassigned
+owner; tenant reads exclude those rows until an explicit import binds them.
+New messages require a verified tenant and authorization before insertion and
+again before commit. Duplicate IDs fail without overwriting any message.
+
+Native writers lock the tenant row before allocating a monotonic cursor. Reads
+use the same ownership lock, bounded ascending pages, and a second authorization
+check before returning data. This prevents cursor polling from skipping a later
+commit by another native writer. The storage API limits message and page sizes;
+oversized historic rows produce an error instead of silent truncation.
+
+This is the persistence layer only. Monitoring HTTP endpoints, producers, and
+SQLite/MinIO imports still need migration before the Python monitoring service
+can be removed. Existing external database writers must be migrated to this
+serialized write path before using its cursor as a live-stream checkpoint.

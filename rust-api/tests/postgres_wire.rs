@@ -21111,3 +21111,32 @@ fn exercise_local_workspace_stream<A:codetether_api::postgres::conversation_runt
     }
     c.batch("DELETE FROM workspaces WHERE id='local-event-workspace'").unwrap();
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated monitor log"]
+fn monitor_log_is_tenant_owned_and_rechecks_authority() {
+    use codetether_api::{json::{self,Object,Value}, timestamp::Timestamp, postgres::{usage,monitor_messages as log,execution_claim::Error}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut setup=db.connect();
+    setup.batch("INSERT INTO tenants(id,realm_name) VALUES ('monitor-a','monitor-a'),('monitor-b','monitor-b'); INSERT INTO monitor_messages(id,type,agent_name,content) VALUES ('legacy-monitor','text','Agent','unowned');").unwrap();
+    let now=Timestamp::now_naive_utc().unwrap();let metadata=Object::new();
+    let message=log::Message{id:"monitor-one",timestamp:&now,kind:"text",agent_name:"Agent",content:"first",metadata:&metadata,response_time:Some(0.0),tokens:Some(0),error:None};
+    assert!(log::append(&config,"absent",&message,|_|panic!("missing tenant")).unwrap().is_none());
+    let mut checks=0;
+    assert!(matches!(log::append(&config,"monitor-a",&message,|_|{checks+=1;if checks==2 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert!(log::page(&config,"monitor-a",0,100,|_|Ok(())).unwrap().unwrap().is_empty());
+    let first=log::append(&config,"monitor-a",&message,|r|{assert_eq!(r["tenant_id"],Value::String("monitor-a".into()));Ok(())}).unwrap().unwrap();
+    let cursor=json::encode(&first["cursor"]).parse::<i64>().unwrap();
+    assert!(matches!(log::append(&config,"monitor-b",&message,|_|Ok(())),Err(Error::Conflict)));
+    assert!(log::page(&config,"monitor-b",0,100,|_|Ok(())).unwrap().unwrap().is_empty());
+    let entries=log::page(&config,"monitor-a",0,1,|_|Ok(())).unwrap().unwrap();assert_eq!(entries.len(),1);assert_eq!(entries[0]["content"],Value::String("first".into()));
+    assert!(log::page(&config,"monitor-a",cursor,100,|_|Ok(())).unwrap().unwrap().is_empty());
+    checks=0;
+    assert!(matches!(log::page(&config,"monitor-a",0,100,|_|{checks+=1;if checks==2 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    for (after,limit) in [(-1,1),(0,0),(0,101)] {assert!(matches!(log::page(&config,"monitor-a",after,limit,|_|Ok(())),Err(Error::Invalid)));}
+    let invalid=log::Message{tokens:Some(-1),..message};assert!(matches!(log::append(&config,"monitor-a",&invalid,|_|panic!("invalid message")),Err(Error::Invalid)));
+    setup.batch("UPDATE monitor_messages SET content=repeat('x',2200000) WHERE id='monitor-one'").unwrap();
+    assert!(matches!(log::page(&config,"monitor-a",0,100,|_|Ok(())),Err(Error::Unavailable)));
+}
