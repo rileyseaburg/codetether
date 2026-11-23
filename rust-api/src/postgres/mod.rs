@@ -695,3 +695,7 @@ pub mod automation_read;
 pub mod automation_cancel;
 
 pub mod automation_info;
+
+mod automation_input;
+
+pub mod automation_create;

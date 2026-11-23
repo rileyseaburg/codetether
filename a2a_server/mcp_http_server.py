@@ -93,16 +93,6 @@ except ImportError:
     enqueue_task = None
     get_task_queue = None
 
-# Import automation API router for Zapier/n8n/Make integrations
-try:
-    from .automation_api import router as automation_router
-
-    AUTOMATION_API_AVAILABLE = True
-except ImportError:
-    AUTOMATION_API_AVAILABLE = False
-    automation_router = None
-
-
 class MCPRequest(BaseModel):
     """MCP JSON-RPC request."""
 
@@ -158,10 +148,6 @@ class MCPHTTPServer:
         # Include OAuth 2.1 provider for MCP protocol compliance
         if OAUTH_AVAILABLE and oauth_router:
             self.app.include_router(oauth_router)
-
-        # Include Automation API router for Zapier/n8n/Make
-        if AUTOMATION_API_AVAILABLE and automation_router:
-            self.app.include_router(automation_router)
 
         self._setup_routes()
 

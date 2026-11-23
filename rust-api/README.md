@@ -2862,8 +2862,8 @@ These reads enforce 60 requests per rolling minute per verified tenant/user,
 with `X-RateLimit-*` and `Retry-After` headers. The limiter is process-local,
 bounded to 4,096 active subjects, and fails closed at capacity. Multiple API
 instances need a shared gateway limit for a deployment-wide quota. The replaced
-Python read handlers and list model are removed; automation creation,
-and dispatch remain to be migrated.
+Python read handlers and list model are removed; Knative dispatch remains to
+be migrated.
 
 `DELETE /v1/automation/tasks/{task_id}` now uses native cancellation. It requires
 `tasks:write`, matching tenant and ownership of the latest run, and exactly one
@@ -2887,3 +2887,27 @@ uses the configured native verifier, including signature, issuer, audience,
 and expiry checks; `/me` no longer makes a separate Keycloak UserInfo request.
 Profile fields therefore reflect token claims, not a freshly fetched profile.
 The Python discovery and UserInfo handlers and response model are removed.
+
+`POST /v1/automation/tasks` now creates a pending task and queued run in one
+PostgreSQL transaction. It preserves the automation model aliases, priorities,
+optional callback URL/email, and global-task default. Named workspaces require a
+current write grant and matching tenant/path. Admission checks the tenant budget
+and user task/concurrency limits under locks, then rechecks authorization before
+commit. Events publish only after a confirmed commit; workers can also discover
+the persisted queue entry through existing polling.
+
+Migration `069_automation_creation.sql` stores idempotency records scoped to the
+verified tenant, user, and `Idempotency-Key`. Equivalent retries return the saved
+response (HTTP 200); changed input conflicts (409), and concurrent equivalent
+requests create one task/run. Records persist across restarts. Supply a stable
+key for retries; a generated key is returned in `X-CodeTether-Operation-Id` when
+none was supplied. A lost commit acknowledgement returns 503 and can be resolved
+with the same key. Replays do not consume another task admission or republish an
+event. Creation shares the bounded per-subject rate limiter with history reads.
+
+Callback addresses are validated as bounded ASCII HTTP(S) URLs without userinfo
+or fragments, and email uses the native notification address validator. Creation
+stores callback settings; delivery uses the notification subsystem. The Python
+creation models, global in-memory replay/rate stores, dead signing helpers, and
+legacy automation router mounts are removed. `automation_api.py` now contains
+only the remaining Knative dispatch routes.

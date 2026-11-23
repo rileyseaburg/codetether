@@ -290,7 +290,7 @@ impl<A: Authenticate> Runtime<A> {
             Ok(identity) => identity,
             Err(error) => return Some(failure(error)),
         };
-        if (budget_check || super::finops_guard::requires_check(request))
+        if (budget_check || (super::finops_guard::requires_check(request) && !(path == super::automation_read::PATH && request.method == "POST")))
             && let Some(response) = super::finops_guard::handle(request, &identity, &self.database, now)
         {
             return Some(response);
@@ -575,6 +575,7 @@ impl<A: Authenticate> Runtime<A> {
             }));
         }
         if automation_me {return Some(super::automation_info::me(request,&identity));}
+        if path == super::automation_read::PATH && request.method == "POST" {return Some(super::automation_create::handle(self,request,&identity,now));}
         if automation_read && request.method == "DELETE" {
             return Some(super::automation_cancel::handle(request,&identity,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles},now,&|task: &crate::execution::AgentTask| self.execution_publisher.publish(task)));
         }

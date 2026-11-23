@@ -140,15 +140,18 @@ pub fn handle(
     let Some(query) = Query::parse(request) else {
         return failure(422, "invalid_automation_query");
     };
+    limited(&tenant, &user, || read(&query, &tenant, &user, services))
+}
+pub(super) fn limited(tenant: &str, user: &str, action: impl FnOnce() -> Response) -> Response {
     let Some(rate) = LIMITER
         .lock()
         .ok()
-        .and_then(|mut l| l.check(&tenant, &user, Instant::now()))
+        .and_then(|mut l| l.check(tenant, user, Instant::now()))
     else {
         return failure(503, "rate_limiter_unavailable");
     };
     let mut response = if rate.allowed {
-        read(&query, &tenant, &user, services)
+        action()
     } else {
         failure(429, "rate_limit_exceeded")
     };

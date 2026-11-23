@@ -161,7 +161,7 @@ pub(super) fn component(value: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
 }
-pub(super) fn address(value: &str) -> Result<(), Error> {
+pub(crate) fn address(value: &str) -> Result<(), Error> {
     let Some((local, domain)) = value.split_once('@') else {
         return Err(Error::InvalidAddress);
     };

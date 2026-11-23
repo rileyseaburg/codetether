@@ -2349,6 +2349,7 @@ fn exercise_conversation_runtime(
     assert_eq!(runtime.handle(&me_request,now).unwrap().status,401);
     exercise_automation_reads(db,&runtime,now);
     exercise_automation_cancellation(db,&runtime,now);
+    exercise_automation_creation(db,&runtime,now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -11855,4 +11856,180 @@ fn exercise_automation_cancellation<A>(
     );
     assert_eq!(publications.load(Ordering::SeqCst), 2);
     c.batch("DELETE FROM task_runs WHERE id LIKE 'auto-cancel-%'; DELETE FROM tasks WHERE id LIKE 'auto-cancel%'; DELETE FROM workers WHERE worker_id='cancel-worker'; DELETE FROM users WHERE id IN ('cancel-owner','cancel-other')").unwrap();
+}
+
+fn exercise_automation_creation<A: Sync>(
+    db: &Database,
+    runtime: &codetether_api::postgres::conversation_runtime::Runtime<A>,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{
+        http::{Header, Request},
+        json::{self, Object, Value},
+        policy::access::IdentityVerifier,
+        postgres::automation_create::handle,
+        protocol::rpc::tasks::AccessError,
+    };
+    struct Identity(&'static str, &'static str);
+    impl IdentityVerifier for Identity {
+        fn verify(&self) -> Result<Object, AccessError> {
+            Ok(Object::from([
+                ("user_id".into(), Value::String(self.0.into())),
+                (
+                    "tenant_id".into(),
+                    Value::String("automation-create-tenant".into()),
+                ),
+                (
+                    "roles".into(),
+                    Value::Array(vec![Value::String(self.1.into())]),
+                ),
+                ("auth_source".into(), Value::String("keycloak".into())),
+            ]))
+        }
+    }
+    let mut c = db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name,billing_model) VALUES ('automation-create-tenant','automation-create-realm','subscription'); INSERT INTO users(id,email,password_hash,tenant_id,tasks_limit,concurrency_limit) VALUES ('automation-create-user','creator@example.invalid','unused','automation-create-tenant',100,100),('automation-create-other','other-creator@example.invalid','unused','automation-create-tenant',100,100); INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('automation-create-workspace','Creator','/creator','automation-create-tenant')").unwrap();
+    let request = |key: &str, body: &str| Request {
+        method: "POST".into(),
+        target: "/v1/automation/tasks".into(),
+        headers: vec![
+            Header {
+                name: "content-type".into(),
+                value: b"application/json".to_vec(),
+            },
+            Header {
+                name: "idempotency-key".into(),
+                value: key.as_bytes().to_vec(),
+            },
+        ],
+        body: body.as_bytes().to_vec(),
+        trailers: vec![],
+    };
+    let input = r#"{"title":"Native creation","description":"Create a native task","webhook_url":"https://hooks.example.invalid/result","priority":7}"#;
+    let call = |key: &str, body: &str, user, role| {
+        handle(runtime, &request(key, body), &Identity(user, role), now)
+    };
+    let decode = |r: &codetether_api::http::Response| {
+        let Value::Object(v) = json::parse(std::str::from_utf8(&r.body).unwrap()).unwrap() else {
+            panic!()
+        };
+        v
+    };
+    assert_eq!(
+        call("denied", input, "automation-create-user", "viewer").status,
+        403
+    );
+    let created = call("first", input, "automation-create-user", "admin");
+    assert_eq!(
+        created.status,
+        201,
+        "{}",
+        String::from_utf8_lossy(&created.body)
+    );
+    let original = decode(&created);
+    let Value::String(id) = &original["task_id"] else {
+        panic!()
+    };
+    assert_eq!(c.query("SELECT r.user_id,r.notify_email,r.notify_webhook_url,r.priority::text,t.workspace_id,t.model FROM task_runs r JOIN tasks t ON t.id=r.task_id WHERE t.id=$1",&[Some(id)]).unwrap().rows,vec![vec![Some("automation-create-user".into()),Some("creator@example.invalid".into()),Some("https://hooks.example.invalid/result".into()),Some("7".into()),None,Some("default".into())]]);
+    let replay = call("first", input, "automation-create-user", "admin");
+    assert_eq!(replay.status, 200);
+    assert_eq!(decode(&replay)["task_id"], original["task_id"]);
+    let explicit = r#"{"model":"default","agent_type":"build","codebase_id":"global","notify_email":null,"priority":7,"webhook_url":"https://hooks.example.invalid/result","description":"Create a native task","title":"Native creation"}"#;
+    assert_eq!(
+        call("first", explicit, "automation-create-user", "admin").status,
+        200
+    );
+    assert_eq!(
+        call(
+            "first",
+            &input.replace("Native creation", "Changed"),
+            "automation-create-user",
+            "admin"
+        )
+        .status,
+        409
+    );
+    let other = call("first", input, "automation-create-other", "admin");
+    assert_eq!(other.status, 201);
+    assert_ne!(decode(&other)["task_id"], original["task_id"]);
+    let scoped = r#"{"title":"Workspace task","description":"Scoped native task","codebase_id":"automation-create-workspace"}"#;
+    let response = call("workspace", scoped, "automation-create-user", "admin");
+    assert_eq!(
+        response.status,
+        201,
+        "{}",
+        String::from_utf8_lossy(&response.body)
+    );
+    assert_eq!(
+        call(
+            "foreign",
+            &scoped.replace("automation-create-workspace", "w1"),
+            "automation-create-user",
+            "admin"
+        )
+        .status,
+        403
+    );
+    let statuses = std::thread::scope(|s| {
+        let a = s.spawn(|| call("race", input, "automation-create-user", "admin").status);
+        let b = s.spawn(|| call("race", input, "automation-create-user", "admin").status);
+        let mut r = [a.join().unwrap(), b.join().unwrap()];
+        r.sort();
+        r
+    });
+    assert_eq!(statuses, [200, 201]);
+    struct Revoked(std::sync::atomic::AtomicUsize);
+    impl IdentityVerifier for Revoked {
+        fn verify(&self) -> Result<Object, AccessError> {
+            Identity(
+                "automation-create-user",
+                if self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+                    "admin"
+                } else {
+                    "viewer"
+                },
+            )
+            .verify()
+        }
+    }
+    let revoked = handle(
+        runtime,
+        &request("revoked", input),
+        &Revoked(std::sync::atomic::AtomicUsize::new(0)),
+        now,
+    );
+    assert_eq!(revoked.status, 403);
+    assert_eq!(c.query("SELECT count(*)::text FROM automation_creation_operations WHERE operation_key='revoked'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.batch("CREATE FUNCTION reject_automation_enqueue() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF EXISTS(SELECT 1 FROM tasks WHERE id=NEW.task_id AND title='Fail enqueue') THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_automation_enqueue BEFORE INSERT ON task_runs FOR EACH ROW EXECUTE FUNCTION reject_automation_enqueue()").unwrap();
+    assert_eq!(
+        call(
+            "rollback",
+            &input.replace("Native creation", "Fail enqueue"),
+            "automation-create-user",
+            "admin"
+        )
+        .status,
+        503
+    );
+    assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE tenant_id='automation-create-tenant' AND title='Fail enqueue'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(c.query("SELECT count(*)::text FROM automation_creation_operations WHERE operation_key='rollback'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.batch("DROP TRIGGER reject_automation_enqueue ON task_runs; DROP FUNCTION reject_automation_enqueue(); UPDATE users SET tasks_used_this_month=tasks_limit WHERE id='automation-create-user'").unwrap();
+    assert_eq!(
+        call("quota", input, "automation-create-user", "admin").status,
+        403
+    );
+    assert_eq!(
+        call("first", input, "automation-create-user", "admin").status,
+        200
+    );
+    assert_eq!(
+        c.query(
+            "SELECT count(*)::text FROM tasks WHERE tenant_id='automation-create-tenant'",
+            &[]
+        )
+        .unwrap()
+        .rows,
+        vec![vec![Some("4".into())]]
+    );
+    c.batch("DELETE FROM automation_creation_operations WHERE tenant_id='automation-create-tenant'; DELETE FROM task_runs WHERE tenant_id='automation-create-tenant'; DELETE FROM tasks WHERE tenant_id='automation-create-tenant'; DELETE FROM workspaces WHERE tenant_id='automation-create-tenant'; DELETE FROM users WHERE tenant_id='automation-create-tenant'; DELETE FROM tenants WHERE id='automation-create-tenant'").unwrap();
 }
