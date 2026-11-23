@@ -792,3 +792,11 @@ Rust listener. The card advertises JSON-RPC, streaming, text execution, and JWT
 authentication, and describes the required workspace metadata and remaining
 protocol limitations. The superseded Python discovery module and routes have
 been removed. Probe-only mode does not advertise an application card.
+
+The retired `/v1/opencode` namespace returns HTTP 410 for every method, including
+nested paths. Responses retain the `/v1/agent` successor link and May 6, 2026
+retirement date. The `Deprecation` header now uses the structured date required
+by [RFC 9745](https://datatracker.ietf.org/doc/html/rfc9745#section-2.1), replacing
+the former boolean value. Query strings are not echoed. The native route
+requires no identity or database lookup; the Python retirement router and its
+Python tests have been removed in favor of HTTP transport and hosting tests.

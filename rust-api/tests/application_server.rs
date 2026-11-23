@@ -86,6 +86,7 @@ fn application_host_routes_probes_and_authenticated_apis_and_stops() {
         "/health/live",
         "/health/ready",
         "/missing",
+        "/v1/opencode/workers",
         "/v1/agent/workspaces",
         "/v1/worker/tasks/stream",
         "/v1/worker/tasks/claim",
@@ -102,7 +103,7 @@ fn application_host_routes_probes_and_authenticated_apis_and_stops() {
     assert!(card.contains("/v1/a2a"));
     assert!(card.contains("protocolVersion"));
     let statuses: Vec<_> = responses.into_iter().map(|r| r.unwrap().status).collect();
-    assert_eq!(statuses, [200, 200, 503, 404, 401, 401, 401, 401, 401, 401, 401]);
+    assert_eq!(statuses, [200, 200, 503, 404, 410, 401, 401, 401, 401, 401, 401, 401]);
     assert_eq!(calls.load(Ordering::SeqCst), 7);
     assert!(dropped.load(Ordering::SeqCst));
 }

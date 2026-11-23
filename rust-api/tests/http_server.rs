@@ -191,3 +191,27 @@ fn saturated_pool_returns_503_without_spawning_more_workers() {
     assert!(rejected.starts_with("HTTP/1.1 503 "));
     assert!(accepted.starts_with("HTTP/1.1 200 "));
 }
+
+#[test]
+fn retired_opencode_routes_report_gone_without_echoing_queries() {
+    let server = start(app::handle, ServerConfig::default());
+    for method in ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"] {
+        for path in ["/v1/opencode", "/v1/opencode/workers/register"] {
+            let response = exchange(&server, &format!("{method} {path}?token=must-not-echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+            assert!(response.starts_with("HTTP/1.1 410 Gone\r\n"), "{response}");
+            assert!(response.contains("Deprecation: @1778025600\r\n"));
+            assert!(response.contains("Sunset: Wed, 06 May 2026 00:00:00 GMT\r\n"));
+            assert!(response.contains("Link: </v1/agent>; rel=\"successor-version\"\r\n"));
+            assert!(!response.contains("must-not-echo"));
+            let body=response.split_once("\r\n\r\n").unwrap().1;
+            if method=="HEAD" { assert!(body.is_empty()); }
+            else {
+                assert!(body.contains("deprecated_api_gone"));
+                assert!(body.contains(path));
+                assert!(body.contains("replacement_base"));
+            }
+        }
+    }
+    let adjacent=exchange(&server,"GET /v1/opencode-other HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
+    assert!(adjacent.starts_with("HTTP/1.1 404"));
+}
