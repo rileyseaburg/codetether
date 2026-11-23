@@ -14,8 +14,7 @@ Billing models supported:
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from .database import get_pool
 
@@ -88,21 +87,6 @@ class UsageRecord:
         return self.cost_micro_cents / MICRO_CENTS_PER_CENT
 
 
-@dataclass
-class BudgetCheck:
-    """Result of checking token budget before a request."""
-    allowed: bool
-    reason: str
-    balance_micro_cents: int
-    monthly_spend_micro_cents: int
-    monthly_limit_cents: Optional[int]
-    billing_model: str
-
-    @property
-    def monthly_spend_dollars(self) -> float:
-        return self.monthly_spend_micro_cents / MICRO_CENTS_PER_DOLLAR
-
-
 class TokenBillingService:
     """
     Core service for multi-tenant token billing.
@@ -110,10 +94,8 @@ class TokenBillingService:
     Handles:
     - Recording token usage per tenant/user
     - Calculating costs from model_pricing registry
-    - Pre-request budget checks
     - Balance deductions (prepaid model)
     - Stripe metered usage reporting
-    - Usage aggregation queries
     """
 
     # =========================================================================
@@ -193,91 +175,6 @@ class TokenBillingService:
         except Exception as e:
             logger.error(f'Failed to record token usage: {e}')
             return None
-
-    # =========================================================================
-    # Pre-request Budget Check
-    # =========================================================================
-
-    async def check_budget(
-        self,
-        tenant_id: str,
-        estimated_tokens: int = 10000,
-    ) -> BudgetCheck:
-        """
-        Check if a tenant can afford to make an LLM request.
-
-        Call this before sending a request to the LLM to enforce limits.
-
-        Args:
-            tenant_id: Tenant to check
-            estimated_tokens: Rough estimate of total tokens for the request
-
-        Returns:
-            BudgetCheck with allowed=True/False and reason
-        """
-        pool = await get_pool()
-        if not pool:
-            return BudgetCheck(
-                allowed=False,
-                reason='Database unavailable',
-                balance_micro_cents=0,
-                monthly_spend_micro_cents=0,
-                monthly_limit_cents=None,
-                billing_model='unknown',
-            )
-
-        try:
-            async with pool.acquire() as conn:
-                row = await conn.fetchrow(
-                    'SELECT * FROM check_token_budget($1, $2)',
-                    tenant_id,
-                    estimated_tokens,
-                )
-
-            if row:
-                return BudgetCheck(
-                    allowed=row['allowed'],
-                    reason=row['reason'],
-                    balance_micro_cents=row['balance_micro_cents'],
-                    monthly_spend_micro_cents=row['monthly_spend_micro_cents'],
-                    monthly_limit_cents=row['monthly_limit_cents'],
-                    billing_model=row['billing_model'],
-                )
-
-            return BudgetCheck(
-                allowed=False,
-                reason='Tenant not found',
-                balance_micro_cents=0,
-                monthly_spend_micro_cents=0,
-                monthly_limit_cents=None,
-                billing_model='unknown',
-            )
-
-        except Exception as e:
-            logger.error(f'Failed to check token budget: {e}')
-            # Fail open for subscription tenants, fail closed for prepaid
-            return BudgetCheck(
-                allowed=True,
-                reason=f'Budget check failed: {e}',
-                balance_micro_cents=0,
-                monthly_spend_micro_cents=0,
-                monthly_limit_cents=None,
-                billing_model='unknown',
-            )
-
-    # =========================================================================
-    # Credit Management
-    # =========================================================================
-
-
-    # =========================================================================
-    # Usage Queries
-    # =========================================================================
-
-
-    # =========================================================================
-    # Model Pricing Management
-    # =========================================================================
 
 
     # =========================================================================
@@ -368,10 +265,6 @@ class TokenBillingService:
         except Exception as e:
             logger.error(f'Failed to report usage to Stripe: {e}')
             return 0
-
-    # =========================================================================
-    # Tenant Configuration
-    # =========================================================================
 
 
 # Singleton instance

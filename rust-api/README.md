@@ -1213,3 +1213,7 @@ is not a balance reservation; task admission separately uses the FinOps guard.
 Dependency failures return 503. All token-billing API routes are now native;
 `a2a_server/token_billing_api.py` and its Python router registration are removed.
 Internal Python billing-service callers still remain to migrate.
+The unused Python `BudgetCheck` model and `TokenBillingService.check_budget`
+implementation are also removed. Budget behavior is covered by the native
+PostgreSQL tests; the remaining Python billing service contains usage recording
+and Stripe reporting, not budget decisions.

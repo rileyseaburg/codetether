@@ -15,7 +15,6 @@ from a2a_server.token_billing import (
     TokenBillingService,
     TokenCounts,
     UsageRecord,
-    BudgetCheck,
     MICRO_CENTS_PER_CENT,
     MICRO_CENTS_PER_DOLLAR,
 )
@@ -130,22 +129,6 @@ class TestUsageRecord:
         assert record.cost_dollars == 0.0
 
 
-# ── BudgetCheck ──────────────────────────────────────────────────
-
-
-class TestBudgetCheck:
-    def test_monthly_spend_conversion(self):
-        check = BudgetCheck(
-            allowed=True,
-            reason='OK',
-            balance_micro_cents=50_000_000,
-            monthly_spend_micro_cents=25_000_000,
-            monthly_limit_cents=5000,
-            billing_model='prepaid',
-        )
-        assert check.monthly_spend_dollars == 25.0
-
-
 # ── TokenBillingService (with mocked DB) ─────────────────────────
 
 
@@ -205,55 +188,6 @@ class TestTokenBillingService:
             tenant_id='t1', provider='openai', model='gpt-4o', tokens=tokens
         )
         assert result is None
-
-    @pytest.mark.asyncio
-    @patch('a2a_server.token_billing.get_pool')
-    async def test_check_budget_allowed(self, mock_get_pool, service):
-        """Budget check returns allowed=True for subscription tenants."""
-        mock_conn = AsyncMock()
-        mock_conn.fetchrow = AsyncMock(return_value={
-            'allowed': True,
-            'reason': 'OK',
-            'balance_micro_cents': 100_000_000,
-            'monthly_spend_micro_cents': 5_000_000,
-            'monthly_limit_cents': None,
-            'billing_model': 'subscription',
-        })
-
-        mock_get_pool.return_value = _mock_pool(mock_conn)
-
-        check = await service.check_budget('tenant-1')
-        assert check.allowed is True
-        assert check.billing_model == 'subscription'
-
-    @pytest.mark.asyncio
-    @patch('a2a_server.token_billing.get_pool')
-    async def test_check_budget_over_limit(self, mock_get_pool, service):
-        """Budget check blocks when monthly limit exceeded."""
-        mock_conn = AsyncMock()
-        mock_conn.fetchrow = AsyncMock(return_value={
-            'allowed': False,
-            'reason': 'Monthly spending limit of $50.00 reached.',
-            'balance_micro_cents': 0,
-            'monthly_spend_micro_cents': 55_000_000,
-            'monthly_limit_cents': 5000,
-            'billing_model': 'prepaid',
-        })
-
-        mock_get_pool.return_value = _mock_pool(mock_conn)
-
-        check = await service.check_budget('tenant-1')
-        assert check.allowed is False
-        assert 'limit' in check.reason.lower()
-
-    @pytest.mark.asyncio
-    @patch('a2a_server.token_billing.get_pool')
-    async def test_check_budget_db_unavailable(self, mock_get_pool, service):
-        """Budget check should fail open when DB unavailable."""
-        mock_get_pool.return_value = None
-        check = await service.check_budget('tenant-1')
-        assert check.allowed is False
-        assert check.billing_model == 'unknown'
 
 
 # ── Cost calculation math verification ───────────────────────────
