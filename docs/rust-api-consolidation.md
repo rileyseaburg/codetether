@@ -3,11 +3,27 @@
 Status: Rust implementation started; security/persistence boundary under
 clarification; no runtime cutover yet.
 
-Python retirement is incremental: remove the superseded Python implementation
-and its obsolete imports/test stubs in the same change that establishes a
-verified Rust runtime replacement. Unused code can be removed immediately after
-reference checks and affected behavior tests. A Rust helper or fixture alone is
-not a runtime replacement; retain handlers that still serve active consumers.
+The owner authorizes a complete lift-and-shift: there are no current users
+requiring a rolling migration. Target a single Rust application cutover, not a
+long-lived Python/Rust deployment. Coordinated changes to the UI, worker,
+development commands, and deployment configuration may break obsolete internal
+contracts. Compatibility aliases are only necessary when a retained consumer
+still uses them.
+
+Remove superseded Python implementations, imports, tests, and runtime packaging
+as their Rust replacements become executable. Unused code can be removed after
+reference checks. A helper or fixture alone does not replace a running service.
+The cutover must still preserve stored data and enforce tenant isolation,
+Keycloak user authentication, SPIFFE/SPIRE workload identity, and authorization.
+The absence of users removes rollout constraints; it does not justify claiming
+unimplemented functionality works.
+
+Prioritize wiring the shared Rust runtime into the executable, resolving its
+credential and persistence boundaries, and exercising UI login and a complete
+worker task lifecycle. Then switch development/deployment entry points and
+remove the Python runtime. Port remaining required services and tooling without
+building a permanent compatibility layer. The no-third-party-Rust-libraries
+constraint remains in effect.
 
 The unused Python `_db_task_claimed_by_worker` and `_active_task` helpers have
 been removed along with their obsolete test references. The live worker release
