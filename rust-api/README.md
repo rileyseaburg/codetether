@@ -7938,3 +7938,31 @@ Removing the unused quota helpers does not introduce quota enforcement at a new
 request boundary or change stored usage counters. Remaining task-accounting
 requirements must be verified during the broader cutover. Existing Keycloak
 normalization and legacy decoding/rejection tests still pass.
+
+## Native email reply diagnostics
+
+The native API now serves `GET /v1/email/inbound/parse-test?to_address=...` and
+`POST /v1/email/inbound/extract-reply`. Both authenticate the caller, require
+OPA `email:admin`, and recheck authorization before returning the result. They
+only inspect submitted text; they do not send mail or create continuation tasks.
+The matching Python handlers and their now-unused form import are removed.
+
+Address diagnostics use the same `notifications::reply::Routing` parser as
+native ingress, configured by `EMAIL_INBOUND_DOMAIN` and `EMAIL_REPLY_PREFIX`
+(default `task`). The response retains `input`, `parsed` (session, task and
+codebase IDs), and `expected_format`. Invalid addresses produce null parsed IDs.
+Unlike the old debug parser, the native parser rejects a foreign domain and
+extra routing components, so diagnostics reflect production acceptance rules.
+Missing routing configuration returns 503.
+
+Extraction accepts one `body` field in URL-encoded or text-only multipart form
+data. It uses the native quote-removal parser and reports `original_length`,
+`extracted_length`, and `extracted`; lengths count Unicode characters. Duplicate
+or unknown form fields, invalid encodings and prohibited control characters are
+rejected, with a one-MiB encoded request limit. Query parameters are not accepted
+on extraction. Responses disable caching.
+
+Live-OPA integration tests cover routing case preservation, foreign-domain
+rejection, Unicode lengths, both form formats, duplicate fields, request bounds,
+unauthorized callers and authorization revoked before response delivery. Other
+email-debug endpoints remain in Python and still require migration.

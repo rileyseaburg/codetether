@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException, Form
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from .email_inbound import (
@@ -888,47 +888,3 @@ async def test_inbound_email(request: InboundTestRequest):
             status_code=500,
             detail=f'Failed to create continuation task: {str(e)}',
         )
-
-
-@email_api_router.get('/inbound/parse-test')
-async def test_parse_reply_address(to_address: str):
-    """
-    Test parsing of a reply-to address.
-
-    Useful for debugging the address parsing logic.
-
-    Args:
-        to_address: The reply-to address to parse
-
-    Returns:
-        Parsed components from the address
-    """
-    parsed = parse_reply_to_address(to_address)
-
-    return {
-        'input': to_address,
-        'parsed': parsed,
-        'expected_format': f'{EMAIL_REPLY_PREFIX}+{{session_id}}+{{codebase_id}}@{EMAIL_INBOUND_DOMAIN}',
-    }
-
-
-@email_api_router.post('/inbound/extract-reply')
-async def test_extract_reply(body: str = Form(...)):
-    """
-    Test extraction of reply content from email body.
-
-    This removes quoted text and extracts just the new reply content.
-
-    Args:
-        body: The full email body text
-
-    Returns:
-        The extracted reply content
-    """
-    extracted = extract_reply_body(body)
-
-    return {
-        'original_length': len(body),
-        'extracted_length': len(extracted),
-        'extracted': extracted,
-    }

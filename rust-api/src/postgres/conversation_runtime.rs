@@ -184,6 +184,11 @@ impl<A: Authenticate> Runtime<A> {
         if matches!(path, "/v1/a2a" | "/a2a/jsonrpc") {
             return Some(super::a2a_http::handle(self, request, now));
         }
+        if super::email_debug::recognizes(path) {
+            let identity=match self.authentication.authenticate(request){Ok(v)=>v,Err(e)=>return Some(failure(e))};
+            let config=super::email_debug::Config::from_env();
+            return Some(super::email_debug::handle(request,&identity,&self.opa,&self.roles,config.as_ref()));
+        }
         if path == super::email_http::PATH {
             return Some(super::email_http::handle(self, request, now));
         }

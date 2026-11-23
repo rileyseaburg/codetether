@@ -1,0 +1,181 @@
+use codetether_api::{
+    http::{Header, Request},
+    json::{self, Object, Value},
+    policy::{Opa, Rule, access::IdentityVerifier, input::RoleConfig},
+    postgres::email_debug::{self, Config, EXTRACT, PARSE},
+    protocol::rpc::tasks::AccessError,
+};
+use std::{
+    cell::Cell,
+    net::TcpListener,
+    path::PathBuf,
+    process::{Child, Command, Stdio},
+    time::{Duration, Instant},
+};
+struct Process(Child);
+impl Drop for Process {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+struct Identity {
+    role: &'static str,
+    revoke: bool,
+    calls: Cell<u32>,
+}
+impl IdentityVerifier for Identity {
+    fn verify(&self) -> Result<Object, AccessError> {
+        let n = self.calls.get();
+        self.calls.set(n + 1);
+        if self.revoke && n > 0 {
+            return Err(AccessError::Unauthenticated);
+        }
+        Ok(Object::from([
+            ("user_id".into(), Value::String("user".into())),
+            ("tenant_id".into(), Value::String("tenant".into())),
+            (
+                "roles".into(),
+                Value::Array(vec![Value::String(self.role.into())]),
+            ),
+            ("auth_source".into(), Value::String("keycloak".into())),
+        ]))
+    }
+}
+fn identity(role: &'static str, revoke: bool) -> Identity {
+    Identity {
+        role,
+        revoke,
+        calls: Cell::new(0),
+    }
+}
+fn request(method: &str, path: &str, body: &str) -> Request {
+    Request {
+        method: method.into(),
+        target: path.into(),
+        headers: vec![Header {
+            name: "content-type".into(),
+            value: b"application/x-www-form-urlencoded".into(),
+        }],
+        trailers: vec![],
+        body: body.as_bytes().into(),
+    }
+}
+#[test]
+fn diagnostics_share_production_parsers_and_require_live_admin_authority() {
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = socket.local_addr().unwrap();
+    drop(socket);
+    let mut process = Process(
+        Command::new("opa")
+            .args([
+                "run",
+                "--server",
+                "--addr",
+                &address.to_string(),
+                "--log-level",
+                "error",
+            ])
+            .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../policies"))
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let opa = Opa::new(address).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while opa.evaluate(Rule::Access, &Object::new()).is_err() {
+        assert!(Instant::now() < deadline);
+        assert!(process.0.try_wait().unwrap().is_none());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let config = Config::new("inbound.example", "task").unwrap();
+    let roles = RoleConfig::default();
+    let call =
+        |req: &Request, who: &Identity| email_debug::handle(req, who, &opa, &roles, Some(&config));
+    let req = request(
+        "GET",
+        &format!("{PARSE}?to_address=TASK%2BSeSsion%2BWorkspace%40inbound.example"),
+        "",
+    );
+    let response = call(&req, &identity("admin", false));
+    assert_eq!(response.status, 200);
+    let Value::Object(value) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    let Value::Object(parsed) = &value["parsed"] else {
+        panic!()
+    };
+    assert_eq!(parsed["session_id"], Value::String("SeSsion".into()));
+    assert_eq!(parsed["codebase_id"], Value::String("Workspace".into()));
+    assert_eq!(parsed["task_id"], Value::Null);
+    assert!(
+        response
+            .headers
+            .iter()
+            .any(|(k, v)| k == "Cache-Control" && v == "no-store")
+    );
+    let foreign = request(
+        "GET",
+        &req.target.replace("inbound.example", "other.example"),
+        "",
+    );
+    let response = call(&foreign, &identity("admin", false));
+    assert_eq!(response.status, 200);
+    assert!(String::from_utf8_lossy(&response.body).contains("\"session_id\":null"));
+    assert_eq!(
+        call(
+            &request("GET", &format!("{PARSE}?to_address=x&to_address=y"), ""),
+            &identity("admin", false)
+        )
+        .status,
+        422
+    );
+    assert_eq!(
+        email_debug::handle(&req, &identity("admin", false), &opa, &roles, None).status,
+        503
+    );
+    for who in [identity("viewer", false), identity("admin", true)] {
+        assert_eq!(call(&req, &who).status, 403);
+    }
+    let extract = request("POST", EXTRACT, "body=H%C3%A9llo%0A%0A%3E+old");
+    let response = call(&extract, &identity("admin", false));
+    assert_eq!(response.status, 200);
+    let Value::Object(body) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(body["extracted"], Value::String("Héllo".into()));
+    assert_eq!(body["extracted_length"], Value::from(5u64));
+    assert_eq!(
+        body["original_length"],
+        Value::from("Héllo\n\n> old".chars().count() as u64)
+    );
+    let mut multipart = request(
+        "POST",
+        EXTRACT,
+        "--test\r\nContent-Disposition: form-data; name=\"body\"\r\n\r\nReply\r\n> prior\r\n--test--\r\n",
+    );
+    multipart.headers[0].value = b"multipart/form-data; boundary=test".into();
+    assert_eq!(call(&multipart, &identity("admin", false)).status, 200);
+    for body in ["body=one&body=two", "other=value", "body=%Q0", "body=%00"] {
+        assert_eq!(
+            call(&request("POST", EXTRACT, body), &identity("admin", false)).status,
+            422,
+            "{body}"
+        );
+    }
+    assert_eq!(
+        call(&request("GET", EXTRACT, ""), &identity("admin", false)).status,
+        405
+    );
+    assert_eq!(
+        call(
+            &request("POST", EXTRACT, &"x".repeat(1_048_577)),
+            &identity("admin", false)
+        )
+        .status,
+        413
+    );
+}

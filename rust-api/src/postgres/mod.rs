@@ -529,6 +529,7 @@ pub mod notification_email;
 pub mod email_inbound;
 
 pub mod email_http;
+pub mod email_debug;
 
 pub mod a2a_http;
 
