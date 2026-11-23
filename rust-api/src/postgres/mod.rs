@@ -743,3 +743,5 @@ pub mod knative_cleanup_legacy;
 pub mod knative_cleanup_discovery;
 
 pub mod stuck_tasks;
+
+pub mod task_requeue;

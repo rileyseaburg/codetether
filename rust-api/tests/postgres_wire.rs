@@ -2385,6 +2385,7 @@ fn exercise_conversation_runtime(
     exercise_dispatch_reads(db,&runtime,now);
     exercise_dispatch_journal(db,&runtime,now);
     exercise_dispatch_post(db,&runtime,now);
+    exercise_task_requeue(db,&runtime,now);
     exercise_stuck_tasks(db,&runtime,now);
     exercise_knative_cleanup(db,&runtime,now);
     exercise_knative_cleanup_cycle(db,&mut runtime,now);
@@ -13138,4 +13139,46 @@ fn exercise_stuck_tasks<A:codetether_api::postgres::conversation_runtime::Authen
  for query in ["?tenant_id=t2","?limit=0","?timeout_seconds=0","?timeout_seconds=604801","?limit=1&limit=2"]{assert_eq!(call(query).status,422);}
  c.batch("UPDATE tasks SET error=repeat('x',70000) WHERE id='stuck-a'").unwrap();assert_eq!(call("?limit=1").status,413);
  c.batch("DELETE FROM tasks WHERE id IN ('stuck-a','stuck-b','stuck-foreign','stuck-done')").unwrap();
+}
+
+fn exercise_task_requeue<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+ use codetether_api::{http::{Request,Header},json::{self,Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{task_requeue,execution_finish}};
+ struct Identity(&'static str);
+ impl IdentityVerifier for Identity {fn verify(&self)->Result<Object,AccessError>{Ok(Object::from([("user_id".into(),Value::String("requeue-user".into())),("tenant_id".into(),Value::String("requeue-tenant".into())),("roles".into(),Value::Array(vec![Value::String(self.0.into())])),("auth_source".into(),Value::String("keycloak".into()))]))}}
+ let mut c=db.connect();
+ c.batch("INSERT INTO tenants(id,realm_name,billing_model) VALUES('requeue-tenant','requeue-realm','subscription'); INSERT INTO users(id,email,password_hash,tenant_id) VALUES('requeue-user','requeue@example.invalid','unused','requeue-tenant'); INSERT INTO workers(worker_id,name,tenant_id,status) VALUES('requeue-worker','Retry worker','requeue-tenant','active'); INSERT INTO workspaces(id,name,path,tenant_id) VALUES('requeue-workspace','Retry','/retry','requeue-tenant'); INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,worker_id,metadata) VALUES('manual-retry','requeue-tenant','requeue-workspace','Retry','Prompt','running','requeue-worker','{\"attempts\":1}'),('manual-legacy','requeue-tenant',NULL,'Legacy','Prompt','failed',NULL,'{}'); INSERT INTO task_runs(id,task_id,tenant_id,user_id,status,lease_owner,lease_expires_at,started_at,priority,model_ref,notify_email,task_timeout_seconds,checkpoint) VALUES('manual-old','manual-retry','requeue-tenant','requeue-user','running','requeue-worker',now()+interval '1 hour',now(),7,'provider:model','requeue@example.invalid',3600,'{\"step\":1}')").unwrap();
+ let request=|task:&str,key:&str|Request{method:"POST".into(),target:format!("/v1/agent/tasks/{task}/requeue"),headers:vec![Header{name:"idempotency-key".into(),value:key.as_bytes().to_vec()}],body:vec![],trailers:vec![]};
+ let call=|task:&str,key:&str,role|task_requeue::handle(runtime,&request(task,key),&Identity(role),now);
+ assert_eq!(runtime.handle(&request("manual-retry","one"),now).unwrap().status,401);
+ assert_eq!(call("manual-retry","one","viewer").status,403);
+ assert_eq!(call("not-owned","one","admin").status,404);
+ c.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES('manual-foreign','t2','Foreign','Secret','failed','{}'),('manual-invalid','requeue-tenant','Invalid','Prompt','failed','{\"attempts\":\"bad\"}'); INSERT INTO knative_cleanup_operations(tenant_id,workspace_id,session_id,operation_key,namespace,service_uid,trigger_uid) VALUES('requeue-tenant','requeue-workspace','fence','fence','workers','service','trigger')").unwrap();
+ assert_eq!(call("manual-foreign","foreign","admin").status,404);
+ assert_eq!(call("manual-invalid","invalid","admin").status,422);
+ assert_eq!(call("manual-retry","fenced","admin").status,409);
+ c.batch("DELETE FROM knative_cleanup_operations WHERE tenant_id='requeue-tenant'").unwrap();
+ struct Revoked(std::cell::Cell<u32>);
+ impl IdentityVerifier for Revoked {fn verify(&self)->Result<Object,AccessError>{let n=self.0.get();self.0.set(n+1);if n==0{Identity("admin").verify()}else{Err(AccessError::Unauthenticated)}}}
+ assert_eq!(task_requeue::handle(runtime,&request("manual-retry","revoked"),&Revoked(std::cell::Cell::new(0)),now).status,403);
+ assert_eq!(c.query("SELECT status FROM task_runs WHERE id='manual-old'",&[]).unwrap().rows,vec![vec![Some("running".into())]]);
+ assert_eq!(c.query("SELECT count(*)::text FROM task_requeue_operations WHERE tenant_id='requeue-tenant'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+ let response=call("manual-retry","one","admin");assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+ let Value::Object(receipt)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()else{panic!()};let Value::String(run)=&receipt["run_id"]else{panic!()};
+ assert_ne!(run,"manual-old");
+ assert_eq!(c.query("SELECT status,worker_id,metadata->>'attempts' FROM tasks WHERE id='manual-retry'",&[]).unwrap().rows,vec![vec![Some("pending".into()),None,Some("2".into())]]);
+ assert_eq!(c.query("SELECT status,lease_owner,lease_expires_at FROM task_runs WHERE id='manual-old'",&[]).unwrap().rows,vec![vec![Some("cancelled".into()),None,None]]);
+ assert_eq!(c.query("SELECT user_id,priority::text,model_ref,notify_email,task_timeout_seconds::text,checkpoint FROM task_runs WHERE id=$1",&[Some(run)]).unwrap().rows,vec![vec![Some("requeue-user".into()),Some("7".into()),Some("provider:model".into()),Some("requeue@example.invalid".into()),Some("3600".into()),None]]);
+ assert_eq!(json::parse(std::str::from_utf8(&call("manual-retry","one","admin").body).unwrap()).unwrap(),Value::Object(receipt.clone()));
+ assert_eq!(call("manual-retry","two","admin").status,409);
+ assert_eq!(call("manual-legacy","one","admin").status,409);
+ assert_eq!(call("manual-legacy","legacy","admin").status,200);
+ // Even after another run has started, the revoked run cannot complete this task.
+ c.query("UPDATE tasks SET status='running',worker_id='requeue-worker' WHERE id='manual-retry'",&[]).unwrap();
+ let worker=codetether_api::conversations::worker_sync::WorkerIdentity{id:"requeue-worker".into(),tenant:"requeue-tenant".into()};
+ let completion=execution_finish::Completion{task:"manual-retry",run:"manual-old",status:"completed",result:Some("stale"),error:None};
+ assert!(matches!(execution_finish::finish(&runtime.database,&worker,&completion,now),Err(codetether_api::postgres::execution_claim::Error::Conflict)));
+ // Replaying the request also leaves the newly running task untouched.
+ assert_eq!(json::parse(std::str::from_utf8(&call("manual-retry","one","admin").body).unwrap()).unwrap(),Value::Object(receipt.clone()));
+ assert_eq!(c.query("SELECT status FROM tasks WHERE id='manual-retry'",&[]).unwrap().rows,vec![vec![Some("running".into())]]);
+ c.batch("DELETE FROM task_requeue_operations WHERE tenant_id='requeue-tenant'; DELETE FROM task_runs WHERE tenant_id='requeue-tenant'; DELETE FROM tasks WHERE tenant_id='requeue-tenant' OR id='manual-foreign'; DELETE FROM workspaces WHERE id='requeue-workspace'; DELETE FROM workers WHERE worker_id='requeue-worker'; DELETE FROM users WHERE id='requeue-user'; DELETE FROM tenants WHERE id='requeue-tenant'").unwrap();
 }

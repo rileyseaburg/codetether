@@ -3455,3 +3455,30 @@ and uses `started_at,id` ordering. Offset is bounded to 1,000,000. Unknown,
 duplicate, or invalid query parameters return 422; oversized rows/pages return
 413. Stored malformed attempt counts fall back to 1 instead of breaking the
 whole listing. Results exclude prompts and return `Cache-Control: no-store`.
+
+`POST /v1/agent/tasks/{id}/requeue` now runs in Rust under tenant-scoped
+`tasks:write`. It accepts no body or query parameters. Only running or failed
+tasks can be retried; missing/foreign tasks return 404 and conflicting states
+return 409. Active Knative cleanup blocks new execution. Tenant spending checks
+and a final authorization check run before commit.
+
+Supply `Idempotency-Key` to retry the same request safely; otherwise an operation
+key is generated. `X-CodeTether-Operation-Id` reports the key. Migration 080
+records the response atomically with the task transition. Reusing a key for
+another task conflicts; replay returns the same run ID without resetting a task
+that has since started again. An uncertain commit returns 503 and must be
+reconciled by repeating the same key, rather than issuing a fresh retry.
+
+Requeue cancels the old active run and clears its lease, creates a fresh queued
+run, and resets the task to pending with an incremented attempt count. Old-run
+completions cannot complete the new attempt. This fences persistence; it does
+not forcibly stop the old worker's external process. The new run retains the
+previous owner, automation/template, routing/model, timeout, priority, and
+notification settings. Checkpoints/results remain in the old run history;
+manual requeue starts a fresh attempt. A task without run history receives a
+new queued run. Multiple active runs, conflicting tenants, or malformed attempt
+metadata are rejected instead of being silently overwritten. Notifications
+occur only after confirmed commit; failures are reported in the response header.
+
+The Python manual-requeue handler is removed. Automated stuck-task recovery
+and the Python reaper lifecycle remain to be migrated.
