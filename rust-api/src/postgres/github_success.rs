@@ -12,6 +12,7 @@ use crate::{
 #[derive(Debug, PartialEq, Eq)]
 pub struct Candidate {
     pub task: String,
+    pub run: String,
     pub number: u64,
     pub pull_request: bool,
     pub branch: String,
@@ -54,6 +55,7 @@ pub fn next(
             Some(&binding.installation.to_string()),
             Some(binding.repository),
             Some(binding.workspace),
+            None,
         ],
     )?;
     let result = row.map(|row| candidate(&row, binding)).transpose()?;
@@ -84,7 +86,7 @@ fn required(row: &Object, key: &str) -> Result<String, Error> {
         .map(str::to_owned)
         .ok_or(Error::Invalid)
 }
-fn candidate(row: &Object, binding: &Binding<'_>) -> Result<Candidate, Error> {
+pub(super) fn candidate(row: &Object, binding: &Binding<'_>) -> Result<Candidate, Error> {
     if text(row, "worker")? != Some(binding.worker) || text(row, "model")? != Some(binding.model) {
         return Err(Error::Conflict);
     }
@@ -125,6 +127,7 @@ fn candidate(row: &Object, binding: &Binding<'_>) -> Result<Candidate, Error> {
     }
     Ok(Candidate {
         task,
+        run: required(row, "run_id")?,
         number: item,
         pull_request,
         branch: required(

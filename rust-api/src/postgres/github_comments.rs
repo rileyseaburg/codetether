@@ -34,6 +34,25 @@ pub fn reserve(
     body: &str,
     mut authorize: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<Admission, Error> {
+    reserve_checked(
+        config,
+        binding,
+        operation,
+        number,
+        body,
+        None,
+        &mut authorize,
+    )
+}
+pub(super) fn reserve_checked(
+    config: &Config,
+    binding: &Binding<'_>,
+    operation: &str,
+    number: u64,
+    body: &str,
+    expected_status: Option<&str>,
+    mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Admission, Error> {
     if operation.is_empty()
         || operation.len() > 255
         || operation.chars().any(char::is_control)
@@ -54,6 +73,23 @@ pub fn reserve(
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
     c.query("SET LOCAL lock_timeout='5s'", &[])
         .map_err(|_| Error::Unavailable)?;
+    if let Some(status) = expected_status {
+        let task = operation
+            .strip_prefix("terminal:")
+            .filter(|s| !s.is_empty())
+            .ok_or(Error::Invalid)?;
+        let row = one(
+            &mut c,
+            "SELECT to_jsonb(t) FROM tasks t WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
+            &[Some(task), Some(binding.tenant)],
+        )?
+        .ok_or(Error::Forbidden)?;
+        if text(&row, "workspace_id")? != Some(binding.workspace)
+            || text(&row, "status")? != Some(status)
+        {
+            return Err(Error::Conflict);
+        }
+    }
     let workspace = one(
         &mut c,
         "SELECT to_jsonb(w) FROM workspaces w WHERE id=$1 AND tenant_id=$2 FOR SHARE",

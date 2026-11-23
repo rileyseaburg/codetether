@@ -91,9 +91,19 @@ commit; mutable worker metadata cannot change those inputs. It checks that the
 candidate and authorization remain current during remote reads, then publishes
 the verified PR/commit through the durable terminal-comment path. Missing or
 inconsistent proof returns an unverified outcome and sends no success comment.
-Confirmed publications leave pending discovery. Unverified outcomes currently
-leave the task status unchanged; automatic review/merge admission and background
-scheduling remain unfinished.
+Confirmed publications leave pending discovery. Missing-PR and unchanged-head outcomes now atomically fail the task and its
+recorded run with the same explanatory error. Other unverified outcomes leave
+status unchanged; automatic review/merge admission and background scheduling
+remain unfinished.
+
+Completion rejection rechecks the exact admitted candidate, including its run
+and result, while holding task/run locks. Revoked access or a failed commit rolls
+back both status changes. It refuses to rewrite a task with any existing terminal
+publication attempt, including an uncertain one. Successful publication checks
+for `completed` while holding that same task lock before reserving the comment;
+a rejection that commits first therefore prevents a stale success publication.
+Transport failures and inconsistent remote snapshots do not fail the task.
+Corrected failures become eligible for the existing failure reporter.
 
 ## Worker release contract
 

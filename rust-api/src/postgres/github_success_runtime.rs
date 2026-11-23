@@ -18,6 +18,7 @@ use crate::{
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {
     Idle,
+    Rejected { task: String, reason: &'static str },
     Unverified { task: String, reason: &'static str },
     Reported { task: String, proof: Proof },
     Pending { task: String, state: String },
@@ -80,6 +81,22 @@ impl<A: Authenticate> Runtime<A> {
         }
         let proof = match verified {
             Ok(proof) => proof,
+            Err(error @ (ProofError::NoChanges | ProofError::MissingPullRequest)) => {
+                use super::github_reject_completion::{Reason, reject};
+                let reason = if matches!(error, ProofError::NoChanges) {
+                    Reason::UnchangedHead
+                } else {
+                    Reason::MissingPullRequest
+                };
+                let label = reason.label();
+                reject(&self.database, binding, &candidate, reason, |w| {
+                    self.authorize_github_workspace(binding, credential, subject, w)
+                })?;
+                return Ok(Outcome::Rejected {
+                    task: candidate.task,
+                    reason: label,
+                });
+            }
             Err(ProofError::Invalid) => return Err(Error::Invalid),
             Err(ProofError::Remote(RemoteError::Unavailable)) => return Err(Error::Unavailable),
             Err(ProofError::Remote(RemoteError::Forbidden)) => return Err(Error::Forbidden),
@@ -111,7 +128,7 @@ impl<A: Authenticate> Runtime<A> {
             candidate.task, proof.head, proof.branch, proof.number, proof.url
         );
         let operation = format!("terminal:{}", candidate.task);
-        match self.publish_github_comment(
+        match self.publish_github_comment_checked(
             binding,
             gateway,
             &Message {
@@ -120,6 +137,7 @@ impl<A: Authenticate> Runtime<A> {
                 body: &body,
             },
             credential,
+            Some("completed"),
         )? {
             Publication::Sent(_) => Ok(Outcome::Reported {
                 task: candidate.task,

@@ -37,6 +37,16 @@ impl<A: Authenticate> Runtime<A> {
         message: &Message<'_>,
         credential: &Request,
     ) -> Result<Outcome, Error> {
+        self.publish_github_comment_checked(binding, gateway, message, credential, None)
+    }
+    pub(super) fn publish_github_comment_checked(
+        &self,
+        binding: &Binding<'_>,
+        gateway: &Gateway<'_>,
+        message: &Message<'_>,
+        credential: &Request,
+        expected_status: Option<&str>,
+    ) -> Result<Outcome, Error> {
         let identity = self
             .authentication
             .authenticate(credential)
@@ -58,12 +68,13 @@ impl<A: Authenticate> Runtime<A> {
             binding.repository,
         )
         .map_err(|_| Error::Invalid)?;
-        let admission = github_comments::reserve(
+        let admission = github_comments::reserve_checked(
             &self.database,
             binding,
             message.operation,
             message.number,
             message.body,
+            expected_status,
             |workspace| {
                 gateway
                     .token

@@ -16618,8 +16618,26 @@ fn exercise_github_success<A:codetether_api::postgres::conversation_runtime::Aut
     c.batch("UPDATE task_runs SET status='completed' WHERE id='native-github-build-run'").unwrap();
     let candidate=github_success::next(&runtime.database,binding,|_|Ok(())).unwrap().unwrap();
     assert_eq!(candidate.branch,"codetether/issue-42");assert_eq!(candidate.original_head,"a".repeat(40));
-    assert_eq!(runtime.report_github_success(binding,&gateway,credential).unwrap(),Outcome::Unverified{task:child.into(),reason:"missing-pull-request"});
+    use codetether_api::postgres::{github_reject_completion::{reject,Reason},execution_claim::Error};
+    let mut checks=0;
+    assert!(matches!(reject(&runtime.database,binding,&candidate,Reason::UnchangedHead,|_|{checks+=1;if checks==2 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    c.batch("CREATE FUNCTION reject_completion_correction() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='native-github-build-failed' AND NEW.status='failed' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_completion_correction AFTER UPDATE ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_completion_correction();").unwrap();
+    assert!(matches!(reject(&runtime.database,binding,&candidate,Reason::UnchangedHead,|_|Ok(())),Err(Error::OutcomeUnknown)));
+    assert_eq!(c.query("SELECT t.status,r.status FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='native-github-build-failed'",&[]).unwrap().rows,vec![vec![Some("completed".into()),Some("completed".into())]]);
+    c.batch("DROP TRIGGER reject_completion_correction ON tasks; DROP FUNCTION reject_completion_correction(); UPDATE tasks SET result='Changed' WHERE id='native-github-build-failed'").unwrap();
+    assert!(matches!(reject(&runtime.database,binding,&candidate,Reason::UnchangedHead,|_|Ok(())),Err(Error::Conflict)));
+    c.batch("UPDATE tasks SET result='Done' WHERE id='native-github-build-failed'").unwrap();
+    let operation=format!("terminal:{}",candidate.task);
+    let _attempt=codetether_api::postgres::github_comments::reserve(&runtime.database,binding,&operation,42,"In flight",|_|Ok(())).unwrap();
+    assert!(matches!(reject(&runtime.database,binding,&candidate,Reason::UnchangedHead,|_|Ok(())),Err(Error::Conflict)));
+    c.query("DELETE FROM github_comment_publications WHERE operation=$1",&[Some(&operation)]).unwrap();
+    assert_eq!(runtime.report_github_success(binding,&gateway,credential).unwrap(),Outcome::Rejected{task:child.into(),reason:"missing-pull-request"});
     assert_eq!(c.query("SELECT count(*)::text FROM github_comment_publications WHERE operation='terminal:native-github-build-failed'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(c.query("SELECT t.status,r.status,(t.error=r.last_error)::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='native-github-build-failed'",&[]).unwrap().rows,vec![vec![Some("failed".into()),Some("failed".into()),Some("true".into())]]);
+    let failure=codetether_api::postgres::github_failure::next(&runtime.database,binding,|_|Ok(())).unwrap().unwrap();
+    assert!(failure.body.contains("missing-pull-request"));
+    // Re-arm this fixture as a fresh successful completion for the proof test.
+    c.batch("UPDATE tasks SET status='completed',error=NULL WHERE id='native-github-build-failed'; UPDATE task_runs SET status='completed',last_error=NULL WHERE id='native-github-build-run'").unwrap();
     let outcome=runtime.report_github_success(binding,&gateway,credential).unwrap();
     assert!(matches!(outcome,Outcome::Reported{task,proof} if task==child && proof.number==55 && proof.head==sha));
     server.join().unwrap();
