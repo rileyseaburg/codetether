@@ -2331,6 +2331,7 @@ fn exercise_conversation_runtime(
     exercise_marketing_loop(db, &runtime, now);
     exercise_admin_directory(db, &runtime);
     exercise_admin_email(db, &runtime);
+    exercise_admin_metrics(db, &runtime);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -11003,4 +11004,41 @@ fn exercise_admin_email<A>(db:&Database,runtime:&codetether_api::postgres::conve
  assert_eq!(call("GET","/v1/admin/tenants/t2/email-settings","","admin").status,404);
  assert_eq!(call("POST","/v1/admin/tenants/missing/email-settings",body,"admin").status,404);
  c.batch("ALTER DATABASE postgres RESET app.encryption_key; DELETE FROM tenant_email_settings WHERE tenant_id='t1'; DELETE FROM outbound_emails WHERE id LIKE 'email-stat-%'").unwrap();
+}
+
+fn exercise_admin_metrics<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>){
+ use codetether_api::{json::{self,Object,Value},http::Request,policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{admin_metrics::{snapshot,alerts,ALERTS},loop_http::Services,execution_claim::Error},timestamp::Timestamp};
+ struct Identity(&'static str);
+ impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{
+  let Value::Object(mut o)=json::parse(r#"{"user_id":"metrics-admin","tenant_id":"t1","auth_source":"keycloak","roles":[],"scopes":[]}"#).unwrap()else{panic!()};
+  o.insert("roles".into(),Value::Array(vec![Value::String(self.0.into())]));Ok(o)
+ }}
+ let services=||Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles};
+ let now=Timestamp::from_value(&Value::String("2100-01-15T12:00:00Z".into())).unwrap();
+ assert_eq!(snapshot(&Identity("viewer"),services(),&now),Err(Error::Forbidden));
+ let before=snapshot(&Identity("admin"),services(),&now).unwrap();
+ let number=|data:&Object,group:&str,key:&str|->u64{let Some(Value::Object(o))=data.get(group)else{panic!()};let Some(Value::Number(n))=o.get(key)else{panic!()};n.as_str().parse().unwrap()};
+ let mut c=db.connect();
+ c.batch("INSERT INTO tenants(id,realm_name,plan,stripe_subscription_id,k8s_namespace,created_at) VALUES ('metrics-tenant','metrics-tenant','enterprise','sub_metrics','metrics-ns','2100-01-15');
+ INSERT INTO users(id,email,password_hash,tenant_id,status,tier_id,stripe_subscription_status,created_at,updated_at) VALUES
+ ('metrics-pro','metrics-pro@example.invalid','MUST_NOT_LEAK','metrics-tenant','active','pro','past_due','2100-01-15','2100-01-15'),
+ ('metrics-free','metrics-free@example.invalid','MUST_NOT_LEAK',NULL,'active','free',NULL,'2100-01-13','2100-01-13'),
+ ('metrics-agency','metrics-agency@example.invalid','MUST_NOT_LEAK','metrics-tenant','suspended','agency','canceled','2100-01-01','2100-01-14');
+ INSERT INTO tasks(id,title,prompt,tenant_id,status,created_at,updated_at)
+ SELECT 'metrics-failure-'||n,'Metric test','test','metrics-tenant','failed','2100-01-15T11:30:00Z','2100-01-15T11:30:00Z' FROM generate_series(1,11) n;").unwrap();
+ let after=snapshot(&Identity("admin"),services(),&now).unwrap();
+ for (group,key,delta) in [("users","total_users",3),("users","active_users",2),("users","suspended",1),("users","users_last_24h",1),("users","users_last_7d",2),("users","users_last_30d",3),("tenants","total_tenants",1),("tenants","tenants_with_k8s",1),("subscriptions","total_subscriptions",4),("subscriptions","active_subscriptions",3),("subscriptions","mrr_estimate",1791),("subscriptions","past_due",1),("subscriptions","canceled_last_30d",1)]{
+  assert_eq!(number(&after,group,key),number(&before,group,key)+delta,"{group}.{key}");
+ }
+ let Some(Value::Array(signups))=after.get("recent_signups")else{panic!()};
+ let Value::Object(first)=&signups[0]else{panic!()};assert_eq!(first.get("id"),Some(&Value::String("metrics-pro".into())));assert_eq!(first.get("name"),Some(&Value::String("Unknown".into())));assert_eq!(first.get("has_k8s"),Some(&Value::Bool(true)));
+ assert_eq!(number(&after,"recent_tasks","failed"),11);
+ let request=Request{method:"GET".into(),target:ALERTS.into(),headers:vec![],trailers:vec![],body:vec![]};
+ let response=alerts(&request,&Identity("admin"),services(),&now);assert_eq!(response.status,200);
+ let text=std::str::from_utf8(&response.body).unwrap();assert!(text.contains("11 tasks failed in the last hour"));assert!(text.contains("past due subscriptions"));assert!(text.contains("without tenant assignment"));assert!(!text.contains("MUST_NOT_LEAK"));
+ assert_eq!(alerts(&request,&Identity("viewer"),services(),&now).status,403);
+ c.batch("DELETE FROM tasks WHERE id='metrics-failure-11'").unwrap();
+ let response=alerts(&request,&Identity("admin"),services(),&now);assert_eq!(response.status,200);assert!(!String::from_utf8(response.body).unwrap().contains("tasks failed in the last hour"));
+ let mut bad=request;bad.target.push_str("?unexpected=true");assert_eq!(alerts(&bad,&Identity("admin"),services(),&now).status,422);
+ c.batch("DELETE FROM tasks WHERE id LIKE 'metrics-failure-%'; DELETE FROM users WHERE id IN ('metrics-pro','metrics-free','metrics-agency'); DELETE FROM tenants WHERE id='metrics-tenant'").unwrap();
 }

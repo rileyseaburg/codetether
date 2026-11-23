@@ -2442,3 +2442,23 @@ These administrative settings do not replace the explicit operator-owned
 The PostgreSQL/OPA integration test covers encryption/decryption, missing-key
 rollback, credential replacement, usage preservation, statistics, invalid
 inputs, and denial of non-admin callers.
+
+### Admin metrics and alerts
+
+`GET /v1/admin/alerts` is served by Rust with global OPA `admin:access`
+authorization. The native `admin_metrics::snapshot` service computes users,
+tenants, subscription estimates, recent signups, recent task counts, and alerts
+in one read-only PostgreSQL query using one supplied timestamp. It includes no
+password or credential columns.
+
+Alerts preserve the existing thresholds: any past-due subscription, more than
+10 task failures within the previous hour, and any active user without a tenant.
+The subscription estimate preserves the legacy tier prices and counting rules;
+it is an estimate from local records, not a live Stripe revenue report.
+The integration fixture checks aggregate changes, date windows, recent signups,
+permission denial, and the 10/11 failure boundary.
+
+The complete admin dashboard and live external-service health checks remain
+under migration. The Python dashboard still uses its existing internal metrics
+helpers until that route is replaced; the standalone Python alerts route is
+removed.

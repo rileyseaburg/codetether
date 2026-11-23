@@ -1305,12 +1305,6 @@ async def get_health(admin: UserSession = Depends(require_admin)):
     return await get_system_health()
 
 
-@router.get('/alerts')
-async def get_system_alerts(admin: UserSession = Depends(require_admin)):
-    """Get current system alerts."""
-    return await get_alerts()
-
-
 # ========================================
 # OPA Policy Management Endpoints
 # ========================================
