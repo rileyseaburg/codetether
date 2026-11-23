@@ -72,8 +72,7 @@ from the intake record, not editable task metadata. Error text is preferred over
 result text and is bounded at a UTF-8 boundary to keep the comment within its
 size limit. The `terminal:<task_id>` publication key prevents repeat sends.
 Confirmed reports disappear from pending discovery; uncertain sends remain
-fenced for reconciliation. Successful-task proof/review reporting and the
-background startup loop are still pending.
+fenced for reconciliation. Review admission and the background startup loop are still pending.
 
 `github::Client::verify_completion` checks remote proof for a completed build.
 The caller supplies the issue/PR number, branch, base branch, and original commit
@@ -82,8 +81,19 @@ the original commit. Issue work must use its deterministic issue branch and
 have a matching open PR. In both cases the branch ref must resolve to a commit
 matching the PR head. Missing PRs, unchanged commits, foreign/retargeted PRs,
 inconsistent snapshots, and revoked authorization produce no proof. The result
-contains the verified PR number, canonical URL, and commit. Connecting this proof
-to durable successful-task reporting and review admission is still pending.
+contains the verified PR number, canonical URL, and commit. The runtime uses this proof for durable successful-task reporting; review
+admission is still pending.
+
+`Runtime::report_github_success` discovers completed native build continuations
+whose recorded run also completed. It reconstructs verification inputs from the
+immutable inbox admission plan, including branch/base names and the original
+commit; mutable worker metadata cannot change those inputs. It checks that the
+candidate and authorization remain current during remote reads, then publishes
+the verified PR/commit through the durable terminal-comment path. Missing or
+inconsistent proof returns an unverified outcome and sends no success comment.
+Confirmed publications leave pending discovery. Unverified outcomes currently
+leave the task status unchanged; automatic review/merge admission and background
+scheduling remain unfinished.
 
 ## Worker release contract
 

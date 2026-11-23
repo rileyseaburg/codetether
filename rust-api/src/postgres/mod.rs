@@ -846,3 +846,7 @@ mod github_notice;
 pub mod github_reconcile;
 
 pub mod github_failure;
+
+pub mod github_success;
+
+pub mod github_success_runtime;

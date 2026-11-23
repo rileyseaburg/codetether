@@ -16574,5 +16574,54 @@ fn exercise_github_failures<A:codetether_api::postgres::conversation_runtime::Au
     assert_eq!(runtime.report_github_failure(binding,&gateway,credential).unwrap(),Outcome::Reported(child.into()));
     server.join().unwrap();
     assert_eq!(runtime.report_github_failure(binding,&gateway,credential).unwrap(),Outcome::Idle);
+    exercise_github_success(db,runtime,binding,token,credential);
     c.batch("DELETE FROM post_clone_admissions WHERE task_id='native-github-build-failed'; DELETE FROM task_runs WHERE id='native-github-build-run'; DELETE FROM tasks WHERE id='native-github-build-failed'").unwrap();
+}
+
+fn exercise_github_success<A:codetether_api::postgres::conversation_runtime::Authenticate>(
+    db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,
+    binding:&codetether_api::postgres::github_inbox::Binding<'_>,token:&codetether_api::github::installation_token::Token,credential:&codetether_api::http::Request,
+) {
+    use codetether_api::{json::{self,Value},postgres::{github_publish::Gateway,github_success,github_success_runtime::Outcome}};
+    use std::io::BufRead;
+    let child="native-github-build-failed";let sha="b".repeat(40);
+    let message=format!("## CodeTether\n\nVerified task `{child}` pushed commit `{sha}` to `codetether/issue-42`.\n\nPR #55: https://github.com/owner/repo/pull/55\n\nDone");
+    let response=json::encode(&Value::Object([
+        ("id".into(),Value::from(41u64)),("body".into(),Value::String(message.clone())),
+        ("issue_url".into(),Value::String("https://api.github.com/repos/owner/repo/issues/42".into())),
+        ("html_url".into(),Value::String("https://github.com/owner/repo/issues/42#issuecomment-41".into())),
+    ].into()));
+    let lookup="GET /repos/owner/repo/pulls?head=owner%3Acodetether%2Fissue-42&state=open&per_page=1";
+    let replies=vec![
+        (lookup,"[]".into(),200),
+        (lookup,r#"[{"number":55,"state":"open","head":{"ref":"codetether/issue-42","repo":{"full_name":"owner/repo"}}}]"#.into(),200),
+        ("GET /repos/owner/repo/pulls/55",format!(r#"{{"number":55,"title":"Fix","state":"open","merged":false,"head":{{"ref":"codetether/issue-42","sha":"{sha}","repo":{{"full_name":"owner/repo"}}}},"base":{{"ref":"main","repo":{{"full_name":"owner/repo"}}}}}}"#),200),
+        ("GET /repos/owner/repo/git/ref/heads/codetether%2Fissue-42",format!(r#"{{"ref":"refs/heads/codetether/issue-42","object":{{"type":"commit","sha":"{sha}"}}}}"#),200),
+        ("POST /repos/owner/repo/issues/42/comments",response,201),
+    ];
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    let server=std::thread::spawn(move|| {
+        for (target,body,status) in replies {
+            let (mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(stream.try_clone().unwrap());let mut line=String::new();reader.read_line(&mut line).unwrap();assert_eq!(line,format!("{target} HTTP/1.1\r\n"));
+            let mut length=0;loop{line.clear();reader.read_line(&mut line).unwrap();if line=="\r\n"{break}
+                if let Some(n)=line.strip_prefix("Content-Length: "){length=n.trim().parse::<usize>().unwrap();}}
+            let mut bytes=vec![0;length];reader.read_exact(&mut bytes).unwrap();
+            if target.starts_with("POST") {assert_eq!(json::parse(std::str::from_utf8(&bytes).unwrap()).unwrap(),Value::Object([("body".into(),Value::String(message.clone()))].into()));}
+            write!(stream,"HTTP/1.1 {status} Response\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let gateway=Gateway{address,token};let mut c=db.connect();
+    // Reuse the fixture but remove its already-sent cancellation report.
+    c.batch("DELETE FROM github_comment_publications WHERE operation='terminal:native-github-build-failed'; UPDATE tasks SET status='completed',result='Done',metadata='{\"repo\":\"attacker/other\",\"branch_name\":\"wrong\",\"github_check_head_sha\":\"wrong\"}'::jsonb WHERE id='native-github-build-failed'; UPDATE task_runs SET status='running' WHERE id='native-github-build-run'").unwrap();
+    assert_eq!(runtime.report_github_success(binding,&gateway,credential).unwrap(),Outcome::Idle);
+    c.batch("UPDATE task_runs SET status='completed' WHERE id='native-github-build-run'").unwrap();
+    let candidate=github_success::next(&runtime.database,binding,|_|Ok(())).unwrap().unwrap();
+    assert_eq!(candidate.branch,"codetether/issue-42");assert_eq!(candidate.original_head,"a".repeat(40));
+    assert_eq!(runtime.report_github_success(binding,&gateway,credential).unwrap(),Outcome::Unverified{task:child.into(),reason:"missing-pull-request"});
+    assert_eq!(c.query("SELECT count(*)::text FROM github_comment_publications WHERE operation='terminal:native-github-build-failed'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    let outcome=runtime.report_github_success(binding,&gateway,credential).unwrap();
+    assert!(matches!(outcome,Outcome::Reported{task,proof} if task==child && proof.number==55 && proof.head==sha));
+    server.join().unwrap();
+    assert_eq!(runtime.report_github_success(binding,&gateway,credential).unwrap(),Outcome::Idle);
 }
