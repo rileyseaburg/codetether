@@ -5402,3 +5402,18 @@ unbound active attempt fails closed rather than dispatching a duplicate.
 These are internal execution components, not yet a started background service.
 Native run creation, cancellation, scheduling ownership and recovery startup
 still need wiring before the remaining Python execution loop can be removed.
+
+The runtime can now own a Ralph poller through `start_ralph_worker(identity,
+workspace, options)`. There is one poller per workspace in a runtime; duplicate
+starts fail. `loops.ralph_status(workspace)` exposes tick, dispatch, failed-run,
+publication/notification failure counters and any halted run/error.
+`loops.stop_ralph(workspace)` and runtime shutdown stop and join the thread.
+
+Each sweep has a fixed creation-time cutoff, reads at most 100 runs per page,
+and advances by run ID so a still-running first page cannot starve later runs.
+Invalid/conflicting run records are counted and skipped; identity, ownership,
+storage or uncertain-commit failures halt the worker. Restarting reconciles the
+stored child IDs before dispatch. Every page and commit rechecks live authority;
+budget admission runs before the transaction. Committed tasks use the shared
+worker notifier and event publisher. Binary startup/configuration and the
+creation/control endpoints still need wiring before Python execution retirement.

@@ -23,6 +23,7 @@ struct Service {
 }
 #[derive(Default)]
 pub struct Services {
+    ralph: BTreeMap<String,super::ralph_worker::Worker>,
     reapers:BTreeMap<String,super::reaper_worker::Worker>,
     knative_cleanup: Option<super::knative_cleanup_worker::Worker>,
     marketing: Option<super::marketing_worker::Worker>,
@@ -41,6 +42,8 @@ pub struct Status {
     pub delivery: Delivery,
 }
 impl Services {
+    pub fn ralph_status(&self,workspace:&str)->Result<Option<super::ralph_worker::Status>,Error>{self.ralph.get(workspace).map(|w|w.status()).transpose()}
+    pub fn stop_ralph(&mut self,workspace:&str)->Result<Option<super::ralph_worker::Status>,Error>{let Some(mut worker)=self.ralph.remove(workspace)else{return Ok(None)};worker.shutdown()?;worker.status().map(Some)}
     pub fn reaper_health(&self,tenant:&str)->Result<Option<Object>,Error>{self.reapers.get(tenant).map(|w|w.health()).transpose()}
     pub fn stop_reaper(&mut self,tenant:&str)->Result<(),Error>{if let Some(mut w)=self.reapers.remove(tenant){w.shutdown()?;}Ok(())}
 
@@ -194,6 +197,7 @@ impl Services {
         if let Some(mut worker)=self.billing.take(){failed |= worker.shutdown().is_err();}
         if let Some(mut worker)=self.funnel.take() {failed |= worker.shutdown().is_err();}
         for (_, mut worker) in std::mem::take(&mut self.cron_reconcile) { failed |= worker.shutdown().is_err(); }
+        for (_, mut worker) in std::mem::take(&mut self.ralph) { failed |= worker.shutdown().is_err(); }
         for (_, mut worker) in std::mem::take(&mut self.cronjobs) {
             failed |= worker.shutdown().is_err();
         }
@@ -267,6 +271,27 @@ impl<A> Runtime<A> {
     }
     /// Start one bounded cronjob poller per workspace. The verifier is called on
     /// every page; status/stop retain the cursor and uncertain attempt IDs.
+    pub fn start_ralph_worker<I: IdentityVerifier + Send + Sync + 'static>(
+        &mut self, identity: Arc<I>, workspace: &str, options: super::ralph_worker::Options,
+    ) -> Result<(), Error> {
+        options.validate()?;
+        super::queue_runs::authorize(identity.as_ref(), &super::loop_http::Services {
+            database: &self.database, opa: &self.opa, roles: &self.roles,
+        }, "ralph:write").map_err(|r| if r.status == 503 { Error::Unavailable } else { Error::Forbidden })?;
+        let binding = self.authorize_rule_workspace(identity.as_ref(), workspace)?;
+        if self.loops.ralph.contains_key(workspace) { return Err(Error::Conflict); }
+        let context = Runtime {
+            tenant_billing:None,billing_portal:None,execution_publisher: self.execution_publisher.clone(),
+            loops: Default::default(), mcp: None, authentication: (),
+            database: self.database.clone(), opa: self.opa.clone(), roles: self.roles.clone(),
+            workers: self.workers.clone(), routing: self.routing.clone(),
+            local_bearer: None, local_runtime: None,
+        };
+        let worker = super::ralph_worker::Worker::start(context, identity,
+            binding.tenant_id().into(), workspace.into(), options)?;
+        self.loops.ralph.insert(workspace.into(), worker);
+        Ok(())
+    }
     pub fn start_cronjob_worker<I: IdentityVerifier + Send + Sync + 'static>(
         &mut self, identity: Arc<I>, workspace: &str, options: super::cronjob_worker::Options,
     ) -> Result<(), Error> {

@@ -2391,6 +2391,7 @@ fn exercise_conversation_runtime(
     exercise_ralph_logs(db,&runtime,now);
     exercise_ralph_runs(db,&runtime,now);
     exercise_ralph_tick(db,&runtime,now);
+    exercise_ralph_worker(db,&mut runtime);
     exercise_knative_cleanup(db,&runtime,now);
     exercise_knative_cleanup_cycle(db,&mut runtime,now);
     exercise_agent_trigger_journal(db,&runtime);
@@ -18450,4 +18451,58 @@ fn exercise_ralph_tick<A>(db:&Database,runtime:&codetether_api::postgres::conver
  c.query("UPDATE tasks SET tenant_id='t2' WHERE id=$1",&[Some(recovered.created[0].task.id())]).unwrap();
  assert!(matches!(call("native-ralph-rollback"),Err(Error::Forbidden)));
  c.batch("DELETE FROM tasks WHERE metadata->>'ralph_run_id' IN ('native-ralph-tick','native-ralph-rollback'); DELETE FROM ralph_runs WHERE id IN ('native-ralph-tick','native-ralph-rollback','native-ralph-foreign'); DELETE FROM workspaces WHERE id='ralph-tick-workspace'").unwrap();
+}
+
+fn exercise_ralph_worker<A>(db:&Database,runtime:&mut codetether_api::postgres::conversation_runtime::Runtime<A>){
+ use codetether_api::{json::{Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{ralph_worker::Options,execution_claim::Error}};
+ use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+ struct Identity(AtomicBool);
+ impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{
+  if self.0.load(Ordering::SeqCst){return Err(AccessError::Unauthenticated)}
+  Ok(Object::from([("user_id".into(),Value::String("ralph-worker-user".into())),("tenant_id".into(),Value::String("ralph-worker-tenant".into())),("roles".into(),Value::Array(vec![Value::String("admin".into())])),("auth_source".into(),Value::String("keycloak".into()))]))
+ }}
+ let identity=Arc::new(Identity(AtomicBool::new(false)));
+ let mut c=db.connect();
+ c.batch(r#"INSERT INTO tenants(id,realm_name,billing_model) VALUES('ralph-worker-tenant','ralph-worker-realm','subscription');
+ INSERT INTO workspaces(id,name,path,tenant_id) VALUES('ralph-worker-workspace','Ralph','/ralph-worker','ralph-worker-tenant');
+ INSERT INTO ralph_runs(id,tenant_id,workspace_id,prd,status,created_at) VALUES
+ ('ralph-worker-a-invalid','ralph-worker-tenant','ralph-worker-workspace','{"userStories":[{"id":"duplicate"},{"id":"duplicate"}]}','pending','2020-01-01'),
+ ('ralph-worker-b','ralph-worker-tenant','ralph-worker-workspace','{"userStories":[{"id":"one","title":"First"}]}','pending','2020-01-01'),
+ ('ralph-worker-c','ralph-worker-tenant','ralph-worker-workspace','{"userStories":[{"id":"two","title":"Second"}]}','pending','2020-01-01'),
+ ('ralph-worker-foreign','t2','ralph-worker-workspace','{"userStories":[{"id":"secret"}]}','pending','2020-01-01');"#).unwrap();
+ let options=||Options{interval:Duration::from_millis(20),page_size:1};
+ runtime.start_ralph_worker(identity.clone(),"ralph-worker-workspace",options()).unwrap();
+ assert!(matches!(runtime.start_ralph_worker(identity.clone(),"ralph-worker-workspace",options()),Err(Error::Conflict)));
+ let deadline=Instant::now()+Duration::from_secs(15);
+ loop{
+  let count=c.query("SELECT count(*)::text FROM tasks WHERE tenant_id='ralph-worker-tenant'",&[]).unwrap().rows[0][0].clone();
+  if count.as_deref()==Some("2"){break}
+  let status=runtime.loops.ralph_status("ralph-worker-workspace").unwrap().unwrap();
+  assert!(status.halted.is_none(),"{status:?}");
+  assert!(Instant::now()<deadline,"worker did not dispatch bounded pages: {status:?}");std::thread::sleep(Duration::from_millis(20));
+ }
+ c.batch("UPDATE tasks SET status='completed',result='STORY_COMPLETE' WHERE tenant_id='ralph-worker-tenant'").unwrap();
+ let deadline=Instant::now()+Duration::from_secs(15);
+ loop{
+  if c.query("SELECT count(*)::text FROM ralph_runs WHERE tenant_id='ralph-worker-tenant' AND status='completed'",&[]).unwrap().rows[0][0].as_deref()==Some("2"){break}
+  assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(20));
+ }
+ let stopped=runtime.loops.stop_ralph("ralph-worker-workspace").unwrap().unwrap();
+ assert_eq!(stopped.dispatched,2);assert!(stopped.failed_jobs>0);assert!(stopped.halted.is_none());
+ assert_eq!(c.query("SELECT status FROM ralph_runs WHERE id='ralph-worker-foreign'",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
+ runtime.start_ralph_worker(identity.clone(),"ralph-worker-workspace",options()).unwrap();
+ let deadline=Instant::now()+Duration::from_secs(10);
+ while runtime.loops.ralph_status("ralph-worker-workspace").unwrap().unwrap().ticks<2{
+  assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(20));
+ }
+ identity.0.store(true,Ordering::SeqCst);
+ let deadline=Instant::now()+Duration::from_secs(10);
+ loop{
+  let status=runtime.loops.ralph_status("ralph-worker-workspace").unwrap().unwrap();
+  if status.halted==Some(Error::Forbidden){break}
+  assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(20));
+ }
+ runtime.loops.stop_ralph("ralph-worker-workspace").unwrap();
+ assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE tenant_id='ralph-worker-tenant'",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+ c.batch("DELETE FROM tasks WHERE tenant_id='ralph-worker-tenant'; DELETE FROM ralph_runs WHERE workspace_id='ralph-worker-workspace'; DELETE FROM workspaces WHERE id='ralph-worker-workspace'; DELETE FROM tenants WHERE id='ralph-worker-tenant'").unwrap();
 }
