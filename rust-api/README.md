@@ -5380,3 +5380,25 @@ output. Run snapshots use the existing 900,000-byte bound, frames are bounded
 at 2 MiB, and streams accept at most 1,000 referenced stories and 4,096 distinct
 task cursors over their lifetime. A changed terminal snapshot closes rather
 than acknowledging stale completion. The Python cache is not read or written.
+
+### Native Ralph execution core
+
+`postgres::ralph_execution::advance` implements the existing sequential and
+parallel scheduling rules. Sequential mode uses `max_iterations` as a total
+attempt budget and retries the first unfinished story. Parallel mode admits
+each story once and caps active tasks at `max_parallel`. Both finish normally
+with `completed` even if some stories failed, matching the previous loop;
+per-story results retain those failures. A completed task passes unless its
+result contains `STORY_BLOCKED` without `STORY_COMPLETE`.
+
+`postgres::ralph_tick::tick` serializes a transition under the workspace and run
+locks. It reconciles existing task IDs before creating work, verifies each
+child's tenant/workspace/run/story binding, and commits new tasks and their
+story-result IDs together. Its authorization callback runs before transition
+work and before commit. Only confirmed commits publish worker notifications.
+Concurrent ticks and restart reconciliation reuse recorded tasks; a missing or
+unbound active attempt fails closed rather than dispatching a duplicate.
+
+These are internal execution components, not yet a started background service.
+Native run creation, cancellation, scheduling ownership and recovery startup
+still need wiring before the remaining Python execution loop can be removed.

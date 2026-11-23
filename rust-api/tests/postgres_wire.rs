@@ -2390,6 +2390,7 @@ fn exercise_conversation_runtime(
     exercise_stuck_tasks(db,&runtime,now);
     exercise_ralph_logs(db,&runtime,now);
     exercise_ralph_runs(db,&runtime,now);
+    exercise_ralph_tick(db,&runtime,now);
     exercise_knative_cleanup(db,&runtime,now);
     exercise_knative_cleanup_cycle(db,&mut runtime,now);
     exercise_agent_trigger_journal(db,&runtime);
@@ -18399,4 +18400,54 @@ fn exercise_ralph_stream<A:codetether_api::postgres::conversation_runtime::Authe
  let Outgoing::Events(s)=runtime.respond_shared(request("ralph-stream-cross-task"),now)else{panic!()};
  let body=receive_native_resume_stream(s);assert!(!body.contains("FOREIGN SECRET"));assert!(!body.contains("event: done"));
  c.batch("DELETE FROM ralph_runs WHERE id IN ('ralph-stream','ralph-stream-foreign','ralph-stream-revoke','ralph-stream-cross-task','ralph%25id'); DELETE FROM tasks WHERE id IN ('ralph-stream-task','ralph-stream-foreign-task')").unwrap();
+}
+
+fn exercise_ralph_tick<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+ use codetether_api::{json::{Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,conversations::access,postgres::{conversations::Database as Store,ralph_tick::{self,Request},execution_claim::Error},execution::AgentTask};
+ use std::sync::atomic::{AtomicUsize,Ordering};
+ struct Identity;
+ impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{Ok(Object::from([("user_id".into(),Value::String("ralph-tick-user".into())),("tenant_id".into(),Value::String("t1".into())),("roles".into(),Value::Array(vec![Value::String("admin".into())])),("auth_source".into(),Value::String("keycloak".into()))]))}}
+ let config=&runtime.database;let routing=&runtime.routing;let mut c=db.connect();
+ c.batch(r#"INSERT INTO workspaces(id,name,path,tenant_id) VALUES('ralph-tick-workspace','Ralph','/ralph','t1');
+ INSERT INTO ralph_runs(id,tenant_id,workspace_id,prd,status,max_iterations) VALUES
+ ('native-ralph-tick','t1','ralph-tick-workspace','{"project":"P","branchName":"main","userStories":[{"id":"one","title":"One"},{"id":"two","title":"Two"}]}','pending',3),
+ ('native-ralph-rollback','t1','ralph-tick-workspace','{"userStories":[{"id":"one"}]}','pending',3),
+ ('native-ralph-foreign','t2','ralph-tick-workspace','{}','pending',3)"#).unwrap();
+ let store=Store::from_config(config).unwrap();
+ let workspace=access::authorize_workspace("ralph-tick-workspace",&Identity,&store,&runtime.opa,&runtime.roles).unwrap();
+ let notifications=AtomicUsize::new(0);
+ let publish=|task:&AgentTask|{
+  let stored=config.connect().unwrap().query("SELECT count(*)::text FROM tasks WHERE id=$1",&[Some(task.id())]).unwrap();
+  assert_eq!(stored.rows,vec![vec![Some("1".into())]]);
+  notifications.fetch_add(1,Ordering::SeqCst);Ok::<_,()>(())
+ };
+ let call=|id:&str|ralph_tick::tick(config,routing,Request{workspace:&workspace,run_id:id,now},&publish,||Ok(()));
+ std::thread::scope(|s|{
+  let a=s.spawn(||call("native-ralph-tick").unwrap().created.len());
+  let b=s.spawn(||call("native-ralph-tick").unwrap().created.len());
+  assert_eq!(a.join().unwrap()+b.join().unwrap(),1);
+ });
+ assert_eq!(notifications.load(Ordering::SeqCst),1);
+ let task=c.query("SELECT story_results->0->>'task_id' FROM ralph_runs WHERE id='native-ralph-tick'",&[]).unwrap().rows[0][0].clone().unwrap();
+ assert!(call("native-ralph-tick").unwrap().created.is_empty());
+ c.query("UPDATE tasks SET status='completed',result='STORY_COMPLETE' WHERE id=$1",&[Some(&task)]).unwrap();
+ let next=call("native-ralph-tick").unwrap();assert_eq!(next.created.len(),1);
+ let second=next.created[0].task.id().to_owned();
+ c.query("UPDATE tasks SET status='completed',result='done' WHERE id=$1",&[Some(&second)]).unwrap();
+ let done=call("native-ralph-tick").unwrap();assert!(done.created.is_empty());assert_eq!(done.run["status"],Value::String("completed".into()));
+ assert!(call("native-ralph-tick").unwrap().created.is_empty());
+ assert!(matches!(call("native-ralph-foreign"),Err(Error::Forbidden)));
+ let calls=std::cell::Cell::new(0);
+ assert!(matches!(ralph_tick::tick(config,routing,Request{workspace:&workspace,run_id:"native-ralph-rollback",now},&publish,||{calls.set(calls.get()+1);if calls.get()==1{Ok(())}else{Err(Error::Forbidden)}}),Err(Error::Forbidden)));
+ assert_eq!(notifications.load(Ordering::SeqCst),2);
+ assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE metadata->>'ralph_run_id'='native-ralph-rollback'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+ c.batch("CREATE FUNCTION fail_ralph_tick() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER fail_ralph_tick AFTER UPDATE ON ralph_runs DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (NEW.id='native-ralph-rollback') EXECUTE FUNCTION fail_ralph_tick()").unwrap();
+ assert!(matches!(call("native-ralph-rollback"),Err(Error::OutcomeUnknown)));
+ assert_eq!(notifications.load(Ordering::SeqCst),2);
+ c.batch("DROP TRIGGER fail_ralph_tick ON ralph_runs; DROP FUNCTION fail_ralph_tick()").unwrap();
+ assert_eq!(c.query("SELECT status,jsonb_array_length(story_results)::text FROM ralph_runs WHERE id='native-ralph-rollback'",&[]).unwrap().rows,vec![vec![Some("pending".into()),Some("0".into())]]);
+ let recovered=call("native-ralph-rollback").unwrap();assert_eq!(recovered.created.len(),1);
+ c.query("UPDATE tasks SET tenant_id='t2' WHERE id=$1",&[Some(recovered.created[0].task.id())]).unwrap();
+ assert!(matches!(call("native-ralph-rollback"),Err(Error::Forbidden)));
+ c.batch("DELETE FROM tasks WHERE metadata->>'ralph_run_id' IN ('native-ralph-tick','native-ralph-rollback'); DELETE FROM ralph_runs WHERE id IN ('native-ralph-tick','native-ralph-rollback','native-ralph-foreign'); DELETE FROM workspaces WHERE id='ralph-tick-workspace'").unwrap();
 }
