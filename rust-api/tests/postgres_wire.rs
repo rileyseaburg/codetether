@@ -20983,3 +20983,49 @@ fn exercise_git_credential_http(db:&Database,config:&codetether_api::postgres::u
     }
     c.batch("DELETE FROM workspaces WHERE id='git-http-workspace'; DELETE FROM workers WHERE worker_id='git-http-worker'; DELETE FROM tenants WHERE id='git-http-tenant'").unwrap();
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; isolated workspace discovery"]
+fn workspace_event_discovery_is_scoped_and_paged() {
+    use codetether_api::{json::Value, postgres::{usage, workspace_event_source as source, execution_claim::Error}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut setup=db.connect();
+    setup.batch("INSERT INTO tenants(id,realm_name) VALUES ('event-page-tenant','event-page'); INSERT INTO workspaces(id,name,path,tenant_id,status) VALUES ('event-page-workspace','Events','/events','event-page-tenant','active'),('event-page-pending','Pending','/pending','event-page-tenant','pending_registration'); INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata,result) VALUES ('event-a','event-page-tenant','event-page-workspace','A','Prompt','completed','{\"resume_session_id\":\"resumed-session\"}','first result'),('event-b','event-page-tenant','event-page-workspace','B','Prompt','running','{}','denied result'),('event-c','event-page-tenant','event-page-workspace','C','Prompt','pending','{}',NULL); INSERT INTO task_output_chunks(task_id,cursor,worker_id,output,timestamp) VALUES ('event-a',1,'event-worker','hello','2026-01-03T00:00:00Z');").unwrap();
+    let authorize=|r:&codetether_api::json::Object| if r.get("id")==Some(&Value::String("event-b".into())) {Err(Error::Forbidden)} else {Ok(())};
+    for (tenant,workspace) in [("other","event-page-workspace"),("event-page-tenant","missing"),("event-page-tenant","event-page-pending")] {
+        assert!(source::page(&config,tenant,workspace,None,2,|_|panic!("foreign or absent workspace")).unwrap().is_none());
+    }
+    assert!(matches!(source::page(&config,"event-page-tenant","event-page-workspace",None,0,authorize),Err(Error::Invalid)));
+    assert!(matches!(source::page(&config,"event-page-tenant","event-page-workspace",None,101,authorize),Err(Error::Invalid)));
+    assert!(matches!(source::page(&config,"event-page-tenant","event-page-workspace",None,2,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    let first=source::page(&config,"event-page-tenant","event-page-workspace",None,2,authorize).unwrap().unwrap();
+    assert_eq!(first.next_after.as_deref(),Some("event-b"));
+    assert_eq!(first.tasks.len(),1);
+    assert_eq!(first.tasks[0]["id"],Value::String("event-a".into()));
+    assert_eq!(first.tasks[0]["session_id"],Value::String("resumed-session".into()));
+    assert_eq!(first.tasks[0]["output_cursor"],Value::from(1_i64));
+    assert_eq!(first.tasks[0]["result"],Value::String("first result".into()));
+    let second=source::page(&config,"event-page-tenant","event-page-workspace",first.next_after.as_deref(),2,authorize).unwrap().unwrap();
+    assert!(second.next_after.is_none());assert_eq!(second.tasks.len(),1);assert_eq!(second.tasks[0]["id"],Value::String("event-c".into()));
+    // A page of denied entries still advances to later work.
+    let denied=source::page(&config,"event-page-tenant","event-page-workspace",Some("event-a"),1,authorize).unwrap().unwrap();
+    assert!(denied.tasks.is_empty());assert_eq!(denied.next_after.as_deref(),Some("event-b"));
+    // Policy failures are not silently treated as denied rows.
+    assert!(matches!(source::page(&config,"event-page-tenant","event-page-workspace",None,2,|r| {
+        if r.get("type")==Some(&Value::String("task".into())) {Err(Error::Unavailable)} else {Ok(())}
+    }),Err(Error::Unavailable)));
+    let mut checks=0;
+    assert!(matches!(source::page(&config,"event-page-tenant","event-page-workspace",None,1,|r| {
+        if r.get("type")==Some(&Value::String("task".into())) { checks+=1; if checks==2 {return Err(Error::Forbidden);} }
+        Ok(())
+    }),Err(Error::Forbidden)));
+    // Oversized hidden results are never fetched; oversized authorized data fails explicitly.
+    setup.batch("UPDATE tasks SET result=repeat('x',2200000) WHERE id='event-b';").unwrap();
+    assert!(source::page(&config,"event-page-tenant","event-page-workspace",None,2,authorize).is_ok());
+    assert!(matches!(source::page(&config,"event-page-tenant","event-page-workspace",None,2,|_|Ok(())),Err(Error::Unavailable)));
+    setup.batch("UPDATE tasks SET workspace_id='event-page-pending' WHERE id='event-c';").unwrap();
+    let moved=source::page(&config,"event-page-tenant","event-page-workspace",Some("event-b"),2,authorize).unwrap().unwrap();
+    assert!(moved.tasks.is_empty());assert!(moved.next_after.is_none());
+}

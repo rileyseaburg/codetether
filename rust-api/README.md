@@ -9123,3 +9123,22 @@ independent sequences. Stream wiring must retain that distinction and recheck
 identity and authority before delivery, as the task output stream already does.
 The workspace SSE route is not yet replaced. PostgreSQL tests cover the scope
 checks, both authorization gates, cursor progression, and task reassignment.
+
+### Workspace stream task discovery
+
+`postgres::workspace_event_source::page` discovers tasks directly within a
+verified tenant/workspace. It uses an explicit C-collation task-ID keyset and
+pages of 1–100 candidates, independent of the general tenant task-list cap.
+`next_after` advances over denied or concurrently moved tasks; `None` finishes
+that scan. A later scan must start again to detect newly inserted tasks or
+changes to earlier IDs. This discovery cursor is separate from each task's
+integer output-replay cursor.
+
+Workspace and task rows remain locked through the read. Authorization runs
+before reading task results and again afterward; workspace authorization is
+also repeated before returning. Denied candidates are omitted, while policy
+outages and authorization changes after a payload read fail the whole page.
+The returned task data includes status, title, worker/session IDs, result, and
+latest durable output cursor. Payloads over 2 MiB individually or in aggregate
+fail explicitly. This reader and the scoped replay primitive support the future
+native workspace SSE route; HTTP stream wiring remains incomplete.
