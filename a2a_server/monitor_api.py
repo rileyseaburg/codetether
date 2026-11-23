@@ -54,9 +54,6 @@ from .git_service import (
 from .task_routing import target_agent_mismatch
 from a2a_server.task_metadata_trust import sanitize_external_metadata
 from .task_orchestration import orchestrate_task_route
-from .vault_client import (
-    get_worker_sync_data,
-)
 
 try:
     from .vm_workspace_provisioner import (
@@ -5208,38 +5205,6 @@ async def get_current_api_key_user(
             )
 
     return None
-
-
-@agent_router_alias.get('/api-keys/sync')
-async def get_api_keys_for_sync(
-    user_id: Optional[str] = None,
-    worker_id: Optional[str] = None,
-    user: Optional[ApiKeyUser] = Depends(get_current_api_key_user),
-):
-    """
-    Get all API keys for worker sync.
-
-    If user_id is provided (worker request), returns that user's keys.
-    Otherwise, returns the authenticated user's keys.
-
-    Workers should authenticate and provide the user_id for the workspace owner.
-    """
-    # Determine which user's keys to fetch
-    target_user_id = user_id
-    if not target_user_id and user:
-        target_user_id = user.user_id
-
-    if not target_user_id:
-        raise HTTPException(
-            status_code=400,
-            detail='user_id required or authentication required',
-        )
-
-    # TODO: In production, verify worker has permission to access this user's keys
-    # This could be done by checking if the worker is assigned to a workspace owned by the user
-
-    sync_data = await get_worker_sync_data(target_user_id)
-    return sync_data
 
 
 # =============================================================================

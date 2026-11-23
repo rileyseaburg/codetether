@@ -273,3 +273,49 @@ pub fn handle(
         Err(_) => failure(503, "provider_key_outcome_unavailable"),
     }
 }
+
+/// Explicit operator-selected namespace and read-only worker policy.
+pub fn worker_scope(tenant: &str, user: &str, mount: &str) -> Result<Object, Error> {
+    if [tenant, user]
+        .iter()
+        .any(|s| s.is_empty() || s.len() > 1024 || s.chars().any(char::is_control))
+        || mount.is_empty()
+        || mount.len() > 32
+        || matches!(mount, "." | "..")
+        || !mount
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    {
+        return Err(Error::Invalid);
+    }
+    let path = directory(&(tenant.into(), user.into()));
+    let policy = format!(
+        "path \"{mount}/metadata/{path}\" {{ capabilities = [\"list\"] }}\npath \"{mount}/data/{path}/*\" {{ capabilities = [\"read\"] }}\n"
+    );
+    Ok(Object::from([
+        ("VAULT_MOUNT".into(), Value::String(mount.into())),
+        ("VAULT_SECRETS_PATH".into(), Value::String(path)),
+        ("policy".into(), Value::String(policy)),
+    ]))
+}
+pub fn retired_sync(identity: &impl IdentityVerifier, opa: &Opa, roles: &RoleConfig) -> Response {
+    let Ok(initial) = owner(identity, opa, roles, "api_keys:read") else {
+        return failure(403, "provider_key_forbidden");
+    };
+    if !owner(identity, opa, roles, "api_keys:read").is_ok_and(|current| current == initial) {
+        return failure(403, "provider_key_forbidden");
+    }
+    no_store(Response::json(
+        410,
+        &Value::Object(Object::from([
+            (
+                "error".into(),
+                Value::String("bulk_credential_sync_retired".into()),
+            ),
+            (
+                "replacement".into(),
+                Value::String("Vault KV v2 with a workload-scoped read-only policy".into()),
+            ),
+        ])),
+    ))
+}

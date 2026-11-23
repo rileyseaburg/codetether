@@ -1,8 +1,8 @@
 """
 HashiCorp Vault client for A2A Server.
 
-Provides secure storage for LLM provider API keys and other secrets.
-API keys are stored per-user, tied to their Keycloak identity.
+Generic Vault access for remaining Python integrations.
+Provider credential management and worker access use the native Rust path.
 
 Supports both Kubernetes auth (in-cluster) and token auth (local dev).
 
@@ -11,7 +11,6 @@ Configuration (environment variables):
     VAULT_TOKEN: Vault token for authentication (local dev)
     VAULT_ROLE: Kubernetes auth role (default: a2a-server)
     VAULT_MOUNT_PATH: KV secrets engine mount path (default: secret)
-    VAULT_API_KEYS_PATH: Base path for API keys (default: a2a/users)
 """
 
 import asyncio
@@ -21,10 +20,9 @@ import os
 import time
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from http import HTTPStatus
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import aiohttp
 
@@ -38,7 +36,6 @@ VAULT_ADDR = os.environ.get(
 VAULT_TOKEN = os.environ.get('VAULT_TOKEN', '')
 VAULT_ROLE = os.environ.get('VAULT_ROLE', 'a2a-server')
 VAULT_MOUNT_PATH = os.environ.get('VAULT_MOUNT_PATH', 'secret')
-VAULT_API_KEYS_BASE_PATH = os.environ.get('VAULT_API_KEYS_PATH', 'a2a/users')
 
 # Kubernetes service account token path
 K8S_TOKEN_PATH = '/var/run/secrets/kubernetes.io/serviceaccount/token'
@@ -59,86 +56,6 @@ _kubernetes_tokens: dict[tuple[str, str, str], _KubernetesToken] = {}
 _AUTH_RETRY_DELAY = 1.0
 # Missing/non-expiring leases must not recreate an indefinite cache.
 _MAX_CACHE_SECONDS = 300.0
-
-
-# Known providers with their display names and configurations
-KNOWN_PROVIDERS = {
-    'anthropic': {
-        'name': 'Anthropic',
-        'npm': '@ai-sdk/anthropic',
-        'description': 'Claude models (Opus, Sonnet, Haiku)',
-    },
-    'openai': {
-        'name': 'OpenAI',
-        'npm': '@ai-sdk/openai',
-        'description': 'GPT-4, GPT-3.5, and other OpenAI models',
-    },
-    'google': {
-        'name': 'Google AI',
-        'npm': '@ai-sdk/google',
-        'description': 'Gemini and other Google AI models',
-    },
-    'minimax': {
-        'name': 'MiniMax',
-        'npm': '@ai-sdk/anthropic',
-        'base_url': 'https://api.minimax.io/anthropic/v1',
-        'description': 'MiniMax M2 models (Anthropic-compatible API)',
-    },
-    'minimax-m2': {
-        'name': 'MiniMax M2',
-        'npm': '@ai-sdk/anthropic',
-        'base_url': 'https://api.minimax.io/anthropic/v1',
-        'description': 'MiniMax M2.1 early access',
-        'models': {
-            'MiniMax-M2.1': {
-                'name': 'MiniMax M2.1',
-                'reasoning': True,
-                'temperature': True,
-                'tool_call': True,
-            },
-            'MiniMax-M2': {
-                'name': 'MiniMax M2',
-                'reasoning': True,
-                'temperature': True,
-                'tool_call': True,
-            },
-        },
-    },
-    'azure': {
-        'name': 'Azure OpenAI',
-        'npm': '@ai-sdk/azure',
-        'description': 'Azure-hosted OpenAI models',
-    },
-    'azure-anthropic': {
-        'name': 'Azure AI Foundry (Anthropic)',
-        'npm': '@ai-sdk/anthropic',
-        'description': 'Claude models via Azure AI Foundry',
-        'requires_base_url': True,
-    },
-    'deepseek': {
-        'name': 'DeepSeek',
-        'npm': '@ai-sdk/openai-compatible',
-        'base_url': 'https://api.deepseek.com/v1',
-        'description': 'DeepSeek Coder and Chat models',
-    },
-    'groq': {
-        'name': 'Groq',
-        'npm': '@ai-sdk/groq',
-        'description': 'Fast inference with Groq',
-    },
-    'github-copilot': {
-        'name': 'GitHub Copilot',
-        'npm': '@ai-sdk/github-copilot',
-        'description': 'GitHub Copilot (requires OAuth)',
-        'auth_type': 'oauth',
-    },
-    'zai-coding-plan': {
-        'name': 'Z.AI Coding Plan',
-        'npm': '@ai-sdk/openai-compatible',
-        'base_url': 'https://api.z.ai/v1',
-        'description': 'Z.AI GLM models',
-    },
-}
 
 
 class VaultClient:
@@ -347,171 +264,3 @@ def get_vault_client() -> VaultClient:
     if _client is None:
         _client = VaultClient()
     return _client
-
-
-# =============================================================================
-# Per-User API Key Management Functions
-# =============================================================================
-
-
-def _user_api_keys_path(user_id: str) -> str:
-    """Get the Vault path for a user's API keys."""
-    # Sanitize user_id for use in path
-    safe_user_id = user_id.replace('/', '_').replace('\\', '_')
-    return f'{VAULT_API_KEYS_BASE_PATH}/{safe_user_id}/api-keys'
-
-
-async def get_user_api_key(
-    user_id: str, provider_id: str
-) -> Optional[Dict[str, Any]]:
-    """Get an API key for a specific provider for a user."""
-    client = get_vault_client()
-    path = f'{_user_api_keys_path(user_id)}/{provider_id}'
-    return await client.read_secret(path)
-
-
-async def list_user_api_keys(user_id: str) -> List[str]:
-    """List all configured provider IDs for a user."""
-    provider_ids, _, _ = await list_user_api_keys_with_diagnostics(user_id)
-    return provider_ids
-
-
-async def list_user_api_keys_with_diagnostics(
-    user_id: str,
-) -> Tuple[List[str], Optional[str], Optional[int]]:
-    """List configured provider IDs for a user with Vault error diagnostics.
-
-    Returns:
-        (provider_ids, error_message, status_code)
-    """
-    client = get_vault_client()
-    path = _user_api_keys_path(user_id)
-    token = await client._get_token()
-
-    if not token:
-        return [], 'Vault authentication unavailable', 401
-
-    session = await client._get_session()
-    headers = {'X-Vault-Token': token}
-    url = f'{client.addr}/v1/{VAULT_MOUNT_PATH}/metadata/{path}'
-
-    try:
-        async with session.request('LIST', url, headers=headers) as resp:
-            if resp.status == 200:
-                payload = await resp.json()
-                keys = payload.get('data', {}).get('keys', [])
-                return [k.rstrip('/') for k in keys], None, 200
-            if resp.status == 404:
-                # Path not found means user has no keys yet.
-                return [], None, 404
-
-            error_text = await resp.text()
-            if resp.status == 403:
-                message = (
-                    'Vault token is not authorized to access API key storage'
-                )
-            elif resp.status == 401:
-                message = 'Vault authentication failed'
-            else:
-                message = f'Vault request failed ({resp.status})'
-
-            logger.error(
-                f'Vault API key list request failed: {resp.status} - {error_text}'
-            )
-            return [], message, resp.status
-    except Exception as e:
-        logger.error(f'Vault API key list request error: {e}')
-        return [], f'Vault request error: {e}', None
-
-
-async def get_all_user_api_keys_with_diagnostics(
-    user_id: str,
-) -> Tuple[Dict[str, Dict[str, Any]], Optional[str], Optional[int]]:
-    """Get all API keys for a user with Vault error diagnostics."""
-    (
-        provider_ids,
-        list_error,
-        status_code,
-    ) = await list_user_api_keys_with_diagnostics(user_id)
-
-    if list_error:
-        return {}, list_error, status_code
-
-    keys: Dict[str, Dict[str, Any]] = {}
-    for pid in provider_ids:
-        key_data = await get_user_api_key(user_id, pid)
-        if key_data:
-            keys[pid] = key_data
-
-    return keys, None, status_code
-
-
-async def get_all_user_api_keys(user_id: str) -> Dict[str, Dict[str, Any]]:
-    """Get all API keys for a user."""
-    keys, _, _ = await get_all_user_api_keys_with_diagnostics(user_id)
-    return keys
-
-
-async def get_user_agent_auth_json(
-    user_id: str,
-) -> Dict[str, Dict[str, str]]:
-    """Get all API keys for a user formatted as agent auth.json structure."""
-    all_keys = await get_all_user_api_keys(user_id)
-
-    auth_json = {}
-    for pid, data in all_keys.items():
-        auth_json[pid] = {
-            'type': 'api',
-            'key': data.get('api_key', ''),
-        }
-
-    return auth_json
-
-
-async def get_user_agent_provider_config(
-    user_id: str,
-) -> Dict[str, Dict[str, Any]]:
-    """Get provider configuration for a user's custom providers."""
-    all_keys = await get_all_user_api_keys(user_id)
-
-    provider_config = {}
-    for pid, data in all_keys.items():
-        # Only include custom providers that need special configuration
-        if pid in KNOWN_PROVIDERS:
-            provider_info = KNOWN_PROVIDERS[pid]
-            if 'base_url' in provider_info or 'base_url' in data:
-                provider_config[pid] = {
-                    'npm': provider_info.get(
-                        'npm', '@ai-sdk/openai-compatible'
-                    ),
-                    'name': provider_info.get('name', pid),
-                    'options': {
-                        'baseURL': data.get('base_url')
-                        or provider_info.get('base_url'),
-                    },
-                }
-                if 'models' in provider_info:
-                    provider_config[pid]['models'] = provider_info['models']
-
-    return provider_config
-
-
-async def get_worker_sync_data(user_id: str) -> Dict[str, Any]:
-    """
-    Get all data needed for a worker to sync a user's API keys.
-
-    Returns:
-        Dict containing:
-        - auth: Agent auth.json format
-        - providers: Custom provider configurations for agent config
-        - updated_at: Timestamp of last update
-    """
-    auth_json = await get_user_agent_auth_json(user_id)
-    provider_config = await get_user_agent_provider_config(user_id)
-
-    return {
-        'user_id': user_id,
-        'auth': auth_json,
-        'providers': provider_config,
-        'updated_at': datetime.now(timezone.utc).isoformat(),
-    }

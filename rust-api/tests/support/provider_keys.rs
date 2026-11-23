@@ -74,6 +74,25 @@ pub fn exercise(store: &Store) {
         std::thread::sleep(Duration::from_millis(20));
     }
     let roles = RoleConfig::default();
+    for (role, revoke, expected) in [
+        ("editor", false, 410),
+        ("viewer", false, 403),
+        ("editor", true, 403),
+    ] {
+        let result = provider_keys::retired_sync(
+            &Identity {
+                tenant: "t1",
+                user: "u1",
+                role,
+                revoke,
+                calls: Cell::new(0),
+            },
+            &opa,
+            &roles,
+        );
+        assert_eq!(result.status, expected);
+        assert!(!String::from_utf8(result.body).unwrap().contains("api_key"));
+    }
     exercise_probe(&opa, &roles);
     let now = Timestamp::now_naive_utc().unwrap();
     let call =
@@ -485,4 +504,108 @@ fn exercise_probe(opa: &Opa, roles: &RoleConfig) {
         assert!(probe::Config::parse(&format!("[{entry},{entry}]")).is_none());
         assert!(probe::Config::parse(&raw.replace("bearer", "arbitrary-header")).is_none());
     }
+}
+
+pub fn exercise_scope(address: std::net::SocketAddr, root: &Store) {
+    use codetether_api::http::client::LocalClient;
+    use std::io::Write;
+    let scope = provider_keys::worker_scope("scope-tenant", "scope-user", "secret").unwrap();
+    let Value::String(prefix) = &scope["VAULT_SECRETS_PATH"] else {
+        panic!()
+    };
+    let Value::String(policy) = &scope["policy"] else {
+        panic!()
+    };
+    assert_ne!(
+        scope,
+        provider_keys::worker_scope("scope-other", "scope-user", "secret").unwrap()
+    );
+    assert_ne!(
+        scope,
+        provider_keys::worker_scope("scope-tenant", "other-user", "secret").unwrap()
+    );
+    for (tenant, user, mount) in [
+        ("", "user", "secret"),
+        ("tenant", "", "secret"),
+        ("tenant", "user", "../escape"),
+    ] {
+        assert!(provider_keys::worker_scope(tenant, user, mount).is_err());
+    }
+    let data = Object::from([("api_key".into(), Value::String("scope-fixture-key".into()))]);
+    let own = root
+        .write(&format!("{prefix}/openai"), &data, 0, || true)
+        .unwrap();
+    let foreign = root
+        .write("provider-keys/foreign/openai", &data, 0, || true)
+        .unwrap();
+    let command = || {
+        let mut cmd = Command::new(
+            std::env::var_os("CODETETHER_VAULT_TEST_BINARY").unwrap_or_else(|| "vault".into()),
+        );
+        cmd.env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("VAULT_ADDR", format!("http://{address}"))
+            .env("VAULT_TOKEN", "synthetic-vault-token");
+        cmd
+    };
+    let mut child = command()
+        .args(["policy", "write", "provider-scope-fixture", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(policy.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success());
+    let output = command()
+        .args([
+            "token",
+            "create",
+            "-policy=provider-scope-fixture",
+            "-no-default-policy",
+            "-ttl=5m",
+            "-format=json",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let Value::Object(value) = json::parse(std::str::from_utf8(&output.stdout).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    let Value::Object(auth) = &value["auth"] else {
+        panic!()
+    };
+    let Value::String(token) = &auth["client_token"] else {
+        panic!()
+    };
+    let worker = Store::new(
+        LocalClient::new(address, Duration::from_secs(2)).unwrap(),
+        token.clone(),
+        "secret".into(),
+    )
+    .unwrap();
+    assert_eq!(worker.list(prefix, || true).unwrap(), vec!["openai"]);
+    assert!(worker.read(&own, || true).unwrap().is_some());
+    assert!(matches!(
+        worker.list("provider-keys/foreign", || true),
+        Err(codetether_api::vault::Error::Rejected(403))
+    ));
+    assert!(matches!(
+        worker.read(&foreign, || true),
+        Err(codetether_api::vault::Error::Rejected(403))
+    ));
+    assert!(matches!(
+        worker.write(&format!("{prefix}/openai"), &data, 1, || true),
+        Err(codetether_api::vault::Error::Rejected(403))
+    ));
+    assert!(matches!(
+        worker.delete(&own, || true),
+        Err(codetether_api::vault::Error::Rejected(403))
+    ));
 }

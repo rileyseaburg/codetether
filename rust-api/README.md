@@ -8426,3 +8426,35 @@ reported as an incomplete test, not proof that a key is invalid.
 The Python test endpoint, request model, and provider test function have been
 removed. Current protocol references: [OpenAI model listing](https://developers.openai.com/api/reference/resources/models/methods/list)
 and [Claude API overview](https://platform.claude.com/docs/en/api/overview).
+
+### Worker access uses the existing Vault protocol
+
+The agent already reads provider records from Vault KV v2. Its
+`codetether-secrets` configuration accepts `VAULT_MOUNT` and
+`VAULT_SECRETS_PATH`, including with its SPIFFE authentication path. Native
+provider records retain the `api_key` and optional `base_url` fields consumed by
+that client. There is no need for a separate HTTP API that returns all keys for
+a caller-supplied user ID.
+
+Generate the exact scope for an explicitly assigned tenant/user:
+
+```sh
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline \
+  --bin codetether-provider-scope -- TENANT USER secret
+```
+
+This prints JSON containing the two worker settings and a Vault policy granting
+only `list` on that namespace's metadata directory and `read` on its data records.
+It does not install a policy, grant a role, or issue credentials. Attach this policy
+only to a workload authorized for that owner, through the existing Vault workload
+login configuration. Keep it separate from the API's write-capable service token.
+Vault policies are additive: other attached policies must not grant broader access.
+Workers serving different owners need separately scoped credentials/execution
+contexts; setting a path alone is not an authorization boundary.
+
+`/v1/agent/api-keys/sync` now returns 410 to authorized callers and no credential
+material. The Python route, bulk serialization functions, and unused legacy
+provider registry have been removed. The native scope policy is tested against
+real Vault for allowed reads and denied cross-namespace reads/writes/deletes.
+Agent deployment/profile assignment is still an operational cutover step; no
+production Vault policies or running worker credentials were changed by this work.
