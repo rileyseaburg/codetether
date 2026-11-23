@@ -16220,6 +16220,27 @@ fn github_mention_intake_is_atomic_and_deduplicated() {
     assert_eq!(inbox::accept(&config,&binding,&review,"codetether",&mentions,|_|Ok(())).unwrap(),Some(true));
     assert_eq!(c.query("SELECT context->>'fix_requested',context->>'body' FROM github_mention_inbox WHERE event_name='pull_request_review'",&[]).unwrap().rows,vec![vec![Some("true".into()),Some("@codetether this needs attention".into())]]);
 
+    use codetether_api::{github::checkout::Checkout,postgres::github_admission};
+    let checkout=Checkout{repository:"owner/repo".into(),title:"Fix parser".into(),description:"Keep the behavior".into(),clone_url:"https://github.com/owner/repo.git".into(),checkout_branch:"main".into(),work_branch:"codetether/issue-42".into(),base_branch:"main".into(),head_sha:"a".repeat(40),number:42,pull_request:false};
+    let now=codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
+    let digest=event.body_digest().iter().map(|b|format!("{b:02x}")).collect::<String>();
+    let mut checks=0;
+    assert!(matches!(github_admission::admit(&config,&binding,&digest,&checkout,&now,|_|{checks+=1;if checks==2 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE tenant_id='github-tenant'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(c.query("SELECT count(*)::text FROM github_mention_inbox WHERE consumed_at IS NOT NULL",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    let admitted=github_admission::admit(&config,&binding,&digest,&checkout,&now,|_|Ok(())).unwrap();
+    assert!(admitted.created);
+    let replay=github_admission::admit(&config,&binding,&digest,&checkout,&now,|_|Ok(())).unwrap();
+    assert!(!replay.created);assert_eq!(admitted.task,replay.task);assert_eq!(admitted.run,replay.run);
+    assert_eq!(c.query("SELECT t.agent_type,t.status,r.status,r.target_agent_name,r.task_timeout_seconds::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some("clone_repo".into()),Some("pending".into()),Some("queued".into()),Some("safe-worker".into()),Some("604800".into())]]);
+    let changed=Binding{model:"changed",..binding};
+    assert!(matches!(github_admission::admit(&config,&changed,&digest,&checkout,&now,|_|Ok(())),Err(Error::Conflict)));
+    let foreign=Binding{tenant:"other",..binding};
+    assert!(matches!(github_admission::admit(&config,&foreign,&digest,&checkout,&now,|_|Ok(())),Err(Error::Forbidden)));
+    let review_digest=review.body_digest().iter().map(|b|format!("{b:02x}")).collect::<String>();
+    let pr_checkout=Checkout{checkout_branch:"feature".into(),work_branch:"feature".into(),pull_request:true,..checkout};
+    assert!(matches!(github_admission::admit(&config,&binding,&review_digest,&pr_checkout,&now,|_|Ok(())),Err(Error::Conflict)));
+
 }
 
 fn exercise_github_review_intake<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>) {

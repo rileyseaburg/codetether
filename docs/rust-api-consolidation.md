@@ -2619,6 +2619,22 @@ Issue and PR prompts retain the API title and description snapshots, including
 Unicode and line breaks. Empty/null descriptions are accepted; missing titles,
 NUL characters, and oversized text fail validation instead of being truncated.
 
-This is planning only: transactional task admission and GitHub clone-completion
-handling are still missing. The existing post-clone handler still excludes
+The plan builder does not persist work; the transactional admission primitive
+is described below. GitHub clone-completion handling is still missing. The existing post-clone handler still excludes
 `source=github-app` until that workflow is wired and tested.
+
+Native GitHub task admission is implemented in `postgres::github_admission`,
+with migration 105 linking an inbox receipt to its clone task and execution run.
+The transaction locks the tenant before checking active repository/issue work,
+locks the inbox receipt, validates its configured routing and workspace tenant,
+rebuilds the plan from stored mention context, and applies cleanup/budget gates.
+Task creation, queued run creation, and inbox consumption commit together. A
+replay returns the original task/run after checking their tenant and workspace;
+changed routing or another active task returns a conflict. Authorization runs
+before admission and before commit. No external calls or worker notifications
+occur inside this transaction.
+
+The admission callback must enforce service identity, task-create permission,
+and workspace-write permission. The production runtime wrapper, background inbox
+consumer, and GitHub post-clone completion are still not connected. This database
+primitive does not by itself complete the GitHub execution cutover.
