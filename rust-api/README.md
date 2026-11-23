@@ -261,8 +261,15 @@ GraphQL errors, and checks authorization around each read. CI totals must match
 the returned arrays; partial scans produce blockers. The fetcher follows the
 [commit-status API](https://docs.github.com/en/rest/commits/statuses) and
 [check-runs API](https://docs.github.com/en/rest/checks/runs?apiVersion=2026-03-10).
-Provenance/authorization integration, merge execution bound to a commit, and
-durable outcome handling remain before the Python merge path can be removed.
+`Client::merge_pull_request` implements the version-pinned synchronous
+[merge endpoint](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request).
+It sends an explicit expected head and merge method, checks authorization just
+before the single PUT, and accepts only a successful response with `merged: true`
+and a valid commit SHA. Rejections are distinguished from uncertain outcomes;
+there is no retry, redirect following, or fallback merge method. Callers must
+reserve a durable intent before using this transport.
+Provenance/authorization integration and durable merge outcome handling remain
+before the Python merge path can be removed.
 GitHub branch protection remains authoritative.
 
 ## Agent provenance verifier
