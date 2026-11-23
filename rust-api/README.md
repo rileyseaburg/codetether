@@ -4196,7 +4196,7 @@ the returned result does not claim that a worker was notified.
 The admission control callback must revalidate the current writer/PR observation,
 source authorization and pause controls, including while ownership is held.
 Runtime integration, post-commit notification, and recovery outcome verification
-remain to be connected before removing the Python recovery path.
+are connected by the optional scheduled recovery configuration below.
 
 The authenticated runtime now exposes `start_forgejo_recovery`. It discovers the
 managed native request from the tenant-scoped source, checks task and workspace
@@ -4208,9 +4208,7 @@ After a confirmed admission commit, the runtime rechecks the writer and
 permissions before publishing the task and notifying a worker. Notification
 failure returns `notified: false` with the durable task/run IDs; another call
 reuses that admission. A cancelled native request prevents further dispatch.
-This entry point is not yet called by the recovery scheduler, and the watcher
-that cancels already-admitted work and verifies repair outcomes remains to be
-migrated.
+The recovery scheduler calls this entry point after processing existing repairs.
 
 Native recovery progress observation now checks Forgejo evidence independently
 of the coding task's result. For a changed head, it uses the current
@@ -4242,7 +4240,7 @@ workspace, and records the outcome. It rechecks authorization and remote evidenc
 through the recording transaction. Saved outcomes replay without requiring the
 old remote head, while still requiring access to both local tasks. Native request
 cancellation records an operator-input outcome and creates no next review.
-The scheduler and cancellation watcher still need to call these entry points.
+The recovery scheduler calls the cancellation watcher before reconciliation.
 
 Recovery cancellation now has a native transaction that validates the recovery
 owner, attempt, admission receipt, and bound run. It cancels the task and clears
@@ -4253,5 +4251,22 @@ is treated as a conflict rather than silently accepting inconsistent state.
 `Runtime::watch_forgejo_recovery` checks PR closure, native request cancellation,
 and PR/issue automation pauses, with authorization and binding checks throughout
 the transaction. Worker notification follows the commit; cancelled tasks support
-notification retries even when the remote service becomes unavailable. Scheduler
-wiring remains to be connected.
+notification retries even when the remote service becomes unavailable.
+
+
+To enable scheduled repairs, add `"recovery_api_base": "https://forgejo.example"`
+to the existing `CODETETHER_FORGEJO_PUBLICATION_FILE` JSON configuration. This
+operator-owned value identifies the native inbox ownership lock and must match
+the inbox's API base. HTTP requests still use the configured loopback `address`;
+task metadata never chooses a network destination. Omitting the value leaves
+repair creation disabled. It applies to configured `review_owners` and
+webhook-enrolled `review_repositories` jobs, using each job's model.
+
+Each recovery tick scans at most 128 unreconciled repairs in the configured
+tenant, repository, PR and review workspace, including repairs for older heads.
+It checks cancellation before verifying outcomes. Failed cancellation
+notifications keep the repair available for a later tick. It then considers a
+terminal review owner for the current remote head for repair admission. Existing
+receipts prevent duplicate tasks and outcomes. Service credentials retain the
+review worker's identity pinning and reload behavior. The legacy Python recovery
+path remains until the remaining migration and cutover checks are complete.

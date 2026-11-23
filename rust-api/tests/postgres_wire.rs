@@ -2578,6 +2578,7 @@ fn exercise_conversation_runtime(
     exercise_forgejo_owner_scheduler(db, &runtime);
     exercise_forgejo_review_intake(db, &runtime);
     exercise_forgejo_recovery_dispatch(db, &runtime);
+    exercise_forgejo_recovery_scheduler(db, &runtime);
     calls.store(0, Ordering::SeqCst);
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
@@ -15079,4 +15080,69 @@ fn forgejo_recovery_cancellation_revokes_the_bound_run() {
     assert!(cancel(&config,&scope,"cancel-task",1,Reason::PullRequestClosed,&now,|_|Ok(())).unwrap().is_none());
     c.batch("UPDATE task_runs SET status='running' WHERE id='cancel-run'").unwrap();
     assert!(matches!(cancel(&config,&scope,"cancel-task",1,Reason::PullRequestClosed,&now,|_|Ok(())),Err(Error::Conflict)));
+}
+
+fn exercise_forgejo_recovery_scheduler<A: codetether_api::postgres::conversation_runtime::Authenticate + Send + Sync + 'static>(
+    db:&Database,runtime:&std::sync::Arc<codetether_api::postgres::conversation_runtime::Runtime<A>>,
+) {
+    use codetether_api::{forgejo::{config::Config,owner_identity::identities},postgres::forgejo_worker::Worker};
+    use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+    let mut c=db.connect();
+    let added=c.query("INSERT INTO users(id,email,password_hash,tenant_id,status,tasks_limit,concurrency_limit) VALUES('test','recovery-scheduler@example.test','unused','t1','active',1000,1000) ON CONFLICT(id) DO NOTHING",&[]).unwrap().command=="INSERT 0 1";
+    let (owner,workflow)=identities("scheduled/repo",9,&"a".repeat(40)).unwrap();
+    c.query(r#"INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,result,completed_at,metadata) VALUES($1,'t1','w1','Review','P','completed','Fix parser',NOW(),jsonb_build_object('source','forgejo-review-owner','review_owner',true,'repo','scheduled/repo','pr_number',9,'pr_head_sha','aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','branch_name','repair','review_attempt',1,'review_verdict','CHANGES_REQUESTED','review_workflow_id',$2::text))"#,&[Some(&owner),Some(&workflow)]).unwrap();
+    c.query("INSERT INTO forgejo_review_decisions(tenant_id,owner_task_id,attempt,repository,pr_number,head_sha,decision,state,review_gateway,review_state,review_id,status_target_url,status_state,status_id) VALUES('t1',$1,1,'scheduled/repo',9,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','{\"verdict\":\"CHANGES_REQUESTED\"}','published','127.0.0.1:1','delivered',1,'https://forgejo.example/review','delivered',2)",&[Some(&owner)]).unwrap();
+    c.batch(r#"INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES('scheduled-source','t1','w1','Source','P','completed','{"source":"forgejo-webhook","repo":"scheduled/repo","forgejo_published_pr":{"number":9},"issue_number":3,"forgejo_agent_task_id":7}');"#).unwrap();
+    let folder=directory("recovery-scheduler");let service=folder.join("service");let token=folder.join("token");let configuration=folder.join("config.json");
+    fs::write(&service,"synthetic-test-credential").unwrap();fs::write(&token,"synthetic").unwrap();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();listener.set_nonblocking(true).unwrap();let address=listener.local_addr().unwrap();
+    fs::write(&configuration,format!(r#"{{"address":"{address}","recovery_api_base":"https://forgejo.example","forgejo_token_file":"{}","service_token_file":"{}","interval_seconds":1,"bindings":[],"review_owners":[{{"tenant_id":"t1","workspace_id":"w1","repository":"scheduled/repo","pr_number":9,"worker":"scheduler-worker","model":"provider:model"}}]}}"#,token.display(),service.display())).unwrap();
+    let stop=Arc::new(AtomicBool::new(false));let stopped=stop.clone();
+    let cancel=Arc::new(AtomicBool::new(false));let cancelled=cancel.clone();
+    let server=std::thread::spawn(move||{
+        let deadline=Instant::now()+Duration::from_secs(45);
+        while !stopped.load(Ordering::SeqCst) {
+            assert!(Instant::now()<deadline,"recovery scheduler HTTP fixture timed out");
+            let socket=match listener.accept() {Ok((s,_))=>s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{std::thread::sleep(Duration::from_millis(5));continue},Err(e)=>panic!("{e}")};
+            socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(request.method,"GET");
+            let body=if request.target.ends_with("/pulls/9") {
+                r#"{"number":9,"state":"open","head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ref":"repair","repo":{"full_name":"scheduled/repo"}},"base":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"title":"Repair","body":"","html_url":"https://forgejo.example/pr/9"}"#.into()
+            } else if request.target.ends_with("/agent/tasks/7") {
+                format!(r#"{{"id":7,"issue_index":3,"operation":"fix","branch":"repair","status":"{}"}}"#,if cancelled.load(Ordering::SeqCst){"cancelled"}else{"completed"})
+            } else {
+                assert!(request.target.contains("/status?"),"unexpected request {}",request.target);
+                r#"{"total_count":0,"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","statuses":[]}"#.into()
+            };
+            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let mut worker=Worker::start(Arc::downgrade(runtime),Config::load(&configuration).unwrap()).unwrap();
+    let deadline=Instant::now()+Duration::from_secs(30);
+    let task=loop {
+        let rows=c.query("SELECT id FROM tasks WHERE metadata->>'review_owner_id'=$1 AND metadata->>'workflow_stage'='review_recovery'",&[Some(&owner)]).unwrap().rows;
+        if let Some(row)=rows.first(){break row[0].clone().unwrap();}
+        assert!(!worker.is_finished());assert!(Instant::now()<deadline,"scheduled repair was not admitted");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    cancel.store(true,Ordering::SeqCst);
+    loop {
+        if c.query("SELECT status FROM task_runs WHERE task_id=$1",&[Some(&task)]).unwrap().rows==vec![vec![Some("cancelled".into())]] {break;}
+        assert!(!worker.is_finished());assert!(Instant::now()<deadline,"scheduled repair was not cancelled");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(c.query("SELECT status,metadata->>'recovery_cancel_reason' FROM tasks WHERE id=$1",&[Some(&task)]).unwrap().rows,vec![vec![Some("cancelled".into()),Some("native_request_cancelled".into())]]);
+    fs::write(&service,"revoked").unwrap();
+    while !worker.is_finished(){assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(20));}
+    worker.shutdown();stop.store(true,Ordering::SeqCst);server.join().unwrap();
+    // Failed test publisher notification keeps the cancelled repair in the next
+    // recovery scan rather than recording it as fully reconciled.
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_recovery_outcomes WHERE task_id=$1",&[Some(&task)]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.query("DELETE FROM task_runs WHERE task_id=$1",&[Some(&task)]).unwrap();
+    c.query("DELETE FROM forgejo_review_admissions WHERE task_id=$1",&[Some(&task)]).unwrap();
+    for table in ["forgejo_review_decisions","forgejo_owner_retries"] {c.query(&format!("DELETE FROM {table} WHERE owner_task_id=$1"),&[Some(&owner)]).unwrap();}
+    c.query("DELETE FROM tasks WHERE id IN ($1,$2,'scheduled-source')",&[Some(&owner),Some(&task)]).unwrap();
+    if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
+    fs::remove_dir_all(folder).unwrap();
 }

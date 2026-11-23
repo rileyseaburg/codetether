@@ -50,6 +50,7 @@ pub struct Config {
     pub(crate) bindings: Vec<Binding>,
     pub(crate) owners: Vec<OwnerReview>,
     pub(crate) repositories: Vec<ReviewRepository>,
+    pub(crate) recovery_api_base: Option<String>,
 }
 impl Config {
     pub fn from_environment() -> Result<Option<Self>, String> {
@@ -67,6 +68,17 @@ impl Config {
     fn parse(source: &str) -> Result<Self, ()> {
         let Value::Object(mut root) = json::parse(source).map_err(|_| ())? else {
             return Err(());
+        };
+        let recovery_api_base = match root.remove("recovery_api_base") {
+            None => None,
+            Some(Value::String(base)) => {
+                let base = base.trim_end_matches('/');
+                let rest = base.strip_prefix("https://").or_else(|| base.strip_prefix("http://")).ok_or(())?;
+                if rest.is_empty() || rest.starts_with('/') || base.len() > 8192
+                    || base.chars().any(|c| c.is_whitespace() || c.is_control() || "?#@".contains(c)) { return Err(()); }
+                Some(base.to_owned())
+            }
+            _ => return Err(()),
         };
         let repository_rows = match root.remove("review_repositories") {
             None => Vec::new(),
@@ -257,6 +269,7 @@ impl Config {
             bindings,
             owners,
             repositories,
+            recovery_api_base,
         })
     }
 }
@@ -387,5 +400,20 @@ mod enrollment_tests {
         let Some(Value::Array(mut rows))=root.remove("review_repositories") else {panic!()};
         rows.push(rows[0].clone());root.insert("review_repositories".into(),Value::Array(rows));
         assert!(Config::parse(&json::encode(&Value::Object(root))).is_err());
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    #[test]
+    fn recovery_requires_an_explicit_operator_api_base() {
+        let base=r#"{"address":"127.0.0.1:3000","forgejo_token_file":"/run/f","service_token_file":"/run/s","interval_seconds":1,"bindings":[],"review_owners":[{"tenant_id":"t","workspace_id":"w","repository":"owner/repo","pr_number":9,"worker":"safe","model":"provider:model"}]}"#;
+        assert!(Config::parse(base).unwrap().recovery_api_base.is_none());
+        let configured=base.replacen('{',"{\"recovery_api_base\":\"https://forgejo.example/\",",1);
+        assert_eq!(Config::parse(&configured).unwrap().recovery_api_base.as_deref(),Some("https://forgejo.example"));
+        for bad in ["", "ftp://forgejo.example", "https://", "https:///missing", "https://user@host", "https://host/#fragment", "https://host/?query", "https://bad host"] {
+            assert!(Config::parse(&configured.replace("https://forgejo.example/",bad)).is_err(),"{bad}");
+        }
     }
 }

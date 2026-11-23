@@ -166,6 +166,12 @@ impl Worker {
                         if let Err(error)=host.tick_forgejo_owner(job,&client,&request) {
                             eprintln!("Forgejo owner tick deferred: {error:?}");
                         }
+                        if let Some(base)=&config.recovery_api_base {
+                            if stopped(&signal) {return;}
+                            if let Err(error)=host.tick_forgejo_recoveries(job,&client,base,&token,&request) {
+                                eprintln!("Forgejo recovery tick deferred: {error:?}");
+                            }
+                        }
                     }
                     for ((binding,subject),cursor) in config.repositories.iter().zip(&repository_subjects).zip(&mut cursors) {
                         if stopped(&signal) {return;}
@@ -185,6 +191,12 @@ impl Worker {
                             *cursor=job.number;
                             if let Err(error)=host.tick_forgejo_owner(&job,&client,&request) {
                                 eprintln!("Forgejo enrolled review deferred: {error:?}");
+                            }
+                            if let Some(base)=&config.recovery_api_base {
+                                if stopped(&signal) {return;}
+                                if let Err(error)=host.tick_forgejo_recoveries(&job,&client,base,&token,&request) {
+                                    eprintln!("Forgejo enrolled recovery deferred: {error:?}");
+                                }
                             }
                         }
                     }
