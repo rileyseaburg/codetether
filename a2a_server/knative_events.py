@@ -18,9 +18,9 @@ Configuration:
 
 CloudEvent Types:
 - codetether.task.created: New task created for processing
-- codetether.task.updated: Task status updated
-- codetether.session.created: New session started
-- codetether.session.message: Message in session
+
+Session/status payload builders now live in rust-api/src/knative_event/session.rs.
+Only the still-used legacy task-created publisher remains here.
 """
 
 import asyncio
@@ -71,16 +71,6 @@ class EventPublishTimeoutError(KnativeEventError):
     """Raised when event publishing times out."""
 
     pass
-
-
-def get_broker_url() -> str:
-    """
-    Get the Knative Broker ingress URL.
-
-    Returns:
-        The configured broker URL or default cluster-local URL.
-    """
-    return KNATIVE_BROKER_URL
 
 
 def is_enabled() -> bool:
@@ -313,168 +303,3 @@ async def publish_task_event(
             headers=headers,
             body=body,
         )
-
-
-async def publish_session_event(
-    session_id: str,
-    event_type: str,
-    data: Dict[str, Any],
-) -> bool:
-    """
-    Publish a generic session CloudEvent to the Knative Broker.
-
-    Args:
-        session_id: Session ID for event correlation
-        event_type: Event type suffix (will be prefixed with 'codetether.')
-        data: Event payload data
-
-    Returns:
-        True if event was published successfully.
-
-    Raises:
-        BrokerUnavailableError: If broker is unreachable.
-        EventPublishTimeoutError: If request times out.
-        KnativeEventError: For other errors.
-
-    Note:
-        If KNATIVE_ENABLED is false, this function returns True immediately
-        without publishing (no-op mode for local development).
-    """
-    if not KNATIVE_ENABLED:
-        logger.debug(
-            f'Knative disabled, skipping session event: '
-            f'type={event_type}, session={session_id}'
-        )
-        return True
-
-    # Ensure event type has proper prefix
-    full_event_type = (
-        event_type
-        if event_type.startswith('codetether.')
-        else f'codetether.{event_type}'
-    )
-
-    headers = _build_cloudevent_headers(
-        event_type=full_event_type,
-        session_id=session_id,
-    )
-
-    body = {
-        'session_id': session_id,
-        **data,
-    }
-
-    async with aiohttp.ClientSession() as session:
-        return await _publish_event_with_retry(
-            session=session,
-            url=KNATIVE_BROKER_URL,
-            headers=headers,
-            body=body,
-        )
-
-
-async def publish_task_status_event(
-    session_id: str,
-    task_id: str,
-    status: str,
-    result: Optional[str] = None,
-    error: Optional[str] = None,
-    worker_id: Optional[str] = None,
-) -> bool:
-    """
-    Publish a task.updated CloudEvent when task status changes.
-
-    Args:
-        session_id: Session ID for event correlation
-        task_id: Task identifier
-        status: New task status (pending, running, completed, failed, cancelled)
-        result: Optional task result (for completed tasks)
-        error: Optional error message (for failed tasks)
-        worker_id: Optional ID of worker that processed the task
-
-    Returns:
-        True if event was published successfully.
-
-    Note:
-        If KNATIVE_ENABLED is false, this function returns True immediately.
-    """
-    if not KNATIVE_ENABLED:
-        logger.debug(
-            f'Knative disabled, skipping task status event: '
-            f'task_id={task_id}, status={status}'
-        )
-        return True
-
-    headers = _build_cloudevent_headers(
-        event_type='codetether.task.updated',
-        session_id=session_id,
-        extensions={
-            'taskid': task_id,
-            'taskstatus': status,
-            'workerid': worker_id,
-        },
-    )
-
-    body = {
-        'task_id': task_id,
-        'session_id': session_id,
-        'status': status,
-        'result': result,
-        'error': error,
-        'worker_id': worker_id,
-    }
-
-    async with aiohttp.ClientSession() as session:
-        return await _publish_event_with_retry(
-            session=session,
-            url=KNATIVE_BROKER_URL,
-            headers=headers,
-            body=body,
-        )
-
-
-# Convenience function for health checks
-async def check_broker_health() -> Dict[str, Any]:
-    """
-    Check if the Knative Broker is reachable.
-
-    Returns:
-        Dictionary with health status:
-        - enabled: Whether Knative publishing is enabled
-        - healthy: Whether broker is reachable (only if enabled)
-        - broker_url: Configured broker URL
-        - error: Error message if unhealthy
-    """
-    result = {
-        'enabled': KNATIVE_ENABLED,
-        'broker_url': KNATIVE_BROKER_URL,
-        'healthy': False,
-        'error': None,
-    }
-
-    if not KNATIVE_ENABLED:
-        result['healthy'] = True  # Not enabled = no health check needed
-        return result
-
-    try:
-        async with aiohttp.ClientSession() as session:
-            # Send OPTIONS request to check connectivity
-            async with session.options(
-                KNATIVE_BROKER_URL,
-                timeout=aiohttp.ClientTimeout(total=5.0),
-            ) as response:
-                # Broker should respond (even with 405 Method Not Allowed)
-                result['healthy'] = response.status < 500
-                if not result['healthy']:
-                    result['error'] = (
-                        f'Broker returned status {response.status}'
-                    )
-
-    except asyncio.TimeoutError:
-        result['error'] = 'Timeout connecting to broker'
-    except aiohttp.ClientConnectorError as e:
-        result['error'] = f'Cannot connect to broker: {e}'
-    except Exception as e:
-        result['error'] = f'Unexpected error: {e}'
-
-    return result

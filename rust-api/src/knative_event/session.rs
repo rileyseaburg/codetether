@@ -17,6 +17,17 @@ pub struct SessionTask<'a> {
     pub notify_email: Option<&'a str>,
 }
 
+/// Status notification; a broker acknowledgement does not commit task state.
+pub struct SessionStatus<'a> {
+    pub session: &'a str,
+    pub task: &'a str,
+    pub tenant: &'a str,
+    pub status: &'a str,
+    pub result: Option<&'a str>,
+    pub error: Option<&'a str>,
+    pub worker: Option<&'a str>,
+}
+
 impl Event {
     /// Caller supplies identifiers from owned database records, not request metadata.
     pub fn session_task_created(
@@ -65,6 +76,58 @@ impl Event {
             task.session,
             task.tenant,
             "codetether.task.created",
+            data,
+            extensions,
+            now,
+        )
+    }
+
+    /// Encodes persisted status for publication after the owning transaction commits.
+    pub fn session_task_updated(
+        id: &str,
+        source: &str,
+        status: &SessionStatus<'_>,
+        now: &Timestamp,
+    ) -> Result<Self, Error> {
+        if !identifier(status.task)
+            || !matches!(
+                status.status,
+                "pending"
+                    | "queued"
+                    | "assigned"
+                    | "running"
+                    | "completed"
+                    | "failed"
+                    | "cancelled"
+            )
+            || status.worker.is_some_and(|v| !identifier(v))
+            || [status.result, status.error]
+                .into_iter()
+                .flatten()
+                .any(|v| v.len() > 512 * 1024 || v.contains('\0'))
+        {
+            return Err(Error::Invalid);
+        }
+        let data = Object::from([
+            ("task_id".into(), Value::String(status.task.into())),
+            ("status".into(), Value::String(status.status.into())),
+            ("result".into(), optional(status.result)),
+            ("error".into(), optional(status.error)),
+            ("worker_id".into(), optional(status.worker)),
+        ]);
+        let mut extensions = Object::from([
+            ("taskid".into(), Value::String(status.task.into())),
+            ("taskstatus".into(), Value::String(status.status.into())),
+        ]);
+        if let Some(worker) = status.worker {
+            extensions.insert("workerid".into(), Value::String(worker.into()));
+        }
+        session_event(
+            id,
+            source,
+            status.session,
+            status.tenant,
+            "codetether.task.updated",
             data,
             extensions,
             now,
@@ -270,6 +333,69 @@ mod tests {
             ));
         }
     }
+    #[test]
+    fn status_contract_keeps_nulls_routing_and_bounded_payloads() {
+        let mut status = SessionStatus {
+            session: "s",
+            task: "t",
+            tenant: "owner",
+            status: "completed",
+            result: Some("Done.\nVerified."),
+            error: None,
+            worker: Some("w"),
+        };
+        let event = Event::session_task_updated("e", "a2a-server", &status, &now()).unwrap();
+        let Value::Object(value) = json::parse(event.body()).unwrap() else {
+            panic!()
+        };
+        let Value::Object(data) = &value["data"] else {
+            panic!()
+        };
+        assert_eq!(
+            value["type"],
+            Value::String("codetether.task.updated".into())
+        );
+        for (extension, field) in [
+            ("session", "session_id"),
+            ("taskid", "task_id"),
+            ("tenant", "tenant_id"),
+            ("taskstatus", "status"),
+            ("workerid", "worker_id"),
+        ] {
+            assert_eq!(value[extension], data[field]);
+        }
+        assert_eq!(data["result"], Value::String("Done.\nVerified.".into()));
+        assert_eq!(data["error"], Value::Null);
+        status.worker = None;
+        let event = Event::session_task_updated("e", "a2a-server", &status, &now()).unwrap();
+        let Value::Object(value) = json::parse(event.body()).unwrap() else {
+            panic!()
+        };
+        let Value::Object(data) = &value["data"] else {
+            panic!()
+        };
+        assert!(!value.contains_key("workerid"));
+        assert_eq!(data["worker_id"], Value::Null);
+        status.status = "invented";
+        assert!(matches!(
+            Event::session_task_updated("e", "a2a-server", &status, &now()),
+            Err(Error::Invalid)
+        ));
+        status.status = "failed";
+        let large = "x".repeat(512 * 1024 + 1);
+        status.error = Some(&large);
+        assert!(matches!(
+            Event::session_task_updated("e", "a2a-server", &status, &now()),
+            Err(Error::Invalid)
+        ));
+        let escaped = "\n".repeat(512 * 1024);
+        status.error = Some(&escaped);
+        assert!(matches!(
+            Event::session_task_updated("e", "a2a-server", &status, &now()),
+            Err(Error::Invalid)
+        ));
+    }
+
     #[test]
     fn ended_is_tenant_scoped_and_rejects_invalid_context() {
         let event =

@@ -2973,7 +2973,9 @@ The native `knative_event::Event` also builds the session-worker variants:
 `session_task_created` preserves `prompt`, the serialized model string, optional
 notification address, and the `session`, `taskid`, `agent`, `model`, and `tenant`
 CloudEvent extensions. `session_ended` retains the `user_requested` reason.
-Both use the existing structured CloudEvents transport and require explicit
+`session_task_updated` preserves status, result, error, and optional worker ID,
+including the `taskstatus` and `workerid` routing extensions. Null result/error
+fields remain explicit, and unknown status values are rejected. All use the existing structured CloudEvents transport and require explicit
 session and tenant identifiers. The caller must first verify ownership; these
 builders do not query authorization or the database. Tenant identity overwrites
 request metadata, timestamps are UTC RFC3339, and payload sizes are bounded.
@@ -2981,6 +2983,9 @@ Absent model/agent values remain null in task data and omitted from extensions.
 The source is supplied explicitly (the legacy default is `a2a-server`).
 
 These are payload builders for the remaining agent-bridge migration, not yet
-wired to native session-trigger or termination handlers. The Python
-`knative_events.py` remains until those callers and their durable delivery
-lifecycle are replaced. No new protocol or third-party dependency was added.
+wired to native session-trigger or termination handlers. The unused Python
+`end_session` method (which had no API route or callers), generic session/status
+publishers, and broker-health helper have been removed. Python
+`knative_events.py` retains its live task-created publisher until the
+agent-trigger caller and its durable delivery lifecycle are replaced. No new
+protocol or third-party dependency was added.
