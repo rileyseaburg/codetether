@@ -213,3 +213,55 @@ fn lifecycle_receipt_must_confirm_the_exact_task_and_link() {
     );
     server.join().unwrap();
 }
+
+#[test]
+fn handoff_checks_task_head_branch_and_state_receipt() {
+    use codetether_api::forgejo::lifecycle::State;
+    for exact in [true, false] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let client =
+            Client::new(listener.local_addr().unwrap(), "synthetic", "owner/repo", 7).unwrap();
+        let server = thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(socket);
+            let request = http::read_request(&mut reader).unwrap();
+            assert_eq!(request.method, "PATCH");
+            assert_eq!(request.target, "/api/v1/repos/owner/repo/agent/tasks/7");
+            let Value::Object(mut body) =
+                json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap()
+            else {
+                panic!()
+            };
+            assert!(!body.contains_key("external_session_id"));
+            assert_eq!(
+                body["external_task_id"],
+                Value::String("review-child".into())
+            );
+            body.insert("id".into(), 7_u64.into());
+            if !exact {
+                body.insert("head_sha".into(), Value::String("wrong".into()));
+            }
+            let body = json::encode(&Value::Object(body));
+            write!(
+                reader.get_mut(),
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        assert_eq!(
+            client.handoff_task(
+                "review-child",
+                "1234567890123456789012345678901234567890",
+                "work",
+                State::Running
+            ),
+            if exact {
+                Ok(())
+            } else {
+                Err(Error::OutcomeUnknown)
+            }
+        );
+        server.join().unwrap();
+    }
+}

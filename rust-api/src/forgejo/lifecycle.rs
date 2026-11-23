@@ -99,3 +99,47 @@ impl Client {
         Ok(())
     }
 }
+
+impl Client {
+    /// Idempotent task handoff; no session is invented before the worker starts.
+    pub fn handoff_task(
+        &self,
+        task: &str,
+        head: &str,
+        branch: &str,
+        state: State,
+    ) -> Result<(), Error> {
+        if task.is_empty()
+            || task.len() > 1024
+            || task.chars().any(char::is_control)
+            || !matches!(head.len(), 40 | 64)
+            || !head.bytes().all(|b| b.is_ascii_hexdigit())
+            || branch.is_empty()
+            || branch.len() > 1024
+            || branch.chars().any(char::is_control)
+        {
+            return Err(Error::Invalid);
+        }
+        let fields = Object::from([
+            ("external_task_id".into(), Value::String(task.into())),
+            ("head_sha".into(), Value::String(head.into())),
+            ("branch".into(), Value::String(branch.into())),
+            ("status".into(), Value::String(state.as_str().into())),
+        ]);
+        let path = self.path.strip_suffix("/events").ok_or(Error::Invalid)?;
+        let response = self
+            .http
+            .patch_json(
+                path,
+                json::encode(&Value::Object(fields.clone())).as_bytes(),
+            )
+            .map_err(|_| Error::OutcomeUnknown)?;
+        let receipt = object(response).map_err(|_| Error::OutcomeUnknown)?;
+        if receipt.get("id").and_then(number) != Some(self.task)
+            || fields.iter().any(|(k, v)| receipt.get(k) != Some(v))
+        {
+            return Err(Error::OutcomeUnknown);
+        }
+        Ok(())
+    }
+}

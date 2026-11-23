@@ -3688,4 +3688,15 @@ review atomically, then publishes the committed task and wakes matching workers.
 A lost wakeup does not lose the queued run; later sweeps replay admission and
 retry notification for pending tasks. Temporal/review-owner tasks are skipped.
 This currently requires a known PR number and does not create PRs, request human
-reviewers, or transfer Forgejo lifecycle ownership to the new review task.
+reviewers, or request review-owner orchestration.
+
+
+For bindings with review handoff enabled, the publisher now follows the single
+review child recorded in the admission journal. Before following it, Rust
+verifies both tasks and workspace access, PATCHes the bound Forgejo task with
+the review ID/head/branch/state, and records the acknowledged gateway in
+migration 084. Unknown receipts are retried as the same idempotent handoff.
+Multiple children or a changed acknowledged gateway require reconciliation;
+they are not silently selected. A queued child without a session is left queued,
+with notification retried on later sweeps. Once it has a session, publication
+uses the child's transcript and no longer resets the remote task to the parent.

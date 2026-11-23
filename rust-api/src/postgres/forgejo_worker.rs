@@ -71,6 +71,15 @@ impl Worker {
                             repository: &job.repository,
                             remote_task: job.remote_task,
                         };
+                        let active = if job.review.is_some() {
+                            match host.active_forgejo_task(&binding,config.address,&token,&request) {
+                                Ok(Some(task))=>task,
+                                Ok(None)=>continue,
+                                Err(super::execution_claim::Error::Forbidden)=>{eprintln!("Forgejo publisher halted: handoff authorization rejected");return;}
+                                Err(error)=>{eprintln!("Forgejo handoff deferred: {error:?}");continue;}
+                            }
+                        }else{job.task.clone()};
+                        let binding=Binding{task:&active,..binding};
                         match host.publish_forgejo_task(
                             &binding,
                             config.address,
@@ -102,7 +111,7 @@ impl Worker {
                                         tenant:&job.tenant,repository:&job.repository,remote_task:job.remote_task,
                                         address:settings.address,namespace:&settings.namespace,run_id:&settings.run_id,
                                     };
-                                    match host.publish_temporal_terminal(&destination,&job.task,secret.trim(),&request) {
+                                    match host.publish_temporal_terminal(&destination,&active,secret.trim(),&request) {
                                         Ok(_)=>(),
                                         Err(super::execution_claim::Error::Forbidden)=>{
                                             eprintln!("Forgejo publisher halted: Temporal signal authorization rejected");return;
