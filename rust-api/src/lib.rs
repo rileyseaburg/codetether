@@ -36,3 +36,6 @@ pub mod forgejo;
 pub mod migration_cli;
 
 pub mod notifications;
+
+#[cfg(target_os = "linux")]
+pub mod job_process;

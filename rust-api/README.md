@@ -841,3 +841,13 @@ requests and otherwise preserves arguments/environment. On Unix it executes
 the real CLI in place, preserving signal and exit behavior. The harvester
 Dockerfile includes the static helper; its Helm launcher requires a rebuilt
 worker image. Python job bootstrap/supervision have not yet been replaced.
+
+The Linux `job_process` module provides bounded subprocess execution for the
+pending native Job bootstrap. It invokes an absolute executable with explicit
+arguments/environment and null stdin, using `/usr/bin/timeout` for process-group
+TERM/KILL escalation. Captured stdout and stderr each have a caller-selected
+limit (at most 4 MiB); errors contain no command output. This requires GNU
+coreutils in the Job image. It is intended for one-shot tools in an isolated
+Job, not for sandboxing hostile commands that escape their process group.
+The existing Python bootstrap and supervisor are not yet switched to this
+module; their replacement remains migration work.
