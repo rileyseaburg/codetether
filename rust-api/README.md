@@ -8827,3 +8827,22 @@ normalization, secret-field redaction, publication pagination, duplicate event
 prevention, and authorization changes. They do not publish to a live Forgejo
 installation. The Python terminal orchestration still awaits removal as its
 remaining internal callers migrate.
+
+### Workspace listing ownership
+
+`GET /v1/agent/workspaces` and `/v1/agent/workspaces/list` are served by the
+native PostgreSQL catalog. The duplicate Python listing handlers, Redis catalog
+reader, and listing-only merge/deduplication helpers are removed. Listing filters
+by the verified tenant before grouping equal stored paths. It prefers active
+workers seen within 300 seconds, then worker-owned entries, then the most recent
+workspace. `include_duplicates=true` returns the ungrouped tenant catalog.
+
+The list route no longer expands a caller-supplied filesystem path against the
+API host's home directory. Workspace registration retains its separate path
+handling. The native catalog returns a storage error above its 4096-row bound;
+it does not silently substitute a stale in-memory catalog.
+
+Workspace detail reads are separate. Their Python handler remains while live VM
+status is migrated: native `include_runtime_status=true` currently returns 503
+for VM workspaces requiring that live lookup. Persisted detail reads are already
+implemented in Rust.
