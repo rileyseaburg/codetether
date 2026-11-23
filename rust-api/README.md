@@ -1877,3 +1877,14 @@ be followed by a retry. Missing events and non-subscription events are explicit
 outcomes. This is an internal entry point, not an unauthenticated processing API.
 Overall inbox status remains pending: tenant, invoice, checkout, event-ordering,
 and background dispatch work are still required before enabling billing cutover.
+
+`postgres::tenant_subscription::process` handles the tenant stage of stored
+subscription-created, updated, and deleted events. It preserves the Python
+price-to-plan mapping, free-plan downgrade rules, and subscription linkage
+behavior. Tenant changes and `tenant_processed_at` commit together; missing
+customers remain retryable and ambiguous customer ownership is rejected.
+Migration 056 adds this stage marker and `stripe_instance_actions`. When scaling
+is enabled, subscription updates record a scale or suspend action atomically
+with the tenant change. These actions are pending work: no native action executor
+is connected yet. Completing the tenant stage does not complete user billing or
+the overall event. Python billing remains until all stages and dispatch are wired.

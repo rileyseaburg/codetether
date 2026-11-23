@@ -2316,6 +2316,7 @@ fn exercise_conversation_runtime(
     }
     exercise_stripe_inbox(db, &runtime.database);
     exercise_stripe_user_stage(db, &runtime.database, now);
+    exercise_stripe_tenant_stage(db, &runtime.database, now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_playbook_admission(db, &runtime, now);
     exercise_funnel_state(db, &runtime, now);
@@ -10062,4 +10063,52 @@ fn exercise_stripe_user_stage(db:&Database,config:&codetether_api::postgres::usa
     assert!(conn.query("SELECT event_id FROM stripe_events WHERE event_id='evt_stage_unlinked'",&[]).unwrap().rows.is_empty());
     assert_eq!(conn.query("SELECT user_processed_at IS NULL FROM stripe_webhook_inbox WHERE event_id='evt_stage_unlinked'",&[]).unwrap().rows[0][0].as_deref(),Some("t"));
     conn.batch("DELETE FROM stripe_webhook_inbox WHERE event_id LIKE 'evt_stage%'; DELETE FROM stripe_events WHERE user_id='billing-stage'; DELETE FROM conversion_events WHERE user_id='billing-stage'; DELETE FROM users WHERE id='billing-stage'").unwrap();
+}
+
+fn exercise_stripe_tenant_stage(db:&Database,config:&codetether_api::postgres::usage::Config,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::postgres::{tenant_subscription::{process,Applied},execution_claim::Error};
+    let mut conn=db.connect();
+    conn.batch("INSERT INTO tenants(id,realm_name,plan,stripe_customer_id,k8s_namespace) VALUES ('tenant-billing','tenant-billing','free','cus_tenant_billing','tenant-billing-ns')").unwrap();
+    let seed=|id:&str,kind:&str,status:&str,price:&str|{
+        let mut c=db.connect();
+        let body=format!(r#"{{"id":"{id}","type":"{kind}","object":"event","data":{{"object":{{"id":"sub_tenant","customer":"cus_tenant_billing","status":"{status}","items":{{"data":[{{"price":{{"id":"{price}"}}}}]}}}}}}}}"#);
+        c.query("INSERT INTO stripe_webhook_inbox(event_id,event_type,payload,received_at,signing_timestamp) VALUES ($1,$2,$3::jsonb,now(),1700000000)",&[Some(id),Some(kind),Some(&body)]).unwrap();
+    };
+    seed("evt_tenant_created","customer.subscription.created","active","price_1SoawKE8yr4fu4JjkHQA2Y2c");
+    assert_eq!(process(config,"evt_tenant_created",now,true),Ok(Applied::Updated));
+    assert_eq!(conn.query("SELECT plan,stripe_subscription_id FROM tenants WHERE id='tenant-billing'",&[]).unwrap().rows[0],vec![Some("pro".into()),Some("sub_tenant".into())]);
+    assert!(conn.query("SELECT event_id FROM stripe_instance_actions",&[]).unwrap().rows.is_empty());
+    seed("evt_tenant_updated","customer.subscription.updated","active","price_1SoawKE8yr4fu4Jj7iDEjsk6");
+    conn.batch("CREATE FUNCTION reject_tenant_stage() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'tenant stage commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_tenant_stage AFTER UPDATE ON stripe_webhook_inbox DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_tenant_stage();").unwrap();
+    assert_eq!(process(config,"evt_tenant_updated",now,true),Err(Error::OutcomeUnknown));
+    assert_eq!(conn.query("SELECT plan FROM tenants WHERE id='tenant-billing'",&[]).unwrap().rows[0][0].as_deref(),Some("pro"));
+    assert!(conn.query("SELECT event_id FROM stripe_instance_actions",&[]).unwrap().rows.is_empty());
+    conn.batch("DROP TRIGGER reject_tenant_stage ON stripe_webhook_inbox; DROP FUNCTION reject_tenant_stage();").unwrap();
+    assert_eq!(process(config,"evt_tenant_updated",now,true),Ok(Applied::Updated));
+    assert_eq!(process(config,"evt_tenant_updated",now,true),Ok(Applied::Duplicate));
+    assert_eq!(conn.query("SELECT action,plan,namespace,status FROM stripe_instance_actions",&[]).unwrap().rows[0],vec![Some("scale".into()),Some("enterprise".into()),Some("tenant-billing-ns".into()),Some("pending".into())]);
+    seed("evt_tenant_empty","customer.subscription.updated","active","price_unused");
+    conn.batch("UPDATE stripe_webhook_inbox SET payload=jsonb_set(payload,'{data,object,items,data}','[]') WHERE event_id='evt_tenant_empty'").unwrap();
+    assert_eq!(process(config,"evt_tenant_empty",now,false),Ok(Applied::Updated));
+    assert_eq!(conn.query("SELECT plan FROM tenants WHERE id='tenant-billing'",&[]).unwrap().rows[0][0].as_deref(),Some("enterprise"));
+    seed("evt_tenant_no_price","customer.subscription.updated","active","price_unused");
+    conn.batch("UPDATE stripe_webhook_inbox SET payload=payload #- '{data,object,items,data,0,price}' WHERE event_id='evt_tenant_no_price'").unwrap();
+    assert_eq!(process(config,"evt_tenant_no_price",now,false),Ok(Applied::Updated));
+    assert_eq!(conn.query("SELECT plan FROM tenants WHERE id='tenant-billing'",&[]).unwrap().rows[0][0].as_deref(),Some("free"));
+    seed("evt_tenant_unpaid","customer.subscription.updated","unpaid","price_1SoawKE8yr4fu4Jj7iDEjsk6");
+    assert_eq!(process(config,"evt_tenant_unpaid",now,true),Ok(Applied::Updated));
+    assert_eq!(conn.query("SELECT action,plan FROM stripe_instance_actions WHERE event_id='evt_tenant_unpaid'",&[]).unwrap().rows[0],vec![Some("suspend".into()),Some("free".into())]);
+    seed("evt_tenant_deleted","customer.subscription.deleted","canceled","price_1SoawKE8yr4fu4Jj7iDEjsk6");
+    assert_eq!(process(config,"evt_tenant_deleted",now,true),Ok(Applied::Updated));
+    assert_eq!(conn.query("SELECT plan,stripe_subscription_id FROM tenants WHERE id='tenant-billing'",&[]).unwrap().rows[0],vec![Some("free".into()),Some("".into())]);
+    assert_eq!(conn.query("SELECT count(*)::text FROM stripe_instance_actions",&[]).unwrap().rows[0][0].as_deref(),Some("2"));
+    assert_eq!(conn.query("SELECT status,user_processed_at IS NULL,tenant_processed_at IS NOT NULL FROM stripe_webhook_inbox WHERE event_id='evt_tenant_updated'",&[]).unwrap().rows[0],vec![Some("pending".into()),Some("t".into()),Some("t".into())]);
+    seed("evt_tenant_disabled","customer.subscription.updated","active","price_unknown");
+    assert_eq!(process(config,"evt_tenant_disabled",now,false),Ok(Applied::Updated));
+    assert_eq!(conn.query("SELECT count(*)::text FROM stripe_instance_actions",&[]).unwrap().rows[0][0].as_deref(),Some("2"));
+    seed("evt_tenant_unlinked","customer.subscription.created","active","price_unknown");
+    conn.batch("UPDATE tenants SET stripe_customer_id=NULL WHERE id='tenant-billing'").unwrap();
+    assert_eq!(process(config,"evt_tenant_unlinked",now,true),Ok(Applied::UnknownCustomer));
+    assert_eq!(conn.query("SELECT tenant_processed_at IS NULL FROM stripe_webhook_inbox WHERE event_id='evt_tenant_unlinked'",&[]).unwrap().rows[0][0].as_deref(),Some("t"));
+    conn.batch("DELETE FROM stripe_instance_actions; DELETE FROM stripe_webhook_inbox WHERE event_id LIKE 'evt_tenant%'; DELETE FROM tenants WHERE id='tenant-billing'").unwrap();
 }

@@ -618,3 +618,4 @@ pub mod playbook_events;
 pub mod user_subscription;
 pub mod stripe_webhook;
 pub mod stripe_processing;
+pub mod tenant_subscription;

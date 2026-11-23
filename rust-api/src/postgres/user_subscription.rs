@@ -57,6 +57,18 @@ fn period(value: Option<&Value>) -> Result<Option<String>, Error> {
     }
 }
 impl Event {
+    pub(super) fn customer(&self) -> &str {
+        &self.customer
+    }
+    pub(super) fn subscription(&self) -> Option<&str> {
+        self.subscription.as_deref()
+    }
+    pub(super) fn price(&self) -> Option<&str> {
+        self.price.as_deref()
+    }
+    pub(super) fn status(&self) -> &str {
+        &self.status
+    }
     pub fn parse(id: &str, kind: &str, subscription: &Object) -> Result<Self, Error> {
         if !matches!(
             kind,
