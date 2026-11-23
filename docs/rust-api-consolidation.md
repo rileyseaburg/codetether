@@ -2763,3 +2763,27 @@ implicit global startup. Existing data is retained. Hosted Python execution
 remains a separate pending migration and no longer calls the deleted manager;
 immediate feedback belongs to native execution, with terminal-task reconciliation
 available through the configured recovery worker.
+
+## Python repository reconciliation timer retired
+
+Removed the GitHub App terminal reconciliation timer and its server lifecycle
+hooks. Removed its polling-only GitHub terminal scan, Forgejo failure and review
+scans, and Forgejo agent cancel/retry scanner. Native GitHub workflow workers
+perform review/fix/completion and recovery passes; the configured Forgejo
+worker performs owner, recovery, handoff/control, publication and merge passes.
+Polling-only Python tests were removed with the implementations.
+
+`CODETETHER_GITHUB_WORKER_FILE` and `CODETETHER_FORGEJO_PUBLICATION_FILE` select
+the native workers. Repository bindings and applicable review/recovery options
+must be configured there. The former `GITHUB_APP_TERMINAL_RECONCILER_ENABLED`,
+`GITHUB_APP_TERMINAL_RECONCILER_INTERVAL_SECONDS` and
+`FORGEJO_AUTOMATION_RECONCILER_ENABLED` settings are retired. Native workers do
+not discover arbitrary repositories from mutable Python task metadata. Legacy
+rows without native enrollment remain a caller/enrollment cutover gap.
+
+The synchronous Python GitHub terminal hook remains for hosted execution,
+as do Forgejo webhook helpers and the task cancellation helper imported by
+Python Temporal activities. Their tests remain. No task, admission, receipt,
+or provider data was removed, and auto-merge still requires explicit native
+configuration. This retires polling; it does not finish the webhook, Temporal,
+or hosted-worker migration.

@@ -10141,3 +10141,13 @@ is retired; omitting `CODETETHER_LOOP_WORKSPACES` disables loop polling.
 Persisted loop budgets, state, iteration records and audit history are retained.
 Python-hosted work must move to native execution for immediate completion
 feedback; recovery reconciles persisted terminal tasks when configured.
+
+### Repository reconciliation cutover
+
+The Python GitHub/Forgejo terminal reconciliation timer has been removed.
+Configure native polling using `CODETETHER_GITHUB_WORKER_FILE` and/or
+`CODETETHER_FORGEJO_PUBLICATION_FILE`, including the desired repository bindings
+and review/recovery options. The Python reconciler enable/interval environment
+variables no longer start background work. Native polling uses explicit
+bindings and admissions; legacy task metadata alone does not enroll a repository.
+Python webhook hooks still run for their remaining callers during migration.

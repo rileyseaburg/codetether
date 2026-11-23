@@ -91,13 +91,12 @@ def test_bot_does_not_repair_its_own_review_gate(context):
 
 
 @pytest.mark.asyncio
-async def test_disabled_status_path_does_no_discovery(monkeypatch):
+async def test_disabled_status_path_does_no_provider_or_database_io(monkeypatch):
     monkeypatch.delenv('FORGEJO_STATUS_REMEDIATION_ENABLED', raising=False)
     get_pool = AsyncMock(side_effect=AssertionError('must not scan tasks'))
     get = AsyncMock(side_effect=AssertionError('must not scan Forgejo'))
     monkeypatch.setattr(database, 'get_pool', get_pool)
     monkeypatch.setattr(automation, 'forgejo_json', get)
-    assert await automation.reconcile_forgejo_failures() == 0
     assert (
         await automation.create_status_remediation_task(
             base='https://forge.example/api/v1',
