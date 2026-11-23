@@ -7512,3 +7512,30 @@ operations span PostgreSQL, Keycloak and Redis and are not one atomic transactio
 No browser SSO logout is implied. Login and token refresh remain separate
 migration work. The Python logout routes, deletion helper and service method
 have been removed after native integration tests passed.
+
+## Native rotating refresh exchange
+
+`identity::keycloak_refresh::exchange` implements the provider exchange needed
+for the pending refresh-route migration. It submits a bounded form to the pinned
+Keycloak TLS gateway's `/realms/{realm}/protocol/openid-connect/token` endpoint.
+The request uses `grant_type=refresh_token`, the existing refresh token and the
+configured client credentials. It requests no scope expansion, follows no
+redirects, and never retries automatically.
+
+This profile requires a different refresh token in the response for both public
+and confidential clients. Configure Keycloak rotation and reuse detection;
+returning the original refresh token is rejected. The response must contain
+Bearer credentials and a positive integer `expires_in` no greater than one day.
+The candidate lifetime starts before the network exchange, so time spent waiting
+for the provider counts against validity. Candidates deliberately do not expose
+an authenticated identity: the refresh coordinator must still verify the new
+JWT's signature, issuer, audience, subject, tenant, and local revocation status,
+then commit using the existing single-use Redis refresh ticket. That coordinator
+and HTTP route are not yet connected by this change.
+
+Invalid responses, provider rejection and uncertain transport outcomes are
+reported without provider bodies or tokens in diagnostics. Tests use a local
+fake provider and cover form encoding, rotation, malformed responses, redirect
+rejection and authorization before transmission. The policy follows
+[OAuth Security BCP, refresh-token protection](https://www.rfc-editor.org/rfc/rfc9700.html#section-4.14)
+and the [Keycloak token endpoint](https://www.keycloak.org/securing-apps/oidc-layers).
