@@ -2608,3 +2608,16 @@ credentials are not returned. It does not implement private RSA arithmetic or
 select a signing backend. The no-third-party-library constraint's allowance for
 system crypto services/tools remains a requested clarification; JWT construction
 and public-key verification do not depend on that decision.
+
+`github::task_plan` builds clone and follow-up build metadata from an actionable
+mention, validated checkout, and explicit routing configuration. Both stages keep
+the workspace, worker, model, GitHub installation, repository, and commit context.
+PR plans target the existing branch and carry inline review context; issue plans
+use their deterministic branch and provenance metadata. Plans retain the existing
+100 priority and seven-day execution timeout. They contain no bearer credentials.
+The issue prompt asks the worker to read the issue before editing; API issue-title
+and description snapshots are not yet included in the plan.
+
+This is planning only: transactional task admission and GitHub clone-completion
+handling are still missing. The existing post-clone handler still excludes
+`source=github-app` until that workflow is wired and tested.
