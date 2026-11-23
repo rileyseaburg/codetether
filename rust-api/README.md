@@ -962,3 +962,18 @@ statement timeout in addition to the connection's configured timeout.
 The superseded Python route and four workflow-monitor helper modules have
 been removed. PostgreSQL/OPA integration tests cover tenant isolation, counts,
 classification, limits, and oversized stored data.
+
+`GET /v1/analytics/funnel` and `GET /v1/analytics/attribution/{user_id}`
+run in the native API with verified tenant identity and OPA `analytics:admin`.
+Funnel reports accept `funnel_id` (default `default-signup-funnel`) and `days`
+(default 7, range 1–3660). Shared funnel definitions are readable, but event
+counts always belong to the caller's tenant. Each step independently counts
+unique anonymous IDs in the inclusive date window; this preserves the existing
+report semantics and does not enforce an ordered journey or `window_hours`.
+Percentages round to two decimals, with ties to even and zero-safe denominators.
+Attribution requires both the identity mapping and its linked event to belong
+to the tenant, choosing the earliest first touch and latest last/conversion
+touch. Missing attribution returns null fields. Legacy records with no tenant
+are excluded. Reports use a read-only snapshot, a 15-second statement timeout,
+and the 1 MiB response budget. Event ingestion and conversion forwarding still
+have Python implementations pending migration.

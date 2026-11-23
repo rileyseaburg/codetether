@@ -514,3 +514,5 @@ mod a2a_submit;
 mod a2a_stream;
 
 pub mod workflow_monitor;
+
+pub mod analytics_reports;

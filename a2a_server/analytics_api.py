@@ -6,16 +6,14 @@ Phase 1 of vertical integration - CodeTether owns the event stream.
 This module provides:
 - Event ingestion (track_event)
 - Identity stitching (identify)
-- Funnel analytics (get_funnel_metrics)
-- Attribution (get_attribution)
 - Conversion forwarding queue management
 
 Endpoints:
     POST /v1/analytics/track     - Track an event
     POST /v1/analytics/identify  - Link anonymous ID to user
     POST /v1/analytics/page      - Track page view (convenience)
-    GET  /v1/analytics/funnel    - Get funnel metrics
-    GET  /v1/analytics/attribution/{user_id} - Get attribution data
+
+Funnel and attribution reports are implemented in rust-api.
 """
 
 import hashlib
@@ -23,7 +21,7 @@ import json
 import logging
 import os
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Dict, List, Optional
 
@@ -151,49 +149,6 @@ class PageViewRequest(BaseModel):
     x_click_id: Optional[str] = None
     fb_click_id: Optional[str] = None
     google_click_id: Optional[str] = None
-
-
-class FunnelStep(BaseModel):
-    """A step in the funnel with metrics."""
-    step_name: str
-    event_type: str
-    count: int
-    conversion_rate: float  # From previous step
-    overall_rate: float     # From funnel start
-
-
-class FunnelMetricsResponse(BaseModel):
-    """Funnel analysis response."""
-    funnel_name: str
-    date_range_start: datetime
-    date_range_end: datetime
-    total_entered: int
-    total_converted: int
-    overall_conversion_rate: float
-    steps: List[FunnelStep]
-
-
-class AttributionData(BaseModel):
-    """Attribution data for a user."""
-    user_id: str
-    
-    # First touch attribution
-    first_touch_source: Optional[str] = None
-    first_touch_medium: Optional[str] = None
-    first_touch_campaign: Optional[str] = None
-    first_touch_at: Optional[datetime] = None
-    
-    # Last touch attribution
-    last_touch_source: Optional[str] = None
-    last_touch_medium: Optional[str] = None
-    last_touch_campaign: Optional[str] = None
-    last_touch_at: Optional[datetime] = None
-    
-    # Conversion touch (at time of conversion)
-    conversion_source: Optional[str] = None
-    conversion_medium: Optional[str] = None
-    conversion_campaign: Optional[str] = None
-    conversion_at: Optional[datetime] = None
 
 
 # ============================================================================
@@ -503,139 +458,6 @@ async def track_page_view(
         google_click_id=req.google_click_id,
     )
     return await track_event(track_req, request)
-
-
-@router.get('/funnel', response_model=FunnelMetricsResponse)
-async def get_funnel_metrics(
-    funnel_id: str = 'default-signup-funnel',
-    days: int = 7,
-) -> FunnelMetricsResponse:
-    """
-    Get funnel conversion metrics.
-    
-    Analyzes how users progress through a defined funnel
-    over the specified time period.
-    """
-    pool = await get_pool()
-    if not pool:
-        raise HTTPException(status_code=503, detail='Database unavailable')
-    
-    end_date = datetime.now(timezone.utc)
-    start_date = end_date - timedelta(days=days)
-    
-    async with pool.acquire() as conn:
-        # Get funnel definition
-        funnel = await conn.fetchrow(
-            'SELECT name, steps, window_hours FROM analytics_funnels WHERE id = $1',
-            funnel_id,
-        )
-        
-        if not funnel:
-            raise HTTPException(status_code=404, detail='Funnel not found')
-        
-        steps_def = json.loads(funnel['steps']) if isinstance(funnel['steps'], str) else funnel['steps']
-        funnel_name = funnel['name']
-        
-        # Count users at each step
-        step_results = []
-        prev_count = 0
-        first_count = 0
-        
-        for i, step in enumerate(steps_def):
-            event_type = step['event_type']
-            step_name = step.get('name', event_type)
-            
-            # Count unique anonymous_ids that did this event
-            count = await conn.fetchval(
-                '''
-                SELECT COUNT(DISTINCT anonymous_id)
-                FROM analytics_events
-                WHERE event_type = $1
-                  AND event_time >= $2
-                  AND event_time <= $3
-                ''',
-                event_type, start_date, end_date,
-            )
-            
-            count = count or 0
-            
-            if i == 0:
-                first_count = count
-                conversion_rate = 100.0
-                overall_rate = 100.0
-            else:
-                conversion_rate = (count / prev_count * 100) if prev_count > 0 else 0
-                overall_rate = (count / first_count * 100) if first_count > 0 else 0
-            
-            step_results.append(FunnelStep(
-                step_name=step_name,
-                event_type=event_type,
-                count=count,
-                conversion_rate=round(conversion_rate, 2),
-                overall_rate=round(overall_rate, 2),
-            ))
-            
-            prev_count = count
-        
-        # Overall conversion rate (last step / first step)
-        total_entered = first_count
-        total_converted = step_results[-1].count if step_results else 0
-        overall_rate = (total_converted / total_entered * 100) if total_entered > 0 else 0
-        
-        return FunnelMetricsResponse(
-            funnel_name=funnel_name,
-            date_range_start=start_date,
-            date_range_end=end_date,
-            total_entered=total_entered,
-            total_converted=total_converted,
-            overall_conversion_rate=round(overall_rate, 2),
-            steps=step_results,
-        )
-
-
-@router.get('/attribution/{user_id}', response_model=AttributionData)
-async def get_attribution(user_id: str) -> AttributionData:
-    """
-    Get attribution data for a user.
-    
-    Returns first-touch, last-touch, and conversion-touch attribution.
-    """
-    pool = await get_pool()
-    if not pool:
-        raise HTTPException(status_code=503, detail='Database unavailable')
-    
-    async with pool.acquire() as conn:
-        # Get touchpoints via identity map
-        touchpoints = await conn.fetch(
-            '''
-            SELECT t.touchpoint_type, t.utm_source, t.utm_medium, t.utm_campaign, t.touched_at
-            FROM analytics_touchpoints t
-            JOIN analytics_identity_map im ON t.anonymous_id = im.anonymous_id
-            WHERE im.user_id = $1
-            ''',
-            user_id,
-        )
-        
-        result = AttributionData(user_id=user_id)
-        
-        for tp in touchpoints:
-            if tp['touchpoint_type'] == 'first_touch':
-                result.first_touch_source = tp['utm_source']
-                result.first_touch_medium = tp['utm_medium']
-                result.first_touch_campaign = tp['utm_campaign']
-                result.first_touch_at = tp['touched_at']
-            elif tp['touchpoint_type'] == 'last_touch':
-                result.last_touch_source = tp['utm_source']
-                result.last_touch_medium = tp['utm_medium']
-                result.last_touch_campaign = tp['utm_campaign']
-                result.last_touch_at = tp['touched_at']
-            elif tp['touchpoint_type'] == 'conversion_touch':
-                result.conversion_source = tp['utm_source']
-                result.conversion_medium = tp['utm_medium']
-                result.conversion_campaign = tp['utm_campaign']
-                result.conversion_at = tp['touched_at']
-        
-        return result
 
 
 @router.get('/pending-conversions')

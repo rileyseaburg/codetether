@@ -2275,6 +2275,7 @@ fn exercise_conversation_runtime(
         local_runtime: None,
     };
     exercise_workflow_monitor(db, &runtime, now);
+    exercise_analytics_reports(db, &runtime, now);
     let loop_identity=Identity(runtime.authentication.user.clone());
     exercise_runtime_loops(db,&mut runtime,&loop_identity,now);
     exercise_runtime_maintenance(db,&mut runtime,&loop_identity);
@@ -7741,4 +7742,112 @@ fn exercise_workflow_monitor<A: codetether_api::postgres::conversation_runtime::
             .contains("foreign-secret")
     );
     probe.batch("DELETE FROM task_runs WHERE id LIKE 'wfmon-%'; DELETE FROM tasks WHERE id LIKE 'wfmon-%'; DELETE FROM workers WHERE worker_id LIKE 'wfmon-%';").unwrap();
+}
+fn exercise_analytics_reports<A: codetether_api::postgres::conversation_runtime::Authenticate>(
+    db: &Database,
+    runtime: &codetether_api::postgres::conversation_runtime::Runtime<A>,
+    now: &codetether_api::timestamp::Timestamp,
+) {
+    use codetether_api::{
+        http::{Header, Request},
+        json::{self, Value},
+    };
+    let mut connection = db.connect();
+    connection
+        .batch(
+            r#"
+    INSERT INTO analytics_funnels(id,name,steps,tenant_id) VALUES
+    ('report-own','Own','[{"event_type":"report-view"},{"event_type":"report-paid"}]','t1'),
+    ('report-foreign','Foreign','[]','t2'),('report-empty','Empty','[]','t1');
+    INSERT INTO analytics_identity_map(anonymous_id,user_id,tenant_id) VALUES
+    ('report-a','report-user','t1'),('report-b','report-user','t2');
+    "#,
+        )
+        .unwrap();
+    connection.query(r#"INSERT INTO analytics_events(id,event_type,anonymous_id,tenant_id,event_time) VALUES
+    ('11111111-0000-0000-0000-000000000001','report-view','report-a','t1',$1::timestamptz),
+    ('11111111-0000-0000-0000-000000000002','report-view','report-a','t1',$1::timestamptz),
+    ('11111111-0000-0000-0000-000000000003','report-view','report-c','t1',$1::timestamptz),
+    ('11111111-0000-0000-0000-000000000004','report-paid','report-a','t1',$1::timestamptz),
+    ('11111111-0000-0000-0000-000000000005','report-view','report-b','t2',$1::timestamptz),
+    ('11111111-0000-0000-0000-000000000006','report-view','report-null',NULL,$1::timestamptz),
+    ('11111111-0000-0000-0000-000000000007','report-view','report-old','t1',$1::timestamptz-INTERVAL '20 days');
+    "#, &[Some(&now.isoformat())]).unwrap();
+    connection.batch(r#"INSERT INTO analytics_touchpoints(anonymous_id,touchpoint_type,event_id,event_type,utm_source) VALUES
+    ('report-a','first_touch','11111111-0000-0000-0000-000000000001','report-view','own-source'),
+    ('report-b','last_touch','11111111-0000-0000-0000-000000000005','report-view','foreign-secret'),
+    ('report-a','conversion_touch','11111111-0000-0000-0000-000000000005','report-view','foreign-event-secret');"#).unwrap();
+    let request = |target: &str| Request {
+        method: "GET".into(),
+        target: target.into(),
+        body: vec![],
+        trailers: vec![],
+        headers: vec![
+            Header {
+                name: "authorization".into(),
+                value: b"Bearer synthetic-test-credential".to_vec(),
+            },
+            Header {
+                name: "x-tenant-id".into(),
+                value: b"t2".to_vec(),
+            },
+        ],
+    };
+    let read = |target: &str| {
+        let response = runtime.handle(&request(target), now).unwrap();
+        assert_eq!(
+            response.status,
+            200,
+            "{}",
+            String::from_utf8_lossy(&response.body)
+        );
+        let Value::Object(body) =
+            json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        body
+    };
+    let path = "/v1/analytics/funnel?funnel_id=report-own";
+    let body = read(path);
+    assert_eq!(body["total_entered"], Value::from(2_u64));
+    assert_eq!(body["total_converted"], Value::from(1_u64));
+    assert_eq!(json::encode(&body["overall_conversion_rate"]), "50.00");
+    let empty = read("/v1/analytics/funnel?funnel_id=report-empty");
+    assert_eq!(empty["steps"], Value::Array(vec![]));
+    assert_eq!(empty["total_entered"], Value::from(0_u64));
+    assert_eq!(
+        runtime
+            .handle(
+                &request("/v1/analytics/funnel?funnel_id=report-foreign"),
+                now
+            )
+            .unwrap()
+            .status,
+        404
+    );
+    assert_eq!(
+        runtime
+            .handle(&request("/v1/analytics/funnel?days=0"), now)
+            .unwrap()
+            .status,
+        422
+    );
+    let mut unauth = request(path);
+    unauth.headers.clear();
+    assert_eq!(runtime.handle(&unauth, now).unwrap().status, 401);
+    let mut post = request(path);
+    post.method = "POST".into();
+    assert_eq!(runtime.handle(&post, now).unwrap().status, 405);
+    let attribution = read("/v1/analytics/attribution/report-user");
+    assert_eq!(
+        attribution["first_touch_source"],
+        Value::String("own-source".into())
+    );
+    assert_eq!(attribution["last_touch_source"], Value::Null);
+    assert_eq!(attribution["conversion_source"], Value::Null);
+    assert!(!json::encode(&Value::Object(attribution)).contains("foreign"));
+    let missing = read("/v1/analytics/attribution/report-missing");
+    assert_eq!(missing["first_touch_source"], Value::Null);
+    connection.batch("DELETE FROM analytics_touchpoints WHERE anonymous_id LIKE 'report-%'; DELETE FROM analytics_events WHERE anonymous_id LIKE 'report-%'; DELETE FROM analytics_identity_map WHERE anonymous_id LIKE 'report-%'; DELETE FROM analytics_funnels WHERE id LIKE 'report-%';").unwrap();
 }
