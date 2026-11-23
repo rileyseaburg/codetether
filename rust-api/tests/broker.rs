@@ -253,3 +253,48 @@ fn reconnect_recovers_active_tasks_before_draining_concurrent_notifications() {
     assert!(matches!(TaskUpdates::subscribe_and_reconcile(&broker, &reader),
         Err(codetether_api::tasks::updates::Error::Storage(_))));
 }
+
+#[test]
+fn tenant_channels_isolate_publications_and_share_registry_lifecycle() {
+    use codetether_api::registry::Registry;
+    let redis = support::Redis::start(None);
+    let tenant = "team:α";
+    let broker = Broker::for_tenant(redis.client(), tenant).unwrap();
+    let other = Broker::for_tenant(redis.client(), "team:α:").unwrap();
+    let legacy = Broker::new(redis.client());
+    let registry = Registry::for_tenant(redis.client(), tenant).unwrap();
+    assert_eq!(broker.event_channel(), registry.event_channel());
+    let mut all = broker.subscribe_all().unwrap();
+    let mut specific = broker.subscribe("message.sent").unwrap();
+    let mut foreign = other.subscribe_all().unwrap();
+    let mut global = legacy.subscribe_all().unwrap();
+    // Redis database selection cannot supply tenant isolation: channels do.
+    let same = Broker::for_tenant(redis.client().database(2), tenant).unwrap();
+    assert_eq!(
+        same.publish("message.sent", Value::String("private".into()), &now()).unwrap(),
+        Subscribers { global: 1, specific: 1 }
+    );
+    assert_eq!(all.receive(WAIT).unwrap().unwrap().data, Value::String("private".into()));
+    assert_eq!(specific.receive(WAIT).unwrap().unwrap().data, Value::String("private".into()));
+    let short = Duration::from_millis(50);
+    assert!(foreign.receive(short).unwrap().is_none());
+    assert!(global.receive(short).unwrap().is_none());
+
+    registry.register(&json::parse(r#"{"name":"test-agent"}"#).unwrap(), None, None, &[], &now()).unwrap();
+    assert_eq!(all.receive(WAIT).unwrap().unwrap().kind, "agent.registered");
+    registry.unregister("test-agent", &now()).unwrap();
+    assert_eq!(all.receive(WAIT).unwrap().unwrap().kind, "agent.unregistered");
+    assert!(foreign.receive(short).unwrap().is_none());
+    assert!(global.receive(short).unwrap().is_none());
+
+    other.publish("message.sent", Value::Null, &now()).unwrap();
+    assert_eq!(foreign.receive(WAIT).unwrap().unwrap().kind, "message.sent");
+    legacy.publish("message.sent", Value::Null, &now()).unwrap();
+    assert_eq!(global.receive(WAIT).unwrap().unwrap().kind, "message.sent");
+    assert!(all.receive(short).unwrap().is_none());
+    assert!(specific.receive(short).unwrap().is_none());
+    for invalid in ["", " ", "bad\n", &"x".repeat(513)] {
+        assert!(matches!(Broker::for_tenant(redis.client(), invalid), Err(Error::InvalidEvent)));
+    }
+    assert!(matches!(broker.publish("", Value::Null, &now()), Err(Error::InvalidEvent)));
+}

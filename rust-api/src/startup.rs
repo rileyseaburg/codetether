@@ -541,7 +541,6 @@ impl Application {
                 )
                 .map_err(|_| "background service credential verification failed")?,
             );
-            let broker = codetether_api::broker::Broker::new(client);
             runtime
                 .start_health_rule_worker(
                     identity,
@@ -552,7 +551,18 @@ impl Application {
                         page_size: 100,
                         page_budget: 100,
                     },
-                    move |event| event.publish(&broker),
+                    move |event| {
+                        // The sweep constructs this receipt from committed, authorized
+                        // tenant rows; never derive this channel from an HTTP payload.
+                        let Value::Object(data) = &event.data else {
+                            return Err(codetether_api::broker::Error::InvalidEvent);
+                        };
+                        let Some(Value::String(tenant)) = data.get("tenant_id") else {
+                            return Err(codetether_api::broker::Error::InvalidEvent);
+                        };
+                        let broker = codetether_api::broker::Broker::for_tenant(client.clone(), tenant)?;
+                        event.publish(&broker)
+                    },
                 )
                 .map_err(|_| "background health startup failed")?;
             eprintln!("Started authorized health and rule poller");

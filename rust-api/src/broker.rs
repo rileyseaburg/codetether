@@ -25,6 +25,7 @@ pub struct BrokerEvent {
 }
 pub struct Broker {
     client: Client,
+    namespace: String,
 }
 pub struct EventSubscription {
     subscription: Subscription,
@@ -33,15 +34,42 @@ pub struct EventSubscription {
 /// Counts connected subscribers, not delivery acknowledgements.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Subscribers {
+    /// Listeners on this broker scope's all-events channel (tenant or legacy).
     pub global: i64,
     pub specific: i64,
 }
 impl Broker {
+    /// Legacy global channels. Tenant services must use for_tenant instead.
     pub fn new(client: Client) -> Self {
-        Self { client }
+        Self {
+            client,
+            namespace: String::new(),
+        }
+    }
+    /// The caller must derive tenant from verified identity or a trusted committed
+    /// receipt. A namespace isolates routing; it does not authenticate publishers.
+    pub fn for_tenant(client: Client, tenant: &str) -> Result<Self, Error> {
+        if tenant.trim().is_empty() || tenant.len() > 512 || tenant.chars().any(char::is_control) {
+            return Err(Error::InvalidEvent);
+        }
+        let encoded: String = tenant
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        Ok(Self {
+            client,
+            namespace: format!("codetether:tenant:{encoded}:"),
+        })
+    }
+    pub fn event_channel(&self) -> String {
+        format!("{}events", self.namespace)
+    }
+    fn channel(&self, kind: &str) -> Result<String, Error> {
+        Ok(format!("{}{}", self.namespace, channel(kind)?))
     }
     pub fn publish(&self, kind: &str, data: Value, now: &Timestamp) -> Result<Subscribers, Error> {
-        let channel = channel(kind)?;
+        let channel = self.channel(kind)?;
         let payload = json::encode(&Value::Object(Object::from([
             ("type".into(), Value::String(kind.into())),
             ("data".into(), data),
@@ -50,7 +78,7 @@ impl Broker {
         if payload.len() > 1024 * 1024 {
             return Err(Error::InvalidEvent);
         }
-        let reply = self.client.command(&[b"EVAL", b"return {redis.call('PUBLISH', KEYS[1], ARGV[1]), redis.call('PUBLISH', KEYS[2], ARGV[1])}", b"2", b"events", channel.as_bytes(), payload.as_bytes()])?;
+        let reply = self.client.command(&[b"EVAL", b"return {redis.call('PUBLISH', KEYS[1], ARGV[1]), redis.call('PUBLISH', KEYS[2], ARGV[1])}", b"2", self.event_channel().as_bytes(), channel.as_bytes(), payload.as_bytes()])?;
         match reply {
             Reply::Array(Some(values)) if values.len() == 2 => match (&values[0], &values[1]) {
                 (Reply::Integer(global), Reply::Integer(specific))
@@ -130,13 +158,13 @@ impl Broker {
     }
     pub fn subscribe(&self, kind: &str) -> Result<EventSubscription, Error> {
         Ok(EventSubscription {
-            subscription: self.client.subscribe(&channel(kind)?)?,
+            subscription: self.client.subscribe(&self.channel(kind)?)?,
             expected: Some(kind.into()),
         })
     }
     pub fn subscribe_all(&self) -> Result<EventSubscription, Error> {
         Ok(EventSubscription {
-            subscription: self.client.subscribe("events")?,
+            subscription: self.client.subscribe(&self.event_channel())?,
             expected: None,
         })
     }

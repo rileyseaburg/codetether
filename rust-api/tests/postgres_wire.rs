@@ -7925,6 +7925,8 @@ fn exercise_executable_service(mode: &str) {
     }
     let mut redis_process=None;
     let mut subscription=None;
+    let mut global_health_subscription=None;
+    let mut foreign_health_subscription=None;
     if recovery {
         command.env_remove("CODETETHER_CRON_WORKSPACES").env("CODETETHER_RECOVERY_ENABLED","true");
     }
@@ -7942,7 +7944,9 @@ fn exercise_executable_service(mode: &str) {
             assert!(redis.0.try_wait().unwrap().is_none()); assert!(Instant::now()<deadline);
             std::thread::sleep(Duration::from_millis(20));
         }
-        subscription=Some(codetether_api::broker::Broker::new(client).subscribe_all().unwrap());
+        global_health_subscription=Some(codetether_api::broker::Broker::new(client.clone()).subscribe_all().unwrap());
+        foreign_health_subscription=Some(codetether_api::broker::Broker::for_tenant(client.clone(),"foreign-tenant").unwrap().subscribe_all().unwrap());
+        subscription=Some(codetether_api::broker::Broker::for_tenant(client,"cron-tenant").unwrap().subscribe_all().unwrap());
         redis_process=Some(redis);
         command.env_remove("CODETETHER_CRON_WORKSPACES").env("CODETETHER_HEALTH_WORKSPACES","cron-space")
             .env("CODETETHER_REDIS_ADDR",address.to_string()).env_remove("REDIS_USERNAME")
@@ -8191,6 +8195,8 @@ fn exercise_executable_service(mode: &str) {
         assert_eq!(event.kind,"health.check.degraded");
         let Value::Object(data)=event.data else {panic!()};
         assert_eq!(data["tenant_id"],Value::String("cron-tenant".into()));
+        assert!(global_health_subscription.as_mut().unwrap().receive(Duration::from_millis(100)).unwrap().is_none());
+        assert!(foreign_health_subscription.as_mut().unwrap().receive(Duration::from_millis(100)).unwrap().is_none());
         assert_eq!(data["health_check_id"],Value::String("startup-check".into()));
         assert_eq!(setup.query("SELECT last_status FROM health_checks WHERE id='startup-check'",&[]).unwrap().rows[0][0].as_deref(),Some("degraded"));
         assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE metadata->>'rule_id'='health-startup'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));

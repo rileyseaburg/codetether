@@ -1009,15 +1009,24 @@ before the next sweep. The credential needs automation, proactive, task, and
 workspace permissions. The same identity/expiry checks and halt/restart behavior
 as cron apply. Both schedulers may be enabled together or separately.
 
-Health events are published through the native Redis broker.
+Health events are published through the native Redis broker in the committed
+check's tenant namespace, using `codetether:tenant:<hex-UTF8-tenant>:events`
+and the same channel suffixed with `:<event-type>`. They are not copied to
+legacy global channels. Native subscribers should construct
+`Broker::for_tenant(client, verified_tenant)` and use `subscribe_all()` or
+`subscribe(event_type)`; this also receives that tenant's registry lifecycle
+events. Redis database numbers do not isolate pub/sub traffic.
+Tenant channel selection is routing isolation, not publisher authentication;
+enforce identity/OPA checks and Redis ACLs at the boundary.
 `CODETETHER_REDIS_ADDR` defaults to `127.0.0.1:6379` and accepts only a literal
 loopback IP and nonzero port. Optional `REDIS_USERNAME`/`REDIS_PASSWORD` configure
 Redis authentication; a username requires a password. Startup verifies the Redis
 connection before starting either scheduler when health monitoring is enabled.
 A later publication failure is logged, but cannot undo an already committed
-health result; Redis pub/sub is not durable delivery. HTTP and database probe
-execution, general event ingestion, and the remaining background services are
-still outside this startup path.
+health result; Redis pub/sub is not durable delivery. HTTP and SQL probes use
+the explicit target configurations documented below. General event ingestion
+uses the separate authenticated MCP `publish_event` path; health notifications
+are not fed back through the legacy Python broker.
 
 Set `CODETETHER_RECOVERY_ENABLED=true` with
 `CODETETHER_SERVICE_TOKEN_FILE` to run tenant recovery every 30 seconds. The
