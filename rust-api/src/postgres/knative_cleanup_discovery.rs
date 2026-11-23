@@ -95,7 +95,7 @@ pub fn run(
                         key: &key,
                     },
                     namespace,
-                    service_uid: &worker.observation.uid,
+                    service_uid: Some(&worker.observation.uid),
                     idle_before: cutoff,
                 },
                 &mut authorize,
@@ -104,6 +104,75 @@ pub fn run(
                 Err(Error::Forbidden | Error::Conflict) => report.skipped += 1,
                 Err(_) => report.failed += 1,
             }
+        }
+    }
+    Ok(report)
+}
+
+/// Inspect stale database references too: absent Services cannot appear in a list.
+pub fn database_references(
+    config: &Config,
+    gateway: &LocalClient,
+    tenant: &str,
+    namespace: &str,
+    cutoff: &Timestamp,
+    limit: u32,
+    mut authorize: impl FnMut() -> bool,
+) -> Result<Report, Error> {
+    if !(1..=64).contains(&limit) {
+        return Err(Error::Invalid);
+    }
+    if !authorize() {
+        return Err(Error::Forbidden);
+    }
+    let mut c = config.connect().map_err(|_| Error::Unavailable)?;
+    command(&mut c, "BEGIN", Transaction::InTransaction)?;
+    let candidates = super::execution_claim::rows(
+        &mut c,
+        include_str!("../../sql/knative_cleanup_references.sql"),
+        &[
+            Some(tenant),
+            Some(&cutoff.isoformat()),
+            Some(&limit.to_string()),
+        ],
+    )?;
+    command(&mut c, "ROLLBACK", Transaction::Idle)?;
+    drop(c);
+    let mut report = Report::default();
+    for row in candidates {
+        if !authorize() {
+            return Err(Error::Forbidden);
+        }
+        report.observed += 1;
+        let workspace =
+            super::execution_claim::text(&row, "workspace_id")?.ok_or(Error::Invalid)?;
+        let session = super::execution_claim::text(&row, "session_id")?.ok_or(Error::Invalid)?;
+        let key = format!(
+            "reference-{}",
+            crate::ids::Uuid::generate()
+                .map_err(|_| Error::Unavailable)?
+                .hyphenated()
+        );
+        match legacy::admit(
+            config,
+            gateway,
+            Candidate {
+                orphan: false,
+                scope: Scope {
+                    tenant,
+                    workspace,
+                    session,
+                    key: &key,
+                },
+                namespace,
+                service_uid: None,
+                idle_before: cutoff,
+            },
+            &mut authorize,
+        ) {
+            Ok(_) => report.adopted += 1,
+            Err(Error::Conflict | Error::Forbidden) => report.skipped += 1,
+            Err(_) => report.failed += 1,
         }
     }
     Ok(report)

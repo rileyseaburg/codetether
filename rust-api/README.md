@@ -3541,5 +3541,21 @@ row-locked, orphan admission and each bounded deletion stage acquire PostgreSQL
 `SHARE ROW EXCLUSIVE` locks on `workspaces` and `sessions`, with a five-second
 lock acquisition timeout. These temporarily block writes to both tables while
 the stage runs; ordinary reads continue. Completion updates only the journal,
-without creating or changing a session. Service-missing inventory cases and
-final Python collector cutover remain pending.
+without creating or changing a session. Database-reference discovery for missing Services is described below.
+Final Python collector cutover remains pending.
+
+Migration 079 records a verified absent Service as a NULL UID. With legacy
+cleanup discovery enabled, the timer also inspects up to the configured batch
+count of eligible database session references per pass. This handles resources
+missing from Service inventory. Only canonical session Service names are
+accepted; tenant ownership, idle/terminated eligibility, and active-work checks
+apply. Discovery pins any surviving Service/Trigger UIDs and records absence
+explicitly. It never deletes resources.
+
+Each resource stage rechecks any recorded absence. A Service or Trigger that
+appears after discovery blocks the cleanup instead of being deleted. After
+both resources are confirmed absent, completion clears the stale session
+reference atomically with the journal update. Existing active cleanup records
+are excluded from reference discovery; they resume through the normal recovery
+cycle. This adds a separate bounded database-reference pass alongside the
+bounded inventory pass. Python collector removal remains the next cutover step.

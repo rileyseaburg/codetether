@@ -19,10 +19,11 @@ pub struct Candidate<'a> {
     pub orphan: bool,
     pub scope: Scope<'a>,
     pub namespace: &'a str,
-    pub service_uid: &'a str,
+    pub service_uid: Option<&'a str>,
     pub idle_before: &'a Timestamp,
 }
-/// The service UID comes from inventory; never derive identity solely from names.
+/// An optional inventory UID must match. Otherwise observe and pin the current
+/// Service identity (or verified absence) from a database candidate.
 /// No Kubernetes mutation occurs. An absent Trigger is recorded explicitly.
 pub fn admit(
     config: &Config,
@@ -54,10 +55,8 @@ pub fn admit(
         workspace: s.workspace,
         session: s.session,
     };
-    let service = delete::discover(gateway, &scope, Resource::Service, &mut check)
-        .map_err(map)?
-        .ok_or(Error::Conflict)?;
-    if service.uid != c.service_uid {
+    let service = delete::discover(gateway, &scope, Resource::Service, &mut check).map_err(map)?;
+    if c.service_uid.is_some() && service.as_ref().map(|s| s.uid.as_str()) != c.service_uid {
         return Err(Error::Conflict);
     }
     let trigger = delete::discover(gateway, &scope, Resource::Trigger, &mut check).map_err(map)?;
@@ -69,7 +68,7 @@ pub fn admit(
             kube_address: &gateway.address().to_string(),
             scope: s,
             namespace: c.namespace,
-            service_uid: &service.uid,
+            service_uid: service.as_ref().map(|s| s.uid.as_str()),
             trigger_uid: trigger.as_ref().map(|t| t.uid.as_str()),
             idle_before: c.idle_before,
         },

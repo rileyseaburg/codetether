@@ -541,6 +541,8 @@ impl<A> Runtime<A> {
    if discover {
     let scan=super::knative_cleanup_discovery::run(&database,&gateway,&owner.0,&namespace,&cutoff,limit,check)?;
     report.discovered=scan.observed;report.adopted=scan.adopted;report.failed+=scan.failed;
+    let references=super::knative_cleanup_discovery::database_references(&database,&gateway,&owner.0,&namespace,&cutoff,limit,check)?;
+    report.discovered+=references.observed;report.adopted+=references.adopted;report.failed+=references.failed;
    }
    Ok(report)
   })?);Ok(())

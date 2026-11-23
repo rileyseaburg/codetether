@@ -101,6 +101,7 @@ pub fn execute(
         workspace: s.workspace,
     };
     let uid = text(&row, uid)?;
+    let service_absent = text(&row, "service_uid")?.is_none();
     let trigger_absent = text(&row, "trigger_uid")?.is_none();
     if fresh {
         let (a, b) = if phase == "admitted" {
@@ -112,6 +113,12 @@ pub fn execute(
     }
     let mut check = || authorize() && eligible(&mut c, s, cutoff, orphan).unwrap_or(false);
     let result = (|| {
+        if matches!(resource, Resource::Trigger)
+            && service_absent
+            && delete::discover(client, &scope, Resource::Service, &mut check)?.is_some()
+        {
+            return Err(delete::Error::Conflict);
+        }
         if matches!(resource, Resource::Service)
             && trigger_absent
             && delete::discover(client, &scope, Resource::Trigger, &mut check)?.is_some()
@@ -121,13 +128,10 @@ pub fn execute(
         match uid {
             Some(uid) if fresh => delete::remove(client, &scope, resource, uid, &mut check),
             Some(uid) => delete::inspect(client, &scope, resource, uid, &mut check),
-            None if matches!(resource, Resource::Trigger) => {
-                match delete::discover(client, &scope, resource, &mut check)? {
-                    None => Ok(State::Absent),
-                    Some(_) => Err(delete::Error::Conflict),
-                }
-            }
-            None => Err(delete::Error::Invalid),
+            None => match delete::discover(client, &scope, resource, &mut check)? {
+                None => Ok(State::Absent),
+                Some(_) => Err(delete::Error::Conflict),
+            },
         }
     })();
     match result {

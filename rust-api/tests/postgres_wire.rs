@@ -12911,7 +12911,7 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
  let gc_listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
  let gc_address=gc_listener.local_addr().unwrap().to_string();
  let scope=||Scope{tenant:"t1",workspace:"gc-workspace",session:"gc-session",key:"gc-key"};
- let plan=||Plan{orphan:false,kube_address:&gc_address,scope:scope(),namespace:"workers",service_uid:"service-uid",trigger_uid:Some("trigger-uid"),idle_before:now};
+ let plan=||Plan{orphan:false,kube_address:&gc_address,scope:scope(),namespace:"workers",service_uid:Some("service-uid"),trigger_uid:Some("trigger-uid"),idle_before:now};
  let empty=Object::new();
  let trigger_plan=||trigger::Plan{scope:trigger::Scope{tenant:"t1",workspace:"gc-workspace",user:"gc-user",key:"gc-trigger"},task:"gc-task",session:"gc-session",intent:&empty,plan:&empty};
  c.batch("BEGIN").unwrap();trigger::admit(&mut c,trigger_plan()).unwrap();c.batch("COMMIT").unwrap();
@@ -12951,7 +12951,7 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
  }
  let first=gc::admit(&runtime.database,plan(),||true).unwrap();assert_eq!(first["phase"],Value::String("admitted".into()));
  assert_eq!(gc::admit(&runtime.database,plan(),||true).unwrap()["service_uid"],Value::String("service-uid".into()));
- let mut changed=plan();changed.service_uid="replacement";assert!(matches!(gc::admit(&runtime.database,changed,||true),Err(Error::Conflict)));
+ let mut changed=plan();changed.service_uid=Some("replacement");assert!(matches!(gc::admit(&runtime.database,changed,||true),Err(Error::Conflict)));
  c.batch("BEGIN").unwrap();assert!(matches!(trigger::admit(&mut c,trigger_plan()),Err(Error::Conflict)));c.batch("ROLLBACK").unwrap();
  assert!(matches!(gc::advance(&runtime.database,scope(),Phase::Admitted,Phase::Completed),Err(Error::Invalid)));
  gc::advance(&runtime.database,scope(),Phase::Admitted,Phase::TriggerDeleting).unwrap();
@@ -13014,6 +13014,31 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
  assert!(matches!(attempt(true,vec![("GET",200,resource(true))]),Err(Error::OutcomeUnknown)));
  assert_eq!(attempt_steps(vec![(true,"GET",404,missing(true)),(false,"GET",200,resource(false))]).unwrap(),Outcome::Pending);
  assert_eq!(attempt_steps(vec![(true,"GET",404,missing(true)),(false,"GET",404,missing(false))]).unwrap(),Outcome::Completed);
+ // Database references discover workers whose Service is already absent.
+ c.batch("DELETE FROM knative_cleanup_operations WHERE workspace_id='gc-workspace'; UPDATE sessions SET worker_status='terminated',knative_service_name='codetether-session-gc-session' WHERE id='gc-session'").unwrap();
+ let gateway=LocalClient::new(gc_listener.local_addr().unwrap(),Duration::from_secs(2)).unwrap();
+ let references=|tenant|codetether_api::postgres::knative_cleanup_discovery::database_references(&runtime.database,&gateway,tenant,"workers",now,1,||true).unwrap();
+ assert_eq!(references("t2").observed,0);
+ c.batch("UPDATE interactive_session_operations SET status='active' WHERE id='gc-interactive'").unwrap();
+ assert_eq!(references("t1").observed,0);
+ c.batch("UPDATE interactive_session_operations SET status='completed' WHERE id='gc-interactive'").unwrap();
+ let listener=gc_listener.try_clone().unwrap();let responses=vec![(404,missing(false)),(200,resource(true))];
+ let discover=std::thread::spawn(move||{
+  for (status,body) in responses {
+   let(mut stream,_)=listener.accept().unwrap();stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+   let request=http::read_request(&mut BufReader::new(&stream)).unwrap();assert_eq!(request.method,"GET");
+   write!(stream,"HTTP/1.1 {status} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+  }
+ });
+ assert_eq!(references("t1").adopted,1);discover.join().unwrap();
+ assert_eq!(references("t1").observed,0);
+ c.batch("UPDATE knative_cleanup_operations SET operation_key='gc-key' WHERE workspace_id='gc-workspace'").unwrap();
+ assert_eq!(c.query("SELECT service_uid,trigger_uid FROM knative_cleanup_operations WHERE workspace_id='gc-workspace'",&[]).unwrap().rows,vec![vec![None,Some("trigger-uid".into())]]);
+ assert_eq!(attempt_steps(vec![(false,"GET",404,missing(false)),(true,"GET",200,resource(true)),(true,"DELETE",202,"{}".into()),(true,"GET",404,missing(true))]).unwrap(),Outcome::Progress);
+ // A Service created after discovery is never deleted by a NULL-UID cleanup.
+ assert!(matches!(attempt(false,vec![("GET",200,resource(false))]),Err(Error::OutcomeUnknown)));
+ assert_eq!(attempt(false,vec![("GET",404,missing(false))]).unwrap(),Outcome::Completed);
+ assert_eq!(c.query("SELECT knative_service_name FROM sessions WHERE id='gc-session'",&[]).unwrap().rows,vec![vec![None]]);
  // Orphans keep their resource identity, and never attach themselves to a recreated session.
  c.batch("DELETE FROM interactive_session_operations WHERE id='gc-interactive'; DELETE FROM knative_cleanup_operations WHERE workspace_id='gc-workspace'; DELETE FROM sessions WHERE id='gc-session'").unwrap();
  let orphan_plan=|| {let mut p=plan();p.orphan=true;p};
@@ -13026,7 +13051,7 @@ fn exercise_knative_cleanup<A>(db:&Database,runtime:&codetether_api::postgres::c
    write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
   }
  });
- let adopted=codetether_api::postgres::knative_cleanup_legacy::admit(&runtime.database,&gateway,codetether_api::postgres::knative_cleanup_legacy::Candidate{orphan:true,scope:scope(),namespace:"workers",service_uid:"service-uid",idle_before:now},||true).unwrap();
+ let adopted=codetether_api::postgres::knative_cleanup_legacy::admit(&runtime.database,&gateway,codetether_api::postgres::knative_cleanup_legacy::Candidate{orphan:true,scope:scope(),namespace:"workers",service_uid:Some("service-uid"),idle_before:now},||true).unwrap();
  discover.join().unwrap();assert_eq!(adopted["orphan"],Value::Bool(true));
  assert_eq!(gc::admit(&runtime.database,orphan_plan(),||true).unwrap()["orphan"],Value::Bool(true));
  assert!(matches!(gc::admit(&runtime.database,plan(),||true),Err(Error::Conflict)));

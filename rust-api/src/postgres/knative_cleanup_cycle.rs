@@ -77,7 +77,7 @@ pub fn run(
             kube_address: &address,
             scope,
             namespace: get("namespace")?,
-            service_uid: get("service_uid")?,
+            service_uid: text(&row, "service_uid")?,
             trigger_uid: text(&row, "trigger_uid")?,
             idle_before: o.idle_before,
         };
