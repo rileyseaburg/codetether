@@ -2182,3 +2182,19 @@ A tenant without a subscription or an explicit Stripe `resource_missing` 404 get
 the legacy stored-plan fallback. Other upstream failures return 503. The reader
 rechecks live authorization and the tenant's subscription/customer/plan snapshot
 before returning data, and returns 409 if that snapshot changed during the fetch.
+
+`postgres::tenant_billing_operations` provides durable mutation claims for tenant
+customer setup, checkout, portal, cancellation, and plan changes (migration 062).
+The record captures the authenticated actor, tenant, exact request, expected
+customer, and expected subscription. Claims serialize on the tenant row and must
+commit before a remote mutation. Running or unknown operations block subsequent
+mutations for that tenant until explicitly reconciled. Reusing an operation with
+a different actor, request, or billing identity is rejected.
+
+Successful customer setup commits the new customer link and result together.
+Replacement setup can name the old customer as its precondition; the service
+caller must first prove replacement is appropriate. Subscription linkage is
+rechecked at completion. Other operation results are stored without changing
+subscription entitlements; webhook processing owns those changes. This internal
+storage layer requires caller authorization and validated Stripe results. Tenant
+mutation routes are not wired to it yet and remain in Python.

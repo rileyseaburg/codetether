@@ -2326,6 +2326,7 @@ fn exercise_conversation_runtime(
     exercise_conversion_rules(db, &runtime, now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
+    exercise_tenant_billing_operations(db, &runtime.database, now);
     exercise_billing_portal(db, &runtime, now);
     exercise_billing_checkout(db, &runtime, now);
     exercise_user_billing_status(db, &runtime);
@@ -10641,4 +10642,36 @@ fn exercise_tenant_subscription_read<A>(db:&Database,runtime:&codetether_api::po
     });
     c.batch("UPDATE tenants SET stripe_subscription_id=NULL WHERE id='subscription-native'").unwrap();assert_eq!(run().status,200);
     c.batch("DELETE FROM tenants WHERE id='subscription-native'").unwrap();
+}
+
+fn exercise_tenant_billing_operations(db:&Database,config:&codetether_api::postgres::usage::Config,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{self,Object,Value},postgres::{tenant_billing_operations::{self as ops,Operation,Kind,Claim},execution_claim::Error}};
+    fn obj(s:&str)->Object {let Value::Object(o)=json::parse(s).unwrap() else{panic!()};o}
+    let mut c=db.connect();c.batch("INSERT INTO tenants(id,realm_name) VALUES ('billing-ops','billing-ops')").unwrap();
+    let request=obj(r#"{"email":"billing@example.invalid"}"#);
+    let customer=||Operation{id:"tenant-customer",actor:"admin-one",tenant:"billing-ops",kind:Kind::Customer,expected_customer:None,expected_subscription:None,request:&request};
+    c.batch("CREATE FUNCTION reject_tenant_billing() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER reject_tenant_billing AFTER INSERT ON tenant_billing_operations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_tenant_billing();").unwrap();
+    assert!(matches!(ops::claim(config,customer(),now),Err(Error::OutcomeUnknown)));
+    assert!(c.query("SELECT id FROM tenant_billing_operations WHERE tenant_id='billing-ops'",&[]).unwrap().rows.is_empty());
+    c.batch("DROP TRIGGER reject_tenant_billing ON tenant_billing_operations; DROP FUNCTION reject_tenant_billing();").unwrap();
+    let count=std::thread::scope(|scope|{let a=scope.spawn(||matches!(ops::claim(config,customer(),now).unwrap(),Claim::Acquired));let b=scope.spawn(||matches!(ops::claim(config,customer(),now).unwrap(),Claim::Acquired));usize::from(a.join().unwrap())+usize::from(b.join().unwrap())});assert_eq!(count,1);
+    assert!(matches!(ops::claim(config,Operation{actor:"admin-two",..customer()},now),Err(Error::Forbidden)));
+    let changed=obj(r#"{"email":"changed@example.invalid"}"#);assert!(matches!(ops::claim(config,Operation{request:&changed,..customer()},now),Err(Error::Conflict)));
+    let result=obj(r#"{"id":"cus_tenant"}"#);
+    c.batch("CREATE FUNCTION reject_tenant_billing() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER reject_tenant_billing AFTER UPDATE ON tenant_billing_operations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_tenant_billing();").unwrap();
+    assert_eq!(ops::complete(config,customer(),&result,now),Err(Error::OutcomeUnknown));assert_eq!(c.query("SELECT stripe_customer_id FROM tenants WHERE id='billing-ops'",&[]).unwrap().rows,vec![vec![None]]);
+    c.batch("DROP TRIGGER reject_tenant_billing ON tenant_billing_operations; DROP FUNCTION reject_tenant_billing();").unwrap();
+    ops::complete(config,customer(),&result,now).unwrap();assert!(matches!(ops::claim(config,customer(),now).unwrap(),Claim::Completed(_)));
+    c.batch("UPDATE tenants SET stripe_subscription_id='sub_tenant' WHERE id='billing-ops'").unwrap();
+    let cancel=||Operation{id:"tenant-cancel",actor:"admin-one",tenant:"billing-ops",kind:Kind::Cancel,expected_customer:Some("cus_tenant"),expected_subscription:Some("sub_tenant"),request:&request};
+    assert!(matches!(ops::claim(config,cancel(),now).unwrap(),Claim::Acquired));
+    assert!(matches!(ops::claim(config,Operation{id:"tenant-change",kind:Kind::Change,..cancel()},now).unwrap(),Claim::AlreadyAttempted));
+    ops::failed(config,"tenant-cancel","admin-one","billing-ops",false,now).unwrap();
+    assert!(matches!(ops::claim(config,Operation{id:"tenant-change",kind:Kind::Change,..cancel()},now).unwrap(),Claim::AlreadyAttempted));
+    assert_eq!(ops::complete(config,cancel(),&result,now),Err(Error::Conflict));
+    // Explicit test reconciliation clears the unknown barrier; a stale link still fails.
+    c.batch("UPDATE tenant_billing_operations SET status='rejected' WHERE id='tenant-cancel'").unwrap();
+    let change=||Operation{id:"tenant-change",kind:Kind::Change,..cancel()};assert!(matches!(ops::claim(config,change(),now).unwrap(),Claim::Acquired));
+    c.batch("UPDATE tenants SET stripe_subscription_id='sub_replaced' WHERE id='billing-ops'").unwrap();assert_eq!(ops::complete(config,change(),&result,now),Err(Error::Conflict));
+    c.batch("DELETE FROM tenant_billing_operations WHERE tenant_id='billing-ops'; DELETE FROM tenants WHERE id='billing-ops'").unwrap();
 }
