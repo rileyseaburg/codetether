@@ -32,6 +32,28 @@ pub fn admit(
     a: Admission<'_>,
     mut authorize: impl FnMut() -> bool,
 ) -> Result<journal::Admission, Error> {
+    admit_inner(config, a, &mut authorize, None)
+}
+/// Queue completion and its response commit atomically with the task/run.
+pub(super) fn admit_queue(
+    config: &Config,
+    a: Admission<'_>,
+    mut authorize: impl FnMut() -> bool,
+    response: &Object,
+) -> Result<journal::Admission, Error> {
+    if text(response, "task_id")? != Some(a.task)
+        || text(response, "session_id")? != Some(a.session)
+    {
+        return Err(Error::Invalid);
+    }
+    admit_inner(config, a, &mut authorize, Some(response))
+}
+fn admit_inner(
+    config: &Config,
+    a: Admission<'_>,
+    authorize: &mut impl FnMut() -> bool,
+    response: Option<&Object>,
+) -> Result<journal::Admission, Error> {
     if !authorize()
         || a.workspace.id() != a.scope.workspace
         || a.workspace.tenant_id() != a.scope.tenant
@@ -39,9 +61,18 @@ pub fn admit(
     {
         return Err(Error::Forbidden);
     }
-    let prepared = a
+    let mut prepared = a
         .input
         .prepare(a.routing, a.workspace, a.scope.user, a.session)?;
+    if response.is_some() {
+        let Some(Value::Object(mut metadata)) = prepared.arguments.get("metadata").cloned() else {
+            return Err(Error::Invalid);
+        };
+        metadata.insert("knative".into(), Value::Bool(false));
+        prepared
+            .arguments
+            .insert("metadata".into(), Value::Object(metadata));
+    }
     let intent = Object::from([
         ("request".into(), Value::Object(a.input.canonical().clone())),
         (
@@ -56,7 +87,7 @@ pub fn admit(
         "SELECT jsonb_build_object('tenant',set_config('app.current_tenant_id',$1,true))",
         &[Some(a.scope.tenant)],
     )?;
-    let admitted = journal::admit(
+    let mut admitted = journal::admit(
         &mut c,
         Plan {
             scope: a.scope,
@@ -120,6 +151,10 @@ pub fn admit(
         return Err(Error::Unavailable);
     }
     one(&mut c,"WITH created AS (INSERT INTO task_runs(id,task_id,tenant_id,user_id,status,notify_email,model_ref,created_at,updated_at) VALUES($1,$2,$3,$4,'queued',$5,$6,$7::timestamptz,$7::timestamptz) RETURNING id) SELECT to_jsonb(created) FROM created",&[Some(a.run),Some(a.task),Some(a.scope.tenant),Some(a.scope.user),a.input.email()?,prepared.routing.model_ref.as_deref(),Some(&a.now.isoformat())])?.ok_or(Error::Unavailable)?;
+    if let Some(response) = response {
+        let encoded = crate::json::encode(&Value::Object(response.clone()));
+        admitted.record=one(&mut c,"WITH done AS (UPDATE agent_trigger_operations SET status='completed',phase='queued',result=$5::jsonb,updated_at=NOW() WHERE tenant_id=$1 AND user_id=$2 AND workspace_id=$3 AND operation_key=$4 AND phase='admitted' AND status='running' RETURNING *) SELECT to_jsonb(done) FROM done",&[Some(a.scope.tenant),Some(a.scope.user),Some(a.scope.workspace),Some(a.scope.key),Some(&encoded)])?.ok_or(Error::Conflict)?;
+    }
     if !authorize() {
         return Err(Error::Forbidden);
     }

@@ -12689,6 +12689,7 @@ fn exercise_agent_trigger_admission<A>(db:&Database,runtime:&codetether_api::pos
     assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE id IN ('trigger-admit-revoked','trigger-admit-fail','trigger-admit-unused')",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     assert!(journal::inspect(config,Scope{tenant:"t1",user:"trigger-admit-user",workspace:workspace.id(),key:"fail"}).unwrap().is_none());
     exercise_agent_trigger_http(runtime, now, &Identity, &request);
+    exercise_agent_trigger_queue(db,runtime,now,&Identity);
     assert_eq!(c.query("SELECT tenant_id,workspace_id FROM sessions WHERE id='trigger-session'",&[]).unwrap().rows,vec![vec![Some("t1".into()),Some("trigger-admit-workspace".into())]]);
     c.batch("DELETE FROM agent_trigger_operations WHERE user_id='trigger-admit-user'; DELETE FROM task_runs WHERE user_id='trigger-admit-user'; DELETE FROM tasks WHERE workspace_id='trigger-admit-workspace'; DELETE FROM workspaces WHERE id='trigger-admit-workspace'; DELETE FROM users WHERE id='trigger-admit-user'").unwrap();
 }
@@ -12760,4 +12761,35 @@ fn fixture() -> Value {
     invalid=copy_request(&request);invalid.target="/v1/agent/workspaces/missing/trigger".into();
     assert_eq!(agent_trigger_http::handle(runtime,&invalid,identity,now,&config).status,403);
     listener.set_nonblocking(true).unwrap();assert!(listener.accept().is_err());
+}
+
+fn exercise_agent_trigger_queue<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp,identity:&impl codetether_api::policy::access::IdentityVerifier){
+    use codetether_api::{http::{Request,Header},json::{self,Value},postgres::{agent_trigger_queue,execution_claim,worker_pending},conversations::worker_sync::WorkerIdentity};
+    let mut c=db.connect();
+    c.batch("INSERT INTO workers(worker_id,name,tenant_id,status) VALUES('trigger-queue-worker','queue-worker','t1','active'); UPDATE workspaces SET worker_id='trigger-queue-worker' WHERE id='trigger-admit-workspace'").unwrap();
+    let mut request=Request{method:"POST".into(),target:"/v1/agent/workspaces/trigger-admit-workspace/trigger".into(),headers:vec![Header{name:"content-type".into(),value:b"application/json".to_vec()},Header{name:"idempotency-key".into(),value:b"queue-trigger".to_vec()}],body:br#"{"prompt":"Queued work","metadata":{"knative":true}}"#.to_vec(),trailers:vec![]};
+    let first=agent_trigger_queue::handle(runtime,&request,identity,now);
+    assert_eq!(first.status,200,"{}",String::from_utf8_lossy(&first.body));
+    let replay=agent_trigger_queue::handle(runtime,&request,identity,now);assert_eq!(replay.status,200);assert_eq!(first.body,replay.body);
+    let Value::Object(response)=json::parse(std::str::from_utf8(&first.body).unwrap()).unwrap() else{panic!()};
+    let Value::String(task)=&response["task_id"] else{panic!()};
+    assert_eq!(response["session_id"],Value::String(task.clone()));
+    assert_eq!(response["knative"],Value::Bool(false));
+    assert_eq!(c.query("SELECT t.metadata->>'knative',o.phase,o.status,(SELECT count(*)::text FROM task_runs r WHERE r.task_id=t.id) FROM tasks t JOIN agent_trigger_operations o ON o.task_id=t.id WHERE t.id=$1",&[Some(task)]).unwrap().rows,vec![vec![Some("false".into()),Some("queued".into()),Some("completed".into()),Some("1".into())]]);
+    let worker=WorkerIdentity{id:"trigger-queue-worker".into(),tenant:"t1".into()};
+    let Value::Object(ineligible)=worker_pending::read(&runtime.database,&worker,now).unwrap() else{panic!()};
+    assert_eq!(ineligible["tasks"],Value::Array(vec![]));
+    c.batch("UPDATE workers SET capabilities='[\"persistent\"]'::jsonb WHERE worker_id='trigger-queue-worker'").unwrap();
+    let pending=worker_pending::read(&runtime.database,&worker,now).unwrap();
+    let Value::Object(pending)=pending else{panic!()};let Value::Array(tasks)=&pending["tasks"] else{panic!()};
+    assert!(tasks.iter().any(|v|matches!(v,Value::Object(t) if t.get("id")==Some(&Value::String(task.clone())))),"pending={tasks:?}; row={:?}",c.query("SELECT metadata::text,status,worker_id FROM tasks WHERE id=$1",&[Some(task)]).unwrap().rows);
+    let foreign=WorkerIdentity{id:worker.id.clone(),tenant:"t2".into()};
+    assert!(execution_claim::claim(&runtime.database,&foreign,task,60,now).is_err());
+    execution_claim::claim(&runtime.database,&worker,task,60,now).unwrap();
+    let Value::Object(pending)=worker_pending::read(&runtime.database,&worker,now).unwrap() else{panic!()};
+    let Value::Array(tasks)=&pending["tasks"] else{panic!()};
+    assert!(!tasks.iter().any(|v|matches!(v,Value::Object(t) if t.get("id")==Some(&Value::String(task.clone())))));
+    request.body=br#"{"prompt":"Changed"}"#.to_vec();assert_eq!(agent_trigger_queue::handle(runtime,&request,identity,now).status,409);
+    request.body=br#"{"prompt":"Queued work","metadata":{"session_id":"missing"}}"#.to_vec();assert_eq!(agent_trigger_queue::handle(runtime,&request,identity,now).status,403);
+    c.batch("UPDATE workspaces SET worker_id=NULL WHERE id='trigger-admit-workspace'; DELETE FROM workers WHERE worker_id='trigger-queue-worker'").unwrap();
 }

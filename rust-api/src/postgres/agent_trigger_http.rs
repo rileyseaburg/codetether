@@ -35,7 +35,7 @@ fn id() -> Result<String, Error> {
 fn string<'a>(o: &'a Object, k: &str) -> Result<&'a str, Error> {
     text(o, k)?.ok_or(Error::Invalid)
 }
-fn authorize<A>(
+pub(super) fn authorize<A>(
     r: &Runtime<A>,
     identity: &impl IdentityVerifier,
 ) -> Result<(String, String), Response> {
@@ -62,6 +62,13 @@ pub fn from_environment<A>(
         let mut r = failure(405, "method_not_allowed");
         r.headers.push(("Allow".into(), "POST".into()));
         return r;
+    }
+    match std::env::var("KNATIVE_ENABLED").as_deref() {
+        Ok("false") | Err(std::env::VarError::NotPresent) => {
+            return super::agent_trigger_queue::handle(runtime, request, identity, now);
+        }
+        Ok("true") => {}
+        _ => return failure(503, "invalid_trigger_backend"),
     }
     match Config::environment() {
         Ok(config) => handle(runtime, request, identity, now, &config),

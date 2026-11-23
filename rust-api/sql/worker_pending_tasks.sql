@@ -8,7 +8,8 @@ WHERE t.tenant_id=$2 AND t.status='pending'
   AND (s.id IS NOT NULL OR (t.workspace_id IS NULL AND (
       EXISTS (SELECT 1 FROM dispatch_operations d WHERE d.task_id=t.id AND d.tenant_id=$2
               AND d.backend='queue' AND d.phase='queued')
-      OR EXISTS (SELECT 1 FROM automation_creation_operations a WHERE a.task_id=t.id AND a.tenant_id=$2))))
+      OR EXISTS (SELECT 1 FROM automation_creation_operations a WHERE a.task_id=t.id AND a.tenant_id=$2)
+            OR EXISTS (SELECT 1 FROM agent_trigger_operations a WHERE a.task_id=t.id AND a.tenant_id=$2 AND a.phase='queued' AND a.status='completed'))))
   AND (t.retry_available_at IS NULL OR t.retry_available_at <= $3::timestamptz)
   AND (t.worker_id IS NULL OR t.worker_id=$1)
   AND (t.metadata IS NULL OR jsonb_typeof(t.metadata)='object')
@@ -19,7 +20,8 @@ WHERE t.tenant_id=$2 AND t.status='pending'
            AND t.metadata->'required_capabilities' <@ COALESCE(w.capabilities,'[]'::jsonb)))
   AND (NOT EXISTS (SELECT 1 FROM task_runs r WHERE r.task_id=t.id AND r.status IN ('queued','running'))
        OR ((EXISTS (SELECT 1 FROM dispatch_operations d WHERE d.task_id=t.id AND d.tenant_id=$2 AND d.backend='queue' AND d.phase='queued')
-            OR EXISTS (SELECT 1 FROM automation_creation_operations a WHERE a.task_id=t.id AND a.tenant_id=$2))
+            OR EXISTS (SELECT 1 FROM automation_creation_operations a WHERE a.task_id=t.id AND a.tenant_id=$2)
+            OR EXISTS (SELECT 1 FROM agent_trigger_operations a WHERE a.task_id=t.id AND a.tenant_id=$2 AND a.phase='queued' AND a.status='completed'))
            AND EXISTS (SELECT 1 FROM task_runs r WHERE r.task_id=t.id AND r.tenant_id=$2 AND r.status='queued')
            AND NOT EXISTS (SELECT 1 FROM task_runs r WHERE r.task_id=t.id AND r.status='running')))
 ORDER BY t.priority DESC, t.created_at, t.id

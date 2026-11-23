@@ -3156,6 +3156,18 @@ Workspace persistence uses the `KNATIVE_WORKSPACE_PERSISTENCE_*` settings plus
 `KNATIVE_WORKSPACE_PVC_PREFIX`; mount/base paths use `KNATIVE_WORKSPACE_MOUNT_PATH`
 and `KNATIVE_WORKSPACE_BASE_PATH`. No Kubernetes SDK or Rust dependency is added.
 
-This endpoint currently returns 503 when Knative is disabled. The legacy SSE
-trigger path and remaining Python worker lifecycle callers still need replacement;
-this is not yet a complete application cutover.
+With `KNATIVE_ENABLED=false` (the default), the same endpoint commits a queued
+operation, session, task, and run atomically using migration 072. It notifies
+eligible connected workspace owners through the existing SSE worker registry;
+workers can also discover the task through pending-task polling and claim its
+existing run. Tenant and workspace ownership, routing constraints, quota, and
+budget checks apply in both modes. Caller metadata cannot enable Knative.
+
+Queued responses retain `task_status` and `workers_notified`: these describe
+notifications made by that request, not execution acknowledgment. A replay
+returns the original durable admission response and sends no new notifications.
+If notification delivery fails after commit, the task remains available to
+polling workers and the response includes `X-CodeTether-Publication-Errors`.
+An invalid backend setting or failed Knative delivery never falls back to the
+queue. The workspace trigger endpoint now belongs to Rust; other Python worker
+lifecycle callers still need replacement before the full application cutover.
