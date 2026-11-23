@@ -11,3 +11,4 @@ pub mod review;
 
 pub mod pull_request;
 pub mod review_handoff;
+pub mod fix_handoff;

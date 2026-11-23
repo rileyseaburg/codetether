@@ -3700,3 +3700,10 @@ Multiple children or a changed acknowledged gateway require reconciliation;
 they are not silently selected. A queued child without a session is left queued,
 with notification retried on later sweeps. Once it has a session, publication
 uses the child's transcript and no longer resets the remote task to the parent.
+
+The native fix-handoff draft builder preserves the five-attempt-per-head limit,
+requires a completed `CHANGES_REQUESTED` review against the current open PR head,
+and rejects active/duplicate fixes and externally owned workflows. It copies
+only the routing metadata needed by the next task. This builder does not yet
+admit or dispatch fixes: its history input must be read under the same tenant
+admission lock as task creation before it can be connected to the worker.

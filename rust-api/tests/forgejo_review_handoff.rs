@@ -143,3 +143,99 @@ fn fetch_validates_identity_and_head_without_writing() {
         Err(publisher::Error::Invalid)
     ));
 }
+
+#[test]
+fn fix_drafts_require_current_actionable_review_and_available_attempt() {
+    use codetether_api::forgejo::fix_handoff::{self, History};
+    let mut t = task();
+    set_metadata(
+        &mut t,
+        "workflow_stage".into(),
+        Value::String("review".into()),
+    );
+    set_metadata(&mut t, "pr_head_sha".into(), Value::String(SHA.into()));
+    t.insert(
+        "result".into(),
+        Value::String("FINAL VERDICT: CHANGES_REQUESTED\nFix the missing bounds check.".into()),
+    );
+    let history = History {
+        attempts: 2,
+        active: false,
+        review_already_handled: false,
+    };
+    let d = fix_handoff::prepare(&t, "owner/repo", &pr(), &history).unwrap();
+    assert_eq!(
+        d.work_key,
+        format!("forgejo:owner/repo:9:review-fix:{SHA}:3")
+    );
+    assert_eq!(d.metadata["review_task_id"], Value::String("parent".into()));
+    assert_eq!(d.metadata["fix_attempt"], 3u64.into());
+    assert_eq!(
+        d.metadata["required_capabilities"],
+        Value::Array(vec![Value::String("git".into())])
+    );
+    assert!(!d.metadata.contains_key("secret"));
+    assert!(d.prompt.contains("missing bounds check"));
+    for h in [
+        History {
+            attempts: 5,
+            active: false,
+            review_already_handled: false,
+        },
+        History {
+            attempts: 0,
+            active: true,
+            review_already_handled: false,
+        },
+        History {
+            attempts: 0,
+            active: false,
+            review_already_handled: true,
+        },
+    ] {
+        assert!(matches!(
+            fix_handoff::prepare(&t, "owner/repo", &pr(), &h),
+            Err(Error::NotReady)
+        ));
+    }
+    let mut stale = pr();
+    stale.head_sha = "a".repeat(40);
+    assert!(matches!(
+        fix_handoff::prepare(&t, "owner/repo", &stale, &history),
+        Err(Error::NotReady)
+    ));
+    assert!(matches!(
+        fix_handoff::prepare(&t, "other/repo", &pr(), &history),
+        Err(Error::Invalid)
+    ));
+    for verdict in [
+        "FINAL VERDICT: BLOCKED",
+        "FINAL VERDICT: APPROVED",
+        "CHANGES_REQUESTED\nFINAL VERDICT: BLOCKED",
+        "",
+    ] {
+        t.insert("result".into(), Value::String(verdict.into()));
+        assert!(matches!(
+            fix_handoff::prepare(&t, "owner/repo", &pr(), &history),
+            Err(Error::NotReady)
+        ));
+    }
+    t.insert("result".into(), Value::String("CHANGES_REQUESTED".into()));
+    for key in ["review_owner", "temporal_orchestrated"] {
+        set_metadata(&mut t, key.into(), Value::Bool(true));
+        assert!(matches!(
+            fix_handoff::prepare(&t, "owner/repo", &pr(), &history),
+            Err(Error::NotReady)
+        ));
+        set_metadata(&mut t, key.into(), Value::Bool(false));
+    }
+    set_metadata(
+        &mut t,
+        "workspace_id".into(),
+        Value::String("foreign".into()),
+    );
+    assert!(matches!(
+        fix_handoff::prepare(&t, "owner/repo", &pr(), &history),
+        Err(Error::Invalid)
+    ));
+}
