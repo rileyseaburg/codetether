@@ -50,7 +50,6 @@ from .git_service import (
     issue_git_credentials,
     store_git_credential_record,
 )
-from .task_routing import target_agent_mismatch
 from a2a_server.task_metadata_trust import sanitize_external_metadata
 from .task_orchestration import orchestrate_task_route
 
@@ -131,80 +130,6 @@ class InterventionRequest(BaseModel):
     agent_id: str
     message: str
     timestamp: str
-
-
-class AgentTaskResponse(BaseModel):
-    """Response model for an agent task."""
-
-    id: str
-    workspace_id: Optional[str] = None
-    title: str
-    prompt: str
-    agent_type: str = 'build'
-    model: Optional[str] = None
-    status: str
-    priority: int = 0
-    created_at: str
-    started_at: Optional[str] = None
-    completed_at: Optional[str] = None
-    result: Optional[str] = None
-    error: Optional[str] = None
-    session_id: Optional[str] = None
-    metadata: Dict[str, Any] = {}
-    target_agent_name: Optional[str] = None
-
-
-def _task_metadata(task: Dict[str, Any]) -> Dict[str, Any]:
-    metadata = task.get('metadata') or {}
-    if isinstance(metadata, str):
-        try:
-            parsed = json.loads(metadata)
-        except json.JSONDecodeError:
-            return {}
-        return parsed if isinstance(parsed, dict) else {}
-    return metadata if isinstance(metadata, dict) else {}
-
-
-def _pending_task_visible_to_worker(
-    task: Dict[str, Any],
-    worker_id: Optional[str],
-    agent_name: Optional[str],
-) -> bool:
-    """Hide targeted pending tasks from legacy pollers that cannot claim them."""
-    metadata = _task_metadata(task)
-
-    target_worker_id = str(metadata.get('target_worker_id') or '').strip()
-    if target_worker_id and target_worker_id != (worker_id or ''):
-        return False
-
-    target_agent_name = str(
-        task.get('target_agent_name') or metadata.get('target_agent_name') or ''
-    ).strip()
-    if target_agent_name and target_agent_mismatch(
-        agent_name, target_agent_name
-    ):
-        return False
-
-    return True
-
-
-async def _active_worker_id_for_agent_name(
-    agent_name: Optional[str],
-) -> Optional[str]:
-    """Resolve legacy poll requests that identify the worker by agent_name only."""
-    if not agent_name:
-        return None
-    try:
-        worker = await db.db_get_active_worker_by_name(agent_name)
-    except Exception as e:
-        logger.debug(f'Failed to resolve worker id for agent {agent_name}: {e}')
-        return None
-
-    if worker:
-        worker_id = str(worker.get('worker_id') or '').strip()
-        if worker_id:
-            return worker_id
-    return None
 
 
 class PersistentMessageStore:
@@ -3338,54 +3263,6 @@ async def get_current_policy_user(request: Request) -> dict:
     return user
 
 
-@agent_router_alias.get('/tasks')
-async def list_all_tasks(
-    workspace_id: Optional[str] = None,
-    codebase_id: Optional[str] = None,
-    status: Optional[str] = None,
-    worker_id: Optional[str] = None,
-    agent_name: Optional[str] = None,
-):
-    """List all agent tasks, optionally filtered by workspace, status, or worker."""
-    # Use database as primary source of truth for tasks
-    tasks = await db.db_list_tasks(
-        workspace_id=workspace_id,
-        codebase_id=codebase_id,
-        status=status,
-        worker_id=worker_id,
-        agent_name=agent_name,
-    )
-    if status == 'pending':
-        try:
-            from .worker_sse import get_worker_registry
-
-            visible_worker_id = worker_id
-            if not visible_worker_id and agent_name:
-                visible_worker_id = await _active_worker_id_for_agent_name(
-                    agent_name
-                )
-
-            claimed = await get_worker_registry().claimed_task_ids()
-            if claimed:
-                tasks = [
-                    task
-                    for task in tasks
-                    if (task.get('id') or task.get('task_id')) not in claimed
-                ]
-            tasks = [
-                task
-                for task in tasks
-                if _pending_task_visible_to_worker(
-                    task,
-                    worker_id=visible_worker_id,
-                    agent_name=agent_name,
-                )
-            ]
-        except Exception as e:
-            logger.debug(f'Failed to filter claimed pending tasks: {e}')
-    return tasks
-
-
 @agent_router_alias.post('/forgejo/review-remediations')
 async def create_forgejo_review_remediation(
     raw_request: Request,
@@ -3705,41 +3582,6 @@ async def list_workspace_tasks(workspace_id: str, status: Optional[str] = None):
         status=status,
     )
     return tasks
-
-
-@agent_router_alias.get('/tasks/{task_id}', response_model=AgentTaskResponse)
-async def get_task(task_id: str):
-    """Get details of a specific task."""
-    bridge = get_agent_bridge()
-    if bridge is None:
-        raise HTTPException(
-            status_code=503, detail='Agent bridge not available'
-        )
-
-    task = await bridge.get_task(task_id)
-    if not task:
-        raise HTTPException(status_code=404, detail='Task not found')
-
-    return task.to_dict()
-
-
-@agent_router_alias.post('/tasks/{task_id}/cancel')
-async def cancel_task(task_id: str):
-    """Cancel a pending task."""
-    bridge = get_agent_bridge()
-    if bridge is None:
-        raise HTTPException(
-            status_code=503, detail='Agent bridge not available'
-        )
-
-    success = bridge.cancel_task(task_id)
-    if not success:
-        raise HTTPException(
-            status_code=400,
-            detail='Cannot cancel task (may already be running or completed)',
-        )
-
-    return {'success': True, 'message': 'Task cancelled'}
 
 
 # ========================================
@@ -4231,25 +4073,6 @@ async def stream_task_output_sse(
                 break
 
     return EventSourceResponse(event_generator())
-
-
-@agent_router_alias.post('/tasks/{task_id}/cancel')
-async def cancel_task_streaming_route(task_id: str):
-    """Cancel a pending task."""
-    bridge = get_agent_bridge()
-    if bridge is None:
-        raise HTTPException(
-            status_code=503, detail='Agent bridge not available'
-        )
-
-    success = bridge.cancel_task(task_id)
-    if not success:
-        raise HTTPException(
-            status_code=400,
-            detail='Cannot cancel task (may already be completed or not found)',
-        )
-
-    return {'success': True, 'message': 'Task cancelled'}
 
 
 # ========================================

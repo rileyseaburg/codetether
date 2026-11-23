@@ -8673,3 +8673,26 @@ The native conversation integration suite covers registration identity mismatch,
 anonymous access, agent-definition tenant ownership, worker listing isolation,
 heartbeat transaction failures, and unregistration. It also compares both listing
 URLs and requires authentication for the monitoring alias.
+
+### Retired Python task reads and cancellation
+
+The Python `/v1/agent/tasks` listing, task detail handler, both duplicate pending
+cancellation handlers, and their unused response/polling helpers have been
+removed. Rust `execution_rest` and `execution_listing` serve user-authorized
+reads and cancellation from the durable execution store. Canceling a running or
+terminal task returns 409; a failed or uncertain commit does not return success.
+
+User listing supports `status`, `workspace_id` (alias of `codebase_id`),
+`worker_id`, `limit` (1–200, default 100), and `offset` (0–4096). This is a task
+catalog, not a claimable-work queue. Workers use `/v1/worker/tasks/pending` with
+verified workload identity. The legacy `status=pending&agent_name=...` request is
+accepted only when the name matches the authenticated worker. It returns the
+native `{tasks, has_more}` page and does not accept arbitrary worker/tenant
+selectors. Client-supplied identities no longer authorize polling.
+
+The removed Python polling tests exercised the old replica-local registry.
+Existing Rust integration coverage exercises workload-authenticated polling,
+identity mismatch, tenant isolation, durable claims, task reads, cancellation,
+and rollback on commit failure. The workspace-specific task route, task creation,
+and output/status Python routes remain until their remaining integrations are
+migrated.
