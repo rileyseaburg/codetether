@@ -84,6 +84,12 @@ impl<A: Authenticate> Runtime<A> {
     /// Known routes fail closed on identity or dependency failures.
     pub fn handle(&self, request: &Request, now: &Timestamp) -> Option<Response> {
         let path = request.path();
+        if path == super::voice_http::VOICES { return Some(super::voice_http::catalog(request)); }
+        if super::voice_http::recognizes(path) {
+            let identity = match self.authentication.authenticate(request) { Ok(v)=>v, Err(e)=>return Some(failure(e)) };
+            let config = super::voice_http::Config::from_env().ok();
+            return Some(super::voice_http::handle(request,&identity,super::loop_http::Services {database:&self.database,opa:&self.opa,roles:&self.roles},config.as_ref()));
+        }
         if crate::monitor_ui::recognizes(path) { return Some(crate::monitor_ui::from_env(request)); }
         if crate::mcp::authorization::legacy_issuer(path) { return Some(crate::mcp::authorization::retired_issuer_from_env()); }
         if crate::mcp::authorization::recognizes(path) { return Some(crate::mcp::authorization::from_env(request)); }

@@ -9578,7 +9578,7 @@ highest remote sequence, skips known event IDs, and stops on uncertain writes
 until the remote event list can be reconciled. The remaining Python Forgejo
 client supports legacy task admission, reads, and lifecycle calls only.
 
-### LiveKit voice transport (endpoint wiring pending)
+### LiveKit voice API
 
 `livekit` implements LiveKit's existing [Twirp JSON room API](https://docs.livekit.io/reference/other/roomservice-api/)
 and [agent dispatch API](https://docs.livekit.io/reference/agents/agent-dispatch-service-api/)
@@ -9600,12 +9600,40 @@ constructor arguments and are not included in diagnostic errors.
 The ownership helper stamps verified user/tenant identifiers and checks the
 room's stored ownership version. Voice state uses only LiveKit's server-assigned
 AGENT participant kind (ProtoJSON string or integer enum), never a participant's
-self-declared metadata. Callers must perform OPA and workspace/session checks
-before invoking this transport. HTTP voice routes and startup configuration are
-not yet wired to it; the Python voice handlers remain until that cutover is tested.
+self-declared metadata. The native `/v1/voice` routes authorize requests through OPA and pin the verified
+user and tenant throughout the operation. Creating a targeted session locks the
+workspace and session rows until room creation and agent dispatch finish;
+foreign targets return 404 before contacting LiveKit. Reconnect requests ignore
+the supplied participant identity and mint a token only for the verified owner.
+Room lookup, state, and deletion require matching ownership metadata. The voice
+catalog remains public. The Python voice HTTP handlers and ownership helper are
+retired; other legacy Python LiveKit agent integrations remain to be migrated.
+
+Set `CODETETHER_LIVEKIT_ADDR` to the loopback control endpoint (for example
+`127.0.0.1:7880` for local LiveKit), `LIVEKIT_API_KEY`, and `LIVEKIT_API_SECRET`.
+Set `LIVEKIT_PUBLIC_URL` to the browser-accessible `wss://` or `ws://` origin;
+when omitted it is derived from `LIVEKIT_URL`. Remote LiveKit control traffic
+requires an explicitly configured local TLS gateway. Credentials are never sent
+to the public URL by the Rust API. `LIVEKIT_VOICE_AGENT_NAME` selects the worker,
+falling back to `VOICE_AGENT_NAME`, then `codetether-voice-agent`. Missing or
+invalid configuration disables session operations with 503.
+
+Creating a session uses a full random UUID in its `voice-` room name. A failed
+dispatch triggers best-effort room cleanup only if authorization and ownership
+still hold. If authorization is revoked, cleanup is not attempted; the empty
+room has a 300-second timeout. The API never returns its participant token until
+dispatch has succeeded. Creation failures return 503 without upstream details.
 
 Validation: `cargo test --manifest-path rust-api/Cargo.toml --locked --offline
 --lib livekit::tests` checks real local HTTP requests and responses, minimal grants,
 a fixed independently generated HMAC token, ownership separation, enum handling,
 and uncertain mutation receipts. These tests do not claim an end-to-end deployed
 LiveKit media session.
+
+The ignored PostgreSQL integration test
+`native_voice_api_preserves_ownership_and_target_authority` also exercises the
+HTTP handlers against real PostgreSQL, OPA, and a local Twirp fixture, including
+foreign targets, row locks, reconnect identity, cleanup, and mid-request
+revocation. Run it with `cargo test --manifest-path rust-api/Cargo.toml --locked
+--offline --test postgres_wire native_voice_api_preserves_ownership_and_target_authority
+-- --ignored --exact` (requires Docker, the PostgreSQL image, and OPA).

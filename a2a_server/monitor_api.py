@@ -1,4 +1,4 @@
-"""Remaining legacy agent bridge and voice endpoints.
+"""Remaining legacy agent bridge endpoints.
 
 Monitoring persistence, reads, exports and event delivery live in the Rust API.
 Legacy archive extraction is documented in rust-api/README.md.
@@ -8,23 +8,18 @@ import asyncio
 import json
 import logging
 import os
-import uuid
-from datetime import datetime, timedelta
 from functools import lru_cache
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import (
     JSONResponse,
     StreamingResponse,
 )
 
-from pydantic import BaseModel
 
 # Import PostgreSQL persistence layer
 from . import database as db
-from .policy import require_permission
-from .voice_session_access import owned_voice_room, voice_agent_state, voice_owner
 from .forgejo_review_remediation import (
     ForgejoReviewRemediationRequest,
     start_review_remediation,
@@ -435,334 +430,12 @@ async def create_forgejo_review_remediation(
 
 # Provider credentials and workspace transfers are served by the native Rust API.
 
-AVAILABLE_VOICES = [
-    {
-        'id': '960f89fc',
-        'name': 'Riley',
-        'description': 'Local Qwen TTS cloned voice',
-    },
-]
-
-
-class VoiceSessionRequest(BaseModel):
-    workspace_id: Optional[str] = None
-    worker_id: Optional[str] = None
-    session_id: Optional[str] = None
-    voice: str = '960f89fc'
-    mode: str = 'chat'
-    playback_style: str = 'verbatim'
-    user_id: Optional[str] = None
-
-
-class VoiceSessionResponse(BaseModel):
-    room_name: str
-    access_token: str
-    livekit_url: str
-    voice: str
-    mode: str
-    playback_style: str
-    expires_at: str
-    user_id: str
-
-
-voice_router = APIRouter(prefix='/v1/voice', tags=['voice'])
-
-
-_livekit_bridge_instance = None
-
-
-def get_livekit_bridge():
-    """Get or create the cached LiveKit bridge singleton."""
-    global _livekit_bridge_instance
-    if _livekit_bridge_instance is not None:
-        return _livekit_bridge_instance
-    try:
-        from .livekit_bridge import create_livekit_bridge
-
-        bridge = create_livekit_bridge()
-        if bridge:
-            logger.info('LiveKit bridge initialized for voice API')
-            _livekit_bridge_instance = bridge
-        else:
-            logger.info(
-                'LiveKit bridge not configured - voice features disabled'
-            )
-        return bridge
-    except Exception as e:
-        logger.warning(f'Failed to initialize LiveKit bridge: {e}')
-        return None
-
-
-@voice_router.on_event('shutdown')
-async def voice_shutdown():
-    """Close LiveKit bridge resources on shutdown."""
-    global _livekit_bridge_instance
-    if _livekit_bridge_instance is not None:
-        await _livekit_bridge_instance.close()
-        _livekit_bridge_instance = None
-
-
-@voice_router.get('/voices')
-async def list_voices():
-    """List available voice options."""
-    return {'voices': AVAILABLE_VOICES}
-
-
-@voice_router.post('/sessions', response_model=VoiceSessionResponse)
-async def create_voice_session(
-    request: VoiceSessionRequest,
-    user: Dict[str, Any] = Depends(require_permission('voice:write')),
-):
-    """Start a new voice session."""
-    bridge = get_livekit_bridge()
-    if not bridge:
-        raise HTTPException(
-            status_code=503,
-            detail='LiveKit not available - voice sessions require LiveKit configuration',
-        )
-
-    if request.voice not in [v['id'] for v in AVAILABLE_VOICES]:
-        raise HTTPException(
-            status_code=400,
-            detail=f'Invalid voice: {request.voice}. Available voices: {[v["id"] for v in AVAILABLE_VOICES]}',
-        )
-
-    if request.mode not in ['chat', 'playback']:
-        raise HTTPException(
-            status_code=400, detail='Mode must be "chat" or "playback"'
-        )
-
-    if request.playback_style not in ['verbatim', 'summary']:
-        raise HTTPException(
-            status_code=400,
-            detail='Playback style must be "verbatim" or "summary"',
-        )
-
-    room_name = f'voice-{uuid.uuid4().hex[:12]}'
-    workspace_id = (
-        request.workspace_id.strip() if request.workspace_id else None
-    )
-    worker_id = request.worker_id.strip() if request.worker_id else None
-
-    # Authorize execution targets before dispatching an agent. Room ownership
-    # alone must not grant access to someone else's workspace or session.
-    if request.session_id:
-        session = await db.db_get_session(request.session_id)
-        session_workspace = session.get('workspace_id') if session else None
-        if not session_workspace or (
-            workspace_id and session_workspace != workspace_id
-        ):
-            raise HTTPException(status_code=404, detail='Voice target not found')
-        workspace_id = session_workspace
-    if workspace_id:
-        workspace = await db.db_get_workspace(workspace_id)
-        if not workspace or (
-            (workspace.get('tenant_id') or None)
-            != (user.get('tenant_id') or None)
-        ):
-            raise HTTPException(status_code=404, detail='Voice target not found')
-        if worker_id and worker_id != workspace.get('worker_id'):
-            raise HTTPException(status_code=404, detail='Voice target not found')
-    elif worker_id:
-        raise HTTPException(
-            status_code=400,
-            detail='A workspace is required when selecting a voice worker',
-        )
-
-    metadata = {
-        'voice': request.voice,
-        'mode': request.mode,
-        'playback_style': request.playback_style,
-        'workspace_id': workspace_id,
-        'codebase_id': workspace_id,
-        'session_id': request.session_id,
-        **voice_owner(user),
-        'worker_id': worker_id,
-        'target_worker_id': worker_id,
-    }
-
-    try:
-        await bridge.create_room(room_name=room_name, metadata=metadata)
-    except Exception as e:
-        logger.error(f'Failed to create LiveKit room: {e}')
-        raise HTTPException(
-            status_code=500, detail=f'Failed to create voice room: {str(e)}'
-        )
-
-    voice_agent_name = os.getenv(
-        'LIVEKIT_VOICE_AGENT_NAME',
-        os.getenv('VOICE_AGENT_NAME', 'codetether-voice-agent'),
-    )
-    try:
-        dispatch = await bridge.dispatch_agent(
-            room_name=room_name,
-            agent_name=voice_agent_name,
-            metadata=json.dumps(metadata),
-        )
-        logger.info(
-            f'Created voice dispatch for room {room_name} '
-            f'(agent={voice_agent_name}, dispatch_id={dispatch.get("id")})'
-        )
-    except Exception as e:
-        logger.error(
-            f'Failed to create voice dispatch for room {room_name}: {e}'
-        )
-        try:
-            await bridge.delete_room(room_name)
-        except Exception:
-            pass
-        raise HTTPException(
-            status_code=500,
-            detail='Failed to dispatch voice agent. '
-            'Ensure voice worker is online and LIVEKIT_VOICE_AGENT_NAME matches.',
-        )
-
-    # Never mint another principal's token using a client-supplied identity.
-    user_identity = metadata['user_id']
-
-    try:
-        access_token = bridge.mint_access_token(
-            identity=user_identity,
-            room_name=room_name,
-            a2a_role='participant',
-            metadata=json.dumps(metadata),
-            ttl_minutes=60,
-        )
-    except Exception as e:
-        logger.error(f'Failed to mint access token: {e}')
-        try:
-            await bridge.delete_room(room_name)
-        except Exception:
-            pass
-        raise HTTPException(
-            status_code=500, detail=f'Failed to generate access token: {str(e)}'
-        )
-
-    expires_at = datetime.now() + timedelta(minutes=60)
-
-    logger.info(f'Created voice session {room_name} with voice {request.voice}')
-
-    return VoiceSessionResponse(
-        room_name=room_name,
-        access_token=access_token,
-        livekit_url=bridge.public_url,
-        voice=request.voice,
-        mode=request.mode,
-        playback_style=request.playback_style,
-        expires_at=expires_at.isoformat(),
-        user_id=user_identity,
-    )
-
-
-@voice_router.get('/sessions/{room_name}')
-async def get_voice_session(
-    room_name: str,
-    user_id: Optional[str] = None,
-    user: Dict[str, Any] = Depends(require_permission('voice:read')),
-):
-    """Get session info for a voice session.
-
-    If user_id is provided, a new access token will be generated for reconnection.
-    """
-    bridge = get_livekit_bridge()
-    if not bridge:
-        raise HTTPException(status_code=503, detail='LiveKit not available')
-
-    room_info, metadata = await owned_voice_room(bridge, room_name, user)
-
-    response = {
-        'room_name': room_name,
-        'status': 'active',
-        'num_participants': room_info.get('num_participants', 0),
-        'created_at': room_info.get('creation_time'),
-        'voice': metadata.get('voice'),
-        'mode': metadata.get('mode'),
-        'playback_style': metadata.get('playback_style'),
-        'workspace_id': metadata.get('workspace_id'),
-        'worker_id': metadata.get('worker_id'),
-        'session_id': metadata.get('session_id'),
-        'livekit_url': bridge.public_url,
-        'user_id': metadata['user_id'],
-    }
-
-    if user_id:
-        try:
-            access_token = bridge.mint_access_token(
-                identity=metadata['user_id'],
-                room_name=room_name,
-                a2a_role='participant',
-                metadata=json.dumps(metadata),
-                ttl_minutes=60,
-            )
-            response['access_token'] = access_token
-            response['expires_at'] = (
-                datetime.now() + timedelta(minutes=60)
-            ).isoformat()
-        except Exception as e:
-            logger.warning(f'Failed to mint access token for reconnection: {e}')
-            raise HTTPException(
-                status_code=503, detail='Failed to generate reconnection token'
-            ) from e
-
-    return response
-
-
-@voice_router.delete('/sessions/{room_name}')
-async def delete_voice_session(
-    room_name: str,
-    user: Dict[str, Any] = Depends(require_permission('voice:delete')),
-):
-    """End a voice session."""
-    bridge = get_livekit_bridge()
-    if not bridge:
-        raise HTTPException(status_code=503, detail='LiveKit not available')
-
-    await owned_voice_room(bridge, room_name, user)
-    success = await bridge.delete_room(room_name)
-    if not success:
-        raise HTTPException(
-            status_code=500, detail=f'Failed to delete room {room_name}'
-        )
-
-    logger.info(f'Deleted voice session {room_name}')
-    return {'success': True, 'room_name': room_name}
-
-
-@voice_router.get('/sessions/{room_name}/state')
-async def get_voice_session_state(
-    room_name: str,
-    user: Dict[str, Any] = Depends(require_permission('voice:read')),
-):
-    """Get the current agent state for a voice session.
-
-    Returns the agent's current state: idle, listening, thinking, speaking, or error.
-    This endpoint is used by voice clients to update their UI with the agent's status.
-
-    State comes from the agent participant's LiveKit attributes. A worker
-    without state telemetry is 'unknown'; service outages return HTTP 503.
-    """
-    bridge = get_livekit_bridge()
-    if not bridge:
-        raise HTTPException(status_code=503, detail='LiveKit not available')
-
-    try:
-        await owned_voice_room(bridge, room_name, user)
-        return await voice_agent_state(bridge, room_name)
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.warning(f'Failed to get session state for {room_name}: {e}')
-        raise HTTPException(
-            status_code=503,
-            detail='Voice session state unavailable',
-        ) from e
+# Voice sessions are served by the native Rust API.
 
 
 # Export the monitoring service, routers and helpers
 __all__ = [
     'agent_router',
     'agent_router_alias',  # backward-compat alias for agent_router
-    'voice_router',
     'get_agent_bridge',
 ]

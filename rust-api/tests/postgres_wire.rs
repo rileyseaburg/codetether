@@ -21474,3 +21474,11 @@ fn monitor_json_lines_import_preserves_legacy_records_and_retries() {
     assert_eq!(fs::read(&source).unwrap(),extraction.stdout);assert_eq!(fs::read(&sqlite).unwrap(),original);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[path = "support/voice.rs"]
+mod voice;
+#[test]
+#[ignore = "requires Docker, postgres:16-alpine and OPA; native voice API"]
+fn native_voice_api_preserves_ownership_and_target_authority() {
+    voice::run();
+}

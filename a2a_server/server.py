@@ -49,7 +49,6 @@ from .message_broker import MessageBroker, InMemoryMessageBroker
 from .agent_card import AgentCard
 from .monitor_api import (
     agent_router,
-    voice_router,
 )
 from .worker_sse import worker_sse_router
 from .forgejo_webhooks import forgejo_webhook_router
@@ -418,8 +417,7 @@ class A2AServer:
         self.app.include_router(agent_router)
         logger.info('Agent API router mounted at /v1/agent')
 
-        # Include voice session routes
-        self.app.include_router(voice_router)
+        # Voice session routes are served by the native Rust API.
 
         # Include worker SSE routes for push-based task distribution
         self.app.include_router(worker_sse_router)
