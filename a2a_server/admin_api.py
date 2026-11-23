@@ -27,15 +27,6 @@ router = APIRouter(prefix='/v1/admin', tags=['Admin'])
 # ========================================
 
 
-class RBACSyncRolesResponse(BaseModel):
-    """Result of syncing OPA roles to Keycloak realm roles."""
-
-    realm_name: str
-    created: List[str]
-    existing: List[str]
-    failed: Dict[str, str]
-
-
 class RBACUserSummary(BaseModel):
     """User row in RBAC user management list."""
 
@@ -260,33 +251,6 @@ def _load_policy_data_or_error() -> Dict[str, Any]:
         )
 
     return data
-
-
-@router.post('/rbac/roles/sync', response_model=RBACSyncRolesResponse)
-async def sync_rbac_roles_to_keycloak(
-    realm_name: Optional[str] = Query(default=None),
-    admin: UserSession = Depends(require_admin),
-    _: Dict[str, Any] = Depends(require_permission('admin:manage_users')),
-):
-    """Create missing Keycloak realm roles for all OPA RBAC roles."""
-    resolved_realm = _resolve_realm_name(admin, realm_name)
-    opa_roles = _opa_role_names()
-    service = KeycloakTenantService()
-
-    try:
-        result = await service.ensure_realm_roles(resolved_realm, opa_roles)
-    except KeycloakTenantServiceError as e:
-        raise HTTPException(status_code=502, detail=str(e)) from e
-
-    logger.info(
-        f"Admin {admin.email} synced OPA roles to Keycloak realm '{resolved_realm}'"
-    )
-    return RBACSyncRolesResponse(
-        realm_name=resolved_realm,
-        created=result.get('created', []),
-        existing=result.get('existing', []),
-        failed=result.get('failed', {}),
-    )
 
 
 @router.get('/rbac/users', response_model=RBACUserListResponse)

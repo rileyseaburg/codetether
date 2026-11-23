@@ -11280,7 +11280,7 @@ fn exercise_admin_rbac<A>(runtime:&codetether_api::postgres::conversation_runtim
  assert_eq!(call("/v1/admin/rbac/roles?realm_name=..","admin").status,422);
  std::thread::scope(|scope|{
   let server=scope.spawn(||{
-   for realm in ["r1","r2","unmapped"]{
+   for realm in ["r1","r2","unmapped","r1","r1"]{
     let deadline=Instant::now()+Duration::from_secs(10);
     let (mut socket,_)=loop{match listener.accept(){Ok(s)=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(5));},Err(e)=>panic!("{e}")}};
     socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
@@ -11299,6 +11299,16 @@ fn exercise_admin_rbac<A>(runtime:&codetether_api::postgres::conversation_runtim
    let Some(Value::Array(missing))=data.get("missing_in_keycloak")else{panic!()};assert!(missing.contains(&Value::String("viewer".into())));assert!(!missing.contains(&Value::String("admin".into())));
    let Some(Value::Object(meta))=data.get("metadata")else{panic!()};assert_eq!(meta.get("tenant_id"),Some(&tenant.map(|s|Value::String(s.into())).unwrap_or(Value::Null)));assert_eq!(meta.get("postgres_sync_enabled"),Some(&Value::Bool(tenant.is_some())));
   }
+  let dir=directory("role-sync");let path=dir.join("data.json");
+  fs::write(&path,r#"{"roles":{"admin":{"permissions":["admin:access"]}}}"#).unwrap();
+  let request=Request{method:"POST".into(),target:"/v1/admin/rbac/roles/sync".into(),headers:vec![],trailers:vec![],body:vec![]};
+  assert_eq!(handle(&request,&Identity("viewer"),services(),&client,"r2",&path).status,403);
+  for _ in 0..2 {
+   let response=handle(&request,&Identity("admin"),services(),&client,"r2",&path);
+   assert_eq!(response.status,200,"{}",String::from_utf8_lossy(&response.body));
+   assert_eq!(json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap(),json::parse(r#"{"realm_name":"r1","created":[],"existing":["admin"],"failed":{}}"#).unwrap());
+  }
+  fs::remove_dir_all(dir).unwrap();
   server.join().unwrap();
  });
 }

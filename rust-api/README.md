@@ -2646,7 +2646,28 @@ responses, and never forwards upstream error bodies or role attributes.
 The response preserves the UI's OPA-role list, Keycloak-role list, missing-role
 list, and metadata fields.
 
-The Python role-catalog route and its response model are removed. Role creation,
-user listing, and role assignment remain under migration. Tests cover native
+The Python role-catalog route and its response model are removed.
+User listing and role assignment remain under migration. Tests cover native
 HTTP pagination/repeated-page rejection, permission denial, realm precedence,
 cross-realm tenant lookup, unmapped realms, and response filtering.
+
+
+### Keycloak role synchronization
+
+`POST /v1/admin/rbac/roles/sync?realm_name=...` creates missing realm roles
+from `CODETETHER_POLICY_DATA_FILE` through the configured Keycloak admin gateway.
+It uses the same realm selection and `admin:access` plus `admin:manage_users`
+checks as the role catalog. Authorization is rechecked before every request.
+Existing roles are preserved; this endpoint does not assign roles to users.
+
+Each attempted creation is verified by an exact-name GET. Only a 201 response
+with successful verification is reported as `created`; a role found after a
+conflict or uncertain write is reported as `existing`. Unconfirmed results are
+returned in `failed` without upstream error bodies. Writes are never blindly
+retried. Repeating synchronization lists the realm again and skips existing
+roles. Work stops starting new creations after a 30-second budget, in addition
+to the bounded initial catalog scan and per-request timeout.
+
+The Python synchronization route and response model are removed. Tests cover
+creation verification, conflicts, upstream failures, mismatched results,
+permission denial, realm selection, and repeated synchronization.

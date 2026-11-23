@@ -13,6 +13,7 @@ use crate::{
     policy::{self, Rule, access::IdentityVerifier, input::build_input},
 };
 use std::path::Path;
+pub const SYNC: &str = "/v1/admin/rbac/roles/sync";
 pub const ROLES: &str = "/v1/admin/rbac/roles";
 pub(super) fn allowed(
     identity: &impl IdentityVerifier,
@@ -72,12 +73,17 @@ pub fn handle(
         Ok(u) => u,
         Err(e) => return failed(e),
     };
-    if request.method != "GET" {
+    let method = if request.path() == SYNC {
+        "POST"
+    } else {
+        "GET"
+    };
+    if request.method != method {
         let mut r = failure(405, "method_not_allowed");
-        r.headers.push(("Allow".into(), "GET".into()));
+        r.headers.push(("Allow".into(), method.into()));
         return r;
     }
-    if request.path() != ROLES || !request.body.is_empty() {
+    if !matches!(request.path(), ROLES | SYNC) || !request.body.is_empty() {
         return failed(Error::Invalid);
     }
     let realm = match realm(request, &user, fallback) {
@@ -93,6 +99,22 @@ pub fn handle(
     let Some(Value::Object(roles)) = catalog.get("roles") else {
         return failed(Error::Unavailable);
     };
+    if request.path() == SYNC {
+        let desired = roles.keys().cloned().collect();
+        return match keycloak_admin::ensure_roles(client, &realm, &desired, || {
+            allowed(identity, &services).map(|_| ()).map_err(|e| {
+                if e == Error::Forbidden {
+                    keycloak_admin::Error::Forbidden
+                } else {
+                    keycloak_admin::Error::Unavailable
+                }
+            })
+        }) {
+            Ok(value) => no_store(Response::json(200, &value)),
+            Err(keycloak_admin::Error::Forbidden) => failed(Error::Forbidden),
+            Err(_) => failure(502, "keycloak_role_sync_unavailable"),
+        };
+    }
     let metadata = (|| {
         let mut c = services
             .database
