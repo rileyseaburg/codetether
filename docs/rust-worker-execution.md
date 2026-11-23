@@ -288,3 +288,19 @@ The standalone executable still needs authenticated startup and tenant
 maintenance/recovery service wiring before the Python loop manager can be
 retired. Billing lookup errors fail closed; a missing user is denied.
 Full audit-event publication remains unconnected.
+
+### Interrupted loop iterations
+
+The tenant maintenance worker closes unfinished iterations older than ten
+minutes when no task was linked, the task is missing from that tenant, or the
+task was cancelled (or has another unsupported status). It records a diagnostic
+on the iteration without changing the task, loop state, counters, or costs.
+Pending, queued, and running tasks remain active; completed and failed tasks
+use normal result reconciliation. Iterations exactly ten minutes old are left
+alone until a later poll.
+
+Recovery runs in bounded transactions, skips rows locked by another worker,
+and reports counts only after commit. It can safely run again after restart
+because completed iterations no longer qualify. Worker status exposes
+orphan_iterations_recovered and orphan_recovery_failed separately. An orphan
+recovery failure does not prevent the execution-timeout sweep.

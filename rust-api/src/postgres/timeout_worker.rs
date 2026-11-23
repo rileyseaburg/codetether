@@ -15,6 +15,8 @@ pub struct Status {
     pub publication_failed: u64,
     pub loop_feedback_failed: u64,
     pub loop_recovered: u64,
+    pub orphan_iterations_recovered: u64,
+    pub orphan_recovery_failed: u64,
     pub loops_reset: u64,
     pub loop_maintenance_failed: u64,
     pub loop_recovery_failed: u64,
@@ -67,11 +69,15 @@ impl Worker {
                         Err(mpsc::TryRecvError::Empty) => (),
                     }
                     let mut recovery = None;
+                    let mut orphans = None;
                     let mut maintenance = None;
                     let result = Timestamp::now_naive_utc()
                         .map_err(|_| execution_claim::Error::Unavailable)
                         .and_then(|now| {
                             maintenance = Some(super::loop_maintenance::reset_daily(
+                                &config, &tenant, &now, limit,
+                            ));
+                            orphans = Some(super::loop_maintenance::recover_orphans(
                                 &config, &tenant, &now, limit,
                             ));
                             recovery = Some(super::loop_completion::reconcile(
@@ -90,6 +96,18 @@ impl Worker {
                         Some(Err(_)) => {
                             status.loop_maintenance_failed =
                                 status.loop_maintenance_failed.saturating_add(1)
+                        }
+                        None => (),
+                    }
+                    match orphans {
+                        Some(Ok(count)) => {
+                            status.orphan_iterations_recovered = status
+                                .orphan_iterations_recovered
+                                .saturating_add(count as u64)
+                        }
+                        Some(Err(_)) => {
+                            status.orphan_recovery_failed =
+                                status.orphan_recovery_failed.saturating_add(1)
                         }
                         None => (),
                     }

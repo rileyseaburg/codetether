@@ -3812,7 +3812,7 @@ fn exercise_timeout_worker(db: &Database) {
     let config = || Config { socket: db.dir.join(".s.PGSQL.5432"), user: "postgres".into(), database: "postgres".into(), timeout: Duration::from_secs(5) };
     let mut probe = db.connect();
     probe.batch("INSERT INTO tenants(id,realm_name) VALUES ('timeout-service','timeout-service'); INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('service-expired-one','timeout-service','Expired','Prompt','running'),('service-future','timeout-service','Future','Prompt','running'); INSERT INTO task_runs(id,task_id,tenant_id,status,started_at,task_timeout_seconds) VALUES ('service-run-one','service-expired-one','timeout-service','running','2000-01-01',60),('service-run-future','service-future','timeout-service','running','2099-01-01',60);").unwrap();
-    probe.batch(r#"INSERT INTO perpetual_loops(id,tenant_id,persona_slug,iterations_today,iterations_today_reset_at,cost_today_reset_at) VALUES ('service-feedback','timeout-service','test',7,'2000-01-01','2000-01-01'); INSERT INTO tasks(id,title,prompt,tenant_id,status,result,metadata) VALUES ('service-feedback-task','Feedback','Prompt','timeout-service','completed','{"next_state":{"recovered":true}}','{"perpetual_loop_id":"service-feedback"}'); INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,task_id) VALUES ('service-feedback-iteration','service-feedback',1,'service-feedback-task');"#).unwrap();
+    probe.batch(r#"INSERT INTO perpetual_loops(id,tenant_id,persona_slug,iterations_today,iterations_today_reset_at,cost_today_reset_at) VALUES ('service-feedback','timeout-service','test',7,'2000-01-01','2000-01-01'); INSERT INTO tasks(id,title,prompt,tenant_id,status,result,metadata) VALUES ('service-feedback-task','Feedback','Prompt','timeout-service','completed','{"next_state":{"recovered":true}}','{"perpetual_loop_id":"service-feedback"}'); INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,task_id) VALUES ('service-feedback-iteration','service-feedback',2,'service-feedback-task'); INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,started_at) VALUES ('service-orphan-iteration','service-feedback',1,'2000-01-01');"#).unwrap();
     assert!(matches!(Worker::start(config(), "timeout-service".into(), Duration::ZERO, 1, |_: &codetether_api::execution::AgentTask| Ok::<(), ()>(())), Err(Error::InvalidConfig)));
     let (sent, received) = mpsc::channel();
     let mut worker = Worker::start(config(), "timeout-service".into(), Duration::from_millis(20), 1, move |task: &codetether_api::execution::AgentTask| {
@@ -3832,6 +3832,8 @@ fn exercise_timeout_worker(db: &Database) {
     assert_eq!(status.loop_feedback_failed, 0);
     assert_eq!(status.loop_recovered, 1);
     assert_eq!(status.loops_reset, 1);
+    assert_eq!(status.orphan_iterations_recovered, 1);
+    assert_eq!(status.orphan_recovery_failed, 0);
     assert_eq!(status.loop_maintenance_failed, 0);
     assert_eq!(status.loop_recovery_failed, 0);
     assert_eq!(probe.query("SELECT state->>'recovered' FROM perpetual_loops WHERE id='service-feedback'", &[]).unwrap().rows, vec![vec![Some("true".into())]]);
@@ -4108,6 +4110,7 @@ fn exercise_transient_release(db: &Database, now: &codetether_api::timestamp::Ti
 
 fn exercise_loop_feedback(db: &Database, now: &codetether_api::timestamp::Timestamp) {
     exercise_loop_daily_reset(db);
+    exercise_loop_orphans(db);
     use codetether_api::{conversations::worker_sync::WorkerIdentity, execution::AgentTask, json::Value, postgres::{usage, execution_claim, execution_finish::{finish_and_publish, Completion}, loop_completion}};
     let config=usage::Config { socket:db.dir.join(".s.PGSQL.5432"),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5) };
     let worker=WorkerIdentity { id:"worker-two".into(),tenant:"t1".into() };
@@ -4294,4 +4297,51 @@ fn exercise_runtime_loops<A>(db: &Database, runtime: &mut codetether_api::postgr
     runtime.loops.shutdown().unwrap();
     runtime.workers.remove("t1","runtime-loop-worker").unwrap();
     probe.batch("DELETE FROM perpetual_loops WHERE id='runtime-loop'; DELETE FROM tasks WHERE workspace_id='runtime-loop-workspace'; DELETE FROM workspaces WHERE id='runtime-loop-workspace'; DELETE FROM workers WHERE worker_id='runtime-loop-worker'; DELETE FROM worker_profiles WHERE slug='runtime-loop-profile';").unwrap();
+}
+
+fn exercise_loop_orphans(db: &Database) {
+    use codetether_api::{json::Value, postgres::{usage::Config, loop_maintenance::recover_orphans, execution_claim::Error}, timestamp::Timestamp};
+    let config=Config { socket:db.dir.join(".s.PGSQL.5432"),user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5) };
+    let now=Timestamp::from_value(&Value::String("2026-01-03T00:10:00Z".into())).unwrap();
+    let mut probe=db.connect();
+    probe.batch(r#"INSERT INTO tenants(id,realm_name) VALUES ('orphan-owner','orphan-owner');
+        INSERT INTO perpetual_loops(id,tenant_id,persona_slug,state) VALUES ('orphan-loop','orphan-owner','test','{"preserved":true}'),('orphan-other-loop','t2','test','{}');
+        INSERT INTO tasks(id,title,prompt,tenant_id,status) VALUES
+        ('orphan-cancelled','Task','Prompt','orphan-owner','cancelled'),
+        ('orphan-pending','Task','Prompt','orphan-owner','pending'),
+        ('orphan-running','Task','Prompt','orphan-owner','running'),
+        ('orphan-completed','Task','Prompt','orphan-owner','completed'),
+        ('orphan-failed','Task','Prompt','orphan-owner','failed'),
+        ('orphan-foreign','Task','Prompt','t2','running');
+        INSERT INTO perpetual_loop_iterations(id,loop_id,iteration_number,task_id,started_at) VALUES
+        ('orphan-a','orphan-loop',1,NULL,'2026-01-02'),
+        ('orphan-b','orphan-loop',2,'','2026-01-02'),
+        ('orphan-c','orphan-loop',3,'orphan-missing','2026-01-02'),
+        ('orphan-d','orphan-loop',4,'orphan-foreign','2026-01-02'),
+        ('orphan-e','orphan-loop',5,'orphan-cancelled','2026-01-02'),
+        ('orphan-p','orphan-loop',6,'orphan-pending','2026-01-02'),
+        ('orphan-r','orphan-loop',7,'orphan-running','2026-01-02'),
+        ('orphan-done','orphan-loop',8,'orphan-completed','2026-01-02'),
+        ('orphan-f','orphan-loop',9,'orphan-failed','2026-01-02'),
+        ('orphan-exact','orphan-loop',10,NULL,'2026-01-03T00:00:00Z'),
+        ('orphan-recent','orphan-loop',11,NULL,'2026-01-03T00:05:00Z'),
+        ('orphan-other','orphan-other-loop',1,NULL,'2026-01-02');
+        CREATE FUNCTION reject_orphan_recovery() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.id='orphan-a' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$;
+        CREATE CONSTRAINT TRIGGER reject_orphan_recovery AFTER UPDATE ON perpetual_loop_iterations DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_orphan_recovery();"#).unwrap();
+    assert!(matches!(recover_orphans(&config,"orphan-owner",&now,100),Err(Error::OutcomeUnknown)));
+    assert_eq!(probe.query("SELECT count(*)::text FROM perpetual_loop_iterations WHERE loop_id='orphan-loop' AND completed_at IS NOT NULL",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    probe.batch("DROP TRIGGER reject_orphan_recovery ON perpetual_loop_iterations; DROP FUNCTION reject_orphan_recovery();").unwrap();
+    let mut locked=db.connect();
+    locked.query("BEGIN",&[]).unwrap();
+    locked.query("SELECT id FROM perpetual_loop_iterations WHERE id='orphan-a' FOR UPDATE",&[]).unwrap();
+    assert_eq!(recover_orphans(&config,"orphan-owner",&now,2).unwrap(),2);
+    assert_eq!(recover_orphans(&config,"orphan-owner",&now,2).unwrap(),2);
+    assert_eq!(recover_orphans(&config,"orphan-owner",&now,100).unwrap(),0);
+    locked.query("ROLLBACK",&[]).unwrap();
+    assert_eq!(recover_orphans(&config,"orphan-owner",&now,2).unwrap(),1);
+    assert_eq!(recover_orphans(&config,"orphan-owner",&now,100).unwrap(),0);
+    assert_eq!(probe.query("SELECT output_state->>'error' FROM perpetual_loop_iterations WHERE id IN ('orphan-a','orphan-c','orphan-d','orphan-e') ORDER BY id",&[]).unwrap().rows,
+        vec![vec![Some("No task dispatched before server restart".into())],vec![Some("Task not found after restart".into())],vec![Some("Task not found after restart".into())],vec![Some("Task status: cancelled".into())]]);
+    assert_eq!(probe.query("SELECT state->>'preserved' FROM perpetual_loops WHERE id='orphan-loop'",&[]).unwrap().rows,vec![vec![Some("true".into())]]);
+    assert_eq!(probe.query("SELECT count(*)::text FROM perpetual_loop_iterations WHERE id IN ('orphan-p','orphan-r','orphan-done','orphan-f','orphan-exact','orphan-recent','orphan-other') AND completed_at IS NULL",&[]).unwrap().rows,vec![vec![Some("7".into())]]);
 }
