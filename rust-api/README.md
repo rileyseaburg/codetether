@@ -3644,3 +3644,18 @@ Review verdict parsing preserves explicit-label, line, and fallback precedence;
 Missing verdicts produce an empty string. Prompts, transcripts, and raw review
 results are not included in the signal. `review_owner` remains false, matching
 the original task-completion hook.
+
+`forgejo::pull_request` reads a PR from the configured repository and validates
+its number, state, branch, and 40- or 64-character Git object ID. The request is
+read-only and invokes authorization before contacting Forgejo.
+`forgejo::review_handoff::prepare` turns a completed code/fix task plus that
+snapshot into a review-task draft. It binds the parent, workspace, routing,
+repository, PR number, and head SHA, rejects unchanged fix heads, and excludes
+unrelated source metadata. Repository title/body are explicitly marked as
+untrusted evidence in the prompt. Temporal-owned and review-owner tasks remain
+under their existing orchestrator.
+
+This is handoff preparation, not task admission. Atomic deduplication by work
+key, tenant/workspace authorization, budget checks, queue insertion, additional
+review evidence, and review-owner orchestration still need to be connected
+before retiring Python's review-task creation path.
