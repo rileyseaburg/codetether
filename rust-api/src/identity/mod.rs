@@ -20,3 +20,5 @@ pub mod local_tokens;
 pub mod keycloak_revocation;
 
 pub mod keycloak_refresh;
+
+pub mod keycloak_code;

@@ -7605,3 +7605,27 @@ with fake provider responses, and rejected missing PKCE/state. Live Keycloak
 sign-in was not exercised in this change.
 
 Reference: [OAuth Security BCP, password grant](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.4).
+
+## Native authorization-code exchange foundation
+
+`identity::keycloak_code::exchange` exchanges an OIDC authorization code through
+the pinned Keycloak TLS gateway. It accepts the redirect URI and S256 challenge
+from a saved authorization transaction, verifies the supplied PKCE verifier,
+and sends the code, verifier, client credentials, and exact saved redirect URI
+as a form. This server-callback profile currently accepts HTTPS redirect URIs
+only. It does not follow redirects or retry uncertain exchanges.
+
+The verifier follows RFC 7636's 43–128-character unreserved alphabet. The S256
+implementation is tested against the RFC's independent example vector. Token
+responses share the bounded parser used by refresh and must also contain an
+ID token. The returned object contains unverified credentials, never a trusted
+identity. The caller still must atomically consume saved state, verify the ID
+token signature/issuer/audience/nonce, verify access-token authority, and create
+the durable session. Those enrollment steps and the callback route remain
+unfinished. Callback input must never supply the expected challenge or select
+a different redirect URI or provider destination.
+
+Tests exercise exact form encoding, invalid verifiers, challenge mismatch,
+redirect restrictions, missing ID tokens, and provider errors. Existing refresh
+transport tests also run against the shared parser. Reference:
+[PKCE, RFC 7636](https://www.rfc-editor.org/rfc/rfc7636.html).

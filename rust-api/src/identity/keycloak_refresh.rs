@@ -97,11 +97,18 @@ pub fn exchange(
         400..=499 => return Err(Error::Rejected(response.status)),
         _ => return Err(Error::OutcomeUnknown),
     }
-    if response.body.len() > 196608 {
+    parse_candidate(&response.body, started, Some(refresh))
+}
+pub(super) fn parse_candidate(
+    bytes: &[u8],
+    started: Instant,
+    previous: Option<&str>,
+) -> Result<Candidate, Error> {
+    if bytes.len() > 196608 {
         return Err(Error::InvalidResponse);
     }
     let Value::Object(value) =
-        json::parse(std::str::from_utf8(&response.body).map_err(|_| Error::InvalidResponse)?)
+        json::parse(std::str::from_utf8(bytes).map_err(|_| Error::InvalidResponse)?)
             .map_err(|_| Error::InvalidResponse)?
     else {
         return Err(Error::InvalidResponse);
@@ -115,7 +122,7 @@ pub fn exchange(
     }
     let access = field("access_token")?;
     let rotated = field("refresh_token")?;
-    if rotated == refresh
+    if previous == Some(rotated)
         || rotated == access
         || access.bytes().any(|b| b.is_ascii_whitespace())
         || rotated.bytes().any(|b| b.is_ascii_whitespace())
