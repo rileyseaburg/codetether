@@ -1764,3 +1764,14 @@ must identify a completed pipeline, YouTube video and Google campaign. Pending,
 partial, malformed or failed mutation responses are uncertain and are not retried.
 These adapters are not yet exposed through the playbook run endpoint: durable
 step records, live authorization and final run completion still need connecting.
+
+`postgres::playbook_execution::run` claims an admitted run once for its original
+actor. It rechecks that actor's current global administrator access before every
+action, commits a durable step attempt before adapter invocation, then commits
+the outcome. Migration 053 stores these step records. Revocation, ambiguous
+adapter results or failed step-completion persistence halt subsequent actions.
+Running/finished runs cannot be replayed through this entry point. Final results
+and completion audit records commit atomically; uncertain final commits leave the
+run ID available for reconciliation. Step output is bounded to 200,000 bytes.
+The injected executor still needs wiring to HTTP/snapshot adapters and the public
+run endpoint; no live marketing actions are enabled by this primitive alone.

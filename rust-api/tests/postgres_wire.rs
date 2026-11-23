@@ -9856,9 +9856,40 @@ fn exercise_playbook_admission<A:codetether_api::postgres::conversation_runtime:
     assert_eq!(conn.query("SELECT count(*)::text FROM autonomous_decisions WHERE id LIKE 'playbook-start:admission-%'",&[]).unwrap().rows[0][0].as_deref(),Some("3"));
     conn.batch("UPDATE marketing_playbook_daily_runs SET run_day=run_day-1 WHERE playbook='roas_recovery'").unwrap();
     assert_eq!(playbook_admission::admit(services(),&Identity("admin"),Request{id:"admission-next-day",playbook:"roas_recovery",trigger:&empty,now}),Ok(Admission::Admitted));
+    use codetether_api::{marketing::{Executor,Step,Failure},postgres::playbook_execution};
+    use std::sync::{Arc,atomic::{AtomicBool,Ordering}};
+    struct Live(Arc<AtomicBool>);
+    impl IdentityVerifier for Live{fn verify(&self)->Result<Object,AccessError>{Identity(if self.0.load(Ordering::SeqCst){"admin"}else{"viewer"}).verify()}}
+    struct Execute<'a>{db:&'a Database,calls:usize,revoke:Option<Arc<AtomicBool>>}
+    impl Executor for Execute<'_>{fn execute(&mut self,step:&Step)->Result<Value,Failure>{
+        self.calls+=1;
+        let mut conn=self.db.connect();
+        assert!(!conn.query("SELECT run_id FROM marketing_playbook_steps WHERE step_name=$1 AND status='started'",&[Some(step.name)]).unwrap().rows.is_empty());
+        if let Some(live)=&self.revoke{live.store(false,Ordering::SeqCst);}
+        Ok(Value::Null)
+    }}
+    let mut executor=Execute{db,calls:0,revoke:None};
+    let completed=playbook_execution::run(services(),&Identity("admin"),id,&mut executor).unwrap();
+    let Value::Object(completed)=completed else{panic!()};assert_eq!(completed["success"],Value::Bool(true));assert_eq!(executor.calls,4);
+    assert_eq!(playbook_execution::run(services(),&Identity("admin"),id,&mut executor),Err(Error::Conflict));assert_eq!(executor.calls,4);
+    let live=Arc::new(AtomicBool::new(true));let mut executor=Execute{db,calls:0,revoke:Some(live.clone())};
+    let second=rows.rows[1][0].as_deref().unwrap();
+    let halted=playbook_execution::run(services(),&Live(live),second,&mut executor).unwrap();
+    let Value::Object(halted)=halted else{panic!()};assert_eq!(halted["halted"],Value::Bool(true));assert_eq!(executor.calls,1);
+    assert_eq!(conn.query("SELECT status FROM marketing_playbook_runs WHERE id=$1",&[Some(second)]).unwrap().rows[0][0].as_deref(),Some("unknown"));
+    conn.batch("CREATE FUNCTION reject_step_finish() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test step commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_step_finish AFTER UPDATE ON marketing_playbook_steps DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_step_finish();").unwrap();
+    let third=rows.rows[2][0].as_deref().unwrap();let mut executor=Execute{db,calls:0,revoke:None};
+    let uncertain=playbook_execution::run(services(),&Identity("admin"),third,&mut executor).unwrap();
+    let Value::Object(uncertain)=uncertain else{panic!()};assert_eq!(uncertain["halted"],Value::Bool(true));assert_eq!(executor.calls,1);
+    assert_eq!(conn.query("SELECT status FROM marketing_playbook_steps WHERE run_id=$1",&[Some(third)]).unwrap().rows[0][0].as_deref(),Some("started"));
+    conn.batch("DROP TRIGGER reject_step_finish ON marketing_playbook_steps; DROP FUNCTION reject_step_finish();").unwrap();
     conn.batch("CREATE FUNCTION reject_playbook_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test playbook commit failure'; END $$; CREATE CONSTRAINT TRIGGER reject_playbook_commit AFTER INSERT ON autonomous_decisions DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_playbook_commit();").unwrap();
+    let mut executor=Execute{db,calls:0,revoke:None};
+    assert_eq!(playbook_execution::run(services(),&Identity("admin"),"admission-next-day",&mut executor),Err(Error::OutcomeUnknown));assert_eq!(executor.calls,4);
+    assert_eq!(conn.query("SELECT status FROM marketing_playbook_runs WHERE id='admission-next-day'",&[]).unwrap().rows[0][0].as_deref(),Some("running"));
+    assert_eq!(playbook_execution::run(services(),&Identity("admin"),"admission-next-day",&mut executor),Err(Error::Conflict));assert_eq!(executor.calls,4);
     assert_eq!(playbook_admission::admit(services(),&Identity("admin"),Request{id:"admission-uncertain",playbook:"creative_refresh",trigger:&empty,now}),Err(Error::OutcomeUnknown));
     assert!(conn.query("SELECT id FROM marketing_playbook_runs WHERE id='admission-uncertain'",&[]).unwrap().rows.is_empty());
     assert!(conn.query("SELECT playbook FROM marketing_playbook_daily_runs WHERE playbook='creative_refresh'",&[]).unwrap().rows.is_empty());
-    conn.batch("DROP TRIGGER reject_playbook_commit ON autonomous_decisions; DROP FUNCTION reject_playbook_commit(); DELETE FROM autonomous_decisions WHERE id LIKE 'playbook-start:admission-%'; DELETE FROM marketing_playbook_runs WHERE id LIKE 'admission-%'; DELETE FROM marketing_playbook_daily_runs;").unwrap();
+    conn.batch("DROP TRIGGER reject_playbook_commit ON autonomous_decisions; DROP FUNCTION reject_playbook_commit(); DELETE FROM autonomous_decisions WHERE id LIKE 'playbook-start:admission-%' OR id LIKE 'playbook-finish:admission-%'; DELETE FROM marketing_playbook_runs WHERE id LIKE 'admission-%'; DELETE FROM marketing_playbook_daily_runs;").unwrap();
 }
