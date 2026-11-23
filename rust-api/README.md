@@ -268,8 +268,16 @@ before the single PUT, and accepts only a successful response with `merged: true
 and a valid commit SHA. Rejections are distinguished from uncertain outcomes;
 there is no retry, redirect following, or fallback merge method. Callers must
 reserve a durable intent before using this transport.
-Provenance/authorization integration and durable merge outcome handling remain
-before the Python merge path can be removed.
+`postgres::github_merges` stores that intent with the exact head, method, commit
+message, and workspace/worker/model binding. Migration 114 permits only one
+intent per repository PR and one send capability after commit. Concurrent
+callers, changed operation keys, and old reservations cannot create a second
+attempt. Confirmed merge commits and explicit rejections are recorded separately
+from unknown outcomes; conflicting results cannot overwrite existing evidence.
+The reservation and completion operations perform no remote HTTP calls while
+holding database locks. Provenance/authorization integration, connecting the
+fence to the transport, and remote outcome reconciliation remain before the
+Python merge path can be removed.
 GitHub branch protection remains authoritative.
 
 ## Agent provenance verifier

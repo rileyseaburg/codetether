@@ -17002,3 +17002,62 @@ fn exercise_github_fix_success<A:codetether_api::postgres::conversation_runtime:
     assert_eq!(review.rows.len(),1);assert_eq!(review.rows[0][2].as_deref(),Some("42"));assert_eq!(review.rows[0][3].as_deref(),Some(head.as_str()));
     c.query("DELETE FROM task_runs WHERE id=$1",&[review.rows[0][1].as_deref()]).unwrap();c.query("DELETE FROM tasks WHERE id=$1",&[review.rows[0][0].as_deref()]).unwrap();c.query("DELETE FROM github_review_admissions WHERE parent_task_id=$1",&[Some(&admitted.task)]).unwrap();
 }
+
+#[test]
+#[ignore = "requires Docker PostgreSQL"]
+fn github_merge_intents_are_durable_and_single_attempt() {
+    use codetether_api::{github::{merge::Merge,merge_gates::Method},postgres::{github_merges::{reserve,finish,Admission,Outcome},github_inbox::Binding,usage,execution_claim::Error}};
+    fn intent(number:u64)->Merge<'static> { Merge{number,head:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",method:Method::Squash,title:"Fix",message:"Reviewed change"} }
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('github-tenant','github'); INSERT INTO workspaces(id,tenant_id,name,path) VALUES('github-workspace','github-tenant','GitHub','/github')").unwrap();
+    let binding=Binding{tenant:"github-tenant",installation:7,repository:"owner/repo",workspace:"github-workspace",worker:"safe-worker",model:"model"};
+    let mut checks=0;
+    assert!(matches!(reserve(&config,&binding,"denied",&intent(42),|_|{checks+=1;if checks==2 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM github_merge_intents",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.batch("CREATE FUNCTION reject_merge_reservation() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'test'; END $$; CREATE CONSTRAINT TRIGGER reject_merge_reservation AFTER INSERT ON github_merge_intents DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_merge_reservation();").unwrap();
+    assert!(matches!(reserve(&config,&binding,"uncertain",&intent(42),|_|Ok(())),Err(Error::OutcomeUnknown)));
+    assert_eq!(c.query("SELECT count(*)::text FROM github_merge_intents",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    c.batch("DROP TRIGGER reject_merge_reservation ON github_merge_intents; DROP FUNCTION reject_merge_reservation()").unwrap();
+    let attempts=std::thread::scope(|s| {
+        let a=s.spawn(||reserve(&config,&binding,"merge:task-1",&intent(42),|_|Ok(())).unwrap());
+        let b=s.spawn(||reserve(&config,&binding,"merge:task-1",&intent(42),|_|Ok(())).unwrap());
+        [a.join().unwrap(),b.join().unwrap()]
+    });
+    let mut sends=0;
+    for attempt in attempts {
+        match attempt {
+            Admission::Send(ticket)=>{sends+=1;finish(&config,&ticket,Outcome::Merged("b".repeat(40))).unwrap();finish(&config,&ticket,Outcome::Merged("b".repeat(40))).unwrap();assert!(matches!(finish(&config,&ticket,Outcome::Merged("c".repeat(40))),Err(Error::Conflict)));},
+            Admission::Existing(state)=>assert_eq!(state,"reserved"),
+        }
+    }
+    assert_eq!(sends,1);
+    assert!(matches!(reserve(&config,&binding,"merge:task-1",&intent(42),|_|Ok(())).unwrap(),Admission::Existing(s) if s=="merged"));
+    for modified in [Merge{head:"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",..intent(42)},Merge{method:Method::Rebase,..intent(42)},Merge{title:"Changed",..intent(42)},Merge{message:"Changed",..intent(42)},intent(43)] {
+        assert!(matches!(reserve(&config,&binding,"merge:task-1",&modified,|_|Ok(())),Err(Error::Conflict)));
+    }
+    assert!(matches!(reserve(&config,&binding,"other-key",&intent(42),|_|Ok(())),Err(Error::Conflict)));
+    assert!(matches!(reserve(&config,&Binding{worker:"other",..binding},"merge:task-1",&intent(42),|_|Ok(())),Err(Error::Conflict)));
+    assert!(matches!(reserve(&config,&Binding{tenant:"other",..binding},"merge:task-1",&intent(42),|_|Ok(())),Err(Error::Forbidden)));
+    assert!(matches!(reserve(&config,&binding,"merge:task-1",&intent(42),|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    for (key,number,outcome,expected) in [("lost",43,Outcome::Unknown,"unknown"),("rejected",44,Outcome::Rejected(409),"rejected")] {
+        let Admission::Send(ticket)=reserve(&config,&binding,key,&intent(number),|_|Ok(())).unwrap() else {panic!("new")};
+        finish(&config,&ticket,outcome).unwrap();
+        assert!(matches!(reserve(&config,&binding,key,&intent(number),|_|Ok(())).unwrap(),Admission::Existing(s) if s==expected));
+        assert!(matches!(reserve(&config,&binding,"alternate-key",&intent(number),|_|Ok(())),Err(Error::Conflict)));
+        assert!(matches!(finish(&config,&ticket,Outcome::Merged("d".repeat(40))),Err(Error::Conflict)));
+    }
+    let Admission::Send(_lost)=reserve(&config,&binding,"crashed",&intent(45),|_|Ok(())).unwrap() else {panic!("new")};
+    c.batch("UPDATE github_merge_intents SET created_at=NOW()-INTERVAL '30 days',updated_at=NOW()-INTERVAL '30 days' WHERE operation='crashed'").unwrap();
+    assert!(matches!(reserve(&config,&binding,"crashed",&intent(45),|_|Ok(())).unwrap(),Admission::Existing(s) if s=="reserved"));
+    // Competing workflow keys cannot both receive permission for a new PR.
+    let competing=std::thread::scope(|s| {
+        let a=s.spawn(||reserve(&config,&binding,"race-a",&intent(46),|_|Ok(())));
+        let b=s.spawn(||reserve(&config,&binding,"race-b",&intent(46),|_|Ok(())));
+        [a.join().unwrap(),b.join().unwrap()]
+    });
+    assert_eq!(competing.iter().filter(|r|matches!(r,Ok(Admission::Send(_)))).count(),1);
+    assert_eq!(competing.iter().filter(|r|matches!(r,Err(Error::Conflict))).count(),1);
+}
