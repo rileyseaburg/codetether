@@ -4491,6 +4491,7 @@ fn exercise_loop_http(db: &Database, address: std::net::SocketAddr) {
     assert_eq!(client.get_json(&format!("{history}?limit=2")).unwrap().status,413);
     assert_eq!(client.get_json(&format!("{history}?limit=1")).unwrap().status,200);
     exercise_loop_crud(db,address);
+    exercise_decision_history(db,address);
 
 }
 
@@ -4544,4 +4545,37 @@ fn exercise_loop_crud(db: &Database,address:std::net::SocketAddr) {
     assert_eq!(delete("/v1/proactive/loops/control-foreign").status,404);
     let shared=client.post_json(path,br#"{"persona_slug":"create-loop-shared","workspace_id":"w1"}"#).unwrap();
     assert_eq!(shared.status,201);
+}
+
+fn exercise_decision_history(db:&Database,address:std::net::SocketAddr) {
+    use codetether_api::{http::client::LocalClient,json::{self,Value}};
+    let client=LocalClient::new(address,Duration::from_secs(5)).unwrap().with_bearer("synthetic-test-credential").unwrap();
+    let anonymous=LocalClient::new(address,Duration::from_secs(5)).unwrap();
+    let path="/v1/proactive/decisions";
+    assert_eq!(anonymous.get_json(path).unwrap().status,401);
+    assert_eq!(client.post_json(path,b"{}").unwrap().status,405);
+    let mut probe=db.connect();
+    probe.batch("INSERT INTO autonomous_decisions(id,tenant_id,source,decision_type,outcome,created_at) VALUES ('audit-query-a-foreign','t2','perpetual_loop','query-test','success','2099-01-01'),('audit-query-b','t1','perpetual_loop','query-test','success','2099-01-01'),('audit-query-c','t1','perpetual_loop','query-test','pending','2099-01-01');").unwrap();
+    let base="/v1/proactive/decisions?source=perpetual%5Floop&decision_type=query-test";
+    let ids=|url:&str| {
+        let response=client.get_json(url).unwrap();
+        assert_eq!(response.status,200);
+        let Value::Array(rows)=json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap() else {panic!("array");};
+        rows.into_iter().map(|row| {
+            let Value::Object(row)=row else {panic!("row");};
+            let Value::String(id)=&row["id"] else {panic!("id");};
+            id.clone()
+        }).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(base),vec!["audit-query-b","audit-query-c"]);
+    assert_eq!(ids(&format!("{base}&limit=1")),vec!["audit-query-b"]);
+    assert_eq!(ids(&format!("{base}&limit=1&offset=1")),vec!["audit-query-c"]);
+    assert_eq!(ids(&format!("{base}&outcome=pending")),vec!["audit-query-c"]);
+    assert!(ids("/v1/proactive/decisions?decision_type=%27%20OR%201%3D1").is_empty());
+    for query in ["limit=0","limit=201","offset=-1","limit=1&limit=2","tenant_id=t2","source=%00"] {
+        assert_eq!(client.get_json(&format!("{path}?{query}")).unwrap().status,422);
+    }
+    probe.batch("UPDATE autonomous_decisions SET decision_data=jsonb_build_object('payload',repeat('x',600000)) WHERE id IN ('audit-query-b','audit-query-c');").unwrap();
+    assert_eq!(client.get_json(base).unwrap().status,413);
+    assert_eq!(client.get_json(&format!("{base}&limit=1")).unwrap().status,200);
 }

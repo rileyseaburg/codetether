@@ -398,3 +398,17 @@ both return 404. A confirmed deletion returns 204. Neither creation nor deletion
 starts or stops the workspace's polling service itself; runtime startup owns
 that service. These routes complete the shared runtime's loop CRUD surface,
 while standalone authenticated startup and Python retirement remain unfinished.
+
+### Audit history API
+
+GET /v1/proactive/decisions requires decisions:read and lists only records
+belonging to the verified tenant. It supports source, decision_type, and outcome
+filters, plus limit (1–200, default 50) and nonnegative offset. Results sort by
+created_at descending with an ID tie-breaker, and retain the recorded context,
+task reference, outcome, and costs.
+
+Queries bind filter values as data. Unknown or repeated parameters and invalid
+bounds are rejected. The route is read-only and sends no-store responses.
+Combined pages larger than one MiB return 413, allowing a smaller page request
+without silently omitting records. This route is connected to the shared Rust
+runtime; it does not activate the standalone executable's application routes.
