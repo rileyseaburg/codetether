@@ -914,5 +914,16 @@ attempts immediate group shutdown. The supervisor must exclusively own child
 reaping and use default SIGCHLD handling; other policies are rejected. This
 module currently supports x86_64/aarch64 Linux Job hosts. Process groups do not
 contain descendants that deliberately escape their session; Job/container
-isolation remains responsible for that boundary. Full supervisor integration,
-private worker logs, and supervisor signal handling remain outstanding.
+isolation remains responsible for that boundary. Full supervisor integration
+and private worker logs remain outstanding.
+
+The native `SignalMonitor` requires launching the supervisor through
+`/usr/bin/env --default-signal=INT,TERM,CHLD --block-signal=INT,TERM`.
+It checks the signal mask, observes pending TERM/INT through Linux procfs,
+and sets the shared cancellation flag used by waits/audits. This avoids unsafe
+signal handlers and third-party Rust libraries. Worker launch restores default,
+unblocked INT/TERM/CHLD before creating its session. Shutdown can forward either
+INT or TERM before KILL; the supervisor can preserve exit codes 130/143.
+If both signals are already pending at observation, TERM takes precedence.
+Real-process tests exercise each signal and confirm the worker is reaped.
+This launcher/monitor has not yet replaced the Python supervisor entrypoint.

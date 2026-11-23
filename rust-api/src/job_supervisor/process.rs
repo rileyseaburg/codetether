@@ -40,7 +40,9 @@ impl OwnedWorker {
         // This child inherits our existing process group, so it is not a group
         // leader. setsid therefore execs without forking. Verify the resulting
         // PID/session/parent before accepting ownership.
-        let mut child = Command::new("/usr/bin/setsid")
+        let mut child = Command::new("/usr/bin/env")
+            .arg("--default-signal=INT,TERM,CHLD")
+            .arg("/usr/bin/setsid")
             .arg("--")
             .arg(executable)
             .args(arguments)
@@ -131,7 +133,14 @@ impl OwnedWorker {
     /// Give every descendant the full five-second grace period, even if the
     /// session leader exits earlier, then kill the group before reaping it.
     pub fn shutdown(&mut self) -> Result<ExitStatus, &'static str> {
-        let _ = self.signal_group("TERM");
+        self.shutdown_with(super::signals::Signal::Terminate)
+    }
+
+    pub fn shutdown_with(
+        &mut self,
+        signal: super::signals::Signal,
+    ) -> Result<ExitStatus, &'static str> {
+        let _ = self.signal_group(signal.name());
         thread::sleep(Duration::from_secs(5));
         self.signal_group("KILL")?;
         self.reap(Instant::now() + Duration::from_secs(2))

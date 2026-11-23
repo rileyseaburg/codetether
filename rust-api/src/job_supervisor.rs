@@ -16,6 +16,9 @@ pub mod polling;
 #[cfg(target_os = "linux")]
 pub mod process;
 
+#[cfg(target_os = "linux")]
+pub mod signals;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskStatus {
     Pending,
