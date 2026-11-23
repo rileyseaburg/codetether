@@ -6,7 +6,7 @@ budget policies, alerts, and optimization recommendations.
 """
 
 import logging
-from datetime import date, datetime, timezone
+from datetime import datetime
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -237,28 +237,3 @@ async def check_budget(
     tenant_id = _get_tenant_id(user)
     allowed, reason = await finops.enforce_budget(tenant_id)
     return EnforceBudgetResponse(allowed=allowed, reason=reason)
-
-
-# ========================================
-# Admin: Snapshot Builder
-# ========================================
-
-
-@router.post('/snapshots/build')
-async def build_snapshots(
-    snapshot_date: Optional[str] = Query(None, description='Date as YYYY-MM-DD (default: yesterday)'),
-    user: UserSession = Depends(require_auth),
-    finops: FinOpsService = Depends(get_finops_service),
-):
-    """Build daily cost snapshots (admin/cron operation)."""
-    tenant_id = _get_tenant_id(user)
-
-    d = None
-    if snapshot_date:
-        try:
-            d = date.fromisoformat(snapshot_date)
-        except ValueError:
-            raise HTTPException(status_code=400, detail='Invalid date format, use YYYY-MM-DD')
-
-    count = await finops.build_daily_snapshots(tenant_id=tenant_id, snapshot_date=d)
-    return {'status': 'ok', 'snapshots_created': count}

@@ -360,31 +360,6 @@ async def test_list_budget_policies():
 
 
 # =========================================================================
-# Async Tests: Daily Snapshots
-# =========================================================================
-
-
-@pytest.mark.asyncio
-async def test_build_snapshots_single_tenant():
-    """Should build snapshots for a single tenant."""
-    async with _mock_pool() as (pool, conn):
-        conn.fetchval.return_value = 3  # 3 model snapshots created
-        with patch('a2a_server.finops.get_pool', return_value=pool):
-            svc = FinOpsService()
-            count = await svc.build_daily_snapshots(tenant_id='tenant-1')
-            assert count == 3
-
-
-@pytest.mark.asyncio
-async def test_build_snapshots_no_pool():
-    """Should return 0 when DB pool unavailable."""
-    with patch('a2a_server.finops.get_pool', return_value=None):
-        svc = FinOpsService()
-        count = await svc.build_daily_snapshots()
-        assert count == 0
-
-
-# =========================================================================
 # Unit Tests: Singleton
 # =========================================================================
 

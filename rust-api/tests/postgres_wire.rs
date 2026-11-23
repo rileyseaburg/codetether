@@ -8271,8 +8271,14 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
         ]
     );
     connection.batch("UPDATE model_pricing SET output_cost_per_m=0 WHERE provider='anthropic' AND model='claude-opus-4-6'; DELETE FROM cost_recommendations WHERE tenant_id='t1'").unwrap();
-    let zero_price=runtime.handle(&generate,now).unwrap();assert_eq!(zero_price.status,200);
-    let Value::Object(zero_price)=json::parse(std::str::from_utf8(&zero_price.body).unwrap()).unwrap() else {panic!()};assert_eq!(zero_price["generated_count"],Value::from(2_u64));
+    let zero_price = runtime.handle(&generate, now).unwrap();
+    assert_eq!(zero_price.status, 200);
+    let Value::Object(zero_price) =
+        json::parse(std::str::from_utf8(&zero_price.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(zero_price["generated_count"], Value::from(2_u64));
     connection.batch("UPDATE model_pricing SET output_cost_per_m=75 WHERE provider='anthropic' AND model='claude-opus-4-6'").unwrap();
     // Fail one class of insertion and ensure the other classes do not partially commit.
     connection.batch("DELETE FROM cost_recommendations WHERE tenant_id='t1'; ALTER TABLE cost_recommendations ADD CONSTRAINT reject_prompt_test CHECK(recommendation_type!='prompt_reduction')").unwrap();
@@ -8290,4 +8296,49 @@ fn exercise_finops_costs<A: codetether_api::postgres::conversation_runtime::Auth
     assert_eq!(runtime.handle(&generate, now).unwrap().status, 422);
     generate.headers.clear();
     assert_eq!(runtime.handle(&generate, now).unwrap().status, 401);
+    connection.query("INSERT INTO token_usage(tenant_id,provider,model,input_tokens,output_tokens,reasoning_tokens,cost_micro_cents,base_cost_micro_cents,created_at) VALUES ('t1','snapshot-test','model',10,1,1,100,80,(date_trunc('day',$1::timestamptz AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')-INTERVAL '1 day'),('t1','snapshot-test','model',20,2,3,200,170,(date_trunc('day',$1::timestamptz AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')-INTERVAL '1 second'),('t1','snapshot-test','excluded',100,100,100,9999,9999,date_trunc('day',$1::timestamptz AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'),('t2','snapshot-test','model',100,100,100,9999,9999,$1::timestamptz-INTERVAL '1 day')",&[Some(&now.isoformat())]).unwrap();
+    let mut snapshot = request("/v1/finops/snapshots/build");
+    snapshot.method = "POST".into();
+    for _ in 0..2 {
+        let response = runtime.handle(&snapshot, now).unwrap();
+        assert_eq!(
+            response.status,
+            200,
+            "{}",
+            String::from_utf8_lossy(&response.body)
+        );
+        let Value::Object(response) =
+            json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(response["snapshots_created"], Value::from(1_u64));
+    }
+    let saved=connection.query("SELECT request_count::text,total_input_tokens::text,total_output_tokens::text,total_reasoning_tokens::text,total_cost_micro_cents::text,total_base_cost_micro_cents::text,avg_tokens_per_request::text FROM daily_cost_snapshots WHERE provider='snapshot-test'",&[]).unwrap();
+    assert_eq!(
+        saved.rows,
+        vec![vec![
+            Some("2".into()),
+            Some("30".into()),
+            Some("3".into()),
+            Some("4".into()),
+            Some("300".into()),
+            Some("250".into()),
+            Some("18.50".into())
+        ]]
+    );
+    snapshot.target = "/v1/finops/snapshots/build?snapshot_date=2025-02-29".into();
+    assert_eq!(runtime.handle(&snapshot, now).unwrap().status, 422);
+    snapshot.target = "/v1/finops/snapshots/build?snapshot_date=2000-01-01".into();
+    let response = runtime.handle(&snapshot, now).unwrap();
+    assert_eq!(response.status, 200);
+    let Value::Object(response) =
+        json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(response["snapshots_created"], Value::from(0_u64));
+    snapshot.headers.clear();
+    assert_eq!(runtime.handle(&snapshot, now).unwrap().status, 401);
+    connection.batch("DELETE FROM token_usage WHERE provider='snapshot-test'; DELETE FROM daily_cost_snapshots WHERE provider='snapshot-test'").unwrap();
 }

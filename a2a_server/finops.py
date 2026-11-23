@@ -648,53 +648,6 @@ class FinOpsService:
             return []
 
     # =========================================================================
-    # Daily Snapshot Builder
-    # =========================================================================
-
-    async def build_daily_snapshots(
-        self,
-        tenant_id: Optional[str] = None,
-        snapshot_date: Optional[date] = None,
-    ) -> int:
-        """
-        Build daily cost snapshots for one or all tenants.
-
-        Should be called daily (e.g., by cron) for yesterday's data.
-        """
-        pool = await get_pool()
-        if not pool:
-            return 0
-
-        if snapshot_date is None:
-            snapshot_date = date.today() - timedelta(days=1)
-
-        try:
-            async with pool.acquire() as conn:
-                if tenant_id:
-                    count = await conn.fetchval(
-                        'SELECT build_daily_snapshot($1, $2)',
-                        tenant_id, snapshot_date,
-                    )
-                    return count or 0
-                else:
-                    # Build for all active tenants
-                    tenants = await conn.fetch(
-                        "SELECT id FROM tenants WHERE finops_enabled = TRUE"
-                    )
-                    total = 0
-                    for t in tenants:
-                        count = await conn.fetchval(
-                            'SELECT build_daily_snapshot($1, $2)',
-                            t['id'], snapshot_date,
-                        )
-                        total += count or 0
-                    return total
-
-        except Exception as e:
-            logger.error(f'Snapshot build error: {e}')
-            return 0
-
-    # =========================================================================
     # Internal Helpers
     # =========================================================================
 

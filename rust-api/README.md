@@ -1074,3 +1074,13 @@ arithmetic. Analysis and inserts share one statement snapshot and transaction,
 so an insert failure cannot leave a partially generated set. Repeated calls
 create new recommendations, matching the previous behavior. These are heuristic
 estimates; generation does not change model assignments or spending controls.
+
+`POST /v1/finops/snapshots/build` now builds daily cost snapshots through the
+native API. It requires verified tenant identity and `billing:write`; callers
+cannot choose another tenant. `snapshot_date` accepts `YYYY-MM-DD` and defaults
+to yesterday in UTC. The existing `build_daily_snapshot` database function
+aggregates costs, token categories, averages, and maxima, upserts each model's
+snapshot, and records the tenant's build time in one transaction. Rebuilding a
+date updates existing rows. Invalid dates return 422; storage failures return
+503 rather than a misleading zero count. The Python endpoint and helper have
+been removed. Snapshot scheduling remains the caller's responsibility.
