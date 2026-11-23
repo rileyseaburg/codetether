@@ -129,7 +129,11 @@ fn handle_route(
     };
     let input = match build_input(
         &user,
-        "proactive:read",
+        match request.method.as_str() {
+            "GET" => "proactive:read",
+            "DELETE" => "proactive:delete",
+            _ => "proactive:write",
+        },
         &Object::from([
             ("tenant_id".into(), Value::String(tenant.clone())),
             ("type".into(), Value::String("agent_rule".into())),
@@ -144,9 +148,22 @@ fn handle_route(
         Ok(false) => return failure(403, "forbidden"),
         Err(_) => return failure(503, "policy_unavailable"),
     }
+    if matches!(request.method.as_str(), "PUT" | "DELETE")
+        && let Route::Detail(id) = &route
+    {
+        return super::rule_mutation::handle(request, &user, services, id);
+    }
     if request.method != "GET" {
         let mut response = failure(405, "method_not_allowed");
-        response.headers.push(("Allow".into(), "GET".into()));
+        response.headers.push((
+            "Allow".into(),
+            if matches!(route, Route::Detail(_)) {
+                "GET, PUT, DELETE"
+            } else {
+                "GET"
+            }
+            .into(),
+        ));
         return response;
     }
     let filter = match Filter::parse(request, &route) {

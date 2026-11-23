@@ -367,3 +367,5 @@ pub mod health_rules;
 pub mod health_rule_worker;
 
 pub mod rule_http;
+
+mod rule_mutation;

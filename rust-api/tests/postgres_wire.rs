@@ -4502,6 +4502,7 @@ fn exercise_loop_http(db: &Database, address: std::net::SocketAddr) {
     exercise_proactive_status(db,address);
     exercise_health_crud(db,address);
     exercise_rule_reads(db,address);
+    exercise_rule_mutations(db,address);
 
 }
 
@@ -5206,4 +5207,56 @@ fn exercise_rule_reads(db:&Database,address:std::net::SocketAddr){
     assert_eq!(client.get_json(&format!("{path}?trigger_type=cron&enabled=false&limit=1")).unwrap().status,200);
     assert_eq!(client.get_json(&runs).unwrap().status,413);
     assert_eq!(client.get_json(&format!("{runs}&limit=1")).unwrap().status,200);
+}
+
+fn exercise_rule_mutations(db:&Database,address:std::net::SocketAddr){
+    use codetether_api::{http::client::{LocalClient,read_response},json::{self,Value}};
+    use std::io::{Write,BufReader};
+    let client=LocalClient::new(address,Duration::from_secs(5)).unwrap().with_bearer("synthetic-test-credential").unwrap();
+    let send=|method:&str,path:&str,body:&str|{
+        let mut stream=std::net::TcpStream::connect(address).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        write!(stream,"{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer synthetic-test-credential\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len()).unwrap();
+        read_response(&mut BufReader::new(stream)).unwrap()
+    };
+    let mut probe=db.connect();
+    probe.batch(r#"INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_count,last_triggered_at,next_run_at) VALUES
+        ('edit-rule','t1','Before','cron',7,'2026-01-01','2026-01-02'),
+        ('edit-foreign','t2','Foreign','event',0,NULL,NULL),
+        ('edit-threshold','t1','Threshold','threshold',0,NULL,NULL);
+        INSERT INTO health_checks(id,tenant_id,name,check_type) VALUES ('edit-check','t1','Own','task_queue'),('edit-check-foreign','t2','Foreign','task_queue');
+        INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('edit-task','t1','Keep','Keep','pending');
+        INSERT INTO agent_rule_runs(id,rule_id,tenant_id,task_id,status) VALUES ('edit-run','edit-rule','t1','edit-task','task_created');
+        INSERT INTO autonomous_decisions(id,tenant_id,source,decision_type,task_id) VALUES ('edit-decision','t1','rule_engine','trigger_rule','edit-task');"#).unwrap();
+    let path="/v1/proactive/rules/edit-rule";
+    for body in [r#"{}"#,r#"{"enabled":"false"}"#,r#"{"cooldown_seconds":-1}"#,r#"{"trigger_count":0}"#,r#"{"tenant_id":"t2"}"#,r#"{"name":""}"#,r#"{"trigger_type":"event"}"#,r#"{"action":null}"#]{
+        assert_eq!(send("PUT",path,body).status,422,"{body}");
+    }
+    assert_eq!(send("PUT",path,r#"{"action":{"prompt":"No workspace"}}"#).status,422);
+    assert_eq!(send("PUT",path,r#"{"action":{"codebase_id":"w2","prompt":"Foreign"}}"#).status,403);
+    assert_eq!(send("PUT","/v1/proactive/rules/edit-foreign",r#"{"name":"Bad"}"#).status,404);
+    assert_eq!(send("DELETE","/v1/proactive/rules/edit-foreign","").status,404);
+    assert_eq!(send("PUT","/v1/proactive/rules/edit-threshold",r#"{"trigger_config":{"health_check_id":"edit-check-foreign"}}"#).status,403);
+    assert_eq!(send("PUT","/v1/proactive/rules/edit-threshold",r#"{"trigger_config":{"health_check_id":"edit-check","condition":"status != 'healthy'"}}"#).status,200);
+    let updated=send("PUT",path,r#"{"name":"After","description":"Edited","enabled":false,"cooldown_seconds":60,"trigger_config":{"cron_expression":"*/10 * * * *"},"action":{"codebase_id":"w1","prompt":"Authorized"}}"#);
+    assert_eq!(updated.status,200);
+    let Value::Object(updated)=json::parse(std::str::from_utf8(&updated.body).unwrap()).unwrap() else{panic!("rule");};
+    assert_eq!(updated["enabled"],Value::Bool(false));
+    assert_eq!(updated["trigger_count"],7_i64.into());
+    assert_eq!(probe.query("SELECT (last_triggered_at='2026-01-01'::timestamptz)::text,(next_run_at='2026-01-02'::timestamptz)::text FROM agent_rules WHERE id='edit-rule'",&[]).unwrap().rows,vec![vec![Some("true".into()),Some("true".into())]]);
+    probe.batch("CREATE FUNCTION reject_rule_edit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF OLD.id='edit-rule' THEN RAISE EXCEPTION 'test'; END IF; RETURN OLD; END $$; CREATE CONSTRAINT TRIGGER reject_rule_edit AFTER UPDATE OR DELETE ON agent_rules DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_rule_edit();").unwrap();
+    let failed=send("PUT",path,r#"{"name":"Lost"}"#);
+    assert_eq!(failed.status,503);
+    let Value::Object(failed)=json::parse(std::str::from_utf8(&failed.body).unwrap()).unwrap() else{panic!("error");};
+    assert_eq!(failed["rule_id"],Value::String("edit-rule".into()));
+    assert_eq!(send("DELETE",path,"").status,503);
+    assert_eq!(probe.query("SELECT name FROM agent_rules WHERE id='edit-rule'",&[]).unwrap().rows,vec![vec![Some("After".into())]]);
+    assert_eq!(probe.query("SELECT count(*)::text FROM agent_rule_runs WHERE id='edit-run'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    probe.batch("DROP TRIGGER reject_rule_edit ON agent_rules; DROP FUNCTION reject_rule_edit();").unwrap();
+    assert_eq!(send("DELETE",path,"").status,204);
+    assert_eq!(send("DELETE",path,"").status,404);
+    assert_eq!(client.get_json(path).unwrap().status,404);
+    assert_eq!(probe.query("SELECT count(*)::text FROM agent_rule_runs WHERE id='edit-run'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(probe.query("SELECT status FROM tasks WHERE id='edit-task'",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
+    assert_eq!(probe.query("SELECT count(*)::text FROM autonomous_decisions WHERE id='edit-decision'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
 }

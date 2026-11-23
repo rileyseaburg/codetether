@@ -15,6 +15,32 @@ check and Forgejo inbox paths remain; all 41 affected worker-claim, Forgejo
 webhook, and delivery-retry tests pass. This is dead-code retirement, not a claim
 that those production services have cut over to Rust.
 
+## Rule editing and deletion (2026-11-23)
+
+The shared runtime supports PUT and DELETE /v1/proactive/rules/{id}.
+OPA proactive:write/proactive:delete checks precede tenant-scoped row locking.
+Edits cover name, description, enabled, cooldown_seconds, trigger_config, and
+action. Unknown fields, explicit nulls, empty edits, wrong types, and invalid
+integer bounds are rejected. Rule type, identity, counters, and prior run data
+are not editable through this endpoint.
+
+Changing an action requires an explicit codebase_id, tasks:write permission,
+and authorized workspace access; durable tenant/path ownership is checked
+again inside the transaction. Changing a threshold target requires an owned
+health check. The dispatcher still validates conditions and action semantics
+when executing. As in the Python update endpoint, cron configuration edits
+preserve next_run_at; native cron validation/recalculation remains unfinished.
+
+Updates serialize with rule dispatch and preserve counters/timestamps except
+updated_at. Deletion cascades the rule's run rows but preserves dispatched tasks
+and autonomous decision records. Success follows confirmed commit; uncertain
+commit responses retain the rule ID for inspection.
+
+PostgreSQL HTTP coverage checks validation, foreign rule/workspace/health-check
+rejection, preserved execution state, deferred update/delete commit failures,
+cascade behavior, and retained tasks/audits. Rule creation and the standalone
+application cutover remain pending.
+
 ## Rule inspection HTTP API (2026-11-23)
 
 The shared Rust runtime now serves GET /v1/proactive/rules,
@@ -30,8 +56,8 @@ parameters are rejected. Foreign and missing IDs both return 404.
 
 PostgreSQL HTTP coverage checks authentication, scoped detail/list/history
 reads, mismatched parent/child tenants, filtering, pagination, input rejection,
-and aggregate response limits. These routes currently support reads only;
-rule creation, updates, deletion, and cron scheduling are still pending.
+and aggregate response limits. Rule creation and cron scheduling are still pending; updates and deletion are
+covered by the mutation routes above.
 The running Python routes remain until standalone application cutover.
 
 ## Owned health/rule scheduler (2026-11-23)
