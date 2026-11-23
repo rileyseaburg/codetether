@@ -2799,7 +2799,7 @@ fn exercise_conversation_runtime(
     db.connect().batch("INSERT INTO ralph_runs(id,tenant_id,prd,status) VALUES ('mcp-ralph%25?x','t1','{}','pending'),('mcp-ralph-private','t2','{}','failed')").unwrap();
     let listed=mcp("tools/list",None,"{}",true,false);assert_eq!(listed.status,200);
     let listed=String::from_utf8(listed.body).unwrap();
-    for name in ["ralph_get_run","ralph_list_runs","ralph_cancel_run","prd_chat","prd_list_sessions","list_models","list_codebases","get_codebase","get_task"]{assert!(listed.contains(name));}
+    for name in ["ralph_get_run","ralph_list_runs","ralph_cancel_run","prd_chat","prd_list_sessions","list_models","list_codebases","get_codebase","create_codebase","get_task"]{assert!(listed.contains(name));}
     let own=mcp("tools/call",Some("ralph_get_run"),r#"{"run_id":"mcp-ralph%25?x"}"#,true,false);
     assert_eq!(own.status,200);let own=String::from_utf8(own.body).unwrap();assert!(own.contains("mcp-ralph%25?x"));assert!(own.contains("\"isError\":false"));
     let foreign=mcp("tools/call",Some("ralph_get_run"),r#"{"run_id":"mcp-ralph-private"}"#,true,false);
@@ -2878,6 +2878,26 @@ fn exercise_conversation_runtime(
     assert_eq!(mcp("tools/call",Some("get_codebase"),r#"{"codebase_id":"a/b"}"#,true,false).status,400);
     assert_eq!(mcp("tools/call",Some("list_codebases"),"{}",false,false).status,401);
     db.connect().batch("DELETE FROM workspaces WHERE id IN ('mcp-space-a','list','mcp-space-private')").unwrap();
+    let mut registration=db.connect();
+    registration.batch("INSERT INTO workers(worker_id,name,tenant_id,status,last_seen) VALUES ('mcp-register','MCP register','t1','active','2026-01-03'),('mcp-register-foreign','Foreign register','t2','active','2026-01-03'),('mcp-register-stale','Stale register','t1','active','2025-01-03')").unwrap();
+    let registration_args=r#"{"name":"MCP registration","path":"/mcp/register","description":"Register remotely","worker_id":"mcp-register"}"#;
+    assert_eq!(mcp("tools/call",Some("create_codebase"),registration_args,false,false).status,401);
+    assert_eq!(mcp("tools/call",Some("create_codebase"),r#"{"name":"Foreign","path":"/private","worker_id":"mcp-register-foreign"}"#,true,false).status,403);
+    assert_eq!(mcp("tools/call",Some("create_codebase"),r#"{"name":"Stale","path":"/stale","worker_id":"mcp-register-stale"}"#,true,false).status,403);
+    assert_eq!(mcp("tools/call",Some("create_codebase"),r#"{"name":"Forged","path":"/forged","tenant_id":"t2"}"#,true,false).status,400);
+    assert_eq!(mcp("tools/call",Some("create_codebase"),r#"{"name":"Missing path"}"#,true,false).status,400);
+    let registered=mcp("tools/call",Some("create_codebase"),registration_args,true,false);assert_eq!(registered.status,200);
+    let codetether_api::json::Value::Object(registered)=codetether_api::json::parse(std::str::from_utf8(&registered.body).unwrap()).unwrap() else{panic!("MCP response")};
+    let codetether_api::json::Value::Object(result)=&registered["result"] else{panic!("MCP result")};assert_eq!(result["isError"],codetether_api::json::Value::Bool(false));
+    let codetether_api::json::Value::Object(created)=&result["structuredContent"] else{panic!("workspace")};assert_eq!(created["pending"],codetether_api::json::Value::Bool(true));
+    let codetether_api::json::Value::String(workspace)=&created["workspace_id"] else{panic!("workspace ID")};let codetether_api::json::Value::String(task)=&created["task_id"] else{panic!("task ID")};
+    assert_eq!(registration.query("SELECT tenant_id,worker_id,status,description FROM workspaces WHERE id=$1",&[Some(workspace)]).unwrap().rows,vec![vec![Some("t1".into()),Some("mcp-register".into()),Some("pending_registration".into()),Some("Register remotely".into())]]);
+    assert_eq!(registration.query("SELECT workspace_id,agent_type,metadata->>'target_worker_id' FROM tasks WHERE id=$1",&[Some(task)]).unwrap().rows,vec![vec![Some(workspace.clone()),Some("register_workspace".into()),Some("mcp-register".into())]]);
+    registration.batch("CREATE FUNCTION reject_mcp_registration() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.title='Register workspace: MCP rollback' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_mcp_registration AFTER INSERT ON tasks DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_mcp_registration();").unwrap();
+    let failed=mcp("tools/call",Some("create_codebase"),r#"{"name":"MCP rollback","path":"/mcp/rollback","worker_id":"mcp-register"}"#,true,false);assert_eq!(failed.status,200);
+    let failed=String::from_utf8(failed.body).unwrap();for expected in ["registration_outcome_unknown","workspace_id","task_id","\"isError\":true"]{assert!(failed.contains(expected),"{failed}");}
+    assert_eq!(registration.query("SELECT count(*)::text FROM workspaces WHERE name='MCP rollback'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    registration.batch("DROP TRIGGER reject_mcp_registration ON tasks; DROP FUNCTION reject_mcp_registration(); DELETE FROM tasks WHERE workspace_id IN (SELECT id FROM workspaces WHERE worker_id='mcp-register'); DELETE FROM workspaces WHERE worker_id='mcp-register'; DELETE FROM workers WHERE worker_id IN ('mcp-register','mcp-register-foreign','mcp-register-stale')").unwrap();
     exercise_loop_http(db,address);
     db.connect().batch("INSERT INTO workers(worker_id,name,tenant_id,status,last_seen) VALUES ('listing-fresh','Fresh','t1','active','2026-01-03T00:00:00Z'),('listing-stale','Stale','t1','active','2025-01-01T00:00:00Z');
         INSERT INTO workspaces(id,name,path,tenant_id,worker_id,updated_at) VALUES

@@ -5601,3 +5601,17 @@ Foreign or missing details return a tool error without workspace data. Listing
 is bounded to 4,096 registrations, and encoded tool results to 900,000 bytes.
 The Python discovery registrations and list implementation are removed. Its
 internal detail helper remains temporarily for the legacy active-workspace tools.
+
+MCP `create_codebase` now queues native workspace registration with the caller's
+`codebases:write` and `tasks:write` permissions. It accepts `name`, `path`,
+`description`, and an optional `worker_id`. A selected worker must belong to the
+caller’s tenant and have a recent active heartbeat; otherwise registration is
+rejected. Without a selection, the most recently seen active tenant worker is
+used. The workspace reservation and validation task commit together.
+
+Creation returns `success`, `pending`, `workspace_id`, `task_id`, and `message`.
+Unlike the old Python adapter, specifying a worker does not bypass remote path
+validation: the workspace stays `pending_registration` until that worker
+confirms it. Publication/notification errors remain visible, and uncertain
+commits return both IDs in a tool error for reconciliation. The Python creation
+adapter and tool registration are removed.

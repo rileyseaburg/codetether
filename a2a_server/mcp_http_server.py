@@ -543,32 +543,6 @@ class MCPHTTPServer:
                 'inputSchema': {'type': 'object', 'properties': {}},
             },
             {
-                'name': 'create_codebase',
-                'description': 'Register a new codebase for agent work. The codebase path must exist on the worker machine. If worker_id is provided, registration is immediate. Otherwise, a task is created for workers to validate and register.',
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'name': {
-                            'type': 'string',
-                            'description': 'Human-readable name for the codebase (e.g., "marketing-site", "api-server")',
-                        },
-                        'path': {
-                            'type': 'string',
-                            'description': 'Absolute path to the codebase directory (e.g., "/home/user/projects/my-app")',
-                        },
-                        'description': {
-                            'type': 'string',
-                            'description': 'Optional description of the codebase',
-                        },
-                        'worker_id': {
-                            'type': 'string',
-                            'description': 'Optional worker ID for immediate registration (skip validation task)',
-                        },
-                    },
-                    'required': ['name', 'path'],
-                },
-            },
-            {
                 'name': 'delete_codebase',
                 'description': 'Unregister a codebase. This removes it from the system but does not delete any files.',
                 'inputSchema': {
@@ -1069,8 +1043,6 @@ class MCPHTTPServer:
                 return await self._get_current_codebase()
 
 
-            elif tool_name == 'create_codebase':
-                return await self._create_codebase(arguments)
 
 
             elif tool_name == 'delete_codebase':
@@ -2052,62 +2024,6 @@ class MCPHTTPServer:
             'status': current_codebase.status,
             'description': current_codebase.description,
         }
-
-    async def _create_codebase(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """Register a new codebase for agent work."""
-        import aiohttp
-
-        name = args.get('name')
-        path = args.get('path')
-        description = args.get('description', '')
-        worker_id = args.get('worker_id')
-
-        if not name:
-            return {'error': 'name is required'}
-        if not path:
-            return {'error': 'path is required'}
-
-        payload = {
-            'name': name,
-            'path': path,
-            'description': description,
-        }
-        if worker_id:
-            payload['worker_id'] = worker_id
-
-        api_url = 'http://localhost:8001/v1/agent/codebases'
-        try:
-            async with aiohttp.ClientSession() as session:
-                async with session.post(api_url, json=payload) as resp:
-                    if resp.status in (200, 201):
-                        data = await resp.json()
-                        # If pending (no worker_id), return task info
-                        if data.get('pending'):
-                            return {
-                                'success': True,
-                                'pending': True,
-                                'task_id': data.get('task_id'),
-                                'message': data.get('message')
-                                or f'Registration task created for "{name}". A worker will validate the path.',
-                            }
-                        # Otherwise return codebase info
-                        return {
-                            'success': True,
-                            'pending': False,
-                            'codebase_id': data.get('id')
-                            or data.get('codebase_id'),
-                            'name': data.get('name') or name,
-                            'path': data.get('path') or path,
-                            'status': data.get('status'),
-                            'message': f'Codebase "{name}" registered successfully',
-                        }
-                    else:
-                        error_text = await resp.text()
-                        return {
-                            'error': f'Failed to create codebase: {error_text}'
-                        }
-        except Exception as e:
-            return {'error': f'Failed to call codebase API: {str(e)}'}
 
     async def _get_codebase(self, args: Dict[str, Any]) -> Dict[str, Any]:
         """Get detailed information about a specific codebase."""

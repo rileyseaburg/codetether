@@ -40,6 +40,7 @@ pub fn invoke<A>(
             | "list_models"
             | "list_codebases"
             | "get_codebase"
+            | "create_codebase"
     ) {
         return None;
     }
@@ -57,7 +58,10 @@ pub fn invoke<A>(
             None => &empty,
             _ => return Err(HandlerError::InvalidParams),
         };
-        if matches!(name.as_str(), "list_codebases" | "get_codebase") {
+        if matches!(
+            name.as_str(),
+            "list_codebases" | "get_codebase" | "create_codebase"
+        ) {
             return super::mcp_workspaces::invoke(name, args, runtime, &Verified(user), now);
         }
         if name == "list_models" {

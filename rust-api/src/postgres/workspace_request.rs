@@ -106,7 +106,10 @@ pub fn handle<P: Publisher>(
             }
             "description" => matches!(v,Value::String(s) if !s.contains('\0')),
             "agent_config" => matches!(v, Value::Object(_)),
-            "worker_id" => v == &Value::Null,
+            "worker_id" => {
+                v == &Value::Null
+                    || matches!(v, Value::String(s) if !s.is_empty() && s.len() <= 512 && !s.chars().any(char::is_control))
+            }
             "runtime" => v == &Value::String("container".into()),
             _ => false,
         };
@@ -138,7 +141,7 @@ pub fn handle<P: Publisher>(
             .connect()
             .map_err(|_| Error::Unavailable)?;
         command(&mut connection, "BEGIN", Transaction::InTransaction)?;
-        let worker=one(&mut connection,"SELECT jsonb_build_object('id',worker_id) FROM workers WHERE tenant_id=$1 AND status='active' AND last_seen>=$2::timestamptz-interval '300 seconds' ORDER BY last_seen DESC,worker_id LIMIT 1 FOR SHARE",&[Some(tenant),Some(&now.isoformat())])?.ok_or(Error::Forbidden)?;
+        let worker=one(&mut connection,"SELECT jsonb_build_object('id',worker_id) FROM workers WHERE tenant_id=$1 AND status='active' AND last_seen>=$2::timestamptz-interval '300 seconds' AND ($3::text IS NULL OR worker_id=$3) ORDER BY last_seen DESC,worker_id LIMIT 1 FOR SHARE",&[Some(tenant),Some(&now.isoformat()),string("worker_id")])?.ok_or(Error::Forbidden)?;
         let Some(Value::String(worker)) = worker.get("id") else {
             return Err(Error::Unavailable);
         };
