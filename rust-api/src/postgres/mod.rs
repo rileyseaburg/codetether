@@ -710,3 +710,6 @@ pub mod dispatch_create;
 pub mod agent_trigger_operation;
 
 pub mod agent_trigger_execute;
+
+pub mod agent_trigger_input;
+pub mod agent_trigger_admit;

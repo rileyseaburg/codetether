@@ -2354,6 +2354,7 @@ fn exercise_conversation_runtime(
     exercise_dispatch_journal(db,&runtime,now);
     exercise_dispatch_post(db,&runtime,now);
     exercise_agent_trigger_journal(db,&runtime);
+    exercise_agent_trigger_admission(db,&runtime,now);
     exercise_user_subscription(db, &runtime.database, now);
     exercise_stripe_creation(db, &runtime.database, now);
     exercise_tenant_billing_operations(db, &runtime.database, now);
@@ -12659,4 +12660,33 @@ fn exercise_agent_trigger_executor(db:&Database,config:&codetether_api::postgres
         gateway.set_nonblocking(true).unwrap();assert!(gateway.accept().is_err());
         c.query("DELETE FROM agent_trigger_operations WHERE task_id=$1",&[Some(&task)]).unwrap();c.query("DELETE FROM tasks WHERE id=$1",&[Some(&task)]).unwrap();
     }
+}
+
+fn exercise_agent_trigger_admission<A>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+    use codetether_api::{json::{Object,Value},http::{Request,Header},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,conversations::access,postgres::{conversations::Database as Store,agent_trigger_admit::{self as admission,Admission},agent_trigger_input::Input,agent_trigger_operation::{self as journal,Scope},execution_claim::Error},routing};
+    struct Identity;
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{Ok(Object::from([("user_id".into(),Value::String("trigger-admit-user".into())),("tenant_id".into(),Value::String("t1".into())),("roles".into(),Value::Array(vec![Value::String("admin".into())])),("auth_source".into(),Value::String("keycloak".into()))]))}}
+    let config=&runtime.database;let mut c=db.connect();
+    c.batch("INSERT INTO users(id,email,password_hash,tenant_id) VALUES('trigger-admit-user','trigger-admit@example.invalid','unused','t1'); INSERT INTO workspaces(id,name,path,tenant_id) VALUES('trigger-admit-workspace','Trigger','/trigger-admit','t1')").unwrap();
+    let store=Store::from_config(config).unwrap();let workspace=access::authorize_workspace("trigger-admit-workspace",&Identity,&store,&runtime.opa,&runtime.roles).unwrap();
+    let request=Request{method:"POST".into(),target:"/v1/agent/workspaces/trigger-admit-workspace/trigger".into(),headers:vec![Header{name:"content-type".into(),value:b"application/json".to_vec()}],body:br#"{"prompt":"Review this change","model":"provider/model","notify_email":"report@example.invalid","files":["src/main.rs"],"metadata":{"tenant_id":"forged","user_id":"forged","source":"forgejo-webhook","policy_decision":{"allowed":true}}}"#.to_vec(),trailers:vec![]};
+    let input=Input::parse(&request).unwrap();let routing=routing::Config::default();let empty=Object::new();
+    let call=|key:&str,task:&str,run:&str,authorize:&mut dyn FnMut()->bool| admission::admit(config,Admission{scope:Scope{tenant:"t1",user:"trigger-admit-user",workspace:workspace.id(),key},workspace:&workspace,task,session:"trigger-session",run,input:&input,routing:&routing,configuration:&empty,plan:&empty,now},authorize);
+    let first=call("first","trigger-admit-first","trigger-admit-run",&mut ||true).unwrap();assert!(first.inserted);
+    let replay=call("first","trigger-admit-unused","trigger-admit-unused-run",&mut ||true).unwrap();assert!(!replay.inserted);
+    assert_eq!(replay.record["task_id"],Value::String("trigger-admit-first".into()));
+    assert_eq!(c.query("SELECT t.metadata->>'source',t.metadata->>'tenant_id',t.metadata->>'user_id',(t.metadata?'policy_decision')::text,t.metadata->>'session_id',r.notify_email FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id='trigger-admit-first'",&[]).unwrap().rows,vec![vec![Some("workspace-trigger".into()),Some("t1".into()),Some("trigger-admit-user".into()),Some("false".into()),Some("trigger-session".into()),Some("report@example.invalid".into())]]);
+    let mut calls=0;assert!(matches!(call("revoked","trigger-admit-revoked","trigger-admit-revoked-run",&mut ||{calls+=1;calls==1}),Err(Error::Forbidden)));
+    assert!(journal::inspect(config,Scope{tenant:"t1",user:"trigger-admit-user",workspace:workspace.id(),key:"revoked"}).unwrap().is_none());
+    let raced=std::thread::scope(|threads|{
+        let a=threads.spawn(||call("race","trigger-admit-race-a","trigger-admit-run-a",&mut ||true));
+        let b=threads.spawn(||call("race","trigger-admit-race-b","trigger-admit-run-b",&mut ||true));
+        vec![a.join().unwrap().unwrap().inserted,b.join().unwrap().unwrap().inserted]
+    });assert_eq!(raced.iter().filter(|v|**v).count(),1);
+    c.batch("CREATE FUNCTION reject_trigger_admission_run() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.task_id='trigger-admit-fail' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE TRIGGER reject_trigger_admission_run BEFORE INSERT ON task_runs FOR EACH ROW EXECUTE FUNCTION reject_trigger_admission_run()").unwrap();
+    assert!(call("fail","trigger-admit-fail","trigger-admit-fail-run",&mut ||true).is_err());
+    c.batch("DROP TRIGGER reject_trigger_admission_run ON task_runs; DROP FUNCTION reject_trigger_admission_run()").unwrap();
+    assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE id IN ('trigger-admit-revoked','trigger-admit-fail','trigger-admit-unused')",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert!(journal::inspect(config,Scope{tenant:"t1",user:"trigger-admit-user",workspace:workspace.id(),key:"fail"}).unwrap().is_none());
+    c.batch("DELETE FROM agent_trigger_operations WHERE user_id='trigger-admit-user'; DELETE FROM task_runs WHERE user_id='trigger-admit-user'; DELETE FROM tasks WHERE workspace_id='trigger-admit-workspace'; DELETE FROM workspaces WHERE id='trigger-admit-workspace'; DELETE FROM users WHERE id='trigger-admit-user'").unwrap();
 }

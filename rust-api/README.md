@@ -3003,9 +3003,9 @@ operations. URLs are display data and are never followed by this adapter.
 Readiness uses the Service's Ready condition and requires the controller's
 observed generation to match the resource generation. Stale status remains
 pending. This follows the [Knative Serving API](https://github.com/knative/serving/blob/main/docs/serving-api.md).
-It does not infer pod count or scale-to-zero from Ready. Service/Trigger creation,
-PVC handling, and agent-trigger endpoint integration still need migration;
-this lookup alone does not replace `knative_spawner.py`.
+It does not infer pod count or scale-to-zero from Ready. Service/Trigger and PVC adapters are now implemented below; agent-trigger
+endpoint integration still needs migration. This lookup alone does not replace
+`knative_spawner.py`.
 
 The worker-template ConfigMap now emits `service-template.json` and
 `trigger-template.json` alongside the legacy YAML entries. All four entries use
@@ -3043,9 +3043,9 @@ Kubernetes NotFound response permits a create. Authorization is checked around
 reads and before writes. Lost acknowledgements, post-write verification failures,
 and failure of the second provisioning stage remain uncertain outcomes for the
 caller's journal. No retries, replacement, or rollback deletion occur here.
-The result contains verified Service and Trigger UIDs. This adapter still needs
-PVC provisioning, durable trigger-operation orchestration, and API integration;
-it does not yet replace the Python spawner.
+The result contains verified Service and Trigger UIDs. The executor below connects this adapter to PVC provisioning and the durable
+journal. Public API integration remains unfinished, so it does not yet replace
+the Python spawner.
 
 `knative_worker::volume` provides persistent workspace claim creation and reuse
 through the same verified Kubernetes read/create/read-back path. The trusted
@@ -3076,8 +3076,8 @@ record. Rendering is restricted to that namespace. Missing JSON entries, invalid
 JSON, deleting ConfigMaps, failed reads, and authorization changes fail closed.
 There is no YAML parsing, cached-template fallback, or automatic retry. Response
 size is limited to 1 MiB and each JSON template to 512 KiB. This connects deployed
-Helm templates to the native renderer, but the durable agent-trigger orchestration
-and API cutover remain unfinished.
+Helm templates to the native renderer; public request-to-plan construction and
+API cutover remain unfinished.
 
 Migration `071_agent_trigger_operations.sql` adds the durable journal for the
 remaining agent-trigger orchestration. Admission is composed with task creation
@@ -3095,8 +3095,8 @@ The caller records attempt stages before external I/O and verified receipt
 stages afterward. An unknown outcome halts advancement. A result can be finalized
 from published state, including recovery after a failed final database write,
 but must match the stored task/session IDs. This journal is tested against
-PostgreSQL; connecting it to the provisioning adapters and public trigger
-endpoint is still pending.
+PostgreSQL and connected to provisioning through the executor below. Public
+trigger endpoint integration is still pending.
 
 `postgres::agent_trigger_execute` connects the stored trigger plan to native
 PVC/Service/Trigger provisioning and broker delivery. It reads the admitted plan,
@@ -3119,3 +3119,20 @@ tenant, workspace, and session for the worker resources. Later task operations
 can therefore reuse the same session worker; per-task journal keys remain
 separate. A different tenant or workspace produces a different marker and
 cannot adopt that worker merely by sharing its Kubernetes name.
+
+`agent_trigger_input` now normalizes the public workspace-trigger payload,
+including prompt, agent/model selection, files, personality, notifications, and
+metadata. It bounds request sizes, rejects path traversal in file references,
+and prepares tasks through the existing native routing policy. Preparation
+stamps the verified tenant/user/workspace/session and the `workspace-trigger`
+source, removes trusted-automation metadata, and gives the explicit notification
+address precedence over metadata. Raw normalized input remains the idempotency
+comparison input; caller metadata cannot grant automation privileges.
+
+`agent_trigger_admit` composes the operation journal with the existing native
+task store and a queued task run in a single transaction. Tenant budget and user
+quota checks apply to new admissions; a replay returns the original record.
+It rechecks authorization before committing and before returning a replay.
+The caller must supply an authorized session, validated plan, stable IDs, and
+a configuration fingerprint, and revalidate the same identity/workspace in the
+callback. Public endpoint wiring and plan construction remain outstanding.
