@@ -3655,7 +3655,18 @@ unrelated source metadata. Repository title/body are explicitly marked as
 untrusted evidence in the prompt. Temporal-owned and review-owner tasks remain
 under their existing orchestrator.
 
-This is handoff preparation, not task admission. Atomic deduplication by work
-key, tenant/workspace authorization, budget checks, queue insertion, additional
-review evidence, and review-owner orchestration still need to be connected
-before retiring Python's review-task creation path.
+This is handoff preparation, not task admission. The admission service below now creates the queued task/run atomically.
+Runtime wiring, additional review evidence, and review-owner orchestration still
+need to be connected before retiring Python's review-task creation path.
+
+
+`postgres::forgejo_review_admission::admit` creates a pending review task, queued
+run, and migration-083 admission record in one transaction. It serializes tenant
+admission, checks the parent and workspace, enforces budget/user quota and cleanup
+fences, and verifies a pinned worker belongs to the tenant. Model, priority,
+timeout, agent target, and required capabilities are carried into the run.
+Identical requests for the same work key return the existing task; changed
+requests and unjournaled legacy duplicates conflict. Authorization must cover
+the supplied parent/workspace pair and is rechecked before commit. Callers may
+publish or wake workers only after a confirmed commit; automatic runtime wiring
+remains to be added.

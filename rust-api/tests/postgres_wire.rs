@@ -13509,3 +13509,44 @@ fn temporal_signal_retry_preserves_identity_payload_and_execution() {
     setup.batch("UPDATE tasks SET status='running' WHERE id='signal-task'").unwrap();
     assert!(matches!(temporal_signals::deliver(&config,&d,"synthetic",&signal,|_|Ok(())),Err(Error::Conflict)));
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; atomic review admission"]
+fn forgejo_review_admission_is_atomic_scoped_and_deduplicated() {
+    use codetether_api::{postgres::{forgejo_review_admission::{self as review,Scope,Options},usage,execution_claim::Error},forgejo::pull_request::PullRequest,timestamp::Timestamp};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name,billing_model) VALUES('review-t','review','subscription'),('foreign','foreign','subscription');
+        INSERT INTO users(id,email,password_hash,tenant_id) VALUES('review-u','review@example.test','unused','review-t');
+        INSERT INTO workspaces(id,name,path,tenant_id) VALUES('review-w','Review','/review','review-t');
+        INSERT INTO workers(worker_id,name,tenant_id) VALUES('review-worker','Review','review-t');
+        INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,status,metadata) VALUES('review-parent','review-t','review-w','Code','P','completed','{"source":"forgejo-webhook","repo":"owner/repo","pr_number":9,"workspace_id":"review-w","workflow_stage":"code","target_worker_id":"review-worker","target_agent_name":"reviewer","required_capabilities":["git"],"forgejo_agent_task_id":7}');"#).unwrap();
+    let scope=Scope{tenant:"review-t",user:"review-u",parent:"review-parent",repository:"owner/repo"};
+    let options=Options{model:"provider:model",priority:7,timeout:3600};
+    let pr=PullRequest{number:9,open:true,head_sha:"1234567890123456789012345678901234567890".into(),branch:"work".into(),title:"PR".into(),body:"body".into(),url:"https://forgejo.example/pr/9".into()};
+    let now=Timestamp::now_naive_utc().unwrap();
+    let calls=std::cell::Cell::new(0);
+    assert!(matches!(review::admit(&config,&scope,&pr,&options,&now,|_,_|{let n=calls.get();calls.set(n+1);if n==0 {Ok(())}else{Err(Error::Forbidden)}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT (SELECT count(*) FROM forgejo_review_admissions)::text,(SELECT count(*) FROM task_runs)::text",&[]).unwrap().rows,vec![vec![Some("0".into()),Some("0".into())]]);
+    // Admission stops when billing or user quota denies new work.
+    c.batch("UPDATE tenants SET billing_model='prepaid',token_balance_micro_cents=0 WHERE id='review-t'").unwrap();
+    assert!(matches!(review::admit(&config,&scope,&pr,&options,&now,|_,_|Ok(())),Err(Error::Forbidden)));
+    c.batch("UPDATE tenants SET billing_model='subscription' WHERE id='review-t'; UPDATE users SET tasks_limit=0 WHERE id='review-u'").unwrap();
+    assert!(matches!(review::admit(&config,&scope,&pr,&options,&now,|_,_|Ok(())),Err(Error::Forbidden)));
+    c.batch("UPDATE users SET tasks_limit=100 WHERE id='review-u'; UPDATE workers SET tenant_id='foreign' WHERE worker_id='review-worker'").unwrap();
+    assert!(matches!(review::admit(&config,&scope,&pr,&options,&now,|_,_|Ok(())),Err(Error::Forbidden)));
+    c.batch("UPDATE workers SET tenant_id='review-t' WHERE worker_id='review-worker'").unwrap();
+    let results=std::thread::scope(|threads|{
+        let jobs:Vec<_>=(0..2).map(|_|threads.spawn(||review::admit(&config,&scope,&pr,&options,&now,|_,_|Ok(())).unwrap())).collect();
+        jobs.into_iter().map(|j|j.join().unwrap()).collect::<Vec<_>>()
+    });
+    assert_eq!(results.iter().filter(|r|r.created).count(),1);
+    assert_eq!(results[0].task.id(),results[1].task.id());assert_eq!(results[0].run_id,results[1].run_id);
+    assert_eq!(c.query("SELECT status,model_ref,priority::text,task_timeout_seconds::text,target_agent_name,required_capabilities::text FROM task_runs",&[]).unwrap().rows,vec![vec![Some("queued".into()),Some("provider:model".into()),Some("7".into()),Some("3600".into()),Some("reviewer".into()),Some("[\"git\"]".into())]]);
+    let changed=Options{model:"provider:other",priority:7,timeout:3600};
+    assert!(matches!(review::admit(&config,&scope,&pr,&changed,&now,|_,_|Ok(())),Err(Error::Conflict)));
+    c.batch("UPDATE workspaces SET tenant_id='foreign' WHERE id='review-w'").unwrap();
+    assert!(matches!(review::admit(&config,&scope,&pr,&options,&now,|_,_|Ok(())),Err(Error::Forbidden)));
+}
