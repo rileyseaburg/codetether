@@ -11,6 +11,7 @@ use crate::{
         input::{RoleConfig, build_input},
     },
 };
+pub const TEST: &str = "/v1/email/test";
 pub const PARSE: &str = "/v1/email/inbound/parse-test";
 pub const EXTRACT: &str = "/v1/email/inbound/extract-reply";
 pub struct Config {
@@ -31,7 +32,7 @@ impl Config {
     }
 }
 pub fn recognizes(path: &str) -> bool {
-    matches!(path, PARSE | EXTRACT)
+    matches!(path, TEST | PARSE | EXTRACT)
 }
 pub fn handle(
     request: &Request,
@@ -49,6 +50,18 @@ pub fn handle(
         return failure(403, "email_debug_forbidden");
     }
     let result = match request.path() {
+        TEST => {
+            if request.method != "POST" {
+                return failure(405, "method_not_allowed");
+            }
+            if request.target != TEST || !request.body.is_empty() {
+                return failure(422, "invalid_email_debug_request");
+            }
+            configuration_status(
+                super::email_config::Config::from_environment(),
+                config.is_some(),
+            )
+        }
         PARSE => {
             if request.method != "GET" {
                 return failure(405, "method_not_allowed");
@@ -155,4 +168,59 @@ pub fn handle(
         return failure(403, "email_debug_forbidden");
     }
     no_store(Response::json(200, &result))
+}
+
+/// Configuration-only inspection; never reads credentials or probes the provider.
+fn configuration_status(
+    delivery: Result<Option<super::email_config::Config>, String>,
+    ingress_configured: bool,
+) -> Value {
+    let (configured, issue) = match delivery {
+        Ok(Some(_)) => (true, None),
+        Ok(None) => (false, Some("email_delivery_not_configured")),
+        Err(_) => (false, Some("invalid_email_delivery_configuration")),
+    };
+    Value::Object(Object::from([
+        (
+            "delivery_binding_configured".into(),
+            Value::Bool(configured),
+        ),
+        (
+            "inbound_routing_configured".into(),
+            Value::Bool(ingress_configured),
+        ),
+        ("delivery_verified".into(), Value::Bool(false)),
+        (
+            "issues".into(),
+            Value::Array(issue.into_iter().map(|s| Value::String(s.into())).collect()),
+        ),
+    ]))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn inspection_distinguishes_missing_invalid_and_valid_without_reporting_secrets() {
+        let missing = configuration_status(Ok(None), false);
+        let invalid = configuration_status(Err("private path and credentials".into()), true);
+        assert!(crate::json::encode(&missing).contains("email_delivery_not_configured"));
+        assert!(crate::json::encode(&invalid).contains("invalid_email_delivery_configuration"));
+        assert!(!crate::json::encode(&invalid).contains("private"));
+        let config = super::super::email_config::Config {
+            tenant: "tenant".into(),
+            address: "127.0.0.1:8080".parse().unwrap(),
+            from: "private@example.test".into(),
+            worker: "worker".into(),
+            service_token: "/secret/token".into(),
+            api_key: "/secret/key".into(),
+            interval: std::time::Duration::from_secs(30),
+            batch: 10,
+        };
+        let Value::Object(valid) = configuration_status(Ok(Some(config)), true) else {
+            panic!()
+        };
+        assert_eq!(valid["delivery_binding_configured"], Value::Bool(true));
+        assert_eq!(valid["delivery_verified"], Value::Bool(false));
+        assert_eq!(valid["issues"], Value::Array(vec![]));
+    }
 }

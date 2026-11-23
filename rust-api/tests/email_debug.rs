@@ -2,7 +2,7 @@ use codetether_api::{
     http::{Header, Request},
     json::{self, Object, Value},
     policy::{Opa, Rule, access::IdentityVerifier, input::RoleConfig},
-    postgres::email_debug::{self, Config, EXTRACT, PARSE},
+    postgres::email_debug::{self, Config, EXTRACT, PARSE, TEST},
     protocol::rpc::tasks::AccessError,
 };
 use std::{
@@ -93,6 +93,28 @@ fn diagnostics_share_production_parsers_and_require_live_admin_authority() {
     let roles = RoleConfig::default();
     let call =
         |req: &Request, who: &Identity| email_debug::handle(req, who, &opa, &roles, Some(&config));
+    let diagnostic = request("POST", TEST, "");
+    let response = call(&diagnostic, &identity("admin", false));
+    assert_eq!(response.status, 200);
+    let Value::Object(status) = json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(status["delivery_verified"], Value::Bool(false));
+    assert_eq!(status["inbound_routing_configured"], Value::Bool(true));
+    for who in [identity("viewer", false), identity("admin", true)] {
+        assert_eq!(call(&diagnostic, &who).status, 403);
+    }
+    for bad in [
+        request("POST", TEST, "{}"),
+        request("POST", &format!("{TEST}?x=1"), ""),
+    ] {
+        assert_eq!(call(&bad, &identity("admin", false)).status, 422);
+    }
+    assert_eq!(
+        call(&request("GET", TEST, ""), &identity("admin", false)).status,
+        405
+    );
     let req = request(
         "GET",
         &format!("{PARSE}?to_address=TASK%2BSeSsion%2BWorkspace%40inbound.example"),

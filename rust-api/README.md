@@ -7966,3 +7966,21 @@ Live-OPA integration tests cover routing case preservation, foreign-domain
 rejection, Unicode lengths, both form formats, duplicate fields, request bounds,
 unauthorized callers and authorization revoked before response delivery. Other
 email-debug endpoints remain in Python and still require migration.
+
+### Native email configuration diagnostic
+
+`POST /v1/email/test` now inspects the native delivery binding selected by
+`CODETETHER_EMAIL_DELIVERY_FILE`, with the same authenticated `email:admin`
+policy as the reply diagnostics. It accepts an empty body and no query string.
+The Python handler and its response model are removed.
+
+The response deliberately replaces the legacy SendGrid environment-variable
+status: `delivery_binding_configured` means that the native binding parsed and
+passed configuration validation; `inbound_routing_configured` means that the
+native reply routing configuration is valid. `delivery_verified` is always
+false: this inspection does not read credential files, contact a provider, or
+send mail. `issues` distinguishes missing and invalid delivery configuration
+using static codes. It discloses no credential paths, sender addresses, tenant
+identifiers, or underlying configuration errors. Responses disable caching and
+recheck authorization before returning. Consumers of the old `configured` and
+`sendgrid_*` fields must use the new explicit fields.

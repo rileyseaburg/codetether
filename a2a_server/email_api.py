@@ -167,25 +167,6 @@ def _sanitize_email(email: str) -> str:
     return f'{local[0]}***{local[-1]}@{domain}'
 
 
-class EmailConfigResponse(BaseModel):
-    """Response for email configuration validation."""
-
-    configured: bool = Field(description='Whether email is fully configured')
-    sendgrid_api_key_set: bool = Field(
-        description='Whether SendGrid API key is configured'
-    )
-    sendgrid_from_email: Optional[str] = Field(
-        default=None, description='Configured sender email (sanitized)'
-    )
-    inbound_domain: Optional[str] = Field(
-        default=None, description='Configured inbound domain for replies'
-    )
-    reply_prefix: str = Field(description='Reply-to address prefix')
-    issues: List[str] = Field(
-        default_factory=list, description='Configuration issues found'
-    )
-
-
 class EmailPreviewRequest(BaseModel):
     """Request to preview an email that would be sent."""
 
@@ -527,33 +508,6 @@ def _build_email_text(
 # =============================================================================
 # API Endpoints
 # =============================================================================
-
-
-@email_api_router.post('/test', response_model=EmailConfigResponse)
-async def test_email_config():
-    """
-    Test email configuration and validate SendGrid setup.
-
-    Returns configuration status and any issues that would prevent
-    emails from being sent.
-
-    No authentication required - useful for deployment verification.
-    """
-    config = _get_email_config()
-
-    logger.info(
-        f'Email configuration test: configured={config["configured"]}, '
-        f'issues={len(config["issues"])}'
-    )
-
-    return EmailConfigResponse(
-        configured=config['configured'],
-        sendgrid_api_key_set=config['sendgrid_key_set'],
-        sendgrid_from_email=config['sendgrid_from'],
-        inbound_domain=config['inbound_domain'],
-        reply_prefix=config['reply_prefix'],
-        issues=config['issues'],
-    )
 
 
 @email_api_router.post('/preview', response_model=EmailPreviewResponse)
