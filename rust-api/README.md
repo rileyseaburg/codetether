@@ -6922,8 +6922,8 @@ The duplicate Python implementations of `POST /v1/tenants/signup` and
 `GET /v1/tenants/me` have been removed from `a2a_server/tenant_api.py`, together
 with the signup-only request/response models and slug helper. These endpoints
 must be routed to the Rust application. Python is no longer a fallback for
-signup; the remaining Python tenant administration endpoints are still awaiting
-their own cutover.
+signup. The remaining tenant administration endpoints have also moved to Rust,
+and the Python router and its server registration have now been removed.
 
 The Rust signup path requires the configured signup services and an
 `Idempotency-Key` header. The web registration form already supplies a stable
@@ -6938,3 +6938,22 @@ The native operation journal retains uncertain work for reconciliation and
 public readiness checks determine completion when configured. This removal
 does not mark the whole Python runtime, tenant administration, or migration
 complete.
+
+## Native tenant administration
+
+The Rust application also serves `GET /v1/tenants`, `GET /v1/tenants/{id}`,
+and `PATCH /v1/tenants/{id}`. Global listing retains the legacy `super-admin`
+requirement through the dedicated OPA `tenants:list` permission; this role alone
+does not gain tenant mutation or other administrator permissions. Item lookup
+and updates require OPA `admin:access`, as in the former Python dependency.
+
+Listing accepts `limit` (default 100, range 1–1000) and nonnegative `offset`,
+orders by creation time descending with ID as a deterministic tie breaker, and
+retains the legacy page-count meaning of `total`. Responses contain only ID,
+realm, display name, plan, Stripe customer/subscription IDs and timestamps.
+Updates accept only `display_name` and `plan`; absent or null values leave the
+corresponding field unchanged. Changing this metadata does not trigger billing
+or workload scaling. The row stays locked through the update and final live
+identity/OPA check; revocation rolls back the transaction. An uncertain commit
+returns an explicit unavailable result rather than claiming the update failed
+without side effects.

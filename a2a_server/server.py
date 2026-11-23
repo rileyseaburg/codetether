@@ -62,7 +62,6 @@ from .email_inbound import email_router
 from .email_api import email_api_router
 from .tenant_middleware import TenantContextMiddleware
 from .policy_middleware import PolicyAuthorizationMiddleware
-from .tenant_api import router as tenant_router
 from .user_auth import router as user_auth_router
 from .okr_api import okr_router
 
@@ -473,7 +472,6 @@ class A2AServer:
         self.app.include_router(email_api_router)
 
         # Include tenant management routes
-        self.app.include_router(tenant_router)
 
         # Include billing API routes for subscription management
 

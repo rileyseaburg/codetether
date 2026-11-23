@@ -221,6 +221,7 @@ impl<A: Authenticate> Runtime<A> {
         let decisions = path == super::decision_http::PATH || path == super::decision_http::MARKETING_PATH;
         let loop_control = super::loop_http::route(path).is_some();
         let tenant = path == "/v1/tenants/me";
+        let tenant_admin = super::tenant_admin::matches(path);
         let workspace_message = super::workspace_message::route(path).is_some();
         let agent_stop = super::agent_stop::route(path).is_some();
         let workspace_watch = super::workspace_watch::route(path).is_some();
@@ -313,6 +314,7 @@ impl<A: Authenticate> Runtime<A> {
             && !decisions
             && !loop_control
             && !tenant
+            && !tenant_admin
             && !workspace_message
             && !agent_stop
             && !workspace_watch
@@ -785,6 +787,9 @@ impl<A: Authenticate> Runtime<A> {
                 &self.roles,
                 now,
             );
+        }
+        if tenant_admin {
+            return Some(super::tenant_admin::handle(request, &identity, super::loop_http::Services {database: &self.database, opa: &self.opa, roles: &self.roles}));
         }
         if tenant {
             return super::tenant_http::handle(request, &identity, &self.database, &self.roles);

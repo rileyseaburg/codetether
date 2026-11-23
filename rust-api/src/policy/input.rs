@@ -13,7 +13,7 @@ pub struct RoleConfig {
 impl Default for RoleConfig {
     fn default() -> Self {
         Self {
-            known_roles: ["admin", "a2a-admin", "operator", "editor", "viewer"]
+            known_roles: ["admin", "a2a-admin", "operator", "editor", "viewer", "super-admin"]
                 .into_iter()
                 .map(str::to_owned)
                 .collect(),

@@ -1,5 +1,9 @@
 {
     "roles": {
+        "super-admin": {
+            "description": "Global tenant directory access",
+            "permissions": ["tenants:list"]
+        },
         "admin": {
             "description": "Full system access",
             "permissions": [

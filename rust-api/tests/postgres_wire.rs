@@ -12312,6 +12312,39 @@ fn exercise_admin_directory<A>(db:&Database,runtime:&codetether_api::postgres::c
     for path in ["/v1/admin/users","/v1/admin/tenants"]{assert_eq!(call(path,"viewer").status,403);}
     for query in ["limit=0","limit=501","offset=-1","limit=1&limit=2","unknown=x","status=%00"]{assert_eq!(call(&format!("/v1/admin/users?{query}"),"admin").status,422);}
     assert_eq!(call("/v1/admin/tenants?has_k8s=maybe","admin").status,422);
+    let tenant_call=|method:&str,path:&str,body:&str,role|codetether_api::postgres::tenant_admin::handle(
+        &Request{method:method.into(),target:path.into(),headers:vec![],trailers:vec![],body:body.as_bytes().to_vec()},
+        &Identity(role),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles});
+    assert_eq!(tenant_call("GET","/v1/tenants","","admin").status,403);
+    let listed=tenant_call("GET","/v1/tenants?limit=1&offset=0","","super-admin");
+    assert_eq!(listed.status,200);
+    let Value::Object(listed)=json::parse(std::str::from_utf8(&listed.body).unwrap()).unwrap() else {panic!()};
+    assert_eq!(listed["total"],Value::from(1_u64));
+    assert_eq!(listed["limit"],Value::from(1_u64));
+    assert_eq!(tenant_call("GET","/v1/tenants/directory-a","","viewer").status,403);
+    assert_eq!(tenant_call("GET","/v1/tenants/missing","","admin").status,404);
+    let edited=tenant_call("PATCH","/v1/tenants/directory-a",r#"{"display_name":"Updated","plan":"pro"}"#,"admin");
+    assert_eq!(edited.status,200,"{}",String::from_utf8_lossy(&edited.body));
+    let Value::Object(edited)=json::parse(std::str::from_utf8(&edited.body).unwrap()).unwrap() else {panic!()};
+    assert_eq!(edited.len(),8);assert_eq!(edited["display_name"],Value::String("Updated".into()));assert_eq!(edited["plan"],Value::String("pro".into()));
+    assert!(!edited.contains_key("k8s_namespace"));
+    assert_eq!(tenant_call("PATCH","/v1/tenants/directory-a",r#"{"plan":null}"#,"admin").status,200);
+    assert_eq!(tenant_call("PATCH","/v1/tenants/directory-a",r#"{"realm_name":"foreign"}"#,"admin").status,422);
+    assert_eq!(tenant_call("DELETE","/v1/tenants/directory-a","","admin").status,405);
+    for query in ["limit=0","limit=1001","offset=-1","limit=1&limit=2","unknown=x"] {
+        assert_eq!(tenant_call("GET",&format!("/v1/tenants?{query}"),"","super-admin").status,422);
+    }
+    struct Revoke(std::cell::Cell<u32>);
+    impl IdentityVerifier for Revoke {
+        fn verify(&self)->Result<Object,AccessError>{
+            let calls=self.0.get();self.0.set(calls+1);
+            if calls==0 {Identity("admin").verify()} else {Err(AccessError::Forbidden)}
+        }
+    }
+    let denied=codetether_api::postgres::tenant_admin::handle(&Request{method:"PATCH".into(),target:"/v1/tenants/directory-a".into(),headers:vec![],trailers:vec![],body:br#"{"plan":"enterprise"}"#.to_vec()},
+        &Revoke(std::cell::Cell::new(0)),Services{database:&runtime.database,opa:&runtime.opa,roles:&runtime.roles});
+    assert_eq!(denied.status,403);
+    assert_eq!(c.query("SELECT plan FROM tenants WHERE id='directory-a'",&[]).unwrap().rows[0][0].as_deref(),Some("pro"));
     c.batch("DELETE FROM users WHERE id LIKE 'directory-%'; DELETE FROM tenants WHERE id IN ('directory-a','directory-b')").unwrap();
 }
 
