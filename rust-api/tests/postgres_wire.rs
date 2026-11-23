@@ -4507,6 +4507,7 @@ fn exercise_loop_http(db: &Database, address: std::net::SocketAddr) {
     exercise_rule_mutations(db,address);
     exercise_profile_reads(db,address);
     exercise_profile_writes(db,address);
+    exercise_profile_assignment(db,address);
 
 }
 
@@ -5635,4 +5636,53 @@ fn exercise_profile_writes(db:&Database,address:std::net::SocketAddr) {
     assert_eq!(send("GET",&detail,"").status,404);
     assert_eq!(send("DELETE",&detail,"").status,404);
     probe.batch("DELETE FROM worker_profiles WHERE id IN ('write-builtin','write-foreign');").unwrap();
+}
+
+fn exercise_profile_assignment(db:&Database,address:std::net::SocketAddr) {
+    use codetether_api::{http::client::{LocalClient,read_response},json::{self,Value}};
+    use std::io::{Write,BufReader};
+    let client=LocalClient::new(address,Duration::from_secs(5)).unwrap().with_bearer("synthetic-test-credential").unwrap();
+    let path="/v1/agent/workers/assign-worker/profile";
+    let mut probe=db.connect();
+    probe.batch("INSERT INTO workers(worker_id,name,tenant_id) VALUES ('assign-worker','Own','t1'),('assign-foreign-worker','Foreign','t2'); INSERT INTO worker_profiles(id,slug,name,tenant_id,is_builtin) VALUES ('assign-own','assign-own','Own','t1',false),('assign-builtin','assign-builtin','Builtin',NULL,true),('assign-foreign','assign-foreign','Foreign','t2',true),('assign-orphan','assign-orphan','Orphan',NULL,false);").unwrap();
+    assert_eq!(LocalClient::new(address,Duration::from_secs(5)).unwrap().post_json(path,br#"{"profile_id":"assign-own"}"#).unwrap().status,401);
+    assert_eq!(client.get_json(path).unwrap().status,405);
+    for body in [r#"{}"#,r#"{"profile_id":""}"#,r#"{"profile_id":1}"#,r#"{"profile_id":"assign-own","tenant_id":"t2"}"#] {
+        assert_eq!(client.post_json(path,body.as_bytes()).unwrap().status,422);
+    }
+    assert_eq!(client.post_json(&format!("{path}?tenant_id=t2"),br#"{"profile_id":null}"#).unwrap().status,422);
+    for profile in ["assign-foreign","assign-orphan","missing"] {
+        assert_eq!(client.post_json(path,format!(r#"{{"profile_id":"{profile}"}}"#).as_bytes()).unwrap().status,404);
+    }
+    for worker in ["assign-foreign-worker","missing"] {
+        assert_eq!(client.post_json(&format!("/v1/agent/workers/{worker}/profile"),br#"{"profile_id":"assign-own"}"#).unwrap().status,404);
+        assert_eq!(client.post_json(&format!("/v1/agent/workers/{worker}/profile"),br#"{"profile_id":null}"#).unwrap().status,404);
+    }
+    let assigned=client.post_json(path,br#"{"profile_id":"assign-own"}"#).unwrap();
+    assert_eq!(assigned.status,200);
+    let Value::Object(assigned)=json::parse(std::str::from_utf8(&assigned.body).unwrap()).unwrap() else {panic!("assignment");};
+    assert_eq!(assigned["worker_id"],Value::String("assign-worker".into()));
+    assert_eq!(assigned["profile_id"],Value::String("assign-own".into()));
+    assert_eq!(probe.query("SELECT profile_id FROM workers WHERE worker_id='assign-worker'",&[]).unwrap().rows,vec![vec![Some("assign-own".into())]]);
+    assert_eq!(client.post_json(path,br#"{"profile_id":"assign-builtin"}"#).unwrap().status,200);
+    probe.batch("CREATE FUNCTION reject_assignment() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.worker_id='assign-worker' THEN RAISE EXCEPTION 'test'; END IF; RETURN NEW; END $$; CREATE CONSTRAINT TRIGGER reject_assignment AFTER UPDATE ON workers DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION reject_assignment();").unwrap();
+    let failed=client.post_json(path,br#"{"profile_id":"assign-own"}"#).unwrap();
+    assert_eq!(failed.status,503);
+    let Value::Object(failed)=json::parse(std::str::from_utf8(&failed.body).unwrap()).unwrap() else {panic!("error");};
+    assert_eq!(failed["worker_id"],Value::String("assign-worker".into()));
+    assert_eq!(failed["profile_id"],Value::String("assign-own".into()));
+    assert_eq!(client.post_json(path,br#"{"profile_id":null}"#).unwrap().status,503);
+    assert_eq!(probe.query("SELECT profile_id FROM workers WHERE worker_id='assign-worker'",&[]).unwrap().rows,vec![vec![Some("assign-builtin".into())]]);
+    probe.batch("DROP TRIGGER reject_assignment ON workers; DROP FUNCTION reject_assignment();").unwrap();
+    for _ in 0..2 { assert_eq!(client.post_json(path,br#"{"profile_id":null}"#).unwrap().status,200); }
+    assert_eq!(probe.query("SELECT profile_id FROM workers WHERE worker_id='assign-worker'",&[]).unwrap().rows,vec![vec![None]]);
+    // Deleting a custom profile clears durable worker references.
+    assert_eq!(client.post_json(path,br#"{"profile_id":"assign-own"}"#).unwrap().status,200);
+    let mut socket=std::net::TcpStream::connect(address).unwrap();
+    socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    write!(socket,"DELETE /v1/agent/worker-profiles/assign-own HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer synthetic-test-credential\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+    assert_eq!(read_response(&mut BufReader::new(socket)).unwrap().status,200);
+    assert_eq!(probe.query("SELECT profile_id FROM workers WHERE worker_id='assign-worker'",&[]).unwrap().rows,vec![vec![None]]);
+    assert_eq!(probe.query("SELECT profile_id FROM workers WHERE worker_id='assign-foreign-worker'",&[]).unwrap().rows,vec![vec![None]]);
+    probe.batch("DELETE FROM workers WHERE worker_id IN ('assign-worker','assign-foreign-worker'); DELETE FROM worker_profiles WHERE id IN ('assign-builtin','assign-foreign','assign-orphan');").unwrap();
 }

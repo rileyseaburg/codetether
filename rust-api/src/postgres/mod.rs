@@ -377,3 +377,5 @@ mod health_metric;
 pub mod profile_http;
 
 mod profile_mutation;
+
+pub mod profile_assignment;

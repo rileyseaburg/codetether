@@ -48,7 +48,18 @@ conflicts return 409. Uncertain commits retain the profile ID. Response limits
 are checked before commit so an oversized updated profile is rolled back.
 The integration test covers creation defaults, field validation, protected
 profiles, slug conflicts, nullable patches, and deferred create/update/delete
-failures. Worker assignment and standalone startup remain unfinished.
+failures.
+
+POST /v1/agent/workers/{worker_id}/profile now assigns a profile ID or clears it
+with profile_id=null. The authenticated tenant and workers:write permission
+scope the operation. Only tenant-owned workers and tenant-owned or shared
+builtin profiles are eligible; foreign and missing references return 404.
+The transaction locks the profile before updating the worker, matching profile
+deletion's lock order. Confirmed commits return the persisted assignment;
+uncertain commits retain both requested IDs for inspection. PostgreSQL tests
+cover assignment, repeat clearing, scope rejection, failed commit rollback,
+and deletion of a referenced custom profile clearing the worker's foreign key.
+Standalone startup still remains unfinished.
 
 ## Measured health metrics (2026-11-23)
 

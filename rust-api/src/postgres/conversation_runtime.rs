@@ -92,6 +92,7 @@ impl<A: Authenticate> Runtime<A> {
         let read = history_http::route(path).is_some()
             || session_details_http::route(path).is_some()
             || session_listing_http::route(path).is_some();
+        let profile_assignment = super::profile_assignment::route(path).is_some();
         let profiles = super::profile_http::route(path).is_some();
         let rules = super::rule_http::route(path).is_some();
         let health_config = super::health_http::route(path).is_some();
@@ -116,6 +117,7 @@ impl<A: Authenticate> Runtime<A> {
             && !read
             && !rules
             && !profiles
+            && !profile_assignment
             && !health_config
             && !proactive_status
             && !decisions
@@ -140,6 +142,11 @@ impl<A: Authenticate> Runtime<A> {
             Ok(identity) => identity,
             Err(error) => return Some(failure(error)),
         };
+        if profile_assignment {
+            return super::profile_assignment::handle(request, &identity, super::loop_http::Services {
+                database: &self.database, opa: &self.opa, roles: &self.roles,
+            });
+        }
         if profiles {
             return super::profile_http::handle(request, &identity, super::loop_http::Services {
                 database: &self.database, opa: &self.opa, roles: &self.roles,
