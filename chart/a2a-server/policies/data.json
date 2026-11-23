@@ -1,5 +1,9 @@
 {
     "roles": {
+        "super-admin": {
+            "description": "Global tenant directory access",
+            "permissions": ["tenants:list"]
+        },
         "admin": {
             "description": "Full system access",
             "permissions": [
@@ -203,6 +207,8 @@
     "public_endpoints": [
         "health",
         "agent_card",
+        "auth:password_reset_confirm",
+        "auth:password_reset_request",
         "auth:login",
         "auth:register",
         "auth:refresh"

@@ -7896,3 +7896,28 @@ The policy-middleware change also includes the existing workspace cleanup of a
 malformed duplicated block in the committed Python module. The full middleware
 suite plus legacy-issuer tests passes (123 tests), preserving route-policy
 matching while removing the obsolete issuer import.
+
+## MCP OAuth scopes in the combined OPA decision
+
+`access.rego`, the native API's combined authorization entrypoint, now requires
+an exact `mcp:read` or `mcp:write` scope for the corresponding action when the
+verified authentication source is Keycloak. Roles, tenant isolation, API-key
+rules and provenance checks remain necessary. Admin roles do not bypass this
+OAuth scope gate. Missing, malformed, wrong-case and wildcard OAuth scopes do
+not satisfy it; read scope alone cannot authorize tool calls requiring write.
+
+The gate is evaluated by OPA before MCP dispatch invokes a tool handler. It
+applies to the native combined decision, not to the remaining Python local
+policy evaluator. API keys keep their existing scope rules; first-party local
+and SPIFFE credentials keep their separate authorization paths. Configure
+Keycloak grants with the appropriate MCP scopes in addition to the resource
+audience. This change does not configure the external provider itself.
+
+The Helm policy directory is synchronized with the canonical policy sources,
+including previously stale role/self-service rules and missing policy tests.
+Policy-bundle tests verify that rendered deployments contain the same rules.
+Tests cover the combined decision and live OPA-backed MCP dispatch, including
+non-invocation of tool handlers when scope or role authorization fails. The
+synthetic transport fixture explicitly represents a first-party test credential;
+signed Keycloak audience checks remain covered by their dedicated integration
+fixtures.

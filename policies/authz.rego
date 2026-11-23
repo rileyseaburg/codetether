@@ -4,7 +4,7 @@
 #   input.user.user_id      - string: authenticated user ID
 #   input.user.roles        - array[string]: Keycloak realm roles
 #   input.user.tenant_id    - string|null: tenant the user belongs to
-#   input.user.scopes       - array[string]: API-key scopes (empty for JWT users)
+#   input.user.scopes       - array[string]: API-key or OAuth token scopes
 #   input.user.auth_source  - string: "keycloak" | "self-service" | "api_key" | "spiffe"
 #   input.user.spiffe_id    - string|null: SPIFFE ID for workload-identity callers
 #   input.action            - string: requested permission (e.g. "tasks:write")

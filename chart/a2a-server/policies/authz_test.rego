@@ -164,3 +164,15 @@ test_public_endpoint_ignores_malformed_provenance if {
         "provenance": {"ap_partial": true},
     } with data.public_endpoints as ["health:read"]
 }
+
+test_viewer_can_logout_own_session if {
+    authz.allow with input as {"action":"sessions:delete","user":mock_viewer,"resource":{"type":"user_login_session","owner_id":mock_viewer.user_id,"tenant_id":mock_viewer.tenant_id}}
+}
+
+test_viewer_cannot_logout_other_user_session if {
+    not authz.allow with input as {"action":"sessions:delete","user":mock_viewer,"resource":{"type":"user_login_session","owner_id":"other","tenant_id":mock_viewer.tenant_id}}
+}
+
+test_viewer_cannot_logout_foreign_tenant_session if {
+    not authz.allow with input as {"action":"sessions:delete","user":mock_viewer,"resource":{"type":"user_login_session","owner_id":mock_viewer.user_id,"tenant_id":"foreign"}}
+}

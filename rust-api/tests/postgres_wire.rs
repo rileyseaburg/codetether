@@ -2307,6 +2307,10 @@ fn exercise_conversation_runtime(
             }
         }
     }
+    // This transport fixture uses a synthetic first-party credential, not an
+    // OAuth JWT. Signed Keycloak resource binding has separate integration tests.
+    let mut user = user;
+    user.insert("auth_source".into(), codetether_api::json::Value::String("self-service".into()));
     let calls = Arc::new(AtomicUsize::new(0));
     let published = Arc::new(std::sync::Mutex::new(Vec::new()));
     let events = published.clone();
@@ -4033,6 +4037,10 @@ fn exercise_native_execution_http(
         protocol::rpc::tasks::AccessError,
     };
     use std::cell::Cell;
+    // The endpoint fixture represents an already verified OAuth grant.
+    let mut user = user;
+    user.insert("scopes".into(), Value::Array(vec![Value::String("mcp:read".into()), Value::String("mcp:write".into())]));
+
     struct Identity(Object);
     impl IdentityVerifier for Identity {
         fn verify(&self) -> Result<Object, AccessError> {
