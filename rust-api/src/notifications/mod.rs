@@ -3,3 +3,5 @@ pub mod email;
 pub mod reply;
 
 pub mod continuation;
+
+pub mod password_reset;

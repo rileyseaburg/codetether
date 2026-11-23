@@ -7050,3 +7050,26 @@ status or activate suspended users.
 The queue is not yet drained by a reset-email worker, and this issuance operation
 is not yet exposed by the public request-reset endpoint. The Python request
 handler remains until delivery and runtime wiring are complete.
+
+## Reset-email provider adapter
+
+`notifications::password_reset::Sender` builds plain-text password-reset emails
+and sends one request to an explicitly configured loopback mail gateway. The
+sender address, gateway credential and HTTPS reset-page URL are operator-owned
+configuration. Recipient addresses and 64-character reset tokens are validated;
+URLs with existing queries, fragments, credentials or control characters are
+rejected. The reset-page URL must name an implemented UI page; the adapter does
+not create that page.
+
+The adapter uses the existing SendGrid-compatible `POST /v3/mail/send` contract.
+It disables click, open, subscription and analytics tracking and attaches only
+the delivery ID as provider metadata. HTTP 202 means provider acceptance, not
+inbox delivery. A 4xx response is a rejection; lost responses, other responses,
+and authorization loss after sending are uncertain outcomes. No outcome causes
+an automatic retry or redirect. See the
+[Mail Send API](https://www.twilio.com/docs/sendgrid/api-reference/mail-send/mail-send).
+
+This adapter does not yet drain the reset queue. The worker must durably mark
+an attempt before calling it and verify current token digest, recipient and
+expiry under live authorization. Worker integration, receipt handling, reset
+UI and public token-issuance wiring remain unfinished.
