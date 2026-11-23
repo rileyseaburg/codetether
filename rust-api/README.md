@@ -867,4 +867,15 @@ for the pending native supervisor. Worker exit alone cannot establish success;
 termination and elapsed deadlines override a received completion, and shutdown
 must be confirmed. This module is not yet wired into a supervisor executable.
 The Python supervisor remains active until polling, process ownership, signal
-handling, and workspace auditing have native replacements.
+handling, and workspace auditing have integrated native replacements.
+
+`job_supervisor::audit` implements the native local workspace check with bounded
+Git subprocesses, an explicit environment, and a shared deadline/cancellation
+flag. It reports the checkout head, every local branch head, dirty/stash state,
+and commits absent from cached remote-tracking refs. It rejects detached,
+shallow, partial, filtered, alternate-object, initialized-submodule, and linked
+worktree layouts. It never fetches or deletes. Cleanup eligibility is only a
+local-ref heuristic; it does not prove that a remote still holds those commits.
+Real-Git integration tests cover SHA-1/SHA-256 repositories and pushed branches
+missing from a single-branch clone's cached refs. Supervisor integration remains
+pending.

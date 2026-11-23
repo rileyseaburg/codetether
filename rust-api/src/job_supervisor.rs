@@ -4,6 +4,9 @@
 //! authenticated API observation may establish that outcome. The caller must
 //! still confirm process-group shutdown before publishing success.
 
+#[cfg(target_os = "linux")]
+pub mod audit;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskStatus {
     Pending,
