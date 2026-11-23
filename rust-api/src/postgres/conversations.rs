@@ -427,7 +427,7 @@ impl Database {
 
 impl crate::notifications::continuation::Database for Database {
     fn commit_email_task(&mut self, parameters: &[Value]) -> Result<Vec<String>, crate::conversations::message_write::CommitError> {
-        self.commit_ids(crate::notifications::continuation::SQL, parameters, 10, 0, "INSERT ")
+        self.commit_ids(crate::notifications::continuation::SQL, parameters, 11, 0, "INSERT ")
     }
 }
 

@@ -112,6 +112,7 @@ impl<A: Authenticate> Runtime<A> {
             continuation::Delivery {
                 id: message.delivery_id,
                 from: message.from,
+                to: message.to,
                 reply: &reply,
             },
             &self.routing,

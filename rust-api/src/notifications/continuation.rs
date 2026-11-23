@@ -3,7 +3,7 @@
 use super::{email, reply::Reply};
 use crate::{
     conversations::{self, MessageIds, Resume, access::SessionBinding, resume_task},
-    json::{self, Value},
+    json::{self, Object, Value},
     routing::Config,
     timestamp::Timestamp,
 };
@@ -20,6 +20,7 @@ pub struct Delivery<'a> {
     pub id: &'a str,
     /// Metadata only; this address does not establish an authenticated identity.
     pub from: &'a str,
+    pub to: &'a str,
     pub reply: &'a Reply,
 }
 
@@ -49,6 +50,7 @@ pub fn prepare(
         || delivery.id.len() > 1024
         || delivery.id.chars().any(char::is_control)
         || email::address(delivery.from).is_err()
+        || email::address(delivery.to).is_err()
         || reply.subject.len() > 4096
         || reply.subject.chars().any(char::is_control)
         || reply.text.len() > 1_048_576
@@ -123,27 +125,36 @@ pub fn prepare(
         .insert("metadata".into(), Value::Object(metadata));
     // As in the legacy email path, queue the prompt in the task. Do not write a
     // separate conversation message before the task commit can be confirmed.
-    resume_task::prepare(session, &plan.task, &id, now)
-        .map(Write)
-        .map_err(|_| Error::Preparation)
+    let task =
+        resume_task::prepare(session, &plan.task, &id, now).map_err(|_| Error::Preparation)?;
+    let audit = Value::String(json::encode(&Value::Object(Object::from([
+        ("from".into(), Value::String(delivery.from.into())),
+        ("to".into(), Value::String(delivery.to.into())),
+        ("subject".into(), Value::String(reply.subject.clone())),
+        ("text".into(), Value::String(reply.text.clone())),
+    ]))));
+    Ok(Write { task, audit })
 }
 
 pub const SQL: &str = include_str!("../../sql/create_email_continuation.sql");
-/// Return inserted task IDs only after both the receipt and task commit.
+/// Return task IDs only after the receipt, task and audit record commit.
 pub trait Database {
     fn commit_email_task(
         &mut self,
         parameters: &[Value],
     ) -> Result<Vec<String>, conversations::message_write::CommitError>;
 }
-pub struct Write(resume_task::Write);
+pub struct Write {
+    task: resume_task::Write,
+    audit: Value,
+}
 impl Write {
     pub fn commit<E>(
         self,
         database: &mut impl Database,
         publish: impl FnOnce(&crate::execution::AgentTask) -> Result<(), E>,
     ) -> Result<resume_task::Created<E>, conversations::message_write::CommitError> {
-        struct Adapter<'a, D>(&'a mut D);
+        struct Adapter<'a, D>(&'a mut D, Value);
         impl<D: Database> resume_task::Database for Adapter<'_, D> {
             fn commit_resume_task(
                 &mut self,
@@ -153,9 +164,12 @@ impl Write {
                 if sql != resume_task::SQL {
                     return Err(conversations::message_write::CommitError::InvalidResult);
                 }
-                self.0.commit_email_task(parameters)
+                let mut parameters = parameters.to_vec();
+                parameters.push(self.1.clone());
+                self.0.commit_email_task(&parameters)
             }
         }
-        self.0.commit(&mut Adapter(database), publish)
+        self.task
+            .commit(&mut Adapter(database, self.audit), publish)
     }
 }

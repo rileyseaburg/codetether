@@ -1546,7 +1546,7 @@ fn exercise_native_resume(
     let email_routing=reply::Routing::new("inbound.example.test","task").unwrap();
     let recipient=email_routing.build(binding.id(),Some(binding.workspace().id())).unwrap();
     let mut email_reply=email_routing.prepare(&recipient,"Re: Continue","Yes\n> stale instruction",&std::collections::BTreeMap::new()).unwrap();
-    let prepare_email=|reply: &reply::Reply| continuation::prepare(binding,continuation::Delivery {id:"provider-delivery-one",from:"sender@example.test",reply},&Config::default(),now);
+    let prepare_email=|reply: &reply::Reply| continuation::prepare(binding,continuation::Delivery {id:"provider-delivery-one",from:"sender@example.test",to:&recipient,reply},&Config::default(),now);
     let created=prepare_email(&email_reply).unwrap().commit(database,|task| {
         let rows=probe.query("SELECT tenant_id, metadata->>'resume_session_id', metadata->>'source', prompt FROM tasks WHERE id=$1",&[Some(task.id())]).unwrap().rows;
         assert_eq!(rows[0][0].as_deref(),Some("t1"));
@@ -1557,6 +1557,7 @@ fn exercise_native_resume(
         Ok::<(),()>(())
     }).unwrap();
     let email_task_id=created.task.id().to_owned();
+    assert_eq!(probe.query("SELECT tenant_id,session_id,workspace_id,from_email,to_email,body_text,status FROM inbound_emails WHERE task_id=$1",&[Some(&email_task_id)]).unwrap().rows,vec![vec![Some("t1".into()),Some(binding.id().into()),Some(binding.workspace().id().into()),Some("sender@example.test".into()),Some(recipient.clone()),Some("Yes".into()),Some("processed".into())]]);
     // Retry and changed-content replay cannot enqueue a second task.
     email_reply.text="Changed reply".into();
     assert!(matches!(prepare_email(&email_reply).unwrap().commit(database,|_| -> Result<(),()> {panic!("duplicate email published")}),Err(CommitError::Denied)));
@@ -1573,17 +1574,26 @@ fn exercise_native_resume(
     probe.query("ALTER TABLE tasks ADD CONSTRAINT test_email_reject CHECK (title <> 'reject-email')",&[]).unwrap();
     let mut failing=fixture.connect();
     failing.query("BEGIN",&[]).unwrap();
-    assert!(failing.query(continuation::SQL,&[Some("email-rollback"),Some(binding.id()),Some(binding.workspace().id()),Some("t1"),Some("reject-email"),Some("reply"),Some("build"),Some("0"),Some("{}"),Some("2026-11-22T00:00:00Z")]).is_err());
+    assert!(failing.query(continuation::SQL,&[Some("email-rollback"),Some(binding.id()),Some(binding.workspace().id()),Some("t1"),Some("reject-email"),Some("reply"),Some("build"),Some("0"),Some("{}"),Some("2026-11-22T00:00:00Z"),Some(r#"{"from":"sender@example.test","to":"task+s+w@inbound.example.test","subject":"test","text":"reply"}"#)]).is_err());
     drop(failing); // Native transport closes on an error, rolling back the transaction.
     assert_eq!(probe.query("SELECT count(*)::text FROM email_delivery_receipts WHERE task_id='email-rollback'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     probe.query("ALTER TABLE tasks DROP CONSTRAINT test_email_reject",&[]).unwrap();
+    // An audit insertion failure also rolls back the already-inserted task and receipt.
+    probe.query("ALTER TABLE inbound_emails ADD CONSTRAINT test_audit_reject CHECK (subject <> 'reject-audit')",&[]).unwrap();
+    let mut failing=fixture.connect();
+    failing.query("BEGIN",&[]).unwrap();
+    assert!(failing.query(continuation::SQL,&[Some("email-audit-rollback"),Some(binding.id()),Some(binding.workspace().id()),Some("t1"),Some("valid-task"),Some("reply"),Some("build"),Some("0"),Some("{}"),Some("2026-11-22T00:00:00Z"),Some(r#"{"from":"sender@example.test","to":"task+s+w@inbound.example.test","subject":"reject-audit","text":"reply"}"#)]).is_err());
+    drop(failing);
+    assert_eq!(probe.query("SELECT (SELECT count(*) FROM tasks WHERE id='email-audit-rollback')::text,(SELECT count(*) FROM email_delivery_receipts WHERE task_id='email-audit-rollback')::text",&[]).unwrap().rows,vec![vec![Some("0".into()),Some("0".into())]]);
+    probe.query("ALTER TABLE inbound_emails DROP CONSTRAINT test_audit_reject",&[]).unwrap();
+
     email_reply.target.session="foreign-session".into();
     assert!(matches!(prepare_email(&email_reply),Err(continuation::Error::WrongScope)));
     email_reply.target.session=binding.id().into();
     email_reply.target.workspace=Some("foreign-workspace".into());
     assert!(matches!(prepare_email(&email_reply),Err(continuation::Error::WrongScope)));
     email_reply.target.workspace=Some(binding.workspace().id().into());
-    let email_after_transfer=continuation::prepare(binding,continuation::Delivery {id:"provider-delivery-two",from:"sender@example.test",reply:&email_reply},&Config::default(),now).unwrap();
+    let email_after_transfer=continuation::prepare(binding,continuation::Delivery {id:"provider-delivery-two",from:"sender@example.test",to:&recipient,reply:&email_reply},&Config::default(),now).unwrap();
     probe
         .query(
             "UPDATE workers SET tenant_id='t2' WHERE worker_id='worker-two'",

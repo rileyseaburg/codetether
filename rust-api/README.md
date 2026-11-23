@@ -656,3 +656,18 @@ epilogues are rejected. No attachment is written to disk. Multipart decoding
 uses the same verified-sender, OPA and receipt checks as JSON; accepting this
 media type does not authorize a provider to impersonate a user. Provider-specific
 extra fields and raw MIME messages still require the remaining ingress adapter.
+
+Accepted native replies are also recorded in `inbound_emails` in the same
+transaction as the task and delivery receipt. The row includes the authenticated
+sender address, recipient, cleaned subject and reply text, tenant, workspace,
+session, task ID and processing timestamps. Its `processed` status means the
+continuation was queued, not executed. Replays do not append audit duplicates;
+failed task or audit insertion rolls back the entire operation. Rejected or
+unauthenticated requests are not stored by this path.
+
+Direct provider integration still needs sender authorization in addition to
+transport verification. SendGrid documents OAuth and signed requests for
+[Inbound Parse security](https://www.twilio.com/docs/sendgrid/for-developers/parsing-email/securing-your-parse-webhooks).
+Signature validation must use the unchanged request body before multipart
+parsing. Provider authentication alone must not be treated as user authorization
+for a CodeTether session.
