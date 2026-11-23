@@ -8109,3 +8109,12 @@ The development guide now points to this native API. The separately used
 voice-agent client, agent submodule, and other remaining Python application
 components are not declared migrated by this change. Other Python packages may
 still depend transitively on the MCP SDK until their own migration is complete.
+
+### Legacy Python discovery cleanup
+
+The remaining Python runner no longer prints `/mcp/v1/rpc` or `/mcp/v1/tools`,
+and its enhanced agent card no longer advertises a hard-coded MCP endpoint on
+port 9000. Those routes are not mounted by the Python server. The unused
+`AgentCard.add_mcp_interface` helper is removed. This avoids directing clients
+to retired interfaces while the rest of the Python runtime is still being
+migrated; native MCP discovery and execution continue on the native `/mcp` route.

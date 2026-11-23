@@ -1,5 +1,5 @@
 """
-Enhanced A2A Server with MCP tool integration.
+Legacy A2A server with local specialized-agent routing.
 """
 
 import asyncio
@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 
 
 class EnhancedA2AServer(A2AServer):
-    """Enhanced A2A Server that uses MCP tools through specialized agents."""
+    """Legacy A2A server that routes messages through specialized agents."""
 
     def __init__(self, *args, use_redis: bool = False, redis_url: str = "redis://localhost:6379", **kwargs):
         super().__init__(*args, **kwargs)
@@ -27,7 +27,7 @@ class EnhancedA2AServer(A2AServer):
         # Note: message_broker is already set by parent class constructor
 
     async def initialize_agents(self):
-        """Initialize all MCP-enabled agents with message broker."""
+        """Initialize local agents with the message broker."""
         if not self._agents_initialized:
             try:
                 # Use the message broker from parent class
@@ -43,7 +43,7 @@ class EnhancedA2AServer(A2AServer):
                 raise
 
     async def _process_message(self, message: Message, skill_id: Optional[str] = None) -> Message:
-        """Process message using MCP-enabled agents."""
+        """Process a message using local agents."""
         # Ensure agents are initialized
         if not self._agents_initialized:
             await self.initialize_agents()
@@ -149,13 +149,6 @@ def create_enhanced_agent_card() -> AgentCard:
     card.add_livekit_interface(
         token_endpoint="/v1/livekit/token",
         server_managed=True
-    )
-
-    # Add MCP interface for external agent synchronization
-    card.add_mcp_interface(
-        endpoint="http://localhost:9000/mcp/v1/rpc",
-        protocol="http",
-        description="MCP interface for A2A task delegation, agent discovery, and message routing"
     )
 
     return card

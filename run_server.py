@@ -27,7 +27,6 @@ from a2a_server.integrated_agents_server import (
     create_integrated_agent_card,
 )
 from a2a_server.models import Message, Part
-# MCP routes are now integrated into the main server - no separate import needed
 
 
 class SimpleEchoAgent(CustomA2AAgent):
@@ -250,11 +249,9 @@ async def run_server(args):
     print(
         f'Agent card: http://localhost:{args.port}/.well-known/agent-card.json'
     )
-    print(f'MCP endpoint: http://localhost:{args.port}/mcp/v1/rpc')
-    print(f'MCP tools: http://localhost:{args.port}/mcp/v1/tools')
     print(f'Monitor UI: http://localhost:{args.port}/v1/monitor/')
 
-    # Start A2A server (MCP routes are now integrated on same port)
+    # Start the remaining Python A2A server.
     a2a_task = asyncio.create_task(server.start(host=args.host, port=args.port))
 
     print('Press Ctrl+C to stop')

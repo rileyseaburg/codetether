@@ -137,29 +137,6 @@ class AgentCard:
 
         return self
 
-    def add_mcp_interface(
-        self,
-        endpoint: str,
-        protocol: str = "http",
-        description: Optional[str] = None
-    ) -> 'AgentCard':
-        """Add MCP (Model Context Protocol) interface for agent synchronization.
-
-        Args:
-            endpoint: HTTP endpoint for MCP JSON-RPC (e.g., http://localhost:9000/mcp/v1/rpc)
-            protocol: Protocol type (http, stdio, sse)
-            description: Optional description of available MCP tools
-        """
-        self.card.additional_interfaces.append(
-            AgentInterface(
-                transport=f'mcp-{protocol}',
-                url=endpoint,
-                content_types=['application/json'],
-            )
-        )
-
-        return self
-
     def add_extension(
         self,
         uri: str,
