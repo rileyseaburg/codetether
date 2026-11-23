@@ -63,7 +63,10 @@ impl<A> Runtime<A> {
         let tenant = self.authorize_health_scope(identity, &sweep)?;
         let db = &self.database;
         let pending = RefCell::new(VecDeque::new());
-        let health = health_queue::sweep(db, &tenant, sweep.now, sweep.check_limit, |event| {
+        let targets = crate::health_probe::Targets::from_env().map_err(|_| Error::Unavailable)?;
+        let health = health_queue::sweep_with_http(db, &tenant, sweep.now, sweep.check_limit, targets.as_ref(), || {
+            if self.authorize_health_scope(identity, &sweep)? == tenant { Ok(()) } else { Err(Error::Forbidden) }
+        }, |event| {
             // These envelopes were just constructed by the committed probe.
             if let Value::Object(data) = &event.data
                 && let Some(Value::String(id)) = data.get("health_check_id")

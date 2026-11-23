@@ -7711,7 +7711,8 @@ fn exercise_executable_service(mode: &str) {
     let funnel=mode=="funnel";
     let reconcile=mode=="reconcile";
     let cronjobs=mode=="cronjobs";
-    let health=mode=="health";
+    let http_health=mode=="health-http";
+    let health=mode=="health" || http_health;
     let recovery=mode=="recovery";
     let loops=mode=="loops";
     use codetether_api::{
@@ -7820,6 +7821,25 @@ fn exercise_executable_service(mode: &str) {
     impl Drop for Gateway {fn drop(&mut self){self.stop.store(true,std::sync::atomic::Ordering::SeqCst);if let Some(t)=self.thread.take(){t.join().unwrap();}}}
     let mut gateway=None;
     let writes=Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    if http_health {
+        let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+        let gateway_address=listener.local_addr().unwrap();
+        let stop=Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let shutdown=stop.clone();
+        let thread=std::thread::spawn(move || {
+            codetether_api::http::serve(listener,Default::default(),shutdown,move |request| {
+                assert_eq!(request.path(),"/check");
+                assert_eq!(request.method,"GET");
+                codetether_api::http::Response::json(204,&Value::Object(Object::new()))
+            }).unwrap();
+        });
+        gateway=Some(Gateway{stop,thread:Some(thread)});
+        setup.batch(r#"UPDATE health_checks SET check_type='http',check_config='{"url":"https://probe.example/health","expected_status":200}' WHERE id='startup-check'"#).unwrap();
+        let targets=db.dir.join("http-targets.json");
+        fs::write(&targets,format!(r#"[{{"tenant_id":"cron-tenant","url":"https://probe.example/health","address":"{gateway_address}","path":"/check"}}]"#)).unwrap();
+        command.env("CODETETHER_HEALTH_HTTP_TARGETS_FILE",targets);
+    }
+
     if reconcile {
         let listener=TcpListener::bind("127.0.0.1:0").unwrap();let gateway_address=listener.local_addr().unwrap();
         let stop=Arc::new(std::sync::atomic::AtomicBool::new(false));let shutdown=stop.clone();let count=writes.clone();
@@ -21489,4 +21509,18 @@ mod agent_memory;
 #[ignore = "requires Docker, postgres:16-alpine and OPA; native agent memory"]
 fn native_agent_memory_is_durable_scoped_and_atomic() {
     agent_memory::exercise();
+}
+
+#[path = "support/health_http_probe.rs"]
+mod health_http_probe;
+#[test]
+#[ignore = "requires Docker and postgres:16-alpine; native HTTP health probes"]
+fn native_http_health_results_are_scoped_and_revocation_rolls_back() {
+    health_http_probe::exercise();
+}
+
+#[test]
+#[ignore = "requires Docker, PostgreSQL, Redis and OPA; native HTTP health startup"]
+fn executable_http_health_publishes_and_dispatches_under_live_identity() {
+    exercise_executable_service("health-http");
 }

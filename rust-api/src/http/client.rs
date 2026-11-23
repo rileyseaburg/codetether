@@ -90,6 +90,18 @@ impl LocalClient {
         client.accept = "application/json, text/event-stream";
         client.request("POST", "/mcp", body, &headers)
     }
+    /// Read the final status only; probe bodies are neither buffered nor followed.
+    pub(crate) fn health_status(&self, method: &str, path: &str) -> Result<u16, Error> {
+        if !matches!(method, "GET" | "POST" | "HEAD") || !path.starts_with('/') || path.starts_with("//")
+            || path.len() > 8192 || path.bytes().any(|b| b <= 32 || b >= 127 || b == b'#') { return Err(Error::BadRequest); }
+        let deadline = Instant::now().checked_add(self.timeout).ok_or(Error::BadRequest)?;
+        let socket = TcpStream::connect_timeout(&self.address, self.timeout)?;
+        let mut stream = Timed { stream: socket, deadline };
+        write!(stream, "{method} {path} HTTP/1.1\r\nHost: {}\r\nAccept: */*\r\nConnection: close\r\nContent-Length: 0\r\n", self.host)?;
+        if let Some(token) = &self.bearer { write!(stream, "Authorization: Bearer {token}\r\n")?; }
+        stream.write_all(b"\r\n")?;
+        Ok(read_response_headers(&mut BufReader::new(stream))?.1)
+    }
     /// Structured CloudEvents JSON; context attributes remain in the body.
     /// No redirects or retries: callers must retain uncertain delivery state.
     pub fn post_cloudevent(&self, path: &str, body: &[u8]) -> Result<ClientResponse, Error> {

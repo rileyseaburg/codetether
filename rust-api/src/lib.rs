@@ -90,3 +90,5 @@ pub mod livekit;
 pub mod builtin_agents;
 
 pub mod agent_memory;
+
+pub mod health_probe;

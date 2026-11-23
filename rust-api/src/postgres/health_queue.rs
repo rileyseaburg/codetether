@@ -85,6 +85,15 @@ pub fn sweep<E>(
     limit: u32,
     publish: impl Fn(&Event) -> Result<(), E>,
 ) -> Result<Report, Error> {
+    sweep_with_http(config, tenant, now, limit, None, || Ok(()), publish)
+}
+pub fn sweep_with_http<E>(
+    config: &Config, tenant: &str, now: &Timestamp, limit: u32,
+    http: Option<&crate::health_probe::Targets>,
+    mut authorize: impl FnMut() -> Result<(), Error>,
+    publish: impl Fn(&Event) -> Result<(), E>,
+) -> Result<Report, Error> {
+    authorize()?;
     if tenant.is_empty()
         || tenant.len() > 1024
         || tenant.contains('\0')
@@ -97,11 +106,12 @@ pub fn sweep<E>(
     command(&mut connection, "BEGIN", Transaction::InTransaction)?;
     let due = rows(
         &mut connection,
-        "SELECT jsonb_build_object('id',id,'name',name,'check_type',check_type,'check_config',check_config) FROM health_checks WHERE tenant_id=$1 AND enabled AND check_type IN ('task_queue','metric') AND (next_check_at IS NULL OR next_check_at<=$2::timestamptz) ORDER BY next_check_at ASC NULLS FIRST,id LIMIT $3::integer FOR UPDATE SKIP LOCKED",
+        "SELECT jsonb_build_object('id',id,'name',name,'check_type',check_type,'check_config',check_config) FROM health_checks WHERE tenant_id=$1 AND enabled AND (check_type IN ('task_queue','metric') OR ($4::boolean AND check_type='http')) AND (next_check_at IS NULL OR next_check_at<=$2::timestamptz) ORDER BY next_check_at ASC NULLS FIRST,id LIMIT $3::integer FOR UPDATE SKIP LOCKED",
         &[
             Some(tenant),
             Some(&now.isoformat()),
             Some(&limit.to_string()),
+            Some(if http.is_some() { "true" } else { "false" }),
         ],
     )?;
     if due.is_empty() {
@@ -121,10 +131,17 @@ pub fn sweep<E>(
     let (completed, failed) = (count("completed")?, count("failed")?);
     let mut report = Report::default();
     let mut events = Vec::new();
+    let started = std::time::Instant::now();
     for row in due {
+        // Bound a sweep even when several configured gateways are unavailable.
+        // Unprocessed rows retain their due time for the next sweep.
+        if started.elapsed() >= std::time::Duration::from_secs(30) { break; }
         let id = text(&row, "id")?.ok_or(Error::Unavailable)?;
         let name = text(&row, "name")?.ok_or(Error::Unavailable)?;
-        let (status, result) = if text(&row, "check_type")? == Some("metric") {
+        authorize()?;
+        let (status, result) = if text(&row, "check_type")? == Some("http") {
+            http.ok_or(Error::Invalid)?.evaluate(tenant, row.get("check_config"))
+        } else if text(&row, "check_type")? == Some("metric") {
             super::health_metric::evaluate(row.get("check_config"), pending, stuck, completed, failed)
         } else { evaluate(row.get("check_config"), pending, stuck) };
         one(&mut connection,
@@ -157,6 +174,7 @@ pub fn sweep<E>(
             ])),
         });
     }
+    authorize()?;
     command(&mut connection, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     for event in events {
         if publish(&event).is_err() {

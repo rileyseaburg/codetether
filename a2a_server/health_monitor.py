@@ -1,14 +1,14 @@
 """
-Remaining Python HTTP and database-query health probes.
+Remaining Python database-query health probes.
 
 Runs registered health checks at their configured intervals and publishes
 results as events that the ProactiveRuleEngine can react to. This backs the
 marketing claim about "a monitoring persona that watches your systems."
 
 Check types:
-- http:       HTTP GET/POST with expected status code
 - db_query:   SQL query with threshold on result
-Task-queue and task-metric checks run in the Rust API.
+HTTP, task-queue, and task-metric checks run in the Rust API.
+HTTP checks require CODETETHER_HEALTH_HTTP_TARGETS_FILE there.
 
 Usage:
     monitor = HealthMonitor()
@@ -124,7 +124,7 @@ class HealthMonitor:
                            interval_seconds, consecutive_failures
                     FROM health_checks
                     WHERE enabled = true
-                      AND check_type IN ('http', 'db_query')
+                      AND check_type = 'db_query'
                       AND (next_check_at IS NULL OR next_check_at <= NOW())
                     ORDER BY next_check_at ASC NULLS FIRST
                     """
@@ -196,37 +196,10 @@ class HealthMonitor:
         if isinstance(config, str):
             config = json.loads(config)
 
-        if check_type == 'http':
-            return await self._check_http(config)
-        elif check_type == 'db_query':
+        if check_type == 'db_query':
             return await self._check_db_query(config)
         else:
             return 'failed', {'error': f'Unknown check type: {check_type}'}
-
-    async def _check_http(self, config: dict) -> tuple:
-        """HTTP health check."""
-        import aiohttp
-
-        url = config.get('url', '')
-        method = config.get('method', 'GET').upper()
-        expected_status = config.get('expected_status', 200)
-        timeout_ms = config.get('timeout_ms', 5000)
-
-        try:
-            timeout = aiohttp.ClientTimeout(total=timeout_ms / 1000)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                async with session.request(method, url) as resp:
-                    actual_status = resp.status
-                    if actual_status == expected_status:
-                        return 'healthy', {'status_code': actual_status, 'url': url}
-                    elif 200 <= actual_status < 500:
-                        return 'degraded', {'status_code': actual_status, 'expected': expected_status, 'url': url}
-                    else:
-                        return 'failed', {'status_code': actual_status, 'expected': expected_status, 'url': url}
-        except asyncio.TimeoutError:
-            return 'failed', {'error': 'timeout', 'timeout_ms': timeout_ms, 'url': url}
-        except Exception as e:
-            return 'failed', {'error': str(e), 'url': url}
 
     async def _check_db_query(self, config: dict) -> tuple:
         """Run a read-only DB query and check threshold."""

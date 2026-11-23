@@ -9803,3 +9803,52 @@ Python broker agents remain pending migration.
 
 Protocol reference:
 https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http
+
+### HTTP health checks in the native health worker
+
+The authorized health/rule worker also evaluates stored `http` checks when
+`CODETETHER_HEALTH_HTTP_TARGETS_FILE` names an operator-managed JSON file.
+Use it with `CODETETHER_HEALTH_WORKSPACES`, the service-token file, and Redis
+event configuration already required by the native health worker.
+
+The file is an array of at most 64 exact tenant/URL bindings (64 KiB maximum):
+
+```json
+[
+  {
+    "tenant_id": "your-tenant",
+    "url": "https://service.example/health",
+    "address": "127.0.0.1:8095",
+    "path": "/health",
+    "token": "optional-gateway-bearer-token"
+  }
+]
+```
+
+The stored check's `check_config.url` must exactly match a binding for its tenant.
+Only the operator file selects the socket, path, and optional bearer credential.
+The address must be loopback. A directly local HTTP service can be checked
+there; for HTTPS or remote destinations, configure a reverse gateway that
+verifies upstream TLS and restricts forwarding to the intended target.
+The `url` field is an identifier, not a URL dynamically forwarded by the API.
+Protect this file as a credential file; replace it atomically when updating it.
+
+Checks accept GET (default), POST with an empty body, or HEAD; method names are
+case insensitive. `expected_status` defaults to 200 and must be 200–599.
+`timeout_ms` defaults to 5000 and must be 1–10000. A matching response is
+healthy; an unexpected 200–499 is degraded; an unexpected 500–599 is failed.
+Transport errors and unmapped tenant targets are failed checks. Redirects are
+observed as status codes, never followed. Only response headers are read.
+No credentials, response bodies, or transport error details are persisted.
+
+Without the target file, HTTP checks are left due and untouched. An invalid or
+unreadable target file fails the sweep instead of silently disabling targets.
+A sweep stops starting checks after 30 seconds of evaluation time; any in-flight
+probe can take up to its configured timeout. Unprocessed rows remain due.
+
+Results, failure counters, and next-check times commit together. Authorization
+is checked before each evaluation and before commit; revocation rolls back the
+batch. Health events and threshold-rule evaluation happen after commit, through
+the existing native pipeline. HTTP requests themselves cannot be rolled back.
+The legacy Python monitor retains only SQL-query checks; those still need a
+native replacement.
