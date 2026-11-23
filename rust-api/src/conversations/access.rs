@@ -1,5 +1,5 @@
 //! Workspace binding for durable session recovery. Even administrators must
-//! match the recorded tenant owner, mirroring workspace_session_access.py.
+//! match the recorded tenant owner. The native session-access route uses this binding.
 use crate::{
     json::{Object, Value},
     policy::{

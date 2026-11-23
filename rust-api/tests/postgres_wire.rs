@@ -2350,6 +2350,25 @@ fn exercise_conversation_runtime(
         local_bearer: None,
         local_runtime: None,
     };
+    {
+        let mut connection = db.connect();
+        connection.batch("INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('session-access-own','Own','/owned','t1'),('session-access-foreign','Foreign','/foreign','t2'),('session-access-empty','Empty',' ','t1');").unwrap();
+        let mut request = Request { method: "POST".into(), target: "/v1/agent/workspaces/session-access-own/session-access".into(), headers: vec![http::Header { name: "authorization".into(), value: b"Bearer synthetic-test-credential".to_vec() }], body: vec![], trailers: vec![] };
+        let response = runtime.handle(&request, now).unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(codetether_api::json::parse(std::str::from_utf8(&response.body).unwrap()).unwrap(), codetether_api::json::parse(r#"{"id":"session-access-own","path":"/owned"}"#).unwrap());
+        assert!(response.headers.iter().any(|(name,value)| name.eq_ignore_ascii_case("cache-control") && value == "no-store"));
+        request.method = "GET".into();
+        assert_eq!(runtime.handle(&request, now).unwrap().status, 405);
+        request.method = "POST".into();
+        for (id, status) in [("session-access-foreign",403),("session-access-missing",404),("session-access-empty",503)] {
+            request.target = format!("/v1/agent/workspaces/{id}/session-access");
+            assert_eq!(runtime.handle(&request, now).unwrap().status, status);
+        }
+        request.headers.clear();
+        assert_eq!(runtime.handle(&request, now).unwrap().status, 401);
+        connection.batch("DELETE FROM workspaces WHERE id IN ('session-access-own','session-access-foreign','session-access-empty')").unwrap();
+    }
     let preview=codetether_api::http::Request{method:"POST".into(),target:"/v1/cronjobs/validate-cron".into(),headers:vec![],trailers:vec![],body:br#"{"expression":"*/5 * * * *","timezone":"UTC"}"#.to_vec()};
     let preview_response=runtime.handle(&preview,now).unwrap();
     assert_eq!(preview_response.status,200);

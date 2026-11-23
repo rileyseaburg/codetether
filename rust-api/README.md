@@ -10217,3 +10217,15 @@ compatibility aliases. Calculator, canned weather, text-analysis and pretend
 files are left untouched but are not imported into native task contexts.
 `SESSIONS_DB_PATH` no longer configures the API. The remaining Python runner
 is a legacy server entry point, not the native development startup command.
+
+### Workspace binding for session access
+
+`POST /v1/agent/workspaces/{workspace_id}/session-access` now runs in Rust.
+It returns only `id` and `path` after verifying the caller, `sessions:write`
+permission and the workspace's recorded tenant ownership. Even an administrator
+cannot use a foreign tenant's workspace through this route. Missing records
+return 404, ownership or policy denial returns 403, and unavailable storage or
+an unusable path returns 503. Successful bindings are request-scoped and marked
+`Cache-Control: no-store`; they are not reusable authorization tokens. Session
+operations must still check the requested session's workspace association.
+The Python endpoint is removed.

@@ -2997,3 +2997,15 @@ the Rust wire-model, protocol-error and A2A tests. The current authenticated
 `SendMessage` example is in the getting-started quickstart; it replaces the old
 CLI's legacy `message/send` payload. Removing Python model definitions does
 not change stored task records or finish the remaining application migration.
+
+## Native workspace session-access endpoint
+
+Wired `POST /v1/agent/workspaces/{id}/session-access` to the existing native
+workspace authorization helper and authoritative PostgreSQL resolver, then
+removed the Python route module and its router mount. The response retains
+`id` and `path`; errors use the native API's error codes. The route does not
+create a session or grant a durable permission. Native session operations
+continue to validate ownership independently on every request.
+
+Integration coverage checks owned, foreign, missing and unusable-path
+workspaces, absent credentials, HTTP method restrictions and no-store headers.

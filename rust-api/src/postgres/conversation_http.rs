@@ -11,6 +11,37 @@ use crate::{
     policy::{Opa, access::IdentityVerifier, input::RoleConfig},
 };
 
+/// Workspace binding endpoint used before durable session recovery.
+pub fn session_access_route(path: &str) -> Option<String> {
+    let parts: Vec<_> = path.split('/').collect();
+    if parts.len() != 6 || parts[..4] != ["", "v1", "agent", "workspaces"]
+        || parts[5] != "session-access" {
+        return None;
+    }
+    crate::conversations::worker_sync_http::segment(parts[4])
+}
+
+pub fn session_access(
+    request: &Request,
+    workspace: &str,
+    identity: &impl IdentityVerifier,
+    opa: &Opa,
+    roles: &RoleConfig,
+    database: &Database,
+) -> Response {
+    if request.method != "POST" {
+        let mut response = no_store(Response::json(405, &Value::Object(Object::from([
+            ("detail".into(), Value::String("method_not_allowed".into())),
+        ]))));
+        response.headers.push(("Allow".into(), "POST".into()));
+        return response;
+    }
+    match access::authorize_workspace(workspace, identity, database, opa, roles) {
+        Ok(binding) => no_store(Response::json(200, &binding.to_value())),
+        Err(error) => failure(error),
+    }
+}
+
 /// Handle the three durable read routes; return None for unrelated paths.
 /// Ownership is loaded from the same database used by the eventual read.
 /// No identity, binding, or authorization decision is cached across requests.
@@ -481,5 +512,17 @@ fn active_messages(request: &Request, workspace: &access::WorkspaceBinding, data
             Err(_) => detail(503, "history_unavailable"),
         },
         Err(error) => failure(error),
+    }
+}
+
+#[cfg(test)]
+mod session_access_tests {
+    use super::session_access_route;
+    #[test]
+    fn session_access_paths_are_exact_and_decode_once() {
+        assert_eq!(session_access_route("/v1/agent/workspaces/work%20space/session-access").as_deref(), Some("work space"));
+        for path in ["/v1/agent/workspaces//session-access", "/v1/agent/workspaces/a%2Fb/session-access", "/v1/agent/workspaces/../session-access", "/v1/agent/workspaces/a/session-access/", "/v1/agent/codebases/a/session-access"] {
+            assert_eq!(session_access_route(path), None, "{path}");
+        }
     }
 }

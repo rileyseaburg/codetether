@@ -83,6 +83,19 @@ impl<A: Authenticate> Runtime<A> {
     /// Unrelated routes return None without authentication or database access.
     /// Known routes fail closed on identity or dependency failures.
     pub fn handle(&self, request: &Request, now: &Timestamp) -> Option<Response> {
+        if let Some(workspace) = conversation_http::session_access_route(request.path()) {
+            let identity = match self.authentication.authenticate(request) {
+                Ok(identity) => identity,
+                Err(error) => return Some(failure(error)),
+            };
+            let database = match Database::from_config(&self.database) {
+                Ok(database) => database,
+                Err(_) => return Some(failure(AccessError::Unavailable)),
+            };
+            return Some(conversation_http::session_access(
+                request, &workspace, &identity, &self.opa, &self.roles, &database,
+            ));
+        }
         let path = request.path();
         if path == super::livekit_token::PATH {
             let identity = match self.authentication.authenticate(request) { Ok(v)=>v, Err(e)=>return Some(failure(e)) };

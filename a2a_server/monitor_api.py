@@ -188,8 +188,6 @@ async def _rehydrate_workspace_into_bridge(workspace_id: str):
 
 # Agent API Router (primary - used by codetether-agent workers via SSE)
 agent_router = APIRouter(prefix='/v1/agent', tags=['agent'])
-from .workspace_session_access import router as session_access_router
-agent_router.include_router(session_access_router)
 
 # Backward-compatible alias (deprecated — will be removed in a future release)
 agent_router_alias = agent_router
