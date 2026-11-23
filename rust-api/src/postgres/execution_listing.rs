@@ -25,7 +25,10 @@ impl Query {
             for pair in raw.split('&').filter(|part| !part.is_empty()) {
                 let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
                 let mut key = decode(key)?;
-                let value = decode(value)?;
+                let mut value = decode(value)?;
+                if target.starts_with("/mcp/v1/tasks?") && key == "status" && value == "working" {
+                    value = "running".into();
+                }
                 if key == "workspace_id" {
                     key = "codebase_id".into();
                 }
@@ -89,7 +92,11 @@ pub(super) fn handle(
             continue;
         }
         match access.check("tasks:read", task.id()) {
-            Ok(()) => visible.push(value),
+            Ok(()) => visible.push(if request.path() == "/mcp/v1/tasks" {
+                super::execution_rest::legacy_task(&task, false)
+            } else {
+                value
+            }),
             Err(AccessError::Forbidden) => (),
             Err(error) => return access_failure(error),
         }
@@ -97,16 +104,20 @@ pub(super) fn handle(
             break;
         }
     }
-    no_store(Response::json(
-        200,
-        &Value::Array(
-            visible
-                .into_iter()
-                .skip(query.offset)
-                .take(query.limit)
-                .collect(),
-        ),
-    ))
+    let page: Vec<Value> = visible
+        .into_iter()
+        .skip(query.offset)
+        .take(query.limit)
+        .collect();
+    let body = if request.path() == "/mcp/v1/tasks" {
+        Value::Object(crate::json::Object::from([
+            ("count".into(), Value::from(page.len() as u64)),
+            ("tasks".into(), Value::Array(page)),
+        ]))
+    } else {
+        Value::Array(page)
+    };
+    no_store(Response::json(200, &body))
 }
 
 #[cfg(test)]

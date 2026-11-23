@@ -2801,6 +2801,30 @@ fn exercise_conversation_runtime(
         405
     );
     assert_eq!(calls.load(Ordering::SeqCst), 15);
+    {
+        use codetether_api::json::{self, Value};
+        let detail = client.get_json("/mcp/v1/tasks/runtime-mcp-task").unwrap();
+        assert_eq!(detail.status, 200);
+        let Value::Object(detail) = json::parse(std::str::from_utf8(&detail.body).unwrap()).unwrap() else { panic!() };
+        assert_eq!(detail["task_id"], Value::String("runtime-mcp-task".into()));
+        assert_eq!(detail["status"], Value::String("cancelled".into()));
+        assert!(detail.contains_key("updated_at"));
+        let list = client.get_json("/mcp/v1/tasks?status=cancelled&limit=200").unwrap();
+        assert_eq!(list.status, 200);
+        let Value::Object(list) = json::parse(std::str::from_utf8(&list.body).unwrap()).unwrap() else { panic!() };
+        let Value::Array(tasks) = &list["tasks"] else { panic!() };
+        assert_eq!(list["count"], Value::from(tasks.len() as u64));
+        assert!(tasks.iter().any(|task| matches!(task, Value::Object(t) if t.get("task_id") == Some(&Value::String("runtime-mcp-task".into())))));
+        assert!(!tasks.iter().any(|task| matches!(task, Value::Object(t) if t.get("task_id") == Some(&Value::String("runtime-mcp-foreign".into())))));
+        assert_eq!(client.get_json("/mcp/v1/tasks/runtime-mcp-foreign").unwrap().status, 403);
+        assert_eq!(anonymous.get_json("/mcp/v1/tasks").unwrap().status, 401);
+        assert_eq!(anonymous.get_json("/mcp/v1/tasks/runtime-mcp-task").unwrap().status, 401);
+        assert_eq!(client.get_json("/mcp/v1/tasks?status=bogus").unwrap().status, 422);
+        assert_eq!(client.get_json("/mcp/v1/tasks?tenant_id=t2").unwrap().status, 422);
+        assert_eq!(client.get_json("/mcp/v1/tasks?status=working").unwrap().status, 200);
+        assert_eq!(client.post_json("/mcp/v1/tasks/runtime-mcp-task", b"{}").unwrap().status, 405);
+    }
+
     db.connect().batch("INSERT INTO ralph_runs(id,tenant_id,prd,status) VALUES ('mcp-ralph%25?x','t1','{}','pending'),('mcp-ralph-private','t2','{}','failed')").unwrap();
     let listed=mcp("tools/list",None,"{}",true,false);assert_eq!(listed.status,200);
     let listed=String::from_utf8(listed.body).unwrap();

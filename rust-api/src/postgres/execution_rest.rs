@@ -20,8 +20,14 @@ pub enum Route {
     Task { id: String, cancel: bool },
 }
 pub fn route(path: &str) -> Option<Route> {
-    if path == "/v1/agent/tasks" {
+    if matches!(path, "/v1/agent/tasks" | "/mcp/v1/tasks") {
         return Some(Route::List);
+    }
+    if let Some(raw) = path.strip_prefix("/mcp/v1/tasks/") {
+        return Some(Route::Task {
+            id: crate::conversations::worker_sync_http::segment(raw)?,
+            cancel: false,
+        });
     }
     let tail = path.strip_prefix("/v1/agent/tasks/")?;
     let (raw, cancel) = tail
@@ -111,7 +117,14 @@ pub fn handle<P: Publisher>(
         store.get(&id)
     };
     let mut response = match result {
-        Ok(Some(task)) if !cancel => no_store(Response::json(200, &task.to_value())),
+        Ok(Some(task)) if !cancel => no_store(Response::json(
+            200,
+            &if request.path().starts_with("/mcp/v1/tasks/") {
+                legacy_task(&task, true)
+            } else {
+                task.to_value()
+            },
+        )),
         Ok(Some(_)) => no_store(Response::json(
             200,
             &Value::Object(Object::from([
@@ -154,4 +167,85 @@ pub(super) fn no_store(mut response: Response) -> Response {
         .headers
         .push(("Cache-Control".into(), "no-store".into()));
     response
+}
+
+/// Compatibility projection for the old monitor task-read endpoints.
+pub(super) fn legacy_task(task: &crate::execution::AgentTask, detail: bool) -> Value {
+    let Value::Object(fields) = task.to_value() else {
+        unreachable!()
+    };
+    let mut result = Object::new();
+    for (target, source) in [
+        ("task_id", "id"),
+        ("title", "title"),
+        ("description", "prompt"),
+        ("status", "status"),
+        ("created_at", "created_at"),
+    ] {
+        result.insert(
+            target.into(),
+            fields.get(source).cloned().unwrap_or(Value::Null),
+        );
+    }
+    if matches!(result.get("description"), None | Some(Value::Null)) {
+        result.insert("description".into(), Value::String(String::new()));
+    }
+    result.insert(
+        "updated_at".into(),
+        Value::String(task.updated_at().isoformat()),
+    );
+    if detail {
+        for key in [
+            "codebase_id",
+            "agent_type",
+            "priority",
+            "started_at",
+            "completed_at",
+            "result",
+            "error",
+        ] {
+            result.insert(key.into(), fields.get(key).cloned().unwrap_or(Value::Null));
+        }
+        if result.get("status") == Some(&Value::String("running".into())) {
+            result.insert("status".into(), Value::String("working".into()));
+        }
+    }
+    Value::Object(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn legacy_reads_match_exact_routes_and_project_durable_update_time() {
+        assert!(matches!(route("/mcp/v1/tasks"), Some(Route::List)));
+        assert!(
+            matches!(route("/mcp/v1/tasks/a%20b"), Some(Route::Task { id, cancel: false }) if id == "a b")
+        );
+        assert!(route("/mcp/v1/tasks/id/cancel").is_none());
+        assert!(route("/mcp/v1/tasks/").is_none());
+        let created = Timestamp::from_value(&Value::String("2026-01-01T00:00:00".into())).unwrap();
+        let updated = "2026-01-02T00:00:00";
+        let task = crate::execution::AgentTask::from_row(
+            &Object::from([
+                ("id".into(), Value::String("task".into())),
+                ("status".into(), Value::String("running".into())),
+                ("updated_at".into(), Value::String(updated.into())),
+            ]),
+            &created,
+        )
+        .unwrap();
+        let Value::Object(detail) = legacy_task(&task, true) else {
+            panic!()
+        };
+        assert_eq!(detail["task_id"], Value::String("task".into()));
+        assert_eq!(detail["status"], Value::String("working".into()));
+        assert_eq!(detail["updated_at"], Value::String(updated.into()));
+        assert!(detail.contains_key("result"));
+        let Value::Object(summary) = legacy_task(&task, false) else {
+            panic!()
+        };
+        assert_eq!(summary["status"], Value::String("running".into()));
+        assert!(!summary.contains_key("result"));
+    }
 }

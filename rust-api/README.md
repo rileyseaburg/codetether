@@ -5732,6 +5732,17 @@ and resource authorization; cancellation accepts pending or assigned tasks and
 rejects running or terminal tasks. Listing validates filters, orders by priority
 and creation time, and reports truncation at 1,000 authorized records.
 
-The Python REST read aliases under `/mcp/v1/tasks` still depend on the
-remaining private read helpers. Those helpers stay until the REST aliases are
-replaced; the unused Python cancellation helper is deleted.
+The REST reads at `GET /mcp/v1/tasks` and `GET /mcp/v1/tasks/{task_id}`
+now share the native execution repository and authorization checks. Their
+Python routes and private read helpers are deleted. Detail responses retain
+`task_id`, `description`, and the legacy `working` label for running tasks;
+list responses retain `{tasks, count}` with the underlying status labels.
+`updated_at` reports the stored update timestamp rather than the creation time.
+
+These reads accept the native pagination contract: default limit 100, maximum
+200, and offset up to 4,096, with count describing the returned page. Lists
+accept status, codebase_id (or workspace_id), and worker_id; `working` is an
+alias for the running filter. Invalid or duplicate filters are rejected.
+Authorization and dependency errors fail closed. The Python task-creation
+and status-update aliases remain pending migration; this change only retires
+the reads and the unused Python cancellation helper.

@@ -744,18 +744,6 @@ class MCPHTTPServer:
                 )
 
         # REST API endpoints for task queue (used by monitor UI)
-        @self.app.get('/mcp/v1/tasks')
-        async def list_tasks_rest(status: Optional[str] = None):
-            """REST endpoint to list tasks."""
-            try:
-                result = await self._list_tasks(
-                    {'status': status} if status else {}
-                )
-                return result
-            except Exception as e:
-                logger.error(f'Error listing tasks: {e}')
-                raise HTTPException(status_code=500, detail=str(e))
-
         @self.app.post('/mcp/v1/tasks')
         async def create_task_rest(request: Request):
             """REST endpoint to create a task."""
@@ -765,20 +753,6 @@ class MCPHTTPServer:
                 return result
             except Exception as e:
                 logger.error(f'Error creating task: {e}')
-                raise HTTPException(status_code=500, detail=str(e))
-
-        @self.app.get('/mcp/v1/tasks/{task_id}')
-        async def get_task_rest(task_id: str):
-            """REST endpoint to get a specific task."""
-            try:
-                result = await self._get_task({'task_id': task_id})
-                if 'error' in result:
-                    raise HTTPException(status_code=404, detail=result['error'])
-                return result
-            except HTTPException:
-                raise
-            except Exception as e:
-                logger.error(f'Error getting task: {e}')
                 raise HTTPException(status_code=500, detail=str(e))
 
         @self.app.put('/mcp/v1/tasks/{task_id}')
@@ -1594,100 +1568,6 @@ class MCPHTTPServer:
             },
             'status': task.status.value,
             'created_at': task.created_at.isoformat(),
-        }
-
-    async def _get_task(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """Get task details."""
-        from .monitor_api import get_agent_bridge
-        from .agent_bridge import AgentTaskStatus
-
-        task_id = args.get('task_id')
-
-        bridge = get_agent_bridge()
-        if bridge is None:
-            return {'error': 'Agent bridge not available'}
-
-        task = await bridge.get_task(task_id)
-
-        if not task:
-            return {'error': f'Task {task_id} not found'}
-
-        status_value = (
-            task.status.value
-            if hasattr(task.status, 'value')
-            else str(task.status)
-        )
-        if status_value == 'running':
-            status_value = 'working'
-
-        return {
-            'task_id': task.id,
-            'title': task.title,
-            'description': task.prompt or '',
-            'codebase_id': task.codebase_id,
-            'agent_type': task.agent_type,
-            'priority': task.priority,
-            'status': status_value,
-            'created_at': task.created_at.isoformat()
-            if task.created_at
-            else None,
-            'updated_at': task.created_at.isoformat()
-            if task.created_at
-            else None,
-            'started_at': task.started_at.isoformat()
-            if task.started_at
-            else None,
-            'completed_at': task.completed_at.isoformat()
-            if task.completed_at
-            else None,
-            'result': task.result,
-            'error': task.error,
-        }
-
-    async def _list_tasks(self, args: Dict[str, Any]) -> Dict[str, Any]:
-        """List all tasks."""
-        from .monitor_api import get_agent_bridge
-        from .agent_bridge import AgentTaskStatus
-
-        bridge = get_agent_bridge()
-        if bridge is None:
-            return {'error': 'Agent bridge not available'}
-
-        codebase_id = args.get('codebase_id')
-        status_filter = args.get('status')
-
-        status_map = {
-            'pending': AgentTaskStatus.PENDING,
-            'working': AgentTaskStatus.RUNNING,
-            'completed': AgentTaskStatus.COMPLETED,
-            'failed': AgentTaskStatus.FAILED,
-            'cancelled': AgentTaskStatus.CANCELLED,
-        }
-        status_enum = status_map.get(status_filter) if status_filter else None
-
-        tasks = await bridge.list_tasks(
-            codebase_id=codebase_id, status=status_enum
-        )
-
-        return {
-            'tasks': [
-                {
-                    'task_id': task.id,
-                    'title': task.title,
-                    'description': task.prompt or '',
-                    'status': task.status.value
-                    if hasattr(task.status, 'value')
-                    else str(task.status),
-                    'created_at': task.created_at.isoformat()
-                    if task.created_at
-                    else None,
-                    'updated_at': task.created_at.isoformat()
-                    if task.created_at
-                    else None,
-                }
-                for task in tasks
-            ],
-            'count': len(tasks),
         }
 
     async def _get_current_codebase(self) -> Dict[str, Any]:
