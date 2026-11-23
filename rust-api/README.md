@@ -7360,8 +7360,7 @@ field names. Reads and writes use `Cache-Control: no-store`.
 
 The six Python association routes are retired. Their former process-local
 association state is not imported; clients can recreate associations through the
-native API. Agent-session and authentication sync routes remain separate migration
-work.
+native API. Agent-session tracking and authentication sync are also native, as described below.
 
 ## User agent-session tracking
 
@@ -7389,5 +7388,34 @@ Read, create and close require `sessions:read`, `sessions:write` and
 operations enforce active user ownership and current workspace tenant ownership;
 authority is rechecked before commit. Records survive server restart. The Python
 tracking routes in both auth and monitor modules, and the duplicate monitor
-workspace-association routes, are removed. Legacy Python authentication sync
-remains to be migrated and does not aggregate these new durable records yet.
+workspace-association routes, are removed. Native authentication sync aggregates these durable records with Redis login-session metadata.
+
+## Login-session reads and cross-device sync
+
+GET `/v1/auth/sessions`, `/v1/auth/session?session_id=...`, and
+`/v1/auth/sync?user_id=...` now run in Rust. Configure exactly one local session
+Redis endpoint with `CODETETHER_SESSION_REDIS_ADDR=127.0.0.1:6379` or an absolute
+`CODETETHER_SESSION_REDIS_SOCKET`. Optional `CODETETHER_SESSION_REDIS_DATABASE`
+selects the database; `REDIS_USERNAME` and `REDIS_PASSWORD` supply ACL credentials.
+This must be the Redis database containing the login session records.
+
+Reads require an active database user, a current tenant, OPA `sessions:read`, and
+matching API-key scope when applicable. Session metadata is filtered by both user
+and tenant and excludes expired records, access tokens, and refresh tokens.
+Stored roles do not authorize the caller. Missing configuration, corrupt records,
+or unavailable Redis fail the request rather than reporting zero sessions.
+
+Enumeration uses bounded Redis SCAN (10,000 visited keys, 1,000 pages, a 10-second
+scan deadline checked between operations) to include existing `kc:session:*`
+records without relying on an in-process cache. One in-flight Redis operation may
+extend that deadline by its connection timeout. Results are deduplicated and
+sorted by session ID. Records without a matching tenant are not exposed.
+
+Sync combines login metadata, durable workspace associations (`codebases`), and
+durable agent-session tracking (`agent_sessions`). It additionally requires the
+workspace read permission and rechecks authority before returning. The legacy
+`active_devices` field counts active login sessions. This is a combined read,
+not an atomic snapshot across Redis and PostgreSQL; concurrent updates can appear
+on the next sync. All responses disable caching. Python login/refresh/logout and
+session invalidation still remain migration work; this change does not claim to
+replace those writes or register NextAuth sessions automatically.

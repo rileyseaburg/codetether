@@ -56,6 +56,7 @@ pub mod keycloak_auth;
 pub mod keycloak_service;
 pub mod spiffe_auth;
 pub mod authentication;
+pub mod auth_session_reads;
 use std::{
     io::{Read, Write},
     net::{Shutdown, SocketAddr, TcpStream},

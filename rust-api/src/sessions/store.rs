@@ -52,6 +52,81 @@ impl SessionStore {
             _ => Err(Error::InvalidRecord),
         }
     }
+    /// Bounded enumeration of legacy and native records. Stored records are
+    /// metadata, never evidence of current authentication or authorization.
+    pub fn for_owner(
+        &self,
+        user: &str,
+        tenant: &str,
+        now: &Timestamp,
+    ) -> Result<Vec<Session>, Error> {
+        use std::{
+            collections::BTreeMap,
+            time::{Duration, Instant},
+        };
+        if user.is_empty() || tenant.is_empty() {
+            return Err(Error::InvalidRecord);
+        }
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut cursor = String::from("0");
+        let mut found = BTreeMap::new();
+        let mut count = 0usize;
+        for _ in 0..1000 {
+            if Instant::now() >= deadline {
+                return Err(Error::Redis(crate::redis::Error::Limit));
+            }
+            let Reply::Array(Some(page)) = self.client.command(&[
+                b"SCAN",
+                cursor.as_bytes(),
+                b"MATCH",
+                b"kc:session:*",
+                b"COUNT",
+                b"100",
+            ])?
+            else {
+                return Err(Error::InvalidRecord);
+            };
+            let [Reply::Bulk(Some(next)), Reply::Array(Some(keys))] = page.as_slice() else {
+                return Err(Error::InvalidRecord);
+            };
+            cursor = String::from_utf8(next.clone()).map_err(|_| Error::InvalidRecord)?;
+            if cursor.parse::<u64>().is_err() {
+                return Err(Error::InvalidRecord);
+            }
+            for key in keys {
+                count += 1;
+                if count > 10000 || Instant::now() >= deadline {
+                    return Err(Error::Redis(crate::redis::Error::Limit));
+                }
+                let Reply::Bulk(Some(key)) = key else {
+                    return Err(Error::InvalidRecord);
+                };
+                let key = std::str::from_utf8(key).map_err(|_| Error::InvalidRecord)?;
+                let id = key
+                    .strip_prefix("kc:session:")
+                    .ok_or(Error::InvalidRecord)?;
+                if id.starts_with("token:") {
+                    continue;
+                }
+                let Some(raw) = self.raw(key)? else { continue };
+                let session = Self::decode(&raw, now)?;
+                if session.id() != id {
+                    return Err(Error::InvalidRecord);
+                }
+                if session.fields.get("user_id") == Some(&crate::json::Value::String(user.into()))
+                    && session.fields.get("tenant_id")
+                        == Some(&crate::json::Value::String(tenant.into()))
+                    && session.valid_at(now)?
+                {
+                    found.insert(id.to_owned(), session);
+                }
+            }
+            if cursor == "0" {
+                return Ok(found.into_values().collect());
+            }
+        }
+        Err(Error::Redis(crate::redis::Error::Limit))
+    }
     pub fn new(client: Client) -> Self {
         Self { client }
     }

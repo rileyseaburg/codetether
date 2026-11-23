@@ -172,19 +172,6 @@ async def get_current_user_info(user: UserSession = Depends(require_auth)):
     }
 
 
-@router.get('/sync')
-async def get_sync_state(
-    user_id: str = Query(..., description='User ID to sync'),
-    user: Optional[UserSession] = Depends(get_current_user),
-):
-    """Get synchronized state across all devices for a user."""
-    # Allow if authenticated user matches or no auth required for their own data
-    if user and user.user_id != user_id:
-        raise HTTPException(
-            status_code=403, detail="Cannot access other user's sync state"
-        )
-
-    return keycloak_auth.sync_session_state(user_id)
 
 
 # User workspace associations are served by the native Rust API.
@@ -193,14 +180,6 @@ async def get_sync_state(
 # Session management
 
 
-@router.get('/sessions')
-async def get_active_sessions(user: UserSession = Depends(require_auth)):
-    """Get all active sessions for current user."""
-    sessions = keycloak_auth.get_active_sessions_for_user(user.user_id)
-    return {
-        'sessions': [s.to_dict() for s in sessions],
-        'count': len(sessions),
-    }
 
 
 @router.delete('/sessions/{session_id}')

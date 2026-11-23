@@ -5973,34 +5973,8 @@ async def logout(
     return {'success': True, 'message': 'Logged out'}
 
 
-@auth_router.get('/session')
-async def get_auth_session(session_id: str):
-    """Get current session info."""
-    auth = get_keycloak_auth()
-    if auth is None:
-        raise HTTPException(
-            status_code=503, detail='Authentication service not available'
-        )
-
-    session = await auth.get_session(session_id)
-    if not session:
-        raise HTTPException(
-            status_code=404, detail='Session not found or expired'
-        )
-
-    return session.to_dict()
 
 
-@auth_router.get('/sync')
-async def sync_session_state(user_id: str):
-    """Get synchronized state across all user devices."""
-    auth = get_keycloak_auth()
-    if auth is None:
-        raise HTTPException(
-            status_code=503, detail='Authentication service not available'
-        )
-
-    return auth.sync_session_state(user_id)
 
 
 # Workspace associations and agent-session tracking are served by the native API.

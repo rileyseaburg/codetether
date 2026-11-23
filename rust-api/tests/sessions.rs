@@ -227,3 +227,27 @@ fn refresh_preserves_identity_and_accepts_an_expired_access_token_snapshot() {
         "old-identity"
     );
 }
+
+#[test]
+fn owner_listing_excludes_other_tenants_expired_sessions_and_secrets() {
+    let server=support::Redis::start(None);
+    let store=SessionStore::new(server.client());
+    let make=|id:&str,user:&str,tenant:&str,expires:&str| {
+        let mut value=match session(id,"synthetic-secret").public_value(){Value::Object(v)=>v,_=>unreachable!()};
+        value.insert("access_token".into(),Value::String(format!("secret-{id}")));
+        value.insert("user_id".into(),Value::String(user.into()));
+        value.insert("tenant_id".into(),Value::String(tenant.into()));
+        value.insert("expires_at".into(),Value::String(expires.into()));
+        Session::from_stored(Value::Object(value),&now()).unwrap()
+    };
+    for (id,user,tenant,expires) in [("owned","user","tenant","2026-11-22T13:00:00"),("other","other","tenant","2026-11-22T13:00:00"),("foreign","user","foreign","2026-11-22T13:00:00"),("expired","user","tenant","2026-11-22T11:00:00")] {
+        store.store(&make(id,user,tenant,expires),&now()).unwrap();
+    }
+    let listed=store.for_owner("user","tenant",&now()).unwrap();
+    assert_eq!(listed.len(),1);assert_eq!(listed[0].id(),"owned");
+    assert!(!json::encode(&listed[0].public_value()).contains("secret"));
+    assert!(store.for_owner("user","missing",&now()).unwrap().is_empty());
+    store.delete("owned",&now()).unwrap();assert!(store.for_owner("user","tenant",&now()).unwrap().is_empty());
+    server.client().command(&[b"SET",b"kc:session:corrupt",b"bad-record"]).unwrap();
+    assert!(store.for_owner("user","tenant",&now()).is_err());
+}

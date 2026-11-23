@@ -20219,6 +20219,7 @@ fn native_user_profile_checks_owner_tenant_and_live_authority() {
     exercise_user_api_keys(&db,&config,&opa);
     exercise_user_workspaces(&db,&config,&opa);
     exercise_user_agent_sessions(&db,&config,&opa);
+    exercise_auth_session_reads(&db,&config,&opa);
     exercise_local_password(&db,&config);
     exercise_local_login(&db,&config,&opa);
     exercise_atomic_password_reset(&db,&config);
@@ -20576,4 +20577,31 @@ fn exercise_user_agent_sessions(db:&Database,config:&codetether_api::postgres::u
     assert_eq!(call("DELETE",&owned_item,&identity(true)).status,403);assert_eq!(call("GET",&item,&identity(false)).status,200);
     assert_eq!(call("DELETE",&owned_item,&identity(false)).status,200);assert_eq!(call("GET",&item,&identity(false)).status,404);assert_eq!(call("GET",path,&identity(false)).body,b"[]");
     c.batch("DELETE FROM workspaces WHERE id IN ('session-owned','session-foreign')").unwrap();
+}
+
+fn exercise_auth_session_reads(db:&Database,config:&codetether_api::postgres::usage::Config,opa:&codetether_api::policy::Opa){
+    use codetether_api::{http::Request,json::{self,Object,Value},policy::{access::IdentityVerifier,input::RoleConfig},postgres::{auth_session_reads,loop_http::Services},sessions::{Session,SessionStore},timestamp::Timestamp,protocol::rpc::tasks::AccessError};
+    use std::cell::Cell;
+    struct Identity{context:Object,calls:Cell<u32>,revoke:bool}
+    impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{self.calls.set(self.calls.get()+1);if self.revoke&&self.calls.get()>1{Err(AccessError::Forbidden)}else{Ok(self.context.clone())}}}
+    let identity=|revoke|{let Value::Object(context)=json::parse(r#"{"user_id":"profile-user","tenant_id":"profile-tenant","auth_source":"keycloak","roles":["admin"],"scopes":[]}"#).unwrap()else{panic!()};Identity{context,calls:Cell::new(0),revoke}};
+    let redis=registry_test_redis::Redis::start(None);let store=SessionStore::new(redis.client());
+    let now=Timestamp::from_value(&Value::String("2026-11-22T12:00:00".into())).unwrap();
+    let value=json::parse(r#"{"user_id":"profile-user","tenant_id":"profile-tenant","email":"test@example.test","username":"test","name":"Test","session_id":"login-one","access_token":"test-secret","refresh_token":"test-refresh","expires_at":"2026-11-22T13:00:00"}"#).unwrap();
+    store.store(&Session::from_stored(value,&now).unwrap(),&now).unwrap();
+    let call=|target:&str,id:&Identity|auth_session_reads::handle(&Request{method:"GET".into(),target:target.into(),headers:vec![],trailers:vec![],body:vec![]},id,Services{database:config,opa,roles:&RoleConfig::default()},&store,&now);
+    let mut c=db.connect();c.batch("INSERT INTO workspaces(id,tenant_id,name,path) VALUES('sync-owned','profile-tenant','Sync workspace','/sync'); INSERT INTO user_workspace_associations(tenant_id,user_id,workspace_id,role) VALUES('profile-tenant','profile-user','sync-owned','owner'); INSERT INTO user_agent_sessions(tenant_id,user_id,workspace_id,agent_type) VALUES('profile-tenant','profile-user','sync-owned','build')").unwrap();
+    let result=call("/v1/auth/sync?user_id=profile-user",&identity(false));assert_eq!(result.status,200,"{}",String::from_utf8_lossy(&result.body));
+    let Value::Object(result)=json::parse(std::str::from_utf8(&result.body).unwrap()).unwrap()else{panic!()};
+    for key in ["sessions","codebases","agent_sessions"]{let Value::Array(rows)=&result[key]else{panic!()};assert_eq!(rows.len(),1);}
+    assert_eq!(result["active_devices"],Value::from(1u64));assert!(!json::encode(&Value::Object(result)).contains("test-secret"));
+    assert_eq!(call("/v1/auth/sessions",&identity(false)).status,200);
+    assert_eq!(call("/v1/auth/session?session_id=login-one",&identity(false)).status,200);
+    assert_eq!(call("/v1/auth/session?session_id=other",&identity(false)).status,404);
+    assert_eq!(call("/v1/auth/sync?user_id=other",&identity(false)).status,403);
+    assert_eq!(call("/v1/auth/sessions?user_id=other",&identity(false)).status,422);
+    assert_eq!(call("/v1/auth/sessions",&identity(true)).status,403);
+    let mut scoped=identity(false);scoped.context.insert("auth_source".into(),Value::String("api_key".into()));scoped.context.insert("scopes".into(),Value::Array(vec![Value::String("sessions:read".into())]));
+    assert_eq!(call("/v1/auth/sessions",&scoped).status,200);assert_eq!(call("/v1/auth/sync?user_id=profile-user",&scoped).status,403);
+    c.batch("DELETE FROM workspaces WHERE id='sync-owned'").unwrap();
 }
