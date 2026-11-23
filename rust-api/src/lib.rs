@@ -80,3 +80,5 @@ pub mod tenant_instance;
 pub mod object_storage;
 
 pub mod vault_transit;
+
+pub mod workspace_events;

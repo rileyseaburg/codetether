@@ -9090,3 +9090,20 @@ worker or updates its existing tenant/path binding, preserves omitted Git fields
 and records the advertised workspace transactionally. Worker paths are interpreted on the worker, never
 expanded using the API server's home directory. Native PostgreSQL integration
 coverage replaces the removed mocked Python registration tests.
+
+### Workspace event projection
+
+`workspace_events` formats existing agent events and worker output lines for the
+dashboard SSE contract, using only the Rust standard library. It preserves the
+message/part/status/tool/RLM/file/command/diagnostic/todo fields and replaces
+worker-provided routing IDs with the caller's task, worker, and session IDs.
+Frame encoding rejects control characters in event names and caps JSON data at
+2 MiB. Non-object output JSON is rejected; malformed object JSON and empty text
+are skipped, matching the legacy handling where applicable.
+
+The `workspace_events` integration test checks 30 frozen payloads produced by
+Python's `transform_agent_event` and `_parse_agent_output_line`, plus frame bounds
+and header injection. The fixture is data only; the Rust tests do not run Python.
+This is the formatter, not a connected workspace stream: the Python workspace
+SSE routes remain until native source polling, replay, live authorization, and
+HTTP routing are implemented and verified.

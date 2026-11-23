@@ -1,0 +1,987 @@
+[
+  {
+    "kind": "agent",
+    "input": {
+      "type": "message.updated",
+      "properties": {
+        "info": {
+          "id": "m1",
+          "sessionID": "s1",
+          "role": "assistant",
+          "time": {
+            "created": 123
+          },
+          "model": "test",
+          "tokens": {
+            "input": 3
+          },
+          "cost": 0.2
+        }
+      }
+    },
+    "expected": {
+      "event_type": "message",
+      "workspace_id": "workspace",
+      "message_id": "m1",
+      "session_id": "s1",
+      "role": "assistant",
+      "time": {
+        "created": 123
+      },
+      "model": "test",
+      "agent": null,
+      "cost": 0.2,
+      "tokens": {
+        "input": 3
+      }
+    }
+  },
+  {
+    "kind": "agent",
+    "input": {
+      "type": "message.updated"
+    },
+    "expected": {
+      "event_type": "message",
+      "workspace_id": "workspace",
+      "message_id": null,
+      "session_id": null,
+      "role": null,
+      "time": {},
+      "model": null,
+      "agent": null,
+      "cost": null,
+      "tokens": null
+    }
+  },
+  {
+    "kind": "agent",
+    "input": {
+      "type": "message.part.updated",
+      "properties": {
+        "part": {
+          "type": "text",
+          "id": "p1",
+          "messageID": "m1",
+          "sessionID": "s1",
+          "text": "hello\nworld",
+          "tool": "read",
+          "callID": "c1",
+          "state": {
+            "status": "completed",
+            "input": {
+              "file": "x"
+            },
+            "output": "contents",
+            "title": "Read",
+            "metadata": {
+              "test": true
+            },
+            "time": {
+              "end": 5
+            }
+          },
+          "snapshot": "snap",
+          "reason": "done",
+          "cost": 0.1,
+          "tokens": {
+            "output": 2
+          },
+          "filename": "x",
+          "url": "file:///x",
+          "mime": "text/plain",
+          "name": "agent"
+        },
+        "delta": "world"
+      }
+    },
+    "expected": {
+      "event_type": "part.text",
+      "workspace_id": "workspace",
+      "part_id": "p1",
+      "message_id": "m1",
+      "session_id": "s1",
+      "part_type": "text",
+      "text": "hello\nworld",
+      "delta": "world"
+    }
+  },
+  {
+    "kind": "agent",
+    "input": {
+      "type": "message.part.updated",
+      "properties": {
+        "part": {
+          "type": "reasoning",
+          "id": "p1",
+          "messageID": "m1",
+          "sessionID": "s1",
+          "text": "hello\nworld",
+          "tool": "read",
+          "callID": "c1",
+          "state": {
+            "status": "completed",
+            "input": {
+              "file": "x"
+            },
+            "output": "contents",
+            "title": "Read",
+            "metadata": {
+              "test": true
+            },
+            "time": {
+              "end": 5
+            }
+          },
+          "snapshot": "snap",
+          "reason": "done",
+          "cost": 0.1,
+          "tokens": {
+            "output": 2
+          },
+          "filename": "x",
+          "url": "file:///x",
+          "mime": "text/plain",
+          "name": "agent"
+        },
+        "delta": "world"
+      }
+    },
+    "expected": {
+      "event_type": "part.reasoning",
+      "workspace_id": "workspace",
+      "part_id": "p1",
+      "message_id": "m1",
+      "session_id": "s1",
+      "part_type": "reasoning",
+      "text": "hello\nworld",
+      "delta": "world"
+    }
+  },
+  {
+    "kind": "agent",
+    "input": {
+      "type": "message.part.updated",
+      "properties": {
+        "part": {
+          "type": "tool",
+          "id": "p1",
+          "messageID": "m1",
+          "sessionID": "s1",
+          "text": "hello\nworld",
+          "tool": "read",
+          "callID": "c1",
+          "state": {
+            "status": "completed",
+            "input": {
+              "file": "x"
+            },
+            "output": "contents",
+            "title": "Read",
+            "metadata": {
+              "test": true
+            },
+            "time": {
+              "end": 5
+            }
+          },
+          "snapshot": "snap",
+          "reason": "done",
+          "cost": 0.1,
+          "tokens": {
+            "output": 2
+          },
+          "filename": "x",
+          "url": "file:///x",
+          "mime": "text/plain",
+          "name": "agent"
+        },
+        "delta": "world"
+      }
+    },
+    "expected": {
+      "event_type": "part.tool",
+      "workspace_id": "workspace",
+      "part_id": "p1",
+      "message_id": "m1",
+      "session_id": "s1",
+      "part_type": "tool",
+      "tool_name": "read",
+      "call_id": "c1",
+      "status": "completed",
+      "input": {
+        "file": "x"
+      },
+      "output": "contents",
+      "title": "Read",
+      "error": null,
+      "metadata": {
+        "test": true
+      },
+      "time": {
+        "end": 5
+      }
+    }
+  },
+  {
+    "kind": "agent",
+    "input": {
+      "type": "message.part.updated",
+      "properties": {
+        "part": {
+          "type": "step-start",
+          "id": "p1",
+          "messageID": "m1",
+          "sessionID": "s1",
+          "text": "hello\nworld",
+          "tool": "read",
+          "callID": "c1",
+          "state": {
+            "status": "completed",
+            "input": {
+              "file": "x"
+            },
+            "output": "contents",
+            "title": "Read",
+            "metadata": {
+              "test": true
+            },
+            "time": {
+              "end": 5
+            }
+          },
+          "snapshot": "snap",
+          "reason": "done",
+          "cost": 0.1,
+          "tokens": {
+            "output": 2
+          },
+          "filename": "x",
+          "url": "file:///x",
+          "mime": "text/plain",
+          "name": "agent"
+        },
+        "delta": "world"
+      }
+    },
+    "expected": {
+      "event_type": "part.step-start",
+      "workspace_id": "workspace",
+      "part_id": "p1",
+      "message_id": "m1",
+      "session_id": "s1",
+      "part_type": "step-start",
+      "snapshot": "snap"
+    }
+  },
+  {
+    "kind": "agent",
+    "input": {
+      "type": "message.part.updated",
+      "properties": {
+        "part": {
+          "type": "step-finish",
+          "id": "p1",
+          "messageID": "m1",
+          "sessionID": "s1",
+          "text": "hello\nworld",
+          "tool": "read",
+          "callID": "c1",
+          "state": {
+            "status": "completed",
+            "input": {
+              "file": "x"
+            },
+            "output": "contents",
+            "title": "Read",
+            "metadata": {
+              "test": true
+            },
+            "time": {
+              "end": 5
+            }
+          },
+          "snapshot": "snap",
+          "reason": "done",
+          "cost": 0.1,
+          "tokens": {
+            "output": 2
+          },
+          "filename": "x",
+          "url": "file:///x",
+          "mime": "text/plain",
+          "name": "agent"
+        },
+        "delta": "world"
+      }
+    },
+    "expected": {
+      "event_type": "part.step-finish",
+      "workspace_id": "workspace",
+      "part_id": "p1",
+      "message_id": "m1",
+      "session_id": "s1",
+      "part_type": "step-finish",
+      "reason": "done",
+      "cost": 0.1,
+      "tokens": {
+        "output": 2
+      }
+    }
+  },
+  {
+    "kind": "agent",
+    "input": {
+      "type": "message.part.updated",
+      "properties": {
+        "part": {
+          "type": "file",
+          "id": "p1",
+          "messageID": "m1",
+          "sessionID": "s1",
+          "text": "hello\nworld",
+          "tool": "read",
+          "callID": "c1",
+          "state": {
+            "status": "completed",
+            "input": {
+              "file": "x"
+            },
+            "output": "contents",
+            "title": "Read",
+            "metadata": {
+              "test": true
+            },
+            "time": {
+              "end": 5
+            }
+          },
+          "snapshot": "snap",
+          "reason": "done",
+          "cost": 0.1,
+          "tokens": {
+            "output": 2
+          },
+          "filename": "x",
+          "url": "file:///x",
+          "mime": "text/plain",
+          "name": "agent"
+        },
+        "delta": "world"
+      }
+    },
+    "expected": {
+      "event_type": "part.file",
+      "workspace_id": "workspace",
+      "part_id": "p1",
+      "message_id": "m1",
+      "session_id": "s1",
+      "part_type": "file",
+      "filename": "x",
+      "url": "file:///x",
+      "mime": "text/plain"
+    }
+  },
+  {
+    "kind": "agent",
+    "input": {
+      "type": "message.part.updated",
+      "properties": {
+        "part": {
+          "type": "agent",
+          "id": "p1",
+          "messageID": "m1",
+          "sessionID": "s1",
+          "text": "hello\nworld",
+          "tool": "read",
+          "callID": "c1",
+          "state": {
+            "status": "completed",
+            "input": {
+              "file": "x"
+            },
+            "output": "contents",
+            "title": "Read",
+            "metadata": {
+              "test": true
+            },
+            "time": {
+              "end": 5
+            }
+          },
+          "snapshot": "snap",
+          "reason": "done",
+          "cost": 0.1,
+          "tokens": {
+            "output": 2
+          },
+          "filename": "x",
+          "url": "file:///x",
+          "mime": "text/plain",
+          "name": "agent"
+        },
+        "delta": "world"
+      }
+    },
+    "expected": {
+      "event_type": "part.agent",
+      "workspace_id": "workspace",
+      "part_id": "p1",
+      "message_id": "m1",
+      "session_id": "s1",
+      "part_type": "agent",
+      "agent_name": "agent"
+    }
+  },
+  {
+    "kind": "agent",
+    "input": {
+      "type": "message.part.updated",
+      "properties": {
+        "part": {
+          "type": "custom",
+          "id": "p1",
+          "messageID": "m1",
+          "sessionID": "s1",
+          "text": "hello\nworld",
+          "tool": "read",
+          "callID": "c1",
+          "state": {
+            "status": "completed",
+            "input": {
+              "file": "x"
+            },
+            "output": "contents",
+            "title": "Read",
+            "metadata": {
+              "test": true
+            },
+            "time": {
+              "end": 5
+            }
+          },
+          "snapshot": "snap",
+          "reason": "done",
+          "cost": 0.1,
+          "tokens": {
+            "output": 2
+          },
+          "filename": "x",
+          "url": "file:///x",
+          "mime": "text/plain",
+          "name": "agent"
+        },
+        "delta": "world"
+      }
+    },
+    "expected": {
+      "event_type": "part.custom",
+      "workspace_id": "workspace",
+      "part_id": "p1",
+      "message_id": "m1",
+      "session_id": "s1",
+      "part_type": "custom"
+    }
+  },
+  {
+    "kind": "agent",
+    "input": {
+      "type": "message.part.updated",
+      "properties": {
+        "part": {
+          "type": null,
+          "id": "p1",
+          "messageID": "m1",
+          "sessionID": "s1",
+          "text": "hello\nworld",
+          "tool": "read",
+          "callID": "c1",
+          "state": {
+            "status": "completed",
+            "input": {
+              "file": "x"
+            },
+            "output": "contents",
+            "title": "Read",
+            "metadata": {
+              "test": true
+            },
+            "time": {
+              "end": 5
+            }
+          },
+          "snapshot": "snap",
+          "reason": "done",
+          "cost": 0.1,
+          "tokens": {
+            "output": 2
+          },
+          "filename": "x",
+          "url": "file:///x",
+          "mime": "text/plain",
+          "name": "agent"
+        },
+        "delta": "world"
+      }
+    },
+    "expected": {
+      "event_type": "part.None",
+      "workspace_id": "workspace",
+      "part_id": "p1",
+      "message_id": "m1",
+      "session_id": "s1",
+      "part_type": null
+    }
+  },
+  {
+    "kind": "agent",
+    "input": {
+      "type": "session.status",
+      "properties": {
+        "sessionID": "s1",
+        "status": "running",
+        "agent": "test",
+        "tool": "read",
+        "callID": "c1",
+        "decision": "direct",
+        "reason": "small",
+        "estimatedTokens": 5,
+        "contextLimit": 100,
+        "threshold": 0.5,
+        "mode": "auto",
+        "path": "x",
+        "hash": "abc",
+        "command": "true",
+        "exitCode": 0,
+        "output": "done",
+        "diagnostics": [],
+        "info": [
+          {
+            "id": "todo",
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "event_type": "status",
+      "workspace_id": "workspace",
+      "session_id": "s1",
+      "status": "running",
+      "agent": "test"
+    }
+  },
+  {
+    "kind": "agent",
+    "input": {
+      "type": "session.idle",
+      "properties": {
+        "sessionID": "s1",
+        "status": "running",
+        "agent": "test",
+        "tool": "read",
+        "callID": "c1",
+        "decision": "direct",
+        "reason": "small",
+        "estimatedTokens": 5,
+        "contextLimit": 100,
+        "threshold": 0.5,
+        "mode": "auto",
+        "path": "x",
+        "hash": "abc",
+        "command": "true",
+        "exitCode": 0,
+        "output": "done",
+        "diagnostics": [],
+        "info": [
+          {
+            "id": "todo",
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "event_type": "idle",
+      "workspace_id": "workspace",
+      "session_id": "s1"
+    }
+  },
+  {
+    "kind": "agent",
+    "input": {
+      "type": "rlm.routing.decision",
+      "properties": {
+        "sessionID": "s1",
+        "status": "running",
+        "agent": "test",
+        "tool": "read",
+        "callID": "c1",
+        "decision": "direct",
+        "reason": "small",
+        "estimatedTokens": 5,
+        "contextLimit": 100,
+        "threshold": 0.5,
+        "mode": "auto",
+        "path": "x",
+        "hash": "abc",
+        "command": "true",
+        "exitCode": 0,
+        "output": "done",
+        "diagnostics": [],
+        "info": [
+          {
+            "id": "todo",
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "event_type": "rlm.routing",
+      "workspace_id": "workspace",
+      "session_id": "s1",
+      "tool": "read",
+      "call_id": "c1",
+      "decision": "direct",
+      "reason": "small",
+      "estimated_tokens": 5,
+      "context_limit": 100,
+      "threshold": 0.5,
+      "mode": "auto"
+    }
+  },
+  {
+    "kind": "agent",
+    "input": {
+      "type": "file.edited",
+      "properties": {
+        "sessionID": "s1",
+        "status": "running",
+        "agent": "test",
+        "tool": "read",
+        "callID": "c1",
+        "decision": "direct",
+        "reason": "small",
+        "estimatedTokens": 5,
+        "contextLimit": 100,
+        "threshold": 0.5,
+        "mode": "auto",
+        "path": "x",
+        "hash": "abc",
+        "command": "true",
+        "exitCode": 0,
+        "output": "done",
+        "diagnostics": [],
+        "info": [
+          {
+            "id": "todo",
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "event_type": "file_edit",
+      "workspace_id": "workspace",
+      "path": "x",
+      "hash": "abc"
+    }
+  },
+  {
+    "kind": "agent",
+    "input": {
+      "type": "command.executed",
+      "properties": {
+        "sessionID": "s1",
+        "status": "running",
+        "agent": "test",
+        "tool": "read",
+        "callID": "c1",
+        "decision": "direct",
+        "reason": "small",
+        "estimatedTokens": 5,
+        "contextLimit": 100,
+        "threshold": 0.5,
+        "mode": "auto",
+        "path": "x",
+        "hash": "abc",
+        "command": "true",
+        "exitCode": 0,
+        "output": "done",
+        "diagnostics": [],
+        "info": [
+          {
+            "id": "todo",
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "event_type": "command",
+      "workspace_id": "workspace",
+      "command": "true",
+      "exit_code": 0,
+      "output": "done"
+    }
+  },
+  {
+    "kind": "agent",
+    "input": {
+      "type": "lsp.diagnostics",
+      "properties": {
+        "sessionID": "s1",
+        "status": "running",
+        "agent": "test",
+        "tool": "read",
+        "callID": "c1",
+        "decision": "direct",
+        "reason": "small",
+        "estimatedTokens": 5,
+        "contextLimit": 100,
+        "threshold": 0.5,
+        "mode": "auto",
+        "path": "x",
+        "hash": "abc",
+        "command": "true",
+        "exitCode": 0,
+        "output": "done",
+        "diagnostics": [],
+        "info": [
+          {
+            "id": "todo",
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "event_type": "diagnostics",
+      "workspace_id": "workspace",
+      "path": "x",
+      "diagnostics": []
+    }
+  },
+  {
+    "kind": "agent",
+    "input": {
+      "type": "todo.updated",
+      "properties": {
+        "sessionID": "s1",
+        "status": "running",
+        "agent": "test",
+        "tool": "read",
+        "callID": "c1",
+        "decision": "direct",
+        "reason": "small",
+        "estimatedTokens": 5,
+        "contextLimit": 100,
+        "threshold": 0.5,
+        "mode": "auto",
+        "path": "x",
+        "hash": "abc",
+        "command": "true",
+        "exitCode": 0,
+        "output": "done",
+        "diagnostics": [],
+        "info": [
+          {
+            "id": "todo",
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "event_type": "todo",
+      "workspace_id": "workspace",
+      "todos": [
+        {
+          "id": "todo",
+          "status": "pending"
+        }
+      ]
+    }
+  },
+  {
+    "kind": "agent",
+    "input": {
+      "type": "custom.future",
+      "properties": {
+        "sessionID": "s1",
+        "status": "running",
+        "agent": "test",
+        "tool": "read",
+        "callID": "c1",
+        "decision": "direct",
+        "reason": "small",
+        "estimatedTokens": 5,
+        "contextLimit": 100,
+        "threshold": 0.5,
+        "mode": "auto",
+        "path": "x",
+        "hash": "abc",
+        "command": "true",
+        "exitCode": 0,
+        "output": "done",
+        "diagnostics": [],
+        "info": [
+          {
+            "id": "todo",
+            "status": "pending"
+          }
+        ]
+      }
+    },
+    "expected": {
+      "event_type": "custom_future",
+      "workspace_id": "workspace",
+      "raw": {
+        "type": "custom.future",
+        "properties": {
+          "sessionID": "s1",
+          "status": "running",
+          "agent": "test",
+          "tool": "read",
+          "callID": "c1",
+          "decision": "direct",
+          "reason": "small",
+          "estimatedTokens": 5,
+          "contextLimit": 100,
+          "threshold": 0.5,
+          "mode": "auto",
+          "path": "x",
+          "hash": "abc",
+          "command": "true",
+          "exitCode": 0,
+          "output": "done",
+          "diagnostics": [],
+          "info": [
+            {
+              "id": "todo",
+              "status": "pending"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "kind": "output",
+    "input": "",
+    "expected": null
+  },
+  {
+    "kind": "output",
+    "input": "   ",
+    "expected": null
+  },
+  {
+    "kind": "output",
+    "input": "hello\nworld",
+    "expected": {
+      "event": "message",
+      "data": {
+        "type": "text",
+        "content": "hello\nworld",
+        "task_id": "task",
+        "worker_id": "worker",
+        "session_id": "session"
+      }
+    }
+  },
+  {
+    "kind": "output",
+    "input": "{bad json",
+    "expected": null
+  },
+  {
+    "kind": "output",
+    "input": "{\"type\":\"text\",\"part\":{\"text\":\"Hi\\nthere\"}}",
+    "expected": {
+      "event": "message",
+      "data": {
+        "type": "text",
+        "content": "Hi\nthere",
+        "task_id": "task",
+        "worker_id": "worker",
+        "session_id": "session"
+      }
+    }
+  },
+  {
+    "kind": "output",
+    "input": "{\"type\":\"text\",\"part\":{}}",
+    "expected": null
+  },
+  {
+    "kind": "output",
+    "input": "{\"type\":\"step_start\"}",
+    "expected": {
+      "event": "status",
+      "data": {
+        "type": "step_start",
+        "task_id": "task",
+        "worker_id": "worker",
+        "session_id": "session"
+      }
+    }
+  },
+  {
+    "kind": "output",
+    "input": "{\"type\":\"step_finish\"}",
+    "expected": {
+      "event": "status",
+      "data": {
+        "type": "step_finish",
+        "task_id": "task",
+        "worker_id": "worker",
+        "session_id": "session"
+      }
+    }
+  },
+  {
+    "kind": "output",
+    "input": "{\"type\":\"tool_use\",\"part\":{\"tool\":\"read\",\"state\":{\"status\":\"running\"}}}",
+    "expected": {
+      "event": "tool",
+      "data": {
+        "type": "tool_use",
+        "tool": "read",
+        "state": {
+          "status": "running"
+        },
+        "task_id": "task",
+        "worker_id": "worker",
+        "session_id": "session"
+      }
+    }
+  },
+  {
+    "kind": "output",
+    "input": "{\"type\":\"custom\",\"task_id\":\"forged\",\"worker_id\":\"forged\",\"session_id\":\"forged\",\"payload\":5}",
+    "expected": {
+      "event": "custom",
+      "data": {
+        "type": "custom",
+        "task_id": "task",
+        "worker_id": "worker",
+        "session_id": "session",
+        "payload": 5
+      }
+    }
+  },
+  {
+    "kind": "output",
+    "input": "{}",
+    "expected": {
+      "event": "message",
+      "data": {
+        "task_id": "task",
+        "worker_id": "worker",
+        "session_id": "session"
+      }
+    }
+  }
+]
