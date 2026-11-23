@@ -8760,3 +8760,20 @@ Tests verify metadata against the existing worker clone contract, queued run
 persistence and timeout, invalid inputs, and rollback. These admission tests do
 not execute Git or prove access to a private repository. Python
 `persistent_worker_pool` still serves other producers until they are migrated.
+
+### Native task output ownership
+
+Task output ingestion, cursor replay, and SSE now belong to Rust. The duplicate
+Python routes, `task_output.py`, and their retired Python tests have been removed.
+Workers submit output with the current `run_id`; admission checks the active
+lease before committing output. Clients replay committed chunks with an exclusive
+cursor, and streams recheck authorization as they follow new output.
+
+Trusted Forgejo output also records its typed session transcript in the output
+transaction. The native publisher consumes that durable transcript. A failed
+transaction cannot acknowledge output or leave a partial transcript. The native
+PostgreSQL integration suite covers lease rejection, tenant isolation, cursor
+replay, streaming authorization changes, and transaction rollback.
+
+The remaining Python session routes and status setter still need migration;
+they are not a fallback for the removed output endpoints.
