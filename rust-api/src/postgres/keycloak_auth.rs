@@ -75,6 +75,9 @@ impl KeycloakAuthentication {
 }
 impl Authenticate for KeycloakAuthentication {
     type Identity = AuthenticatedUser;
+    fn authenticate_login(&self, response: &crate::identity::keycloak_code::Response, client: &str, nonce: &str) -> Result<Self::Identity, AccessError> {
+        KeycloakAuthentication::authenticate_login(self, response, client, nonce)
+    }
     fn authenticate(&self, request: &Request) -> Result<Self::Identity, AccessError> {
         let compact = bearer(request)?;
         self.authenticate_token(compact)

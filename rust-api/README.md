@@ -7416,7 +7416,7 @@ durable agent-session tracking (`agent_sessions`). It additionally requires the
 workspace read permission and rechecks authority before returning. The legacy
 `active_devices` field counts active login sessions. This is a combined read,
 not an atomic snapshot across Redis and PostgreSQL; concurrent updates can appear
-on the next sync. All responses disable caching. Native authorization-code session enrollment remains migration work. These reads do not register NextAuth sessions automatically. Native logout is described below.
+on the next sync. All responses disable caching. Native authorization-code session enrollment is available through the OIDC routes below. These reads do not register NextAuth sessions automatically. Native logout is described below.
 
 The superseded Python workspace/agent-session dataclasses, process-local caches,
 association helpers, and in-memory sync implementation have now been deleted.
@@ -7509,7 +7509,7 @@ Redis deletion returns `logout_local_unconfirmed`. Local denial remains in
 force. Provider failure keeps the record so another valid owner credential can
 retry or an operator can reconcile it. There are no automatic retries. These
 operations span PostgreSQL, Keycloak and Redis and are not one atomic transaction.
-No browser SSO logout is implied. Native authorization-code session enrollment remains separate migration work. The Python logout routes, deletion helper and service method
+No browser SSO logout is implied. Native authorization-code session enrollment is described below. The Python logout routes, deletion helper and service method
 have been removed after native integration tests passed.
 
 ## Native rotating refresh exchange
@@ -7594,8 +7594,7 @@ The email/password form continues to call the native `/v1/users/login` for
 local accounts. It no longer retries those credentials against Keycloak after
 a local failure; Keycloak users use the existing SSO button. Browser OIDC
 sessions remain managed by the web authentication layer. This change does not
-create records in the native Redis session store; native clients that need that
-store still require an authorization-code session-enrollment path. The native
+create records in the native Redis session store; native clients can use the OIDC routes below to populate that store. The native
 API continues verifying Keycloak access tokens directly.
 
 The Python login routes, request/response models, password-grant implementation,
@@ -7621,8 +7620,7 @@ responses share the bounded parser used by refresh and must also contain an
 ID token. The returned object contains unverified credentials, never a trusted
 identity. The caller still must atomically consume saved state, verify the ID
 token signature/issuer/audience/nonce, verify access-token authority, and create
-the durable session. Those enrollment steps and the callback route remain
-unfinished. Callback input must never supply the expected challenge or select
+the durable session. The native OIDC routes below now compose those steps for existing accounts. Callback input must never supply the expected challenge or select
 a different redirect URI or provider destination.
 
 Tests exercise exact form encoding, invalid verifiers, challenge mismatch,
@@ -7633,7 +7631,7 @@ transport tests also run against the shared parser. Reference:
 ## Saved authorization transactions
 
 `sessions::authorization::Store` provides Redis-backed authorization state for
-the pending native enrollment flow. Begin generates independent 256-bit state,
+the native enrollment flow. Begin generates independent 256-bit state,
 browser-binding secret, nonce, and PKCE verifier using operating-system entropy.
 The verifier produces the S256 challenge. Transactions retain the configured
 issuer, realm, client ID and HTTPS redirect URI for ten minutes; Redis `SET NX`
@@ -7642,8 +7640,7 @@ prevents replacement of an existing state record.
 State keys and browser bindings are stored as SHA-256 digests. The nonce and
 verifier stay in the private transaction record. The HTTP initiator must place
 the binding in a Secure, HttpOnly, SameSite cookie, not the authorization URL.
-The browser transport below supplies these headers; executable routing is still
-pending. Consumption
+The browser transport below supplies these headers through native OIDC routes. Consumption
 requires both state and binding and atomically deletes the record before
 returning it. A wrong binding does not consume the legitimate transaction;
 concurrent callbacks cannot both succeed. Expired, missing or consumed state
@@ -7651,8 +7648,8 @@ fails closed. An uncertain Redis response must not be retried as a new login;
 start a fresh authorization flow.
 
 The returned transaction is not an authenticated user. ID-token validation,
-nonce checking, token/tenant verification and durable session enrollment still
-remain to be connected. Entropy generation currently supports Unix; other
+nonce checking, token/tenant verification and durable session enrollment are
+composed by the native OIDC coordinator below. Entropy generation currently supports Unix; other
 platforms return an unavailable error instead of generating weaker secrets.
 Tests cover restart persistence, single use, concurrency, expiry, secret
 separation and rejected configuration.
@@ -7675,7 +7672,7 @@ still needs its own signature, tenant and authorization checks.
 
 Success produces an opaque verified ID-token value with no public constructor.
 It does not establish database account authority or create a session. The
-saved-state/callback/enrollment coordinator remains to be connected. Tests use
+native OIDC coordinator below combines it with access-token verification and enrollment. Tests use
 independently signed RSA fixtures for valid and invalid issuer, audience,
 nonce, time, purpose and hash claims, plus tampered signatures. No private test
 signing key is retained in the repository.
@@ -7705,9 +7702,8 @@ and referrer disclosure. Issuer URLs cannot contain query components.
 This profile requires an `iss` authorization response parameter, following
 [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207.html). Configure Keycloak to emit
 it. Missing or mismatched issuers are rejected before code exchange. These
-helpers do not yet register executable routes, apply admission quotas, exchange
-tokens or create authenticated sessions; that coordinator remains migration
-work. Real Redis tests cover browser round trips across restart, cookie mismatch,
+helpers are composed by the native OIDC routes below, which apply admission
+quotas, exchange tokens and enroll existing accounts. Real Redis tests cover browser round trips across restart, cookie mismatch,
 replay, duplicate parameters/cookies, issuer mismatch, provider errors and
 configuration injection.
 
@@ -7733,8 +7729,8 @@ PostgreSQL and Redis do not share a transaction. An uncertain Redis write or
 final read-transaction commit is reported as an unknown outcome, without retrying
 or returning credentials. A session may exist after such an outcome. There is no
 account provisioning in this method: missing, suspended, or mismatched accounts
-fail closed. Executable callback routing and delivery of the resulting login to
-the browser remain to be connected.
+fail closed. The native callback route below delivers the resulting credentials
+as no-store JSON; dashboard integration remains unfinished.
 
 The PostgreSQL profile integration test now also exercises enrollment with real
 PostgreSQL, Redis and OPA plus a local token endpoint. Independently signed RSA
@@ -7742,3 +7738,44 @@ fixtures cover successful persistence across restart, subject/client/nonce/hash
 mismatch, forged access tokens, duplicate token ownership, account status and
 tenant mismatches, missing accounts and revoked credentials. Fixture private keys
 are not retained. Redis session tests cover create-only collision behavior.
+
+
+## Native OIDC HTTP routes
+
+The executable now dispatches `GET /v1/auth/oidc/start` and
+`GET /v1/auth/oidc/callback` before bearer authentication. Start redirects to the
+configured Keycloak authorization endpoint. Callback consumes the browser-bound
+transaction, exchanges the code once, verifies both tokens and enrolls an active
+account through the steps above. Successful callbacks return no-store JSON with
+`success`, public `session` metadata, `access_token` and `refresh_token`. Credentials
+are never inserted into a redirect URL. The binding cookie is expired on every
+callback response, including failures. No CORS access is granted by these routes;
+if an Origin header is supplied, it must exactly match the callback origin.
+
+Required configuration, in addition to the executable's existing verified
+Keycloak issuer/JWKS and database/OPA settings:
+
+- `CODETETHER_OIDC_REDIRECT_URI`: exact HTTPS URL ending in
+  `/v1/auth/oidc/callback`, without query, fragment or userinfo. Register this URL
+  on the Keycloak client and serve both routes on that origin.
+- `CODETETHER_OIDC_REQUESTS_PER_MINUTE`: integer from 1 to 10000. Both routes
+  consume the existing deployment-wide PostgreSQL admission budget, shared with
+  signup; exhaustion returns 429 with `Retry-After: 60`.
+- `CODETETHER_KEYCLOAK_TOKEN_ADDR`: loopback TLS gateway address for token exchange.
+- `KEYCLOAK_ISSUER`, `KEYCLOAK_REALM`, `KEYCLOAK_CLIENT_ID` and, for confidential
+  clients, `CODETETHER_KEYCLOAK_SECRET_FILE` as described above.
+- The `CODETETHER_SESSION_REDIS_*` configuration used by native session reads.
+
+Missing configuration returns 503. Unsupported methods return 405; state, cookie,
+issuer or identity failures reject login. Workload-only authenticators cannot
+perform code login: the authentication interface defaults to rejection, and the
+combined executable authenticator explicitly uses the Keycloak user verifier.
+
+This is a native API login flow, not yet an Auth.js session or a dashboard
+redirect. The web UI still uses its existing SSO flow. Browser UI integration,
+new-account provisioning and overall deployment cutover remain migration work.
+The PostgreSQL integration suite exercises start, an actual callback/token HTTP
+exchange, saved session creation, wrong origins, missing binding, wrong issuer,
+replay and admission exhaustion. Its saved transaction uses a fixed test nonce
+to match independently signed fixtures; random state generation is tested
+separately against Redis.

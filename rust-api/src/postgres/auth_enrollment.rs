@@ -1,8 +1,8 @@
 //! Persist a code-exchange login after token binding and active-account checks.
 use super::{
     Transaction,
+    conversation_runtime::Authenticate,
     execution_claim::{Error, command, one, text},
-    keycloak_auth::KeycloakAuthentication,
     loop_http::Services,
 };
 use crate::{
@@ -15,8 +15,8 @@ use crate::{
 /// `client_id` and `nonce` must be obtained from the consumed browser transaction,
 /// never directly from the callback query. Returns a secret-bearing session.
 /// This enrolls an existing active account; account provisioning is separate.
-pub fn enroll(
-    authentication: &KeycloakAuthentication,
+pub fn enroll<A: Authenticate>(
+    authentication: &A,
     response: &keycloak_code::Response,
     client_id: &str,
     nonce: &str,

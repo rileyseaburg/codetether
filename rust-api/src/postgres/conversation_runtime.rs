@@ -19,12 +19,19 @@ use crate::{
 pub trait Authenticate {
     type Identity: IdentityVerifier + worker_sync::IdentityVerifier;
     fn authenticate(&self, request: &Request) -> Result<Self::Identity, AccessError>;
+    /// Code-login verification is unavailable unless explicitly implemented.
+    fn authenticate_login(&self, _response: &crate::identity::keycloak_code::Response, _client: &str, _nonce: &str) -> Result<Self::Identity, AccessError> {
+        Err(AccessError::Unauthenticated)
+    }
 }
 
 impl<A: Authenticate> Authenticate for std::sync::Arc<A> {
     type Identity = A::Identity;
     fn authenticate(&self, request: &Request) -> Result<Self::Identity, AccessError> {
         self.as_ref().authenticate(request)
+    }
+    fn authenticate_login(&self, response: &crate::identity::keycloak_code::Response, client: &str, nonce: &str) -> Result<Self::Identity, AccessError> {
+        self.as_ref().authenticate_login(response, client, nonce)
     }
 }
 
@@ -73,6 +80,9 @@ impl<A: Authenticate> Runtime<A> {
     /// Known routes fail closed on identity or dependency failures.
     pub fn handle(&self, request: &Request, now: &Timestamp) -> Option<Response> {
         let path = request.path();
+        if super::auth_oidc::recognizes(path) {
+            return Some(super::auth_oidc::from_env(request,&self.authentication,super::loop_http::Services{database:&self.database,opa:&self.opa,roles:&self.roles}));
+        }
         if path==super::retired_password_login::PATH {return Some(super::retired_password_login::response());}
         if path==super::auth_refresh::PATH {
             return Some(super::signup_runtime::handle_with(request,&self.database,self.signup.as_deref(),||{

@@ -18,6 +18,9 @@ pub fn recognizes(path: &str) -> bool {
     )
 }
 pub fn configured_store() -> Result<SessionStore, Error> {
+    Ok(SessionStore::new(configured_client()?))
+}
+pub(super) fn configured_client() -> Result<crate::redis::Client, Error> {
     use crate::redis::{Client, Endpoint};
     let address = std::env::var("CODETETHER_SESSION_REDIS_ADDR").ok();
     let socket = std::env::var("CODETETHER_SESSION_REDIS_SOCKET").ok();
@@ -45,7 +48,7 @@ pub fn configured_store() -> Result<SessionStore, Error> {
     if let Ok(db) = std::env::var("CODETETHER_SESSION_REDIS_DATABASE") {
         client = client.database(db.parse().map_err(|_| Error::Unavailable)?);
     }
-    Ok(SessionStore::new(client))
+    Ok(client)
 }
 fn subject(
     identity: &impl IdentityVerifier,

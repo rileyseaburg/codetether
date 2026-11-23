@@ -7414,6 +7414,11 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
     assert_eq!(client.clone().with_bearer(token("expired")).unwrap().get_json("/v1/tenants/me").unwrap().status,401);
     let retired=client.post_json("/v1/auth/login",br#"{"username":"someone","password":"must-not-echo"}"#).unwrap();
     assert_eq!(retired.status,410);assert!(!String::from_utf8_lossy(&retired.body).contains("must-not-echo"));
+    for path in ["/v1/auth/oidc/start", "/v1/auth/oidc/callback"] {
+        let response=client.get_json(path).unwrap();
+        assert_eq!(response.status,503);
+        assert!(String::from_utf8_lossy(&response.body).contains("oidc_not_configured"));
+    }
     let client=client.with_bearer(token("valid")).unwrap();
     let response=client.get_json("/v1/tenants/me").unwrap();
     assert_eq!(response.status,200);
