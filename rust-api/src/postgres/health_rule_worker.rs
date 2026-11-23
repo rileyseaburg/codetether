@@ -118,11 +118,15 @@ impl Worker {
                     status.ticks = status.ticks.saturating_add(1);
                     match result {
                         Err(error) => {
+                            eprintln!("Health background worker halted: {error:?}");
                             status.halted = Some(error);
                             status.pending = pending;
                             return;
                         }
                         Ok(report) => {
+                            if report.health.publication_failed > 0 {
+                                eprintln!("Health event publication failed for {} committed checks", report.health.publication_failed);
+                            }
                             status.checks = status.checks.saturating_add(
                                 (report.health.healthy
                                     + report.health.degraded
@@ -160,6 +164,7 @@ impl Worker {
                             }
                             status.pending = pending.clone();
                             if status.halted.is_some() {
+                                eprintln!("Health background worker halted while processing rule pages");
                                 return;
                             }
                         }

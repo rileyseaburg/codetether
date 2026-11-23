@@ -2260,3 +2260,30 @@ HTTP authentication and migration-ordering regressions, seven startup/host unit
 and integration tests, strict all-target Clippy, and scoped whitespace checks.
 Tokens and issuer keys in these tests are synthetic; no live Keycloak browser
 login or production scheduler deployment is claimed.
+
+## Executable health/rule startup (2026-11-23)
+
+`CODETETHER_HEALTH_WORKSPACES` now enables the existing tenant-scoped task-queue
+and task-metric health pipeline from normal Rust executable startup. It uses
+`CODETETHER_SERVICE_TOKEN_FILE`, with the same live signature/time verification,
+principal/tenant pinning, and OPA authorization as cron. Up to 16 explicit
+workspaces are permitted; the poller uses a 30-second interval, 100-check limit,
+100-rule page size, and 100-page budget. Retained pages are drained before a new
+sweep. Cron and health may be enabled independently or together.
+
+Health events now have an actual executable-owned Redis publisher, configured
+with local `CODETETHER_REDIS_ADDR` and optional `REDIS_USERNAME`/`REDIS_PASSWORD`.
+The connection is checked before either scheduler starts. Publication happens
+after commit; runtime Redis failure logs the failed publication count without
+pretending the committed health result was rolled back. Identity/authorization
+failures and interrupted rule processing now emit halt diagnostics. Redis pub/sub
+remains live, non-durable notification, and pending rule continuations are still
+in memory. HTTP/database probes and other background-service startup remain
+unfinished; this does not constitute the full application cutover.
+
+Validation: all four executable PostgreSQL integration tests passed, including
+cron, TCP migrations, migration ordering, and the new Redis-authenticated health
+startup test. The latter verifies persisted degraded health, a corresponding
+published Redis event, the resulting rule task, expiry halting, denied-permission
+startup, and failure before listening when Redis is unavailable. Seven scoped
+startup/host tests, strict all-target Clippy, and whitespace checks also passed.

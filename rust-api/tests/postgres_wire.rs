@@ -6285,6 +6285,7 @@ fn keycloak_http_authentication_uses_database_tenant_and_denies_worker_impersona
 
 fn configure_application(command: &mut Command, directory: &std::path::Path) {
     command.env_remove("CODETETHER_CRON_WORKSPACES").env_remove("CODETETHER_SERVICE_TOKEN_FILE");
+    command.env_remove("CODETETHER_HEALTH_WORKSPACES");
     use codetether_api::json::{self,Value};
     let Value::Object(fixture)=json::parse(include_str!("fixtures/keycloak-http.json")).unwrap() else {panic!();};
     let keys=directory.join("application-jwks.json");
@@ -6299,6 +6300,16 @@ fn configure_application(command: &mut Command, directory: &std::path::Path) {
 #[test]
 #[ignore = "requires Docker, local postgres:16-alpine image and OPA; executable cron startup"]
 fn executable_cron_uses_live_signed_service_identity() {
+    exercise_executable_service(false);
+}
+
+#[test]
+#[ignore = "requires Docker, local postgres:16-alpine image, Redis and OPA; executable health startup"]
+fn executable_health_publishes_and_dispatches_under_live_identity() {
+    exercise_executable_service(true);
+}
+
+fn exercise_executable_service(health: bool) {
     use codetether_api::{
         identity::keycloak_verify::TrustedIssuer,
         json::{self, Object, Value},
@@ -6316,6 +6327,13 @@ fn executable_cron_uses_live_signed_service_identity() {
         INSERT INTO workspaces(id,name,path,tenant_id) VALUES ('cron-space','Cron','/cron','cron-tenant');
         INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action,cooldown_seconds)
         VALUES ('cron-startup','cron-tenant','Startup','cron','{"cron_expression":"0 0 1 1 *"}','{"codebase_id":"cron-space","prompt":"Execute scheduled work"}',0);"#).unwrap();
+    if health {
+        setup.batch(r#"INSERT INTO health_checks(id,tenant_id,name,check_type,check_config)
+            VALUES ('startup-check','cron-tenant','Queue','task_queue','{"max_pending":0}');
+            INSERT INTO tasks(id,tenant_id,title,prompt,status) VALUES ('seed','cron-tenant','Pending','Pending','pending');
+            INSERT INTO agent_rules(id,tenant_id,name,trigger_type,trigger_config,action)
+            VALUES ('health-startup','cron-tenant','Health startup','threshold','{"health_check_id":"startup-check","condition":"status == ''degraded''"}','{"codebase_id":"cron-space","prompt":"Investigate queue health"}');"#).unwrap();
+    }
     let Value::Object(fixture)=json::parse(include_str!("fixtures/keycloak-cron.json")).unwrap() else {panic!()};
     let Value::Object(tokens)=&fixture["tokens"] else {panic!()};
     let token=|name:&str| { let Value::String(token)=&tokens[name] else {panic!()}; token.as_str() };
@@ -6363,23 +6381,55 @@ fn executable_cron_uses_live_signed_service_identity() {
         .env("DATABASE_URL",format!("postgresql://postgres@{}/postgres",db.tcp.unwrap()))
         .env("OPA_ADDR",address.to_string()).env("CODETETHER_CRON_WORKSPACES","cron-space")
         .env("CODETETHER_SERVICE_TOKEN_FILE",&token_path).stderr(Stdio::piped());
+    let mut redis_process=None;
+    let mut subscription=None;
+    if health {
+        let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+        let address=listener.local_addr().unwrap(); drop(listener);
+        let mut redis=Process(Command::new("redis-server").args([
+            "--bind","127.0.0.1","--port",&address.port().to_string(),"--save","","--appendonly","no",
+            "--requirepass","synthetic-health-secret",
+        ]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap());
+        let client=codetether_api::redis::Client::new(codetether_api::redis::Endpoint::Tcp(address)).unwrap()
+            .credentials(None,"synthetic-health-secret".into());
+        let deadline=Instant::now()+Duration::from_secs(5);
+        while client.ping().is_err() {
+            assert!(redis.0.try_wait().unwrap().is_none()); assert!(Instant::now()<deadline);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        subscription=Some(codetether_api::broker::Broker::new(client).subscribe_all().unwrap());
+        redis_process=Some(redis);
+        command.env_remove("CODETETHER_CRON_WORKSPACES").env("CODETETHER_HEALTH_WORKSPACES","cron-space")
+            .env("CODETETHER_REDIS_ADDR",address.to_string()).env_remove("REDIS_USERNAME")
+            .env("REDIS_PASSWORD","synthetic-health-secret");
+    }
     let mut server=Process(command.spawn().unwrap());
     let logs=server.0.stderr.take().unwrap();
     let (send,receive)=mpsc::channel();
     let reader=std::thread::spawn(move || {for line in std::io::BufReader::new(logs).lines() {if send.send(line.unwrap()).is_err(){break;}}});
     assert!(receive.recv_timeout(Duration::from_secs(10)).unwrap().starts_with("Database migrations complete:"));
-    assert!(receive.recv_timeout(Duration::from_secs(10)).unwrap().starts_with("Started 1 authorized cron"));
+    let started=receive.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(started.starts_with(if health {"Started authorized health and rule poller"} else {"Started 1 authorized cron"}),"{started}");
     assert!(receive.recv_timeout(Duration::from_secs(10)).unwrap().starts_with("Rust API listening"));
     let deadline=Instant::now()+Duration::from_secs(10);
     loop {
         let rows=setup.query("SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'",&[]).unwrap().rows;
-        if rows[0][0].as_deref()==Some("1") {break;}
+        if rows[0][0].as_deref()==Some(if health {"2"} else {"1"}) {break;}
         assert!(Instant::now()<deadline,"{rows:?}");
         std::thread::sleep(Duration::from_millis(20));
     }
+    if let Some(subscription)=&mut subscription {
+        let event=subscription.receive(Duration::from_secs(5)).unwrap().unwrap();
+        assert_eq!(event.kind,"health.check.degraded");
+        let Value::Object(data)=event.data else {panic!()};
+        assert_eq!(data["tenant_id"],Value::String("cron-tenant".into()));
+        assert_eq!(data["health_check_id"],Value::String("startup-check".into()));
+        assert_eq!(setup.query("SELECT last_status FROM health_checks WHERE id='startup-check'",&[]).unwrap().rows[0][0].as_deref(),Some("degraded"));
+        assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE metadata->>'rule_id'='health-startup'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+    }
     rotate("expired");
-    assert_eq!(receive.recv_timeout(Duration::from_secs(40)).unwrap(),"Cron background worker halted: Forbidden");
-    assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
+    assert_eq!(receive.recv_timeout(Duration::from_secs(40)).unwrap(),if health {"Health background worker halted: Forbidden"} else {"Cron background worker halted: Forbidden"});
+    assert_eq!(setup.query("SELECT count(*)::text FROM tasks WHERE tenant_id='cron-tenant'",&[]).unwrap().rows[0][0].as_deref(),Some(if health {"2"} else {"1"}));
     drop(server); reader.join().unwrap();
     // Invalid credentials fail startup rather than opening a listener.
     let output=command.output().unwrap();
@@ -6392,7 +6442,17 @@ fn executable_cron_uses_live_signed_service_identity() {
     let output=command.output().unwrap();
     assert!(!output.status.success());
     let error=String::from_utf8_lossy(&output.stderr);
-    assert!(error.contains("background cron startup failed"));
+    assert!(error.contains(if health {"background health startup failed"} else {"background cron startup failed"}));
     assert!(!error.contains("Rust API listening"));
     assert!(!error.contains(token("viewer")));
+    drop(redis_process);
+    if health {
+        rotate("valid");
+        let output=command.output().unwrap();
+        assert!(!output.status.success());
+        let error=String::from_utf8_lossy(&output.stderr);
+        assert!(error.contains("health event Redis connection failed"));
+        assert!(!error.contains("Rust API listening"));
+        assert!(!error.contains("synthetic-health-secret"));
+    }
 }

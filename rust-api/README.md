@@ -51,7 +51,7 @@ Normal startup requires these exported settings before it applies migrations:
 | `CODETETHER_POLICY_DATA_FILE` | Policy role data, normally `policies/data.json` |
 | `OPA_ADDR` | Local OPA address; defaults to `127.0.0.1:8181` |
 
-Provision the key snapshot through a trusted channel. Expired snapshots fail closed; automatic key refresh is not implemented. OPA must be available for policy-protected operations. No worker authentication provider or extra execution lifecycle callbacks are configured yet. Cron startup is available with the explicit service configuration below; other background services are not automatically started. Owned handlers retain their scoped worker notifications.
+Provision the key snapshot through a trusted channel. Expired snapshots fail closed; automatic key refresh is not implemented. OPA must be available for policy-protected operations. No worker authentication provider or extra execution lifecycle callbacks are configured yet. Cron and task-health scheduling are available with the explicit service configuration below; other background services are not automatically started. Owned handlers retain their scoped worker notifications.
 
 To start cron scheduling with the API, set both `CODETETHER_CRON_WORKSPACES`
 (comma-separated workspace IDs, at most 64 unique entries) and
@@ -70,6 +70,26 @@ policy denial, or unavailable dependencies halt the affected poller and emit a
 halt message. After a halt, correct the cause and restart the API. Keycloak token
 acquisition/refresh is not automatic. Treat the token file as a secret; it is
 never included in startup errors. Omitting both settings leaves cron disabled.
+
+For task-queue and task-metric health monitoring, set
+`CODETETHER_HEALTH_WORKSPACES` (at most 16 unique comma-separated workspace IDs)
+and the same `CODETETHER_SERVICE_TOKEN_FILE`. This starts one tenant-scoped
+health/rule poller every 30 seconds, with at most 100 checks, 100 rules per page,
+and 100 rule pages per tick. Remaining pages are retained in memory and drained
+before the next sweep. The credential needs automation, proactive, task, and
+workspace permissions. The same identity/expiry checks and halt/restart behavior
+as cron apply. Both schedulers may be enabled together or separately.
+
+Health events are published through the native Redis broker.
+`CODETETHER_REDIS_ADDR` defaults to `127.0.0.1:6379` and accepts only a literal
+loopback IP and nonzero port. Optional `REDIS_USERNAME`/`REDIS_PASSWORD` configure
+Redis authentication; a username requires a password. Startup verifies the Redis
+connection before starting either scheduler when health monitoring is enabled.
+A later publication failure is logged, but cannot undo an already committed
+health result; Redis pub/sub is not durable delivery. HTTP and database probe
+execution, general event ingestion, and the remaining background services are
+still outside this startup path.
+
 
 
 With these settings exported, migrate the development database and start the API:

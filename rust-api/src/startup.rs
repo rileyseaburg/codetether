@@ -16,6 +16,11 @@ pub struct Application {
     roles: RoleConfig,
     opa: Opa,
     cron: Option<(std::path::PathBuf, Vec<String>)>,
+    health: Option<(
+        std::path::PathBuf,
+        Vec<String>,
+        codetether_api::redis::Client,
+    )>,
 }
 fn required(name: &str) -> Result<String, String> {
     std::env::var(name)
@@ -65,15 +70,46 @@ impl Application {
             .parse()
             .map_err(|_| "invalid OPA_ADDR")?;
         let opa = Opa::new(address).map_err(|_| "OPA_ADDR must be a local address")?;
-        let cron = cron_configuration(
-            optional("CODETETHER_CRON_WORKSPACES")?,
-            optional("CODETETHER_SERVICE_TOKEN_FILE")?,
-        )?;
+        let cron_scope = optional("CODETETHER_CRON_WORKSPACES")?;
+        let health_scope = optional("CODETETHER_HEALTH_WORKSPACES")?;
+        let token = optional("CODETETHER_SERVICE_TOKEN_FILE")?;
+        let cron = if cron_scope.is_some() || health_scope.is_none() {
+            workspace_configuration(cron_scope, token.clone())?
+        } else {
+            None
+        };
+        let health = if health_scope.is_some() {
+            let (path, workspaces) = workspace_configuration(health_scope, token)?
+                .ok_or("missing health service configuration")?;
+            if workspaces.len() > 16 {
+                return Err("CODETETHER_HEALTH_WORKSPACES allows at most 16 workspaces".into());
+            }
+            let address = optional("CODETETHER_REDIS_ADDR")?
+                .unwrap_or_else(|| "127.0.0.1:6379".into())
+                .parse::<std::net::SocketAddr>()
+                .map_err(|_| "invalid CODETETHER_REDIS_ADDR")?;
+            if address.port() == 0 {
+                return Err("invalid CODETETHER_REDIS_ADDR".into());
+            }
+            let mut client =
+                codetether_api::redis::Client::new(codetether_api::redis::Endpoint::Tcp(address))
+                    .map_err(|_| "CODETETHER_REDIS_ADDR must be a local address")?;
+            let username = optional("REDIS_USERNAME")?;
+            if let Some(password) = optional("REDIS_PASSWORD")? {
+                client = client.credentials(username, password);
+            } else if username.is_some() {
+                return Err("REDIS_USERNAME requires REDIS_PASSWORD".into());
+            }
+            Some((path, workspaces, client))
+        } else {
+            None
+        };
         Ok(Self {
             issuer,
             roles,
             opa,
             cron,
+            health,
         })
     }
     pub fn runtime(self, database: Config) -> Result<Runtime<Arc<KeycloakAuthentication>>, String> {
@@ -101,6 +137,36 @@ impl Application {
             local_bearer: None,
             local_runtime: None,
         };
+        // Verify the event transport before any background task starts.
+        if let Some((_, _, client)) = &self.health {
+            client
+                .ping()
+                .map_err(|_| "health event Redis connection failed")?;
+        }
+        if let Some((path, workspaces, client)) = self.health {
+            let identity = Arc::new(
+                codetether_api::postgres::keycloak_service::ServiceIdentity::new(
+                    runtime.authentication.clone(),
+                    path,
+                )
+                .map_err(|_| "background service credential verification failed")?,
+            );
+            let broker = codetether_api::broker::Broker::new(client);
+            runtime
+                .start_health_rule_worker(
+                    identity,
+                    codetether_api::postgres::health_rule_worker::Options {
+                        workspaces,
+                        interval: std::time::Duration::from_secs(30),
+                        check_limit: 100,
+                        page_size: 100,
+                        page_budget: 100,
+                    },
+                    move |event| event.publish(&broker),
+                )
+                .map_err(|_| "background health startup failed")?;
+            eprintln!("Started authorized health and rule poller");
+        }
         if let Some((path, workspaces)) = self.cron {
             let identity = Arc::new(
                 codetether_api::postgres::keycloak_service::ServiceIdentity::new(
@@ -130,12 +196,12 @@ impl Application {
     }
 }
 
-fn cron_configuration(
+fn workspace_configuration(
     workspaces: Option<String>,
     token: Option<String>,
 ) -> Result<Option<(std::path::PathBuf, Vec<String>)>, String> {
     let invalid = || {
-        "set CODETETHER_CRON_WORKSPACES and an absolute CODETETHER_SERVICE_TOKEN_FILE together"
+        "background workspace settings require unique IDs and an absolute CODETETHER_SERVICE_TOKEN_FILE"
             .to_owned()
     };
     match (workspaces, token) {
@@ -162,10 +228,10 @@ fn cron_configuration(
 
 #[cfg(test)]
 mod tests {
-    use super::cron_configuration;
+    use super::workspace_configuration;
     #[test]
     fn background_configuration_requires_bounded_unique_scope_and_credential() {
-        assert!(cron_configuration(None, None).unwrap().is_none());
+        assert!(workspace_configuration(None, None).unwrap().is_none());
         for (scope, path) in [
             (None, Some("/token")),
             (Some("a"), None),
@@ -174,9 +240,9 @@ mod tests {
             (Some("a,a"), Some("/token")),
             (Some("a,"), Some("/token")),
         ] {
-            assert!(cron_configuration(scope.map(str::to_owned), path.map(str::to_owned)).is_err());
+            assert!(workspace_configuration(scope.map(str::to_owned), path.map(str::to_owned)).is_err());
         }
-        let (_, scopes) = cron_configuration(Some(" a, b ".into()), Some("/token".into()))
+        let (_, scopes) = workspace_configuration(Some(" a, b ".into()), Some("/token".into()))
             .unwrap()
             .unwrap();
         assert_eq!(scopes, ["a", "b"]);
