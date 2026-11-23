@@ -3099,3 +3099,19 @@ connected-worker ownership, routing and synchronization suites. The signed
 SVID executable test passed in the immediately preceding commit and exercises
 unchanged native discovery through completion. This does not complete the
 remaining Python webhook/Temporal migration or live worker deployment checks.
+
+## Retire orphaned Python replay and worker queue helpers
+
+After removing the Python SSE router, removed its unreferenced replay ring,
+epoch/cursor decisions, event encoder, sequencer store, resume handshake,
+bounded queue and worker-claim lookup helpers. Their standalone Python test
+server and implementation tests are also retired. No remaining application
+imports these modules. Historical source blob identifiers in the Rust fixture
+provenance document remain valid and are retained.
+
+Native replay tests retain cursor decisions, epoch/window resynchronization,
+UTF-8 byte bounds, stable sequencing and unsequenced advisory events. Native
+worker-stream tests exercise TCP delivery, concurrent publication/resume,
+overflow disconnection and reconnect replay. Native routing and time-gate
+fixtures preserve capability normalization and worker freshness cases. No new
+protocol or Python runtime is needed for these contracts.
