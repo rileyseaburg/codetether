@@ -3482,3 +3482,32 @@ occur only after confirmed commit; failures are reported in the response header.
 
 The Python manual-requeue handler is removed. Automated stuck-task recovery
 and the Python reaper lifecycle remain to be migrated.
+
+`POST /v1/agent/tasks/stuck/recover` now executes a bounded Rust recovery sweep
+under tenant-scoped `tasks:write`. It accepts no body or query parameters.
+`TASK_STUCK_TIMEOUT_SECONDS` defaults to 300 (1–604800), `TASK_MAX_ATTEMPTS` to 3
+(1–100), and `TASK_REAPER_BATCH` to 100 (1–100). Invalid operator configuration
+returns 503. The Python manual-recovery handler is removed; its background
+reaper and failure-specific email/GitHub hooks are still awaiting replacement.
+
+Candidate selection is advisory. Each independent transaction locks the worker
+before the task, then rechecks task age, last task update, worker heartbeat,
+active run lease, and run heartbeat. A fresh heartbeat or lease prevents
+recovery. If the worker disappears between observation and locking, recovery skips that
+attempt and re-observes on a later sweep. Lock acquisition has a five-second
+timeout. Multiple active runs or inconsistent ownership are
+rejected. Revoked authorization rolls back the current task transition.
+
+Below the attempt limit, recovery checks workspace ownership, cleanup exclusion,
+and tenant spending permission before creating a fresh queued run. Existing
+routing, ownership, timeout, and notification settings are retained. A checkpoint
+within its original execution deadline is copied together with that deadline;
+`resume_attempt` increments without extending the original timeout. Otherwise
+the retry starts fresh. The old active lease is revoked. At the attempt limit,
+the task and its active run become failed and pending decision audits settle.
+
+The response retains `success` and `stats`, adding skipped counts and an
+`uncertain` flag. A confirmed transition is published only after commit. Each
+task commits separately, so earlier successes survive later failures. Unknown
+commit outcomes stop the sweep and return 503; reconcile stored state before
+further recovery. This endpoint does not itself start the periodic reaper.

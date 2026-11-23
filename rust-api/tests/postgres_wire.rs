@@ -2385,6 +2385,7 @@ fn exercise_conversation_runtime(
     exercise_dispatch_reads(db,&runtime,now);
     exercise_dispatch_journal(db,&runtime,now);
     exercise_dispatch_post(db,&runtime,now);
+    exercise_stuck_recovery(db,&runtime,now);
     exercise_task_requeue(db,&runtime,now);
     exercise_stuck_tasks(db,&runtime,now);
     exercise_knative_cleanup(db,&runtime,now);
@@ -13181,4 +13182,33 @@ fn exercise_task_requeue<A:codetether_api::postgres::conversation_runtime::Authe
  assert_eq!(json::parse(std::str::from_utf8(&call("manual-retry","one","admin").body).unwrap()).unwrap(),Value::Object(receipt.clone()));
  assert_eq!(c.query("SELECT status FROM tasks WHERE id='manual-retry'",&[]).unwrap().rows,vec![vec![Some("running".into())]]);
  c.batch("DELETE FROM task_requeue_operations WHERE tenant_id='requeue-tenant'; DELETE FROM task_runs WHERE tenant_id='requeue-tenant'; DELETE FROM tasks WHERE tenant_id='requeue-tenant' OR id='manual-foreign'; DELETE FROM workspaces WHERE id='requeue-workspace'; DELETE FROM workers WHERE worker_id='requeue-worker'; DELETE FROM users WHERE id='requeue-user'; DELETE FROM tenants WHERE id='requeue-tenant'").unwrap();
+}
+
+fn exercise_stuck_recovery<A:codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>,now:&codetether_api::timestamp::Timestamp){
+ use codetether_api::{http::Request,json::{Object,Value},policy::access::IdentityVerifier,protocol::rpc::tasks::AccessError,postgres::{stuck_recovery as recovery,execution_claim::Error}};
+ let mut c=db.connect();
+ c.batch("INSERT INTO tenants(id,realm_name,billing_model) VALUES('recovery-tenant','recovery-realm','subscription'); INSERT INTO workers(worker_id,name,tenant_id,status,last_seen) VALUES('recovery-stale','Stale','recovery-tenant','active','2000-01-01'),('recovery-live','Live','recovery-tenant','active','2999-01-01'); INSERT INTO tasks(id,tenant_id,title,prompt,status,worker_id,started_at,updated_at,metadata) VALUES('recovery-retry','recovery-tenant','Retry','Prompt','running','recovery-stale','2000-01-01','2000-01-01','{}'),('recovery-exhausted','recovery-tenant','Exhausted','Prompt','running','recovery-stale','2000-01-01','2000-01-01','{\"attempts\":3}'),('recovery-alive','recovery-tenant','Alive','Prompt','running','recovery-live','2000-01-01','2000-01-01','{}'),('recovery-lease','recovery-tenant','Lease','Prompt','running','recovery-stale','2000-01-01','2000-01-01','{}'),('recovery-resume','recovery-tenant','Resume','Prompt','running','recovery-stale','2000-01-01','2000-01-01','{}'); INSERT INTO task_runs(id,task_id,tenant_id,status,lease_owner,lease_expires_at) VALUES('recovery-live-run','recovery-lease','recovery-tenant','running','recovery-stale','2999-01-01')").unwrap();
+ c.query("INSERT INTO task_runs(id,task_id,tenant_id,status,lease_owner,lease_expires_at,started_at,last_heartbeat_at,task_timeout_seconds,checkpoint,checkpoint_seq,resume_attempt) VALUES('recovery-checkpoint','recovery-resume','recovery-tenant','running','recovery-stale',$1::timestamptz-interval '1 second',$1::timestamptz-interval '600 seconds',$1::timestamptz-interval '600 seconds',3600,'{\"step\":7}',7,2)",&[Some(&now.isoformat())]).unwrap();
+ c.batch("INSERT INTO tasks(id,tenant_id,title,prompt,status,worker_id,started_at,updated_at) VALUES('recovery-missing-worker','recovery-tenant','Missing worker','Prompt','running',NULL,'2000-01-01','2000-01-01')").unwrap();
+ let options=recovery::Options::default();
+ let candidates=recovery::candidates(&runtime.database,"recovery-tenant",now,&options).unwrap();assert!(candidates.contains(&"recovery-retry".into()));assert!(!candidates.contains(&"recovery-alive".into()));
+ let checks=std::cell::Cell::new(0);
+ assert!(matches!(recovery::recover(&runtime.database,"recovery-tenant","recovery-retry",now,&options,||{let n=checks.get();checks.set(n+1);n==0}),Err(Error::Forbidden)));
+ assert_eq!(c.query("SELECT count(*)::text FROM task_runs WHERE task_id='recovery-retry'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+ assert!(recovery::recover(&runtime.database,"t2","recovery-retry",now,&options,||true).unwrap().is_none());
+ assert!(recovery::recover(&runtime.database,"recovery-tenant","recovery-alive",now,&options,||true).unwrap().is_none());
+ assert!(recovery::recover(&runtime.database,"recovery-tenant","recovery-lease",now,&options,||true).unwrap().is_none());
+ let missing=recovery::recover(&runtime.database,"recovery-tenant","recovery-missing-worker",now,&options,||true).unwrap().unwrap();assert!(!missing.failed);
+ let retried=recovery::recover(&runtime.database,"recovery-tenant","recovery-retry",now,&options,||true).unwrap().unwrap();assert!(!retried.failed);assert!(!retried.resumed);
+ assert!(recovery::recover(&runtime.database,"recovery-tenant","recovery-retry",now,&options,||true).unwrap().is_none());
+ let exhausted=recovery::recover(&runtime.database,"recovery-tenant","recovery-exhausted",now,&options,||true).unwrap().unwrap();assert!(exhausted.failed);
+ let resumed=recovery::recover(&runtime.database,"recovery-tenant","recovery-resume",now,&options,||true).unwrap().unwrap();assert!(resumed.resumed);assert!(!resumed.failed);
+ assert_eq!(c.query("SELECT checkpoint_seq::text,resume_attempt::text,(started_at IS NOT NULL)::text FROM task_runs WHERE task_id='recovery-resume' AND status='queued'",&[]).unwrap().rows,vec![vec![Some("7".into()),Some("3".into()),Some("true".into())]]);
+ assert_eq!(c.query("SELECT status,lease_owner FROM task_runs WHERE id='recovery-checkpoint'",&[]).unwrap().rows,vec![vec![Some("cancelled".into()),None]]);
+ struct Identity;
+ impl IdentityVerifier for Identity{fn verify(&self)->Result<Object,AccessError>{Ok(Object::from([("user_id".into(),Value::String("recovery-user".into())),("tenant_id".into(),Value::String("recovery-tenant".into())),("roles".into(),Value::Array(vec![Value::String("admin".into())])),("auth_source".into(),Value::String("keycloak".into()))]))}}
+ let request=Request{method:"POST".into(),target:recovery::PATH.into(),headers:vec![],body:vec![],trailers:vec![]};
+ assert_eq!(runtime.handle(&request,now).unwrap().status,401);
+ assert_eq!(recovery::handle(runtime,&request,&Identity,now).status,200);
+ c.batch("DELETE FROM task_runs WHERE tenant_id='recovery-tenant'; DELETE FROM tasks WHERE tenant_id='recovery-tenant'; DELETE FROM workers WHERE tenant_id='recovery-tenant'; DELETE FROM tenants WHERE id='recovery-tenant'").unwrap();
 }

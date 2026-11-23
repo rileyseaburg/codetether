@@ -5949,37 +5949,6 @@ async def cancel_task_streaming_route(task_id: str):
 # ========================================
 
 
-@agent_router_alias.post('/tasks/stuck/recover')
-async def recover_stuck_tasks():
-    """
-    Manually trigger recovery of stuck tasks.
-
-    This will:
-    1. Find all tasks stuck in 'running' status
-    2. Requeue them for retry (if under max attempts)
-    3. Mark them as failed (if max attempts exceeded)
-
-    Returns statistics about the recovery operation.
-    """
-    try:
-        from .task_reaper import get_task_reaper, TaskReaper
-
-        reaper = get_task_reaper()
-        if reaper is None:
-            # Create a temporary reaper for manual recovery
-            reaper = TaskReaper()
-
-        stats = await reaper.recover_stuck_tasks()
-
-        return {
-            'success': True,
-            'stats': stats.to_dict(),
-        }
-    except Exception as e:
-        logger.error(f'Manual task recovery failed: {e}', exc_info=True)
-        raise HTTPException(status_code=500, detail=str(e))
-
-
 @agent_router_alias.get('/reaper/health')
 async def get_reaper_health():
     """Get the health status of the task reaper."""
