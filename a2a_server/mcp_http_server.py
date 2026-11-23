@@ -543,11 +543,6 @@ class MCPHTTPServer:
                 'inputSchema': {'type': 'object', 'properties': {}},
             },
             {
-                'name': 'list_codebases',
-                'description': 'List all registered codebases. Returns array of codebases with id, name, path, worker_id, and status. Use this to find valid codebase_id values for targeting tasks.',
-                'inputSchema': {'type': 'object', 'properties': {}},
-            },
-            {
                 'name': 'create_codebase',
                 'description': 'Register a new codebase for agent work. The codebase path must exist on the worker machine. If worker_id is provided, registration is immediate. Otherwise, a task is created for workers to validate and register.',
                 'inputSchema': {
@@ -571,20 +566,6 @@ class MCPHTTPServer:
                         },
                     },
                     'required': ['name', 'path'],
-                },
-            },
-            {
-                'name': 'get_codebase',
-                'description': 'Get detailed information about a specific codebase by ID.',
-                'inputSchema': {
-                    'type': 'object',
-                    'properties': {
-                        'codebase_id': {
-                            'type': 'string',
-                            'description': 'The codebase ID to retrieve',
-                        },
-                    },
-                    'required': ['codebase_id'],
                 },
             },
             {
@@ -1087,14 +1068,10 @@ class MCPHTTPServer:
             elif tool_name == 'get_current_codebase':
                 return await self._get_current_codebase()
 
-            elif tool_name == 'list_codebases':
-                return await self._list_codebases()
 
             elif tool_name == 'create_codebase':
                 return await self._create_codebase(arguments)
 
-            elif tool_name == 'get_codebase':
-                return await self._get_codebase(arguments)
 
             elif tool_name == 'delete_codebase':
                 return await self._delete_codebase(arguments)
@@ -2074,29 +2051,6 @@ class MCPHTTPServer:
             'worker_id': current_codebase.worker_id,
             'status': current_codebase.status,
             'description': current_codebase.description,
-        }
-
-    async def _list_codebases(self) -> Dict[str, Any]:
-        """List all registered codebases."""
-        bridge = get_agent_bridge()
-        if bridge is None:
-            return {'error': 'Agent bridge not available'}
-
-        codebases = bridge.list_codebases()
-
-        return {
-            'codebases': [
-                {
-                    'codebase_id': cb.id,
-                    'name': cb.name,
-                    'path': cb.path,
-                    'worker_id': cb.worker_id,
-                    'status': cb.status,
-                    'description': cb.description,
-                }
-                for cb in codebases
-            ],
-            'count': len(codebases),
         }
 
     async def _create_codebase(self, args: Dict[str, Any]) -> Dict[str, Any]:

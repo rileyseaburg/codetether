@@ -2799,7 +2799,7 @@ fn exercise_conversation_runtime(
     db.connect().batch("INSERT INTO ralph_runs(id,tenant_id,prd,status) VALUES ('mcp-ralph%25?x','t1','{}','pending'),('mcp-ralph-private','t2','{}','failed')").unwrap();
     let listed=mcp("tools/list",None,"{}",true,false);assert_eq!(listed.status,200);
     let listed=String::from_utf8(listed.body).unwrap();
-    for name in ["ralph_get_run","ralph_list_runs","ralph_cancel_run","prd_chat","prd_list_sessions","list_models","get_task"]{assert!(listed.contains(name));}
+    for name in ["ralph_get_run","ralph_list_runs","ralph_cancel_run","prd_chat","prd_list_sessions","list_models","list_codebases","get_codebase","get_task"]{assert!(listed.contains(name));}
     let own=mcp("tools/call",Some("ralph_get_run"),r#"{"run_id":"mcp-ralph%25?x"}"#,true,false);
     assert_eq!(own.status,200);let own=String::from_utf8(own.body).unwrap();assert!(own.contains("mcp-ralph%25?x"));assert!(own.contains("\"isError\":false"));
     let foreign=mcp("tools/call",Some("ralph_get_run"),r#"{"run_id":"mcp-ralph-private"}"#,true,false);
@@ -2865,6 +2865,19 @@ fn exercise_conversation_runtime(
     assert_eq!(mcp("tools/call",Some("list_models"),r#"{"tenant_id":"t2"}"#,true,false).status,400);
     assert_eq!(mcp("tools/call",Some("list_models"),"{}",false,false).status,401);
     db.connect().batch("DELETE FROM workers WHERE worker_id IN ('catalog-a','catalog-b','catalog-foreign')").unwrap();
+    db.connect().batch("INSERT INTO workspaces(id,name,path,tenant_id,description) VALUES ('mcp-space-a','MCP A','/mcp/shared','t1','Owned description'),('list','MCP Reserved','/mcp/shared','t1','Reserved description'),('mcp-space-private','Private workspace','/private','t2','Private description')").unwrap();
+    let spaces=mcp("tools/call",Some("list_codebases"),"{}",true,false);assert_eq!(spaces.status,200);
+    let spaces=String::from_utf8(spaces.body).unwrap();
+    for expected in ["mcp-space-a","MCP Reserved","Owned description","codebase_id","count"]{assert!(spaces.contains(expected),"{spaces}");}
+    assert!(!spaces.contains("Private workspace"));assert!(!spaces.contains("Private description"));
+    let detail=mcp("tools/call",Some("get_codebase"),r#"{"codebase_id":"list"}"#,true,false);assert_eq!(detail.status,200);
+    let detail=String::from_utf8(detail.body).unwrap();for expected in ["MCP Reserved","Reserved description","created_at"]{assert!(detail.contains(expected),"{detail}");}
+    let private=mcp("tools/call",Some("get_codebase"),r#"{"codebase_id":"mcp-space-private"}"#,true,false);assert_eq!(private.status,200);
+    let private=String::from_utf8(private.body).unwrap();assert!(private.contains("\"isError\":true"));assert!(!private.contains("Private description"));
+    assert_eq!(mcp("tools/call",Some("list_codebases"),r#"{"tenant_id":"t2"}"#,true,false).status,400);
+    assert_eq!(mcp("tools/call",Some("get_codebase"),r#"{"codebase_id":"a/b"}"#,true,false).status,400);
+    assert_eq!(mcp("tools/call",Some("list_codebases"),"{}",false,false).status,401);
+    db.connect().batch("DELETE FROM workspaces WHERE id IN ('mcp-space-a','list','mcp-space-private')").unwrap();
     exercise_loop_http(db,address);
     db.connect().batch("INSERT INTO workers(worker_id,name,tenant_id,status,last_seen) VALUES ('listing-fresh','Fresh','t1','active','2026-01-03T00:00:00Z'),('listing-stale','Stale','t1','active','2025-01-01T00:00:00Z');
         INSERT INTO workspaces(id,name,path,tenant_id,worker_id,updated_at) VALUES

@@ -5590,3 +5590,14 @@ This is an advertised-model catalog, not a live availability guarantee. Reads
 are bounded to 4,096 workers and a 900 KiB encoded catalog; oversized or invalid
 stored catalogs fail rather than returning a misleading empty list. The Python
 MCP model-discovery adapter is removed.
+
+MCP `list_codebases` and `get_codebase` now use native workspace reads with
+`codebases:read` authorization and the authenticated tenant. They retain the
+legacy `codebase_id`, `name`, `path`, `worker_id`, `status`, and `description`
+fields; detail responses also include `created_at`. Listing returns `codebases`
+and `count`, keeping separate registrations even when paths match. Workspace
+IDs are encoded as single path segments, including the reserved ID `list`.
+Foreign or missing details return a tool error without workspace data. Listing
+is bounded to 4,096 registrations, and encoded tool results to 900,000 bytes.
+The Python discovery registrations and list implementation are removed. Its
+internal detail helper remains temporarily for the legacy active-workspace tools.

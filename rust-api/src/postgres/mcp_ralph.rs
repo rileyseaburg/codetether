@@ -38,6 +38,8 @@ pub fn invoke<A>(
             | "prd_list_sessions"
             | "ralph_create_run"
             | "list_models"
+            | "list_codebases"
+            | "get_codebase"
     ) {
         return None;
     }
@@ -55,6 +57,9 @@ pub fn invoke<A>(
             None => &empty,
             _ => return Err(HandlerError::InvalidParams),
         };
+        if matches!(name.as_str(), "list_codebases" | "get_codebase") {
+            return super::mcp_workspaces::invoke(name, args, runtime, &Verified(user), now);
+        }
         if name == "list_models" {
             return super::mcp_models::invoke(
                 args,
@@ -314,11 +319,12 @@ fn definitions() -> Value {
 ]"#).expect("static tool schemas");
     if let Value::Array(entries) = &mut tools {
         entries.push(super::mcp_models::definition());
+        entries.extend(super::mcp_workspaces::definitions());
     }
     tools
 }
 
-fn encode_id(id: &str) -> Result<String, HandlerError> {
+pub(super) fn encode_id(id: &str) -> Result<String, HandlerError> {
     if id.is_empty() || id.len() > 512 || id.chars().any(char::is_control) || id.contains('/') {
         return Err(HandlerError::InvalidParams);
     }
