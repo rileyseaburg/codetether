@@ -94,14 +94,14 @@ impl Worker {
                             repository: &job.repository,
                             remote_task: job.remote_task,
                         };
-                        let active = if job.review.is_some() {
+                        let active = {
                             match host.active_forgejo_task(&binding,config.address,&token,&request) {
                                 Ok(Some(task))=>task,
                                 Ok(None)=>continue,
                                 Err(super::execution_claim::Error::Forbidden)=>{eprintln!("Forgejo publisher halted: handoff authorization rejected");return;}
                                 Err(error)=>{eprintln!("Forgejo handoff deferred: {error:?}");continue;}
                             }
-                        }else{job.task.clone()};
+                        };
                         let binding=Binding{task:&active,..binding};
                         match host.publish_forgejo_task(
                             &binding,

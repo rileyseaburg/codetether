@@ -7961,6 +7961,7 @@ fn exercise_forgejo_worker<A: codetether_api::postgres::conversation_runtime::Au
         "DELETE FROM forgejo_review_admissions WHERE task_id IN ($1,$2)",
     ] { setup.query(sql,&[Some(&child),Some(&fix)]).unwrap(); }
     setup.batch("DELETE FROM sessions WHERE id IN ('review-child-session','fix-child-session')").unwrap();
+    exercise_post_clone_handoff(db, runtime);
     if added_user {setup.batch("DELETE FROM users WHERE id='test'").unwrap();}
     fs::write(&service,"synthetic-test-credential").unwrap();
     let updated=fs::read_to_string(&configuration).unwrap().replace("\"interval_seconds\":1","\"interval_seconds\":3600");
@@ -7970,6 +7971,47 @@ fn exercise_forgejo_worker<A: codetether_api::postgres::conversation_runtime::Au
     let before=Instant::now();waiting.shutdown();assert!(before.elapsed()<Duration::from_secs(2));
     setup.batch("DELETE FROM temporal_terminal_signals WHERE task_id='forgejo-worker-task'; DELETE FROM forgejo_terminal_deliveries WHERE task_id='forgejo-worker-task'; DELETE FROM tasks WHERE id='forgejo-worker-task'; DELETE FROM sessions WHERE id='forgejo-worker-session';").unwrap();
     fs::remove_dir_all(folder).unwrap();
+}
+
+
+fn exercise_post_clone_handoff<A: codetether_api::postgres::conversation_runtime::Authenticate>(db:&Database,runtime:&codetether_api::postgres::conversation_runtime::Runtime<A>) {
+    use codetether_api::{json::{self,Value},postgres::{execution_claim::Error,forgejo_transcript::Binding},http::{Header,Request}};
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tasks(id,tenant_id,workspace_id,title,prompt,agent_type,status,metadata) VALUES
+    ('handoff-clone','t1','w1','Clone','Prepare','clone_repo','completed','{"source":"forgejo-webhook","repo":"owner/repo","forgejo_agent_task_id":7}'),
+    ('handoff-child','t1','w1','Child','Build','build','pending','{"source":"forgejo-webhook","repo":"owner/repo","forgejo_agent_task_id":7,"post_clone_parent_task_id":"handoff-clone"}');
+    INSERT INTO task_runs(id,task_id,tenant_id,status) VALUES('handoff-child-run','handoff-child','t1','queued');
+    INSERT INTO post_clone_admissions(tenant_id,parent_task_id,task_id,run_id,workspace_id) VALUES('t1','handoff-clone','handoff-child','handoff-child-run','w1');"#).unwrap();
+    let request=Request{method:"POST".into(),target:"/internal/forgejo-publication".into(),body:vec![],trailers:vec![],headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}]};
+    let binding=Binding{tenant:"t1",task:"handoff-clone",repository:"owner/repo",remote_task:7};
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();
+    c.batch("UPDATE task_runs SET tenant_id='t2' WHERE id='handoff-child-run'").unwrap();
+    assert!(matches!(runtime.active_forgejo_task(&binding,address,"synthetic",&request),Err(Error::Conflict)));
+    c.batch("UPDATE task_runs SET tenant_id='t1' WHERE id='handoff-child-run'; UPDATE tasks SET status='running' WHERE id='handoff-clone'").unwrap();
+    assert!(matches!(runtime.active_forgejo_task(&binding,address,"synthetic",&request),Err(Error::Conflict)));
+    c.batch("UPDATE tasks SET status='completed' WHERE id='handoff-clone'").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let server=std::thread::spawn(move || {
+        let deadline=Instant::now()+Duration::from_secs(10);
+        let socket=loop {match listener.accept(){Ok((s,_))=>break s,Err(e) if e.kind()==std::io::ErrorKind::WouldBlock=>{assert!(Instant::now()<deadline);std::thread::sleep(Duration::from_millis(10));},Err(e)=>panic!("{e}")}};
+        socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();
+        assert_eq!(request.method,"PATCH");assert_eq!(request.target,"/api/v1/repos/owner/repo/agent/tasks/7");
+        let Value::Object(mut fields)=json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!("payload")};
+        assert_eq!(fields.len(),2);assert_eq!(fields["external_task_id"],Value::String("handoff-child".into()));assert_eq!(fields["status"],Value::String("running".into()));
+        fields.insert("id".into(),7_u64.into());let body=json::encode(&Value::Object(fields));
+        write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+    });
+    assert!(runtime.active_forgejo_task(&binding,address,"synthetic",&request).unwrap().is_none());
+    server.join().unwrap();
+    assert_eq!(c.query("SELECT handoff_gateway FROM post_clone_admissions WHERE parent_task_id='handoff-clone'",&[]).unwrap().rows,vec![vec![Some(address.to_string())]]);
+    // Acknowledged handoff must not PATCH again, including while session creation is pending.
+    assert!(runtime.active_forgejo_task(&binding,address,"synthetic",&request).unwrap().is_none());
+    c.batch(r#"UPDATE tasks SET metadata=metadata || '{"session_id":"forgejo-worker-session"}'::jsonb WHERE id='handoff-child'"#).unwrap();
+    assert_eq!(runtime.active_forgejo_task(&binding,address,"synthetic",&request).unwrap(),Some("handoff-child".into()));
+    c.batch("UPDATE post_clone_admissions SET workspace_id='w2' WHERE parent_task_id='handoff-clone'").unwrap();
+    assert!(matches!(runtime.active_forgejo_task(&binding,address,"synthetic",&request),Err(Error::Conflict)));
+    c.batch("DELETE FROM post_clone_admissions WHERE parent_task_id='handoff-clone'; DELETE FROM task_runs WHERE id='handoff-child-run'; DELETE FROM tasks WHERE id IN ('handoff-clone','handoff-child')").unwrap();
 }
 
 #[test]

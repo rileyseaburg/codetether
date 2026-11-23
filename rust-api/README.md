@@ -67,10 +67,21 @@ made under the transaction. Invalid drafts or unavailable authorization leave
 the parent completion uncommitted. Failed/cancelled clones do not queue children.
 
 GitHub App clone workflows remain excluded because they use their own preparation
-and review pipeline. GitHub terminal follow-ups, Forgejo remote-task linkage to
-the new child, and configured finite-Job routing for post-clone children remain
-integration gaps. The unused Python `post_clone_followup.py` helper is removed.
-This local admission does not complete the application cutover.
+and review pipeline. GitHub terminal follow-ups and configured finite-Job routing
+for post-clone children remain integration gaps. The unused Python
+`post_clone_followup.py` helper is removed.
+
+Configured Forgejo publication bindings now follow post-clone journals as well
+as review/fix admissions. They verify both tasks' tenant, repository, remote-task
+binding, workspace authorization, the completed clone state, and the journaled
+child run. Multiple competing journal links are rejected. The child is linked
+with an idempotent PATCH carrying its execution ID and state, preserving remote
+commit, branch, and session fields. Migration 103 stores the acknowledged gateway
+on the journal. Replays revalidate the linkage and do not repeat an acknowledged
+PATCH; changing the gateway conflicts. A child without a session is linked but
+waits for session creation before transcript publication. These checks apply
+also to bindings without review automation enabled. Finite-Job routing and the
+remaining GitHub workflows still prevent full application cutover.
 
 ## Completion email handoff
 

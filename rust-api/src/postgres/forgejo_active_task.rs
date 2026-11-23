@@ -1,4 +1,4 @@
-//! Follow journaled review/fix chains; never trust a task-supplied redirect.
+//! Follow journaled clone/review/fix chains; never trust a task-supplied redirect.
 use super::{
     Transaction,
     conversation_runtime::{Authenticate, Runtime},
@@ -59,7 +59,7 @@ impl<A: Authenticate> Runtime<A> {
         command(&mut c, "BEGIN", Transaction::InTransaction)?;
         let found = rows(
             &mut c,
-            "SELECT to_jsonb(j) FROM forgejo_review_admissions j WHERE tenant_id=$1 AND parent_task_id=$2 ORDER BY created_at,task_id LIMIT 2",
+            "SELECT record FROM (SELECT to_jsonb(j) AS record,created_at,task_id FROM forgejo_review_admissions j WHERE tenant_id=$1 AND parent_task_id=$2 UNION ALL SELECT to_jsonb(j) || jsonb_build_object('_post_clone',true),created_at,task_id FROM post_clone_admissions j WHERE tenant_id=$1 AND parent_task_id=$2) links ORDER BY created_at,task_id LIMIT 2",
             &[Some(seed.tenant), Some(seed.task)],
         )?;
         if found.is_empty() {
@@ -70,6 +70,7 @@ impl<A: Authenticate> Runtime<A> {
             return Err(Error::Conflict);
         }
         let receipt = &found[0];
+        let post_clone = receipt.get("_post_clone") == Some(&Value::Bool(true));
         let child = text(receipt, "task_id")?.ok_or(Error::Unavailable)?;
         if child == seed.task {
             return Err(Error::Conflict);
@@ -86,6 +87,9 @@ impl<A: Authenticate> Runtime<A> {
             &[Some(child), Some(seed.tenant)],
         )?
         .ok_or(Error::Forbidden)?;
+        if post_clone {
+            validate_clone(&mut c, receipt, &parent, &task)?;
+        }
         command(&mut c, "ROLLBACK", Transaction::Idle)?;
         let authorize = |task: &Object| -> Result<(), Error> {
             let user = verified(self, credential, seed.tenant).map_err(|_| Error::Forbidden)?;
@@ -142,8 +146,9 @@ impl<A: Authenticate> Runtime<A> {
         let Some(Value::Object(meta)) = task.get("metadata") else {
             return Err(Error::Invalid);
         };
-        if text(meta, "parent_task_id")? != Some(seed.task)
-            || !valid_transition(&parent, meta)?
+        if (!post_clone
+            && (text(meta, "parent_task_id")? != Some(seed.task)
+                || !valid_transition(&parent, meta)?))
             || text(&parent, "workspace_id")? != text(&task, "workspace_id")?
         {
             return Err(Error::Conflict);
@@ -172,15 +177,19 @@ impl<A: Authenticate> Runtime<A> {
             Some("cancelled") => State::Cancelled,
             _ => return Err(Error::Conflict),
         };
-        Client::new(address, token, seed.repository, seed.remote_task)
-            .map_err(|_| Error::Invalid)?
-            .handoff_task(
+        let client = Client::new(address, token, seed.repository, seed.remote_task)
+            .map_err(|_| Error::Invalid)?;
+        if post_clone {
+            client.handoff_execution(child, state)
+        } else {
+            client.handoff_task(
                 child,
                 text(meta, "pr_head_sha")?.ok_or(Error::Invalid)?,
                 text(meta, "branch_name")?.ok_or(Error::Invalid)?,
                 state,
             )
-            .map_err(|_| Error::OutcomeUnknown)?;
+        }
+        .map_err(|_| Error::OutcomeUnknown)?;
         // Save only a confirmed receipt. A lost response retries the same PATCH.
         authorize(&task)?;
         command(&mut c, "BEGIN", Transaction::InTransaction)?;
@@ -204,12 +213,34 @@ impl<A: Authenticate> Runtime<A> {
         let Some(Value::Object(locked_meta)) = locked.get("metadata") else {
             return Err(Error::Invalid);
         };
-        if text(locked_meta, "parent_task_id")? != Some(seed.task)
-            || !valid_transition(&locked_parent, locked_meta)?
+        if !post_clone
+            && (text(locked_meta, "parent_task_id")? != Some(seed.task)
+                || !valid_transition(&locked_parent, locked_meta)?)
         {
             return Err(Error::Conflict);
         }
-        one(&mut c,"WITH j AS (UPDATE forgejo_review_admissions SET handoff_gateway=$3 WHERE tenant_id=$1 AND task_id=$2 AND (handoff_gateway IS NULL OR handoff_gateway=$3) RETURNING task_id) SELECT to_jsonb(j) FROM j",&[Some(seed.tenant),Some(child),Some(&address.to_string())])?.ok_or(Error::Conflict)?;
+        if post_clone {
+            validate_clone(&mut c, receipt, &locked_parent, &locked)?;
+        }
+        let table = if post_clone {
+            "post_clone_admissions"
+        } else {
+            "forgejo_review_admissions"
+        };
+        let sql = format!(
+            "WITH j AS (UPDATE {table} SET handoff_gateway=$3 WHERE tenant_id=$1 AND task_id=$2 AND parent_task_id=$4 AND (handoff_gateway IS NULL OR handoff_gateway=$3) RETURNING task_id) SELECT to_jsonb(j) FROM j"
+        );
+        one(
+            &mut c,
+            &sql,
+            &[
+                Some(seed.tenant),
+                Some(child),
+                Some(&address.to_string()),
+                Some(seed.task),
+            ],
+        )?
+        .ok_or(Error::Conflict)?;
         command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
         Ok(ready(&locked, child))
     }
@@ -234,4 +265,38 @@ fn valid_transition(parent: &Object, child: &Object) -> Result<bool, Error> {
         ),
         (Some("code" | "fix"), Some("review")) | (Some("review"), Some("fix"))
     ))
+}
+
+fn validate_clone(
+    c: &mut super::Session,
+    receipt: &Object,
+    parent: &Object,
+    child: &Object,
+) -> Result<(), Error> {
+    let current = one(c,"SELECT to_jsonb(j) FROM post_clone_admissions j WHERE tenant_id=$1 AND parent_task_id=$2 FOR SHARE",&[text(receipt,"tenant_id")?,text(parent,"id")?])?.ok_or(Error::Conflict)?;
+    for field in [
+        "tenant_id",
+        "parent_task_id",
+        "task_id",
+        "run_id",
+        "workspace_id",
+    ] {
+        if current.get(field) != receipt.get(field) {
+            return Err(Error::Conflict);
+        }
+    }
+    let Some(Value::Object(meta)) = child.get("metadata") else {
+        return Err(Error::Invalid);
+    };
+    if text(parent, "agent_type")? != Some("clone_repo")
+        || text(parent, "status")? != Some("completed")
+        || text(meta, "post_clone_parent_task_id")? != text(parent, "id")?
+        || text(receipt, "workspace_id")? != text(parent, "workspace_id")?
+        || text(receipt, "workspace_id")? != text(child, "workspace_id")?
+    {
+        return Err(Error::Conflict);
+    }
+    one(c,"SELECT jsonb_build_object('id',id) FROM task_runs WHERE id=$1 AND task_id=$2 AND tenant_id=$3",
+        &[text(receipt,"run_id")?,text(child,"id")?,text(receipt,"tenant_id")?])?.ok_or(Error::Conflict)?;
+    Ok(())
 }
