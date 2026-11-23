@@ -255,6 +255,27 @@ impl<A: Authenticate> Runtime<A> {
             })
         };
         let mut progress = load()?;
+        let deadline = |ready| {
+            super::forgejo_owner_deadlines::touch(
+                &self.database,
+                scope,
+                options.attempt,
+                ready,
+                &Timestamp::now_naive_utc().map_err(|_| Error::Unavailable)?,
+                |owner| auth.check(owner, &auth.workspace()?),
+            )
+        };
+        if matches!(progress, Progress::Prepare)
+            && deadline(false)? == super::forgejo_owner_deadlines::Deadline::DrainExpired
+        {
+            super::forgejo_review_aggregate::stage_preparation_timeout(
+                &self.database,
+                scope,
+                options.attempt,
+                |owner| auth.check(owner, &auth.workspace()?),
+            )?;
+            progress = load()?;
+        }
         if matches!(progress, Progress::Prepare) {
             let prepared = self.prepare_forgejo_owner(
                 scope,
@@ -280,6 +301,45 @@ impl<A: Authenticate> Runtime<A> {
                 admitted,
                 cancelled_chunks,
             } => {
+                match deadline(true)? {
+                    super::forgejo_owner_deadlines::Deadline::Open => (),
+                    super::forgejo_owner_deadlines::Deadline::ExecutionExpired => {
+                        self.cancel_forgejo_owner(
+                            scope,
+                            options.workspace,
+                            options.attempt,
+                            false,
+                            credential,
+                        )?;
+                        return Ok(Step::Cancelled);
+                    }
+                    super::forgejo_owner_deadlines::Deadline::DrainExpired => {
+                        super::forgejo_review_aggregate::stage_preparation_timeout(
+                            &self.database,
+                            scope,
+                            options.attempt,
+                            |owner| auth.check(owner, &auth.workspace()?),
+                        )?;
+                        let Progress::Staged(verdict) = load()? else {
+                            return Err(Error::Conflict);
+                        };
+                        self.publish_forgejo_owner_review(
+                            scope,
+                            client,
+                            options.workspace,
+                            options.attempt,
+                            credential,
+                        )?;
+                        self.finish_forgejo_owner(
+                            scope,
+                            client,
+                            options.workspace,
+                            options.attempt,
+                            credential,
+                        )?;
+                        return Ok(Step::Finished { verdict });
+                    }
+                }
                 let mut completed = 0;
                 let mut pending = Vec::new();
                 let mut blocked = cancelled_chunks;

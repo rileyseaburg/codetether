@@ -42,6 +42,44 @@ pub fn stage_decision(
 ) -> Result<Report, Error> {
     evaluate_inner(config, scope, attempt, true, authorize)
 }
+/// A preparation timeout has no complete snapshot to aggregate. Persist a
+/// fixed blocked decision, never caller-provided error text or an approval.
+pub fn stage_preparation_timeout(
+    config: &Config,
+    scope: &Scope<'_>,
+    attempt: u64,
+    mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Report, Error> {
+    if attempt == 0 || attempt > i64::MAX as u64 {
+        return Err(Error::Invalid);
+    }
+    let mut c = config.connect().map_err(|_| Error::Unavailable)?;
+    command(&mut c, "BEGIN", Transaction::InTransaction)?;
+    let owner = snapshots::owner(&mut c, scope)?;
+    authorize(&owner)?;
+    let Some(Value::Object(m)) = owner.get("metadata") else {
+        return Err(Error::Invalid);
+    };
+    if !matches!(
+        text(&owner, "status")?,
+        Some("working" | "pending" | "running")
+    ) || match m.get("review_attempt") {
+        Some(v) => v != &attempt.into(),
+        None => attempt != 1,
+    } {
+        return Err(Error::Conflict);
+    }
+    if one(&mut c,"SELECT jsonb_build_object('task',task_id) FROM forgejo_review_chunk_admissions WHERE tenant_id=$1 AND owner_task_id=$2 AND attempt=$3::bigint LIMIT 1",
+        &[Some(scope.tenant),Some(scope.owner),Some(&attempt.to_string())])?.is_some() {return Err(Error::Conflict)}
+    let report =
+        Report::blocked("Review blocked: `review_legacy_drain_timeout`. No approval was issued.");
+    stage(&mut c, scope, attempt, &report)?;
+    c.query("UPDATE tasks SET status='working',metadata=metadata || jsonb_build_object('review_attempt',$3::bigint,'review_error_reason','review_legacy_drain_timeout') WHERE tenant_id=$1 AND id=$2",
+        &[Some(scope.tenant),Some(scope.owner),Some(&attempt.to_string())]).map_err(|_|Error::Unavailable)?;
+    authorize(&owner)?;
+    command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+    Ok(report)
+}
 fn evaluate_inner(
     config: &Config,
     scope: &Scope<'_>,

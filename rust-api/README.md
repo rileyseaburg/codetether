@@ -3932,3 +3932,16 @@ receipt never authorizes a blind second POST. Replays verify the live PR head,
 then reuse the recorded receipt. Cancelled attempts and staged decisions reject
 pending publication. This does not yet add scheduler ticks or remote
 cancellation-status publication.
+
+Owner progression now persists preparation and execution start times per attempt.
+Repeated ticks and process restarts do not extend the 30-minute preparation/wait
+budget or three-hour execution budget. Preparation expiry stages a fixed
+`review_legacy_drain_timeout` blocked decision even when no snapshot exists;
+execution expiry cancels the owner and admitted work. The preparation timeout
+path never accepts arbitrary error text or creates an approval. Timestamps begin
+when the native progression first handles the attempt. Staged publication is
+allowed to finish independently of these execution budgets.
+
+The deadline records are now enforced by progression, but an automatic scheduler,
+retry-signal handling, older-head cleanup, and cancellation-status publication
+remain unfinished.

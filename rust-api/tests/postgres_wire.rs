@@ -14249,7 +14249,7 @@ fn exercise_forgejo_owner_progress<A: codetether_api::postgres::conversation_run
     let credential=Request{method:"POST".into(),target:"/internal/review-owner".into(),headers:vec![Header{name:"authorization".into(),value:b"Bearer synthetic-test-credential".to_vec()}],trailers:vec![],body:vec![]};
     let invalid=Request{method:"POST".into(),target:"/internal/review-owner".into(),headers:vec![],trailers:vec![],body:vec![]};
     let options=StepOptions{workspace:"w1",worker:"progress-worker",model:"provider:model",attempt:1};
-    for verdict in ["APPROVED","CHANGES_REQUESTED","BLOCKED"] {
+    for verdict in ["APPROVED","CHANGES_REQUESTED","BLOCKED","EXPIRED"] {
         let start=StartOptions{tenant:"t1",workspace:"w1",number:9,head:"1234567890123456789012345678901234567890"};
         assert!(matches!(runtime.ensure_forgejo_owner(&client,&start,&invalid),Err(Error::Forbidden)));
         let created=runtime.ensure_forgejo_owner(&client,&start,&credential).unwrap();
@@ -14263,21 +14263,28 @@ fn exercise_forgejo_owner_progress<A: codetether_api::postgres::conversation_run
             assert_eq!(runtime.advance_forgejo_owner(&scope,&client,&options,&credential).unwrap(),Step::Reviewing{completed:0,total:1,active:1});
         }
         assert_eq!(c.query("SELECT count(*)::text FROM forgejo_review_chunk_admissions WHERE owner_task_id=$1",&[Some(&owner)]).unwrap().rows,vec![vec![Some("1".into())]]);
+        if verdict=="EXPIRED" {
+            c.query("UPDATE forgejo_owner_deadlines SET execution_started_at=execution_started_at-INTERVAL '181 minutes' WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
+            assert_eq!(runtime.advance_forgejo_owner(&scope,&client,&options,&credential).unwrap(),Step::Cancelled);
+            assert_eq!(c.query("SELECT status FROM task_runs WHERE task_id IN (SELECT task_id FROM forgejo_review_chunk_admissions WHERE owner_task_id=$1)",&[Some(&owner)]).unwrap().rows,vec![vec![Some("cancelled".into())]]);
+        } else {
         c.query("UPDATE tasks SET status='completed',result=jsonb_build_object('reviewed_chunk_sha256',metadata->>'review_chunk_sha256','summary','Evidence','verdict',$2::text,'findings',$3::jsonb)::text WHERE metadata->>'review_owner_id'=$1",
             &[Some(&owner),Some(verdict),Some(if verdict=="CHANGES_REQUESTED" {r#"[{"severity":"blocking","description":"Fix bounds"}]"#}else{"[]"})]).unwrap();
         for _ in 0..2 {
             assert_eq!(runtime.advance_forgejo_owner(&scope,&client,&options,&credential).unwrap(),Step::Finished{verdict:verdict.into()});
         }
         assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(&owner)]).unwrap().rows,vec![vec![Some(if verdict=="BLOCKED" {"failed"}else{"completed"}.into())]]);
+        }
         c.query("DELETE FROM task_runs WHERE task_id IN (SELECT task_id FROM forgejo_review_chunk_admissions WHERE owner_task_id=$1)",&[Some(&owner)]).unwrap();
         c.query("DELETE FROM tasks WHERE metadata->>'review_owner_id'=$1",&[Some(&owner)]).unwrap();
         c.query("DELETE FROM forgejo_review_chunk_admissions WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
         c.query("DELETE FROM forgejo_review_decisions WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
         c.query("DELETE FROM forgejo_owner_pending WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
+        c.query("DELETE FROM forgejo_owner_deadlines WHERE owner_task_id=$1",&[Some(&owner)]).unwrap();
         c.query("DELETE FROM tasks WHERE id=$1",&[Some(&owner)]).unwrap();
     }
     stop.store(true,Ordering::SeqCst);
-    assert_eq!(server.join().unwrap(),(3,3,6));
+    assert_eq!(server.join().unwrap(),(4,3,7));
     c.batch("DELETE FROM workers WHERE worker_id='progress-worker'").unwrap();
     if added {c.batch("DELETE FROM users WHERE id='test'").unwrap();}
 }
@@ -14372,4 +14379,39 @@ fn forgejo_pending_check_reconciles_without_reposting() {
     assert_eq!(c.query("SELECT state,status_id::text FROM forgejo_owner_pending",&[]).unwrap().rows,vec![vec![Some("delivered".into()),Some("99".into())]]);
     c.batch("UPDATE tasks SET status='cancelled' WHERE id='pending-owner'").unwrap();
     assert!(matches!(pending::publish(&config,&scope,1,&client,|_|Ok(())),Err(Error::Conflict)));
+}
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; persistent owner deadlines"]
+fn forgejo_owner_deadlines_survive_reentry() {
+    use codetether_api::{postgres::{forgejo_owner_deadlines::{self as deadlines,Deadline},forgejo_review_aggregate,forgejo_review_snapshot::Scope,usage,execution_claim::Error},timestamp::Timestamp};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch(r#"INSERT INTO tenants(id,realm_name) VALUES('deadline-tenant','deadline');
+      INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) VALUES('drain-owner','deadline-tenant','T','P','working','{"source":"forgejo-review-owner","review_owner":true,"repo":"owner/repo","pr_number":9,"pr_head_sha":"1234567890123456789012345678901234567890"}');
+      INSERT INTO tasks(id,tenant_id,title,prompt,status,metadata) SELECT 'execution-owner',tenant_id,title,prompt,status,metadata || '{"review_attempt":1}'::jsonb FROM tasks WHERE id='drain-owner';"#).unwrap();
+    let scope=Scope{tenant:"deadline-tenant",owner:"drain-owner",repository:"owner/repo",number:9,head:"1234567890123456789012345678901234567890"};
+    let now=Timestamp::now_naive_utc().unwrap();
+    let mut calls=0;
+    assert!(matches!(deadlines::touch(&config,&scope,1,false,&now,|_|{calls+=1;if calls>1 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_owner_deadlines",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(deadlines::touch(&config,&scope,1,false,&now,|_|Ok(())).unwrap(),Deadline::Open);
+    let original=c.query("SELECT started_at::text FROM forgejo_owner_deadlines",&[]).unwrap().rows;
+    assert_eq!(deadlines::touch(&config,&scope,1,false,&now,|_|Ok(())).unwrap(),Deadline::Open);
+    assert_eq!(c.query("SELECT started_at::text FROM forgejo_owner_deadlines",&[]).unwrap().rows,original);
+    c.batch("UPDATE forgejo_owner_deadlines SET started_at=started_at-INTERVAL '31 minutes' WHERE owner_task_id='drain-owner'").unwrap();
+    assert_eq!(deadlines::touch(&config,&scope,1,true,&now,|_|Ok(())).unwrap(),Deadline::DrainExpired);
+    assert_eq!(c.query("SELECT execution_started_at::text FROM forgejo_owner_deadlines WHERE owner_task_id='drain-owner'",&[]).unwrap().rows,vec![vec![None]]);
+    assert_eq!(forgejo_review_aggregate::stage_preparation_timeout(&config,&scope,1,|_|Ok(())).unwrap().verdict,"BLOCKED");
+    assert_eq!(forgejo_review_aggregate::stage_preparation_timeout(&config,&scope,1,|_|Ok(())).unwrap().verdict,"BLOCKED");
+    assert_eq!(c.query("SELECT metadata->>'review_attempt',metadata->>'review_error_reason' FROM tasks WHERE id='drain-owner'",&[]).unwrap().rows,
+        vec![vec![Some("1".into()),Some("review_legacy_drain_timeout".into())]]);
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_review_snapshots",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    let execution=Scope{owner:"execution-owner",..scope};
+    assert_eq!(deadlines::touch(&config,&execution,1,true,&now,|_|Ok(())).unwrap(),Deadline::Open);
+    c.batch("UPDATE forgejo_owner_deadlines SET execution_started_at=execution_started_at-INTERVAL '181 minutes' WHERE owner_task_id='execution-owner'").unwrap();
+    assert_eq!(deadlines::touch(&config,&execution,1,true,&now,|_|Ok(())).unwrap(),Deadline::ExecutionExpired);
+    assert!(matches!(deadlines::touch(&config,&execution,2,true,&now,|_|Ok(())),Err(Error::Conflict)));
 }
