@@ -5149,3 +5149,32 @@ Validation: the replacement duplicate-delivery probe passed with real native
 PostgreSQL intake. All 33 focused legacy webhook, identity-key and automation
 tests passed, including ten retired-intake cases that assert no receipt or
 provider call. The shell probe passed `bash -n`.
+
+### Native provider verification for legacy delivery recovery
+
+`forgejo::legacy_recovery` reconstructs an old delivery's current intent using
+only a configured Forgejo gateway, repository and token. It validates the
+legacy repository/issue/event/key relationship before any network request,
+checks for existing remote agent tasks, requires the current issue to be open,
+and verifies the repository returned by Forgejo. Comment recovery additionally
+requires the exact comment ID and full repository/issue path; matching only the
+last issue-number segment is insufficient.
+
+The reconstructed payload uses the same intent parser as signed webhook intake,
+without manufacturing a signature. That parser remains private to the Forgejo
+module; public webhook verification still authenticates the exact request bytes
+first. Recovery filters bot aliases and nonactionable current text, projects
+only canonical intent, and rechecks authorization before and after provider
+reads and before returning eligibility. It does not follow provider URLs or
+perform any POST, enqueue, task creation or database write.
+
+This is the provider-verification stage, not a recovery command. Local legacy
+row lookup, current-work checks, atomic native admission and CLI wiring still
+need to be connected before the Python recovery command can be removed.
+
+Validation: seven local HTTP recovery tests passed, covering immutable legacy
+identity, exact provider paths and credentials, existing remote work, malformed
+responses, bot/nonactionable text, closed or mismatched issues, comment binding,
+and authorization revocation. Three existing signed issue-intent tests passed,
+including tampered-body rejection. Strict all-target Rust Clippy passed. No
+third-party dependency was added.

@@ -72,3 +72,5 @@ pub mod status_event;
 pub mod status_target;
 
 pub mod status_plan;
+
+pub mod legacy_recovery;

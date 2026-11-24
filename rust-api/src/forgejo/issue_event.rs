@@ -95,15 +95,23 @@ pub fn verify(
 ) -> Result<Option<Event>, Error> {
     webhook::verify_signature(request, secret)?;
     let event = webhook::header(request, &["x-forgejo-event", "x-gitea-event"])?;
+    from_payload(event, &request.body, mentions, bot_login)
+}
+/// Only authenticated provider recovery and signature-verified intake may call this.
+pub(super) fn from_payload(
+    event: &str,
+    raw: &[u8],
+    mentions: &Mentions,
+    bot_login: &str,
+) -> Result<Option<Event>, Error> {
     let (event, author, opening) = match event {
         "issues" | "issue" => ("issues", "issue", true),
         "issue_comment" => ("issue_comment", "comment", false),
         "pull_request_comment" => ("pull_request_comment", "comment", false),
         _ => return Ok(None),
     };
-    let Value::Object(root) =
-        json::parse(std::str::from_utf8(&request.body).map_err(|_| Error::Invalid)?)
-            .map_err(|_| Error::Invalid)?
+    let Value::Object(root) = json::parse(std::str::from_utf8(raw).map_err(|_| Error::Invalid)?)
+        .map_err(|_| Error::Invalid)?
     else {
         return Err(Error::Invalid);
     };
@@ -165,7 +173,7 @@ pub fn verify(
         comment,
         event,
         context,
-        digest: super::review_evidence::digest(&request.body),
+        digest: super::review_evidence::digest(raw),
     }))
 }
 
