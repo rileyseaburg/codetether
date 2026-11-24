@@ -96,3 +96,5 @@ pub mod health_probe;
 mod queue_order;
 
 pub mod harvester_review;
+
+pub mod keycloak_redirects;

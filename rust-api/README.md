@@ -10830,3 +10830,8 @@ Kubernetes/Vault authentication and repository-scoped read-only Forgejo calls.
 It uses explicitly configured loopback TLS gateways, not third-party Rust
 libraries. The [harvester guide](../scripts/harvester/README.md#native-read-only-replacement)
 documents the shared `forgejo-cli` entrypoint, chart gateway configuration and response limits.
+
+`codetether-keycloak-redirects` replaces the Python development redirect updater.
+It previews additive UI callback/origin changes, applies them with `--apply`,
+and verifies the resulting client configuration using an operator-supplied
+short-lived token file. See [Keycloak login redirect administration](../docs/operations/keycloak-redirects.md).
