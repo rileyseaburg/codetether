@@ -9597,7 +9597,7 @@ the Python or Rust API; their retired OpenCode calls are not supported.
 Forgejo transcript publication, lifecycle updates, review/fix handoff, terminal
 comments, and Temporal stage signals run through the Rust publication worker
 configured by `CODETETHER_FORGEJO_PUBLICATION_FILE`. The Python GitHub terminal
-hook no longer routes Forgejo tasks; the Python Forgejo completion module and
+hook is removed; the Python Forgejo completion module and
 its session-reader module are removed. Worker-synced sessions must be persisted
 through the native tenant-scoped session APIs. Publication no longer consults
 unscoped Redis message caches, process-local message maps, agent HTTP fallbacks,
@@ -10287,3 +10287,18 @@ They do not enroll repositories or dispatch existing open items. The removed
 installation scanner is not replaced with a fleet-wide automatic scan; native
 polling processes explicitly enrolled durable work. Existing Python helper
 modules needed by the remaining Forgejo integration are retained temporarily.
+
+### GitHub execution helper retirement
+
+The unused Python GitHub dispatch, clone/build, completion, review/merge,
+Checks and comment-publication chain has been removed, including its App
+private-key client and secret cache. Configure native GitHub intake, workflow
+polling and Vault Transit credentials as described above. Old task metadata
+alone does not enroll a task into a native workflow; existing task and
+publication records are not deleted or automatically replayed by this cleanup.
+
+The six Python modules still under `a2a_server/github_app/` are compatibility
+helpers for the remaining Forgejo implementation: package marker, mention
+detection, routing settings, worker selection, workspace-ID hashing and review
+verdict parsing. They do not start a GitHub workflow. The last two functions
+retain their prior behavior; their surrounding GitHub execution code is gone.

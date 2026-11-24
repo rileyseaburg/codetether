@@ -187,12 +187,12 @@ async def create_and_dispatch_task(
     """Create a task AND dispatch it as fire-and-forget in one call.
 
     Primary entry point for the webhook flow:
-      POST /v1/webhooks/github → handle_fix_request() → this function
+      Python Forgejo intake and Temporal activities → this function
 
-    Does three things:
+    Persists two records:
       1. Creates the task via the bridge (standard task row)
       2. Creates a fire-and-forget run with the given timeout
-      3. Notifies SSE workers that a new task is available
+      Native workers discover the committed run from PostgreSQL.
 
     Returns the task ID.
     """

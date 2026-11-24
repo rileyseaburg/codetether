@@ -3156,3 +3156,21 @@ Validation passed: 101 native GitHub tests, the signed PostgreSQL intake and
 deduplication integration test, strict Clippy across all targets, 39 remaining
 Python webhook/helper tests, a legacy-server import check, and CI YAML/path
 validation. No live GitHub write or deployment was performed.
+
+## Retire unused Python GitHub execution chain
+
+Removed the uncalled GitHub dispatch and terminal-hook chain after native
+webhook cutover: clone/build producers, review/merge actions, Checks, comments,
+private-key authentication and cached secret lookup. No remaining application
+caller enters this chain. Shared mention/routing helpers remain for Forgejo;
+workspace.py and issue_review_task.py retain only workspace_id and
+reviewer_verdict, respectively. AST comparison confirmed both retained
+functions are unchanged. Their environment settings remain compatible.
+
+Removed implementation-specific Python tests while preserving tests for
+remaining shared helpers and queue admission. Validation: 105 Python tests
+passed (two existing disposable-PostgreSQL tests skipped), 101 native GitHub
+tests passed, and the remaining server/Forgejo/Temporal modules import. The
+native HTTP PostgreSQL suite passed during the incident-route migration; no
+Rust implementation changed in this cleanup. Existing stored work is not
+deleted or automatically adopted, and the full migration remains incomplete.
