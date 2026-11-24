@@ -3329,3 +3329,25 @@ repository endpoint and token authentication, fixed metadata, identical replay
 after an uncertain response, invalid/denied requests before connection, and
 malformed receipt rejection. Strict Clippy passed across all Rust targets.
 No live Forgejo task was created.
+
+## Durable Forgejo task-creation handoff
+
+Added migration 149 and a PostgreSQL creation handoff from native issue intake.
+It pins the exact creation payload, gateway and idempotency key before external
+I/O, rejects changed requests and key reuse across different receipts, and
+stores the confirmed Forgejo task ID. The workspace and admitted context are
+rechecked with caller authorization before each phase; receipt locking
+serializes creation. An uncertain response retains the committed intent for an
+identical retry. Accepted replay remains subject to current authorization.
+
+Only actionable fix requests enter this handoff. The caller must supply a
+frozen, authorized requirements/checkout plan; this step does not activate a
+queue consumer or claim remote task creation means the task executed. Python
+workflow migration and native orchestration remain outstanding.
+
+Validation passed with disposable PostgreSQL and a local Forgejo HTTP stub:
+intent was visible to another connection before each HTTP attempt; an uncertain
+response retried identical bytes; changed prompt and cross-receipt key reuse
+were rejected; authorization denial prevented dispatch; accepted replay avoided
+network I/O; and workspace reassignment revoked access. All bundled migrations
+and strict Clippy across all targets passed. No live remote task was created.

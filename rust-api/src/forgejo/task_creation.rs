@@ -98,7 +98,7 @@ impl Client {
     }
 }
 impl Create<'_> {
-    fn payload(&self) -> Result<Value, Error> {
+    pub(crate) fn payload(&self) -> Result<Value, Error> {
         if self.issue == 0
             || [self.issue, self.pull_request, self.comment]
                 .iter()

@@ -21943,3 +21943,63 @@ fn forgejo_issue_intake_is_authorized_immutable_and_deduplicated() {
     // This new queue must not accidentally activate the old Python dispatcher.
     assert_eq!(c.query("SELECT count(*)::text FROM forgejo_webhook_inbox",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image; durable Forgejo creation"]
+fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
+    use codetether_api::{forgejo::issue_event,github::mention::Mentions,http::{Request,Header},postgres::{forgejo_issue_inbox::{self,Binding},usage,execution_claim::Error}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('issue-a','issue-a'),('issue-b','issue-b'); INSERT INTO workspaces(id,tenant_id,name,path) VALUES('issue-workspace','issue-a','Issue','/issue'),('foreign-workspace','issue-b','Foreign','/foreign')").unwrap();
+    let event=|kind:&str,body:&str,signature:&str| {
+        issue_event::verify(&Request{method:"POST".into(),target:"/v1/webhooks/forgejo".into(),body:body.as_bytes().to_vec(),trailers:vec![],headers:vec![Header{name:"X-Forgejo-Event".into(),value:kind.as_bytes().to_vec()},Header{name:"X-Forgejo-Signature".into(),value:signature.as_bytes().to_vec()}]},b"secret",&Mentions::new("codetether",""),"codetether").unwrap().unwrap()
+    };
+    let first=event("issue_comment",r#"{"action":"created","repository":{"full_name":"owner/repo"},"issue":{"number":9},"comment":{"id":17,"body":"@codetether fix this","user":{"login":"human"}}}"#,"5d2f456ea0a2189709d592c9529475d8a108212d92f46b375a5c31d302783c6f");
+    let _alias=event("pull_request_comment",r#"{"action":"created","repository":{"full_name":"owner/repo"},"issue":{"number":9},"comment":{"id":17,"body":"@codetether fix this","user":{"login":"human"}}}"#,"5d2f456ea0a2189709d592c9529475d8a108212d92f46b375a5c31d302783c6f");
+    let _changed=event("issue_comment",r#"{"action":"created","repository":{"full_name":"owner/repo"},"issue":{"number":9},"comment":{"id":17,"body":"@codetether fix something else","user":{"login":"human"}}}"#,"09744ff7391ce58989857f5d0e64f59525263fbc5008ea6dcd41ad85b7434246");
+    let next=event("issue_comment",r#"{"action":"created","repository":{"full_name":"owner/repo"},"issue":{"number":9},"comment":{"id":18,"body":"@codetether fix this","user":{"login":"human"}}}"#,"ddc222013f882e88ed7552ccced8b9d679a4cc815af9fa9f28c2f1ea2acd2e93");
+    let binding=Binding{tenant:"issue-a",repository:"owner/repo",workspace:"issue-workspace",worker:"worker",model:"provider:model"};
+
+    use codetether_api::{forgejo::task_creation::{Create,Operation},postgres::forgejo_task_creation as creation};
+    forgejo_issue_inbox::accept(&config,&binding,&first,|_|Ok(())).unwrap();
+    let key=first.delivery_key();
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address=listener.local_addr().unwrap();
+    let mut request=Create {operation:Operation::Fix,prompt:"Resolved issue requirements",idempotency_key:"stable-creation-id",issue:9,pull_request:0,head_sha:"",actor:"human",comment:17};
+    assert_eq!(creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_task_creation",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    let mut checks=0;
+    assert_eq!(creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|{checks+=1;if checks==4 {Err(Error::Forbidden)} else {Ok(())}}),Err(Error::Forbidden));
+    let mut observer=db.connect();
+    let server=std::thread::spawn(move || {
+        let mut previous=None;
+        for status in [503,201] {
+            let (socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();
+            assert_eq!(request.target,"/api/v1/repos/owner/repo/agent/tasks");
+            assert_eq!(observer.query("SELECT idempotency_key,(remote_task_id IS NULL)::text FROM forgejo_task_creation",&[]).unwrap().rows,vec![vec![Some("stable-creation-id".into()),Some("true".into())]]);
+            if let Some(old)=&previous {assert_eq!(&request.body,old);} else {previous=Some(request.body);}
+            let body=r#"{"id":42,"html_url":"https://forgejo.example/owner/repo/agent/tasks/42"}"#;
+            write!(reader.get_mut(),"HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    assert_eq!(creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|Ok(())),Err(Error::OutcomeUnknown));
+    request.prompt="Changed after uncertain send";
+    assert_eq!(creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|Ok(())),Err(Error::Conflict));
+    request.prompt="Resolved issue requirements";
+    let result=creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|Ok(())).unwrap();
+    assert_eq!(result.id,42);
+    server.join().unwrap();
+    // The server has closed: replay must use the durable accepted receipt.
+    assert_eq!(creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|Ok(())).unwrap(),result);
+    assert_eq!(creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+    forgejo_issue_inbox::accept(&config,&binding,&next,|_|Ok(())).unwrap();
+    request.comment=18;
+    assert_eq!(creation::deliver(&config,&binding,&next.delivery_key(),address,"synthetic",&request,|_|Ok(())),Err(Error::Conflict));
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_task_creation",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    request.comment=17;
+    c.batch("UPDATE workspaces SET tenant_id='issue-b' WHERE id='issue-workspace'").unwrap();
+    assert_eq!(creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|panic!()),Err(Error::Forbidden));
+}

@@ -10410,3 +10410,19 @@ automatically retried. Retry must use the same persisted payload and key. The
 returned display URL is not used as a network destination. This transport still
 needs durable handoff and workflow orchestration wiring before replacing the
 remaining Python issue dispatcher.
+
+`postgres::forgejo_task_creation::deliver` persists the creation request under
+migration `149_forgejo_task_creation` before sending it to Forgejo. It requires
+an admitted actionable issue context, matching issue/comment/actor identifiers,
+and the original workspace/worker/model binding. The caller must provide the
+request from an authorized, frozen requirements/checkout plan and revalidate
+workspace authority in its authorization callback. Pause controls are checked
+before admission and immediately before sending.
+
+The transaction stores the exact payload, destination and idempotency key;
+changed retry input conflicts. A key cannot be shared by different receipts at
+the same configured gateway/repository. Dispatch locks the receipt through the
+HTTP request and result commit. Unknown outcomes leave the original intent
+pending; accepted receipts replay locally only after fresh authority checks.
+This stores a remote task ID, not proof of execution. Native workflow admission
+and queue-consumer wiring remain incomplete.
