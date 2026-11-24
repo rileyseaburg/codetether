@@ -4998,3 +4998,23 @@ migrations. It covers disabled intake, repository mismatch, foreign workspace,
 late authorization rollback, replay authorization, immutable worker/model,
 concurrent duplicate delivery, credential exclusion, and no task/run/legacy
 queue side effects. Strict Clippy passed for all targets.
+
+### Resolve status remediation to a current PR
+
+The native status-target client uses a configured loopback gateway and explicit
+repository/token. It searches up to twenty pages of fifty open PRs, rejects
+repeated records and multiple PRs matching the signed head, and never returns a
+candidate from an incomplete search. After completing discovery it fetches the
+selected PR again and requires the same PR number and head, an open/unmerged
+state, a bounded branch, and no explicit mergeability failure. Authorization
+runs before and after every network read. Remote URLs are diagnostic data and
+are never followed.
+
+The result is a current snapshot, not execution authority. Connecting persisted
+status receipts to resolution, deduplicated admission and scheduler execution
+remains unfinished; the Python status path is still retained until then.
+
+Validation: six local HTTP tests passed for later-page discovery, fixed paths
+and explicit token delivery, repeated/full-page limits, multiple matches,
+changed/closed/unmergeable PRs, repository mismatch and authorization revocation.
+Strict Clippy passed for all targets. No dependencies were added.

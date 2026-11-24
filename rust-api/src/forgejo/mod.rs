@@ -68,3 +68,5 @@ pub mod remediation_provenance;
 pub mod remediation_verification;
 
 pub mod status_event;
+
+pub mod status_target;
