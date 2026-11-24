@@ -10462,3 +10462,17 @@ truncated. The first task-creation admission requires this exact prompt. Once a
 creation payload is admitted, retries use that immutable payload, allowing old
 pending requests to survive later prompt-template changes. The persisted plan
 and creation metadata checks still apply to every retry.
+
+`forgejo::related_pr::Client` provides read-only related-PR discovery for the
+remaining issue-planning migration. It preserves defect-family matching by
+stripping `Fix #N:` and log prefixes, ignoring numeric scores and log-field noise,
+and requiring four matching identity words (up to eight). It considers only
+`codetether/issue-N` branches, chooses the lowest matching PR number, and gives
+an existing PR for the exact issue precedence. Generic titles cause no API read.
+
+Listing uses the configured Forgejo destination with authorization before and
+after every page. Failed, malformed or incomplete listing is an error; reaching
+the 20-page bound never returns a partial winner. The result is a candidate,
+not execution authority: a fresh PR snapshot still needs repository/fork, state
+and head validation before it can enter a persisted checkout plan. This lookup
+is not yet connected to automatic plan selection or task dispatch.

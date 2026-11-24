@@ -3414,3 +3414,22 @@ limits; the PostgreSQL/HTTP handoff test now rejects a substituted first-time
 prompt and exercises the generated prompt through uncertain-send retry and
 accepted replay. Strict Clippy passed across all targets. No live provider task
 or message was created.
+
+## Native related-PR discovery
+
+Ported the related-issue title matcher and read-only PR search without regex or
+HTTP dependencies. It retains the existing title-prefix/log-noise rules and
+minimum identity length, searches only automation branch names, gives exact
+issue ownership precedence and selects the oldest matching PR. Authorization
+runs around each page read. Unlike a partial-list fallback, pagination failure
+or the 20-page limit stops selection without returning an incomplete winner.
+
+A returned candidate does not authorize branch adoption. Fresh PR validation,
+source-issue versus target-PR plan fields, persisted selection and related-work
+prompt instructions still need integration before Python lookup is retired.
+
+Validation passed: the title-matcher unit test and three local HTTP integration
+tests covering complete pagination, oldest automation PR selection, exact-issue
+precedence, generic titles, denied access, malformed states/heads, failed pages
+and the 20-page bound. Strict Clippy passed across all targets. No live Forgejo
+request or branch adoption was performed.

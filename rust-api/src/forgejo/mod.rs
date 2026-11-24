@@ -50,3 +50,5 @@ pub mod task_creation;
 pub mod issue_plan;
 
 pub mod issue_prompt;
+
+pub mod related_pr;
