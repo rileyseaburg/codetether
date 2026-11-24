@@ -4115,3 +4115,23 @@ rejection, task/run status disagreement, authorization rollback, terminal-event
 replay, fix timeout and queued cancellation, plus the existing approval path.
 Strict Clippy passed for all targets. Review-owner orchestration, automatic
 creation of missing PRs, and active worker cancellation still need migration.
+
+### Native issue PR publication transport
+
+`forgejo::issue_pr` prepares a PR from the configured Forgejo repository's
+remote task, open source issue, pushed branch, default branch and comparison.
+It rejects mismatched task/issue/branch bindings, disabled PRs, an empty diff,
+and a comparison that does not contain the pushed head. The branch is read
+again after comparison and immediately before publication. The PR body names
+the observed evidence and explicitly does not claim tests or CI passed.
+
+Publication performs one POST and accepts only an open PR receipt matching
+the repository, source branch, head and target branch. Ambiguous responses
+remain unknown outcomes. This transport does not yet replace Python's PR
+publisher: durable reservation, reconciliation and workflow wiring are still
+required before enabling it in the native scheduler.
+
+Validation: four transport tests passed, covering successful creation, unknown
+write outcomes, mismatched repository/base receipts, stale heads, empty diffs,
+incorrect remote task bindings, and authorization revoked before reads or
+before POST. Strict Clippy passed for all targets.
