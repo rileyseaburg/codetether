@@ -76,6 +76,31 @@ impl<A: Authenticate> Runtime<A> {
         )
     }
 
+    /// Attach to an existing owner with independent grants for both workspaces.
+    pub fn attach_forgejo_review_owner(
+        &self,
+        binding: &Binding<'_>,
+        key: &str,
+        target: &Target<'_>,
+        owner_workspace: &str,
+        credential: &Request,
+    ) -> Result<super::forgejo_prepare_observation::Observed, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        let owner_binding = Binding {
+            workspace: owner_workspace,
+            ..*binding
+        };
+        super::forgejo_workflow_owner_attach::attach(
+            &self.database,
+            binding,
+            key,
+            target,
+            owner_workspace,
+            |row| self.authorize_issue_workspace(binding, credential, &subject, row),
+            |row| self.authorize_issue_workspace(&owner_binding, credential, &subject, row),
+        )
+    }
+
     /// Apply a verified signed control to a native issue workflow.
     pub fn control_native_forgejo_workflow(
         &self,

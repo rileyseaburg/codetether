@@ -22386,6 +22386,38 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     let saved=review_target::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap();
     assert_eq!(saved.number,selected.number);assert_eq!(saved.head_sha,selected.head_sha);assert_eq!(saved.branch,selected.branch);
     assert!(matches!(review_target::resolve(&config,&binding,&key,&changed_target,|_|Ok(())),Err(Error::Conflict)));
+    if std::env::var_os("FORGEJO_OWNER_ATTACH").is_some() {
+        use codetether_api::postgres::{forgejo_workflow_owner_attach as attach,forgejo_owner_create as owner_create};
+        assert!(matches!(attach::attach(&config,&binding,&key,&target,binding.workspace,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
+        let owner=owner_create::ensure(&config,&owner_create::Input{tenant:binding.tenant,workspace:binding.workspace,repository:binding.repository,pr:&selected},|_,_|Ok(())).unwrap();
+        let original=c.query("SELECT metadata::text FROM tasks WHERE id=$1",&[Some(&owner.task_id)]).unwrap().rows;
+        let listener=std::net::TcpListener::bind(address).unwrap();
+        let branch=selected.branch.clone();
+        let server=std::thread::spawn(move || {
+            for head in ["c","b","b"] {
+                let body=format!(r#"{{"number":7,"state":"open","head":{{"ref":"{branch}","sha":"{}","repo":{{"full_name":"owner/repo"}}}},"base":{{"sha":"{}"}},"title":"Ready","body":"Review","html_url":"https://forgejo.example/owner/repo/pulls/7"}}"#,head.repeat(40),"a".repeat(40));
+                let(socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();
+                assert_eq!(request.method,"GET");assert_eq!(request.target,"/api/v1/repos/owner/repo/pulls/7");
+                write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        assert!(matches!(attach::attach(&config,&binding,&key,&target,binding.workspace,|_|Ok(()),|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+        assert!(matches!(attach::attach(&config,&binding,&key,&target,binding.workspace,|_|Ok(()),|_|Ok(())),Err(Error::Unavailable)));
+        let mut checks=0;
+        assert!(matches!(attach::attach(&config,&binding,&key,&target,binding.workspace,|_|Ok(()),|_|{checks+=1;if checks==3{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+        assert_eq!(c.query("SELECT count(*)::text FROM forgejo_workflow_owner_reviews",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+        assert_eq!(c.query("SELECT revision::text FROM forgejo_workflow_journal",&[]).unwrap().rows,vec![vec![Some("5".into())]]);
+        let attached=attach::attach(&config,&binding,&key,&target,binding.workspace,|_|Ok(()),|_|Ok(())).unwrap();
+        assert!(attached.advanced);assert_eq!(attached.snapshot.revision,6);assert_eq!(attached.snapshot.state.active_task(),owner.task_id);
+        server.join().unwrap();
+        let replay=attach::attach(&config,&binding,&key,&target,binding.workspace,|_|Ok(()),|_|Ok(())).unwrap();assert!(!replay.advanced);assert_eq!(replay.snapshot.revision,6);
+        assert_eq!(c.query("SELECT metadata::text FROM tasks WHERE id=$1",&[Some(&owner.task_id)]).unwrap().rows,original);
+        assert_eq!(c.query("SELECT count(*)::text FROM task_runs",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+        c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{review_attempt}','2') WHERE id=$1",&[Some(&owner.task_id)]).unwrap();
+        assert!(matches!(attach::attach(&config,&binding,&key,&target,binding.workspace,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
+        return;
+    }
     use codetether_api::postgres::forgejo_workflow_review_admission as review_admission;
     let listener=std::net::TcpListener::bind(address).unwrap();
     let branch=plan.work_branch.clone();

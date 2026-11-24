@@ -1137,3 +1137,5 @@ pub mod forgejo_workflow_review_admission;
 pub mod forgejo_workflow_review_publication;
 
 pub mod forgejo_native_controls;
+
+pub mod forgejo_workflow_owner_attach;

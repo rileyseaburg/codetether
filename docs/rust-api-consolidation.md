@@ -4195,3 +4195,22 @@ service credentials, enrollment mismatches, expiration and error mapping.
 PostgreSQL integration passed for the same remote task ID in two repositories
 (rejected), native cancel/retry, rollback, and replay after a new attempt.
 Strict Clippy passed for all targets. The route no longer calls Temporal.
+
+### Native workflow attachment to a shared review owner
+
+Migration 162 records each workflow's association with an existing review
+owner, including the owner's workspace and review attempt. Attachment checks
+the completed parent task/run, saved PR target, current head and canonical
+owner identity. Separate callbacks authorize the workflow and owner workspaces.
+The association and Dispatched event commit together. The shared owner's
+metadata remains unchanged, and no duplicate task or run is created.
+
+This adds the authenticated attachment primitive. Scheduler selection, owner
+completion observation and owner-specific publication/fix progression still
+need wiring before the Python workflow's owner branch can be removed.
+
+Validation: PostgreSQL integration passed for a missing owner, revoked owner
+workspace authorization, moved PR head, late authorization rollback, atomic
+attachment, replay without provider access, unchanged owner metadata, no extra
+run, and rejection of a changed owner attempt. Strict Clippy passed for all
+targets.
