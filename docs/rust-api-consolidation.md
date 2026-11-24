@@ -3473,3 +3473,23 @@ integration test `forgejo_issue_runtime_reauthorizes_plan_and_creation` passed.
 It covers signed intake, related-PR plan persistence, remote creation through a
 loopback Forgejo fixture, local accepted replay, revoked credentials, and a
 workspace reassigned to another tenant. Strict Clippy passed for all targets.
+
+### Recoverable native issue dispatch
+
+Connected accepted issue receipts, saved plans, canonical prompt construction,
+and durable remote creation in `Runtime::dispatch_forgejo_issue`. Callers no
+longer need to reconstruct prompts or retain an in-memory creation request to
+resume work. New keys include tenant/repository/receipt identity with unambiguous
+JSON encoding before SHA-256. Already admitted payloads are decoded strictly and
+reused exactly, preserving old templates and keys across restarts. The creation
+ledger rechecks receipt bindings and saved-plan identity after reconstruction.
+
+The dispatcher performs one attempt. Automatic scanning/scheduling and native
+workflow execution remain pending; the active Python dispatcher is not yet
+removed.
+
+Validation: two dispatch unit tests passed (key separation and strict saved
+payload reconstruction). The PostgreSQL/OPA runtime integration passed with a
+503-then-201 Forgejo fixture, byte-identical retries, pending receipt inspection,
+credential revocation, local accepted replay, and tenant reassignment. Strict
+Clippy passed for all targets.

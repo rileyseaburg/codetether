@@ -10499,3 +10499,13 @@ different principal within one check.
 
 These entry points connect the durable stages to runtime authorization; the
 continuous issue consumer and native workflow execution are still pending.
+
+`Runtime::dispatch_forgejo_issue` performs one recoverable handoff from an
+accepted issue receipt through saved planning and remote task creation. Callers
+provide the receipt key and trusted integration binding, not a prompt or remote
+task ID. New requests use a deterministic SHA-256 key over the JSON-encoded tenant,
+repository, and receipt key. Previously admitted requests reuse their saved
+payload, including their original prompt template and idempotency key. A lost or
+failed response leaves the request pending; a later call repeats the exact
+payload after rechecking authorization. Accepted replay is local and still
+reauthorizes. This is a single-attempt dispatcher, not yet a background scheduler.

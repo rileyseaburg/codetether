@@ -1111,3 +1111,5 @@ pub mod forgejo_task_creation;
 pub mod forgejo_issue_plans;
 
 mod forgejo_issue_runtime;
+
+pub mod forgejo_issue_dispatch;

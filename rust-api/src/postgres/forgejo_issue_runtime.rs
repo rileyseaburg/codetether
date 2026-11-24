@@ -81,6 +81,20 @@ impl<A: Authenticate> Runtime<A> {
         })
     }
 
+    /// Reconstruct and deliver one accepted issue receipt using its durable state.
+    pub fn dispatch_forgejo_issue(
+        &self,
+        binding: &Binding<'_>,
+        key: &str,
+        target: &Target<'_>,
+        credential: &Request,
+    ) -> Result<Created, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_issue_dispatch::dispatch(&self.database, binding, key, target, |row| {
+            self.authorize_issue_workspace(binding, credential, &subject, row)
+        })
+    }
+
     /// Deliver the exact saved-plan creation intent, reauthorizing retries and
     /// accepted receipts as well as every remote attempt. No automatic retry.
     pub fn create_forgejo_issue_task(

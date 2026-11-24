@@ -22104,7 +22104,7 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
 
 
 
-    use codetether_api::{forgejo::{task_creation::{Create,Operation},issue_prompt},postgres::{forgejo_issue_plans::Target}};
+    use codetether_api::postgres::forgejo_issue_plans::Target;
     use codetether_api::{
         conversations::worker_sync, json::{Object, Value}, policy::{Opa, Rule, access::IdentityVerifier},
         postgres::{conversation_runtime::{Authenticate, Runtime}, execution_claim::Error},
@@ -22162,31 +22162,38 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
             let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(request.target,path);
             write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
         }
-        let (socket,_)=listener.accept().unwrap();let mut reader=std::io::BufReader::new(socket);
-        let request=codetether_api::http::read_request(&mut reader).unwrap();
-        let codetether_api::json::Value::Object(body)=codetether_api::json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
-        assert_eq!(body["issue_index"],9_u64.into());assert_eq!(body["pull_request_index"],7_u64.into());
-        let codetether_api::json::Value::String(prompt)=&body["prompt"] else {panic!()};assert!(prompt.contains("Refs #9"));assert!(prompt.contains("open PR #7"));
-        let response=r#"{"id":42,"html_url":"https://forgejo.example/owner/repo/agent/tasks/42"}"#;
-        write!(reader.get_mut(),"HTTP/1.1 201 Created\r\nContent-Length: {}\r\n\r\n{response}",response.len()).unwrap();
+        let mut previous=None;
+        for status in [503,201] {
+            let (socket,_)=listener.accept().unwrap();let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();
+            assert_eq!(request.method,"POST");
+            assert_eq!(request.target,"/api/v1/repos/owner/repo/agent/tasks");
+            if let Some(old)=&previous {assert_eq!(&request.body,old);} else {previous=Some(request.body.clone());}
+            let codetether_api::json::Value::Object(body)=codetether_api::json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else {panic!()};
+            assert_eq!(body["issue_index"],9_u64.into());assert_eq!(body["pull_request_index"],7_u64.into());
+            let codetether_api::json::Value::String(prompt)=&body["prompt"] else {panic!()};assert!(prompt.contains("Refs #9"));assert!(prompt.contains("open PR #7"));
+            let response=r#"{"id":42,"html_url":"https://forgejo.example/owner/repo/agent/tasks/42"}"#;
+            write!(reader.get_mut(),"HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\n\r\n{response}",response.len()).unwrap();
+        }
     });
     let target=Target{address,clone_url:"https://forgejo.example/owner/repo.git",token:"synthetic"};
+    assert_eq!(runtime.dispatch_forgejo_issue(&binding,&key,&target,&credential),Err(Error::OutcomeUnknown));
+    assert_eq!(c.query("SELECT (remote_task_id IS NULL)::text FROM forgejo_task_creation",&[]).unwrap().rows,vec![vec![Some("true".into())]]);
+    allowed.store(false,Ordering::SeqCst);
+    assert_eq!(runtime.dispatch_forgejo_issue(&binding,&key,&target,&credential),Err(Error::Forbidden));
+    allowed.store(true,Ordering::SeqCst);
+    assert_eq!(runtime.dispatch_forgejo_issue(&binding,&key,&target,&credential).unwrap().id,42);
+    server.join().unwrap();
     let plan=runtime.resolve_forgejo_issue(&binding,&key,&target,&credential).unwrap();
     assert_eq!(plan.number,9);assert_eq!(plan.pull_request,7);assert_eq!(plan.related_issue,Some(6));
-    assert_eq!(runtime.resolve_forgejo_issue(&binding,&key,&target,&credential).unwrap(),plan);
-    let prompt=issue_prompt::build(&plan,"@codetether fix this").unwrap();
-    let request=Create{operation:Operation::Fix,prompt:&prompt,idempotency_key:"related-plan",issue:plan.number,pull_request:plan.pull_request,head_sha:&plan.head_sha,actor:"human",comment:17};
-    assert_eq!(runtime.create_forgejo_issue_task(&binding,&key,&target,&request,&credential).unwrap().id,42);
-    server.join().unwrap();
-    assert_eq!(runtime.resolve_forgejo_issue(&binding,&key,&target,&credential).unwrap(),plan);
-    // Accepted delivery remains local but must still authenticate and authorize.
-    assert_eq!(runtime.create_forgejo_issue_task(&binding,&key,&target,&request,&credential).unwrap().id,42);
+    // Accepted replay must be local but still authenticated and authorized.
+    assert_eq!(runtime.dispatch_forgejo_issue(&binding,&key,&target,&credential).unwrap().id,42);
     allowed.store(false,Ordering::SeqCst);
     assert_eq!(runtime.accept_forgejo_issue(&binding,&first,&credential),Err(Error::Forbidden));
     assert_eq!(runtime.resolve_forgejo_issue(&binding,&key,&target,&credential),Err(Error::Forbidden));
-    assert_eq!(runtime.create_forgejo_issue_task(&binding,&key,&target,&request,&credential),Err(Error::Forbidden));
+    assert_eq!(runtime.dispatch_forgejo_issue(&binding,&key,&target,&credential),Err(Error::Forbidden));
     allowed.store(true,Ordering::SeqCst);
     c.batch("UPDATE workspaces SET tenant_id='issue-b' WHERE id='issue-workspace'").unwrap();
     assert_eq!(runtime.resolve_forgejo_issue(&binding,&key,&target,&credential),Err(Error::Forbidden));
-    assert_eq!(runtime.create_forgejo_issue_task(&binding,&key,&target,&request,&credential),Err(Error::Forbidden));
+    assert_eq!(runtime.dispatch_forgejo_issue(&binding,&key,&target,&credential),Err(Error::Forbidden));
 }
