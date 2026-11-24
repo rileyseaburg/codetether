@@ -4938,3 +4938,18 @@ expiry, heartbeat delivery, foreign-worker filtering, wrong request IDs, stale
 resume attempts, publication after acknowledgment, and no repeat publication
 on a duplicate HTTP acknowledgment. Strict Clippy passed all targets.
 The ordinary live-lease transient-failure cancellation regression also passed.
+
+### Agent cancellation transport
+
+The separate agent repository now has cancellation client helpers in commit
+`b62860ce7`. They validate discovered requests against the caller's task, run and
+resume attempt, preserve the exact cancellation ID, and send the acknowledgment
+through existing credentials and proof signing. Conflict responses remain errors;
+server error bodies are excluded from diagnostics. No dependencies were added.
+
+Three focused client tests and two Rustdoc examples passed. The lifecycle still
+needs to consume discovery, stop the matching execution and children, drain
+accepted output, and then call the helper. The agent's existing output-drain
+barrier and session control are the integration points. Its unrelated working
+changes and the parent repository's existing submodule pointer change were not
+included in this commit.
