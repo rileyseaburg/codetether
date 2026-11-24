@@ -22128,6 +22128,39 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
         assert!(!replay.advanced);assert_eq!(replay.snapshot.revision,5);
         assert!(matches!(replay.snapshot.state.phase(),codetether_api::forgejo::workflow::Phase::Finalize{status:codetether_api::forgejo::workflow::Status::Completed,..}));
         assert_eq!(c.query("SELECT count(*)::text FROM forgejo_triage_closures WHERE confirmed_at IS NOT NULL",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+        use codetether_api::postgres::forgejo_finalization_status as finalization;
+        let listener=std::net::TcpListener::bind(address).unwrap();
+        let active=code.task.clone();
+        let final_server=std::thread::spawn(move || {
+            let running=format!(r#"{{"id":42,"status":"running","external_task_id":"{active}"}}"#);
+            let completed=format!(r#"{{"id":42,"status":"completed","external_task_id":"{active}"}}"#);
+            for (method,status,body) in [("GET",200,running.as_str()),("PATCH",503,"{}"),("GET",200,running.as_str()),("GET",200,completed.as_str())] {
+                let (socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();
+                assert_eq!(request.method,method);assert_eq!(request.target,"/api/v1/repos/owner/repo/agent/tasks/42");
+                if method=="PATCH" {
+                    let codetether_api::json::Value::Object(payload)=codetether_api::json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else{panic!()};
+                    assert_eq!(payload.len(),2);assert_eq!(payload["external_task_id"],codetether_api::json::Value::String(active.clone()));
+                    assert_eq!(payload["status"],codetether_api::json::Value::String("completed".into()));
+                }
+                write!(reader.get_mut(),"HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            }
+        });
+        assert_eq!(finalization::deliver(&config,&binding,&key,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+        for _ in 0..2 {
+            let report=codetether_api::postgres::forgejo_workflow_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();
+            assert_eq!(report.advanced,0);assert_eq!(report.deferred,vec![(key.clone(),Error::OutcomeUnknown)]);
+            assert_eq!(c.query("SELECT count(*)::text FROM forgejo_finalization_status WHERE confirmed_at IS NULL",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+        }
+        let report=codetether_api::postgres::forgejo_workflow_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();
+        assert_eq!(report.advanced,0);assert!(report.deferred.is_empty());
+        final_server.join().unwrap();
+        assert_eq!(finalization::deliver(&config,&binding,&key,&target,|_|Ok(())),Ok(true));
+        assert_eq!(finalization::deliver(&config,&binding,&key,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+        assert_eq!(finalization::deliver(&config,&binding,&key,&changed_target,|_|Ok(())),Err(Error::Conflict));
+        assert_eq!(c.query("SELECT revision::text FROM forgejo_workflow_journal",&[]).unwrap().rows,vec![vec![Some("5".into())]]);
+        assert_eq!(c.query("SELECT count(*)::text FROM forgejo_finalization_status WHERE confirmed_at IS NOT NULL",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+
     } else {
     // Bind the same configured gateway again; resolution must inspect fresh
     // evidence, never a model-supplied URL or the old discovery candidates.

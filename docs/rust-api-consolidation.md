@@ -3865,3 +3865,24 @@ field preservation, early workflow termination and denied calls without network
 access. Durable finalization intent/receipt storage and the terminal workflow
 comment still need to be wired before the runner can finish this phase.
 Strict Clippy passed for all targets.
+
+### Persist and publish workflow finalization status
+
+Migration 157 records the terminal projection per workflow attempt, including
+its configured gateway, remote task, active local task and status. The scheduler
+now publishes this status in the Finalize phase. It derives the projection from
+the authorized workflow journal and verifies any active task belongs to the
+same tenant, workspace, receipt and attempt. The reservation commits before I/O;
+execution reacquires those checks and holds locks through receipt persistence.
+An uncertain write permits read-back only, and confirmed projections replay
+locally while still checking authorization and destination consistency.
+
+Status confirmation intentionally does not append Finalized. The completion
+comment must still be delivered before the workflow can finish or enter its
+retry window. Review/fix execution also remains unfinished.
+
+Validation: the PostgreSQL workflow test passed with `FORGEJO_TRIAGE_CLOSE=1`.
+It exercises scheduler-driven status publication, one failed PATCH followed by
+read-only reconciliation, local confirmed replay, denied authorization, changed
+destination rejection, and retention of the Finalize phase pending its comment.
+Strict Clippy passed for all targets.

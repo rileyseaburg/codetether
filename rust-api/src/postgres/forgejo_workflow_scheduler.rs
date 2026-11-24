@@ -143,6 +143,16 @@ pub fn tick(
                         report.advanced += u64::from(closed.advanced);
                     }
                 }
+                Phase::Finalize { .. } => {
+                    super::forgejo_finalization_status::deliver(
+                        config,
+                        b,
+                        key,
+                        target,
+                        &mut authorize,
+                    )?;
+                    // Finalized requires the terminal comment receipt as well.
+                }
                 _ => (), // Later stages are not yet executable by this runner.
             }
             Ok(())
