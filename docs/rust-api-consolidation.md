@@ -4861,3 +4861,17 @@ test, and the PostgreSQL lifecycle test using the combined submission path,
 including identical replay after uncertain creation. The edited Python monitor
 module parses, and no Python imports or references to the removed intake remain.
 Strict Clippy checks passed for all targets.
+
+### Retired Temporal author remediation
+
+Removed the Python author-remediation workflow branch and its direct-dispatch
+metadata copying, priority override and progress-reporting branches. The native
+Rust intake, journal, scheduler and signed controls now own this operation.
+The legacy client rejects attempts to start it before connecting to Temporal;
+stale workflow inputs and direct activity calls fail without dispatching work.
+Other Python issue/review workflows remain pending their migration.
+
+Validation: 25 stage/idempotency and legacy replay tests passed; all eight
+remaining workflow tests passed. The additional client rejection test passed
+and proves no Temporal connection is attempted. The initial test collection
+needed a DATABASE_URL, so these mocked tests used an unreachable synthetic URL.

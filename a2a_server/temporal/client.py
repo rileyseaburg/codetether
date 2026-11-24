@@ -27,6 +27,8 @@ async def start_forgejo_workflow(
     workflow_input: ForgejoAgentWorkflowInput,
 ) -> str:
     """Start or attach to the idempotent workflow for a Forgejo task."""
+    if workflow_input.operation == 'review-remediation':
+        raise ValueError('Author remediation requires the native Rust API')
     client = await get_temporal_client()
     workflow_id = forgejo_workflow_id(workflow_input.forgejo_task_id)
     # A retry after a lost response must not rerun terminal work.

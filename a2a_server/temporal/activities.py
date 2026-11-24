@@ -73,7 +73,6 @@ _FAILURE_EXPLANATIONS = {
         'remediation attempts.'
     ),
     'workflow_exhausted': 'The workflow ran out of review/fix attempts.',
-    'review_remediation_failed': 'The author remediation task did not complete.',
 }
 
 
@@ -179,7 +178,6 @@ async def _report_stage_progress(
         'code': 'implementation',
         'review': 'pull-request review',
         'fix': 'review remediation',
-        'remediate': 'author remediation',
     }
     label = labels.get(stage, stage)
     origin = base.removesuffix('/api/v1')
@@ -197,7 +195,7 @@ async def _report_stage_progress(
     if task_url:
         body += f'\n- [Native task #{forgejo_task_id}]({task_url})'
     transcript = _transcript_url(task_id, request.workflow.workspace_id)
-    if transcript and stage in {'code', 'fix', 'remediate'}:
+    if transcript and stage in {'code', 'fix'}:
         body += f'\n- [Live agent transcript]({transcript})'
     body += f'\n\n{marker}'
     await _comment(base, repository, issue_number, body)
@@ -421,6 +419,12 @@ async def _forgejo_context(
 @safe_activity('forgejo_dispatch_stage_failed')
 async def dispatch_stage(request: ForgejoStageRequest) -> ForgejoStageResult:
     """Dispatch one existing CodeTether execution stage."""
+    if request.stage not in {'prepare', 'code'}:
+        raise ApplicationError(
+            'unsupported_direct_stage',
+            type='unsupported_direct_stage',
+            non_retryable=True,
+        )
     from a2a_server.forgejo_agent_client import update_task
     from a2a_server.github_app.routing import resolve_task_target
     from a2a_server.persistent_worker_pool import create_and_dispatch_task
@@ -442,28 +446,7 @@ async def dispatch_stage(request: ForgejoStageRequest) -> ForgejoStageResult:
     )
     metadata.update(routing)
 
-    if request.stage == 'remediate':
-        task_metadata = forgejo_task.get('metadata') or {}
-        for key in (
-            'target_agent_name',
-            'resume_session_id',
-            'context_id',
-            'conversation_id',
-            'author_provenance_id',
-            'forgejo_author_login',
-            'git_signer',
-            'review_blocking_findings',
-            'review_nonblocking_findings',
-            'review_finding_ids',
-            'preserve_session_workspace',
-            'provenance_verified',
-        ):
-            if key in task_metadata:
-                metadata[key] = task_metadata[key]
-        title = f'Address Forgejo review for PR #{pull_number}'
-        prompt = str(forgejo_task.get('prompt') or '')
-        agent_type = 'build'
-    elif request.stage == 'prepare':
+    if request.stage == 'prepare':
         metadata['git_url'] = clone_url
         metadata['git_branch'] = clone_branch
         title = f'Prepare Forgejo task #{request.workflow.issue_number}'
@@ -498,7 +481,7 @@ async def dispatch_stage(request: ForgejoStageRequest) -> ForgejoStageResult:
                 title=title,
                 prompt=prompt,
                 agent_type=agent_type,
-                priority=500 if request.stage == 'remediate' else 100,
+                priority=100,
                 model_ref=MODEL_REF,
                 metadata=metadata,
                 task_timeout_seconds=604800,

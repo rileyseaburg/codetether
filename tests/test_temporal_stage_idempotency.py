@@ -55,7 +55,6 @@ def test_stage_identity_excludes_mutable_checkpoint_and_separates_invocations():
         replace(value, workflow=replace(value.workflow, forgejo_task_id=43)),
         replace(value, workflow=replace(value.workflow, attempt=2)),
         replace(value, stage='prepare'),
-        replace(value, stage='remediate'),
         replace(value, fix_attempt=1),
         replace(value, parent_task_id='next-parent'),
         replace(value, review_task_id='next-review'),
@@ -98,7 +97,7 @@ def ownership(monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('stage', ['prepare', 'code', 'remediate'])
+@pytest.mark.parametrize('stage', ['prepare', 'code'])
 @pytest.mark.parametrize(
     'failure_point', ['dispatch_response', 'native_update']
 )
@@ -214,7 +213,7 @@ async def test_wrapper_forwards_native_attempt_and_scope(ownership, attempt):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'stage', ['prepare', 'code', 'remediate', 'review', 'fix']
+    'stage', ['prepare', 'code', 'review', 'fix']
 )
 async def test_ownership_rejection_prevents_every_creation_path(
     monkeypatch, stage
@@ -352,3 +351,11 @@ async def test_progress_comment_links_transcript_only_for_agent_stages(
     prepare_body, code_body = posted
     assert 'Live agent transcript' not in prepare_body
     assert 'sessions?session=task-t1' in code_body
+
+
+@pytest.mark.asyncio
+async def test_removed_author_remediation_cannot_dispatch_in_temporal():
+    with pytest.raises(ApplicationError) as raised:
+        await activities.dispatch_stage(request(stage='remediate'))
+    assert raised.value.type == 'unsupported_direct_stage'
+    assert raised.value.non_retryable

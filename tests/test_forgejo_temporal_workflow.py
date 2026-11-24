@@ -192,39 +192,13 @@ async def test_temporal_forgejo_workflow_approval_and_safe_history():
 
 
 @pytest.mark.asyncio
-async def test_temporal_review_remediation_is_one_durable_stage():
-    activities = FakeActivities()
-    remediation = replace(INPUT, operation='review-remediation')
-    async with await WorkflowEnvironment.start_time_skipping() as env:
-        async with Worker(
-            env.client,
-            task_queue='forgejo-remediation-test',
-            workflows=[ForgejoAgentWorkflow],
-            activities=activities.registered,
-        ):
-            handle = await env.client.start_workflow(
-                ForgejoAgentWorkflow.run,
-                remediation,
-                id='forgejo-agent-task-42-remediation',
-                task_queue='forgejo-remediation-test',
-            )
-            task_id = await wait_for_stage(handle, 'remediate')
-            assert [request.stage for request in activities.dispatched] == [
-                'remediate'
-            ]
-
-            await complete(handle, task_id, 'remediate')
-            result = await handle.result()
-
-            assert result.status == 'completed'
-            assert result.completed_stages == ['remediate']
-            assert activities.finalized[-1]['status'] == 'completed'
-            history = await handle.fetch_history(
-                event_filter_type=WorkflowHistoryEventFilterType.ALL_EVENT
-            )
-            encoded = str(history).lower()
-            assert 'prompt' not in encoded
-            assert 'review markdown' not in encoded
+async def test_author_remediation_requires_native_workflow():
+    with pytest.raises(ApplicationError) as raised:
+        await ForgejoAgentWorkflow().run(
+            replace(INPUT, operation='review-remediation')
+        )
+    assert raised.value.type == 'native_remediation_required'
+    assert raised.value.non_retryable
 
 
 @pytest.mark.asyncio
@@ -423,3 +397,17 @@ async def test_temporal_activity_exhaustion_projects_failed_attempt():
     assert result.status == 'failed'
     assert result.error_type == 'forgejo_dispatch_stage_failed'
     assert activities.finalized[-1]['status'] == 'failed'
+
+
+@pytest.mark.asyncio
+async def test_legacy_client_cannot_start_author_remediation(monkeypatch):
+    from a2a_server.temporal import client
+
+    async def forbidden_connection():
+        raise AssertionError('must not connect to Temporal')
+
+    monkeypatch.setattr(client, 'get_temporal_client', forbidden_connection)
+    with pytest.raises(ValueError, match='native Rust API'):
+        await client.start_forgejo_workflow(
+            replace(INPUT, operation='review-remediation')
+        )
