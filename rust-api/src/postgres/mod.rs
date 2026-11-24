@@ -1128,3 +1128,4 @@ pub mod forgejo_triage_context;
 pub mod forgejo_triage_intent;
 pub mod forgejo_triage_execution;
 pub mod forgejo_triage_comment;
+pub mod forgejo_triage_close;

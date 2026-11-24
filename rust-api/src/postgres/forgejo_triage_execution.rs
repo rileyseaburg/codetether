@@ -53,7 +53,12 @@ pub fn resolve(
     )?
     .ok_or(Error::Forbidden)?;
     let mut proceed = intent.verdict == "proceed";
-    if let Some(number) = intent.duplicate {
+    // Once a close is reserved, reconcile that effect before considering any
+    // changed duplicate state; otherwise an uncertain close could be abandoned.
+    let closing=one(&mut c,"SELECT to_jsonb(t) FROM forgejo_triage_closures t WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND attempt=$4::bigint",&[Some(b.tenant),Some(b.repository),Some(key),Some(&snapshot.state.attempt().to_string())])?.is_some();
+    if let Some(number) = intent.duplicate
+        && !closing
+    {
         let creation=one(&mut c,"SELECT jsonb_build_object('remote',remote_task_id) FROM forgejo_task_creation WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3",&[Some(b.tenant),Some(b.repository),Some(key)])?.ok_or(Error::Conflict)?;
         let remote = match creation.get("remote") {
             Some(Value::Number(n)) => n.as_str().parse::<u64>().map_err(|_| Error::Conflict)?,

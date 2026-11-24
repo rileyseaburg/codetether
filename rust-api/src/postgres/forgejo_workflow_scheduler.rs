@@ -133,8 +133,15 @@ pub fn tick(
                             target,
                             &mut authorize,
                         )?;
+                        let closed = super::forgejo_triage_close::deliver(
+                            config,
+                            b,
+                            key,
+                            target,
+                            &mut authorize,
+                        )?;
+                        report.advanced += u64::from(closed.advanced);
                     }
-                    // Closing the issue still requires its own durable effect.
                 }
                 _ => (), // Later stages are not yet executable by this runner.
             }

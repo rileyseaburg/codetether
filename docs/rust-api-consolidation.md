@@ -3824,3 +3824,28 @@ read-only empty reconciliation, subsequent exact-comment recovery, receipt
 replay without the provider, authorization denial and destination-change
 rejection. The fixture observes exactly one POST across these attempts.
 Strict Clippy passed for all targets after simplifying a nested condition.
+
+### Close triaged issues and commit the workflow outcome
+
+Migration 156 records durable closure attempts. The scheduler now requires a
+confirmed explanation comment before starting closure. It commits the attempt,
+then revalidates the intent and authorization under workflow/task locks. A fresh
+attempt observes the source issue and, for duplicates, rechecks the target is
+open before issuing a single closed-state PATCH. An uncertain attempt only
+observes the source issue on retry; it never repeats PATCH. Observing the desired
+closed state confirms completion without attributing the closure to a specific
+actor. Confirmation and the Triaged workflow event commit together.
+
+The resolver now preserves pending closure reconciliation even if the duplicate
+target changes afterward. Successful triage enters workflow finalization; the
+remaining native finalization/review/fix execution still needs implementation.
+The Python workflow and its triage activity remain until those callers retire.
+As with comment reservations, an unresolved close that is still open requires
+reconciliation rather than an automatic repeated write.
+
+Validation: the scoped PostgreSQL workflow test passed both normally and with
+`FORGEJO_TRIAGE_CLOSE=1`. The closure case rejects missing comment receipts,
+exercises scheduler-driven failed PATCH and read-only retries, then confirms
+closure and enters finalization exactly once. The normal case still advances
+a closed duplicate to review. No live Forgejo issue was modified.
+Strict Clippy passed for all targets.
