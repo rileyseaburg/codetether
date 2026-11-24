@@ -71,34 +71,3 @@ pub fn accept(
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(inserted)
 }
-
-impl<A: super::conversation_runtime::Authenticate> super::conversation_runtime::Runtime<A> {
-    pub fn accept_forgejo_issue(
-        &self,
-        binding: &Binding<'_>,
-        event: &Event,
-        credential: &crate::http::Request,
-    ) -> Result<bool, Error> {
-        let subject = super::forgejo_runtime::verified(self, credential, binding.tenant)
-            .map_err(|_| Error::Forbidden)?
-            .get("user_id")
-            .cloned()
-            .ok_or(Error::Forbidden)?;
-        accept(&self.database, binding, event, |_| {
-            let user = super::forgejo_runtime::verified(self, credential, binding.tenant)
-                .map_err(|_| Error::Forbidden)?;
-            if user.get("user_id") != Some(&subject) {
-                return Err(Error::Forbidden);
-            }
-            let identity = self
-                .authentication
-                .authenticate(credential)
-                .map_err(|_| Error::Forbidden)?;
-            let workspace = self.authorize_rule_workspace(&identity, binding.workspace)?;
-            if !workspace.may_write() || workspace.tenant_id() != binding.tenant {
-                return Err(Error::Forbidden);
-            }
-            Ok(())
-        })
-    }
-}

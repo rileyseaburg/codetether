@@ -1,0 +1,162 @@
+//! Authenticated entry points for the durable issue intake and creation stages.
+use super::{
+    conversation_runtime::{Authenticate, Runtime},
+    execution_claim::{Error, text},
+    forgejo_issue_inbox::{self, Binding},
+    forgejo_issue_plans::{self, Target},
+};
+use crate::{
+    forgejo::{
+        issue_event::Event,
+        issue_plan::Plan,
+        task_creation::{Create, Created},
+    },
+    http::Request,
+    json::{Object, Value},
+    policy::access::IdentityVerifier,
+    protocol::rpc::tasks::AccessError,
+};
+
+// Keep subject/tenant validation and OPA evaluation on the same verified claims.
+// A second authentication here could authorize a different principal after a
+// rotating credential or verifier changed between calls.
+struct Verified(Object);
+impl IdentityVerifier for Verified {
+    fn verify(&self) -> Result<Object, AccessError> {
+        Ok(self.0.clone())
+    }
+}
+
+impl<A: Authenticate> Runtime<A> {
+    fn issue_subject(&self, binding: &Binding<'_>, credential: &Request) -> Result<Value, Error> {
+        super::forgejo_runtime::verified(self, credential, binding.tenant)
+            .map_err(|_| Error::Forbidden)?
+            .get("user_id")
+            .cloned()
+            .ok_or(Error::Forbidden)
+    }
+
+    fn authorize_issue_workspace(
+        &self,
+        binding: &Binding<'_>,
+        credential: &Request,
+        subject: &Value,
+        row: &Object,
+    ) -> Result<(), Error> {
+        let user = super::forgejo_runtime::verified(self, credential, binding.tenant)
+            .map_err(|_| Error::Forbidden)?;
+        validate_scope(binding, subject, &user, row)?;
+        let workspace = self.authorize_rule_workspace(&Verified(user), binding.workspace)?;
+        if !workspace.may_write() || workspace.tenant_id() != binding.tenant {
+            return Err(Error::Forbidden);
+        }
+        Ok(())
+    }
+
+    /// Accept only independently verified signed events with operator-owned routing.
+    pub fn accept_forgejo_issue(
+        &self,
+        binding: &Binding<'_>,
+        event: &Event,
+        credential: &Request,
+    ) -> Result<bool, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        forgejo_issue_inbox::accept(&self.database, binding, event, |row| {
+            self.authorize_issue_workspace(binding, credential, &subject, row)
+        })
+    }
+
+    /// Freeze requirements and checkout identity for a previously accepted receipt.
+    /// Gateway, clone URL and token must come from trusted integration configuration.
+    pub fn resolve_forgejo_issue(
+        &self,
+        binding: &Binding<'_>,
+        key: &str,
+        target: &Target<'_>,
+        credential: &Request,
+    ) -> Result<Plan, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        forgejo_issue_plans::resolve(&self.database, binding, key, target, |row| {
+            self.authorize_issue_workspace(binding, credential, &subject, row)
+        })
+    }
+
+    /// Deliver the exact saved-plan creation intent, reauthorizing retries and
+    /// accepted receipts as well as every remote attempt. No automatic retry.
+    pub fn create_forgejo_issue_task(
+        &self,
+        binding: &Binding<'_>,
+        key: &str,
+        target: &Target<'_>,
+        request: &Create<'_>,
+        credential: &Request,
+    ) -> Result<Created, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_task_creation::deliver(
+            &self.database,
+            binding,
+            key,
+            target.address,
+            target.token,
+            request,
+            |row| self.authorize_issue_workspace(binding, credential, &subject, row),
+        )
+    }
+}
+
+fn validate_scope(
+    binding: &Binding<'_>,
+    subject: &Value,
+    user: &Object,
+    row: &Object,
+) -> Result<(), Error> {
+    if user.get("user_id") != Some(subject)
+        || text(user, "tenant_id")? != Some(binding.tenant)
+        || text(row, "id")? != Some(binding.workspace)
+        || text(row, "tenant_id")? != Some(binding.tenant)
+    {
+        return Err(Error::Forbidden);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn scope_rejects_identity_and_workspace_changes() {
+        let binding = Binding {
+            tenant: "t",
+            repository: "o/r",
+            workspace: "w",
+            worker: "agent",
+            model: "model",
+        };
+        let subject = Value::String("service".into());
+        let user = Object::from([
+            ("user_id".into(), subject.clone()),
+            ("tenant_id".into(), Value::String("t".into())),
+        ]);
+        let row = Object::from([
+            ("id".into(), Value::String("w".into())),
+            ("tenant_id".into(), Value::String("t".into())),
+        ]);
+        assert_eq!(validate_scope(&binding, &subject, &user, &row), Ok(()));
+        for field in ["user_id", "tenant_id"] {
+            let mut changed = user.clone();
+            changed.insert(field.into(), Value::String("other".into()));
+            assert_eq!(
+                validate_scope(&binding, &subject, &changed, &row),
+                Err(Error::Forbidden)
+            );
+        }
+        for field in ["id", "tenant_id"] {
+            let mut changed = row.clone();
+            changed.insert(field.into(), Value::String("other".into()));
+            assert_eq!(
+                validate_scope(&binding, &subject, &user, &changed),
+                Err(Error::Forbidden)
+            );
+        }
+    }
+}

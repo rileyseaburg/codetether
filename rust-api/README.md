@@ -10485,3 +10485,17 @@ reuse the selected PR/branch and request `Refs #<triggering issue>` in commits.
 Both the triggering issue and selected PR honor the automation pause setting.
 `FORGEJO_RELATED_PR_REUSE=0` (also `false`, `no`, `off`) disables discovery for new
 plans; already frozen plans are not silently rewritten by that setting.
+
+The native issue stages have authenticated runtime entry points:
+`accept_forgejo_issue`, `resolve_forgejo_issue`, and
+`create_forgejo_issue_task`. Callers supply operator-configured repository routing
+and gateway credentials plus the service authentication request. Each operation
+pins the service subject and tenant, then rechecks identity, workspace ownership,
+`automation:write`, `tasks:write`, and workspace write access at the persistence
+and network boundaries. Saved plans and accepted creation receipts still require
+current authorization. The claims used for subject validation are the same
+verified snapshot used by OPA, avoiding a second authentication with a potentially
+different principal within one check.
+
+These entry points connect the durable stages to runtime authorization; the
+continuous issue consumer and native workflow execution are still pending.

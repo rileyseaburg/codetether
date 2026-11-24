@@ -3455,3 +3455,21 @@ issue #9 through selection of PR #7/branch for issue #6, saved-plan reload,
 prompt generation and remote-task creation; the existing ordinary-issue
 creation/retry integration; and strict Clippy across all targets. Tests used
 local provider stubs and disposable PostgreSQL, with no live branch adoption.
+
+### Authenticated native issue stages
+
+Added runtime methods for saved issue-plan resolution and durable Forgejo task
+creation, sharing authorization with issue intake. Each callback validates the
+locked workspace row and reauthenticates the pinned service subject/tenant before
+checking automation, task, and workspace permissions. OPA receives the same
+verified claims checked against the pinned subject, replacing intake's separate
+second authentication. This includes replay of saved plans and accepted receipts.
+
+The public issue route, background consumer, and native workflow execution remain
+unfinished; this change does not retire the active Python dispatcher.
+
+Validation: the scope unit test passed; the disposable PostgreSQL + real OPA
+integration test `forgejo_issue_runtime_reauthorizes_plan_and_creation` passed.
+It covers signed intake, related-PR plan persistence, remote creation through a
+loopback Forgejo fixture, local accepted replay, revoked credentials, and a
+workspace reassigned to another tenant. Strict Clippy passed for all targets.

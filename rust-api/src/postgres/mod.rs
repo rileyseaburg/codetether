@@ -1109,3 +1109,5 @@ pub mod forgejo_issue_inbox;
 pub mod forgejo_task_creation;
 
 pub mod forgejo_issue_plans;
+
+mod forgejo_issue_runtime;
