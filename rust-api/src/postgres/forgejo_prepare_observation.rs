@@ -218,6 +218,18 @@ fn observe_stage(
         status = Some(Status::Cancelled);
         cancelled_pending = true;
     }
+    if cancel_at.is_some() && cancelling && status.is_none() {
+        super::execution_cancellation::request_on(&mut c, task, run)?;
+        // This branch does not append a journal event, so recheck the current
+        // workspace authorization explicitly before committing its request.
+        let workspace = one(
+            &mut c,
+            "SELECT to_jsonb(w) FROM workspaces w WHERE tenant_id=$1 AND id=$2 FOR SHARE",
+            &[Some(b.tenant), Some(b.workspace)],
+        )?
+        .ok_or(Error::Forbidden)?;
+        authorize(&workspace)?;
+    }
     let mut advanced = false;
     if let Some(status) = status {
         if !cancelled_pending && text(run, "status")? != Some(task_status) {

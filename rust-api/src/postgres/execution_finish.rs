@@ -147,7 +147,8 @@ fn finish_committed(
     } else {
         None
     };
-    let retry = if let Some(policy) = retry_policy {
+    let cancellation = one(&mut connection,"SELECT to_jsonb(r) FROM execution_cancellation_requests r WHERE tenant_id=$1 AND run_id=$2 AND worker_id=$3 AND acknowledged_at IS NULL AND resume_attempt=(SELECT COALESCE(resume_attempt,0) FROM task_runs WHERE id=$2)",&[Some(&worker.tenant),Some(completion.run),Some(&worker.id)])?.is_some();
+    let retry = if cancellation { None } else if let Some(policy) = retry_policy {
         let metadata = match task.get("metadata") {
             Some(Value::Object(metadata)) => metadata.clone(),
             None | Some(Value::Null) => Object::new(),
@@ -160,7 +161,7 @@ fn finish_committed(
         None
     };
     let now = now.isoformat();
-    let followup = if completion.status == "completed" {
+    let followup = if completion.status == "completed" && !cancellation {
         super::post_clone::enqueue(&mut connection, worker, &task, &now, job_scopes)?
     } else { None };
     let mut receipt = one(
@@ -178,6 +179,9 @@ fn finish_committed(
         ],
     )?
     .ok_or(Error::Conflict)?;
+    if cancellation {
+        connection.query("UPDATE execution_cancellation_requests SET acknowledged_at=$4::timestamptz WHERE tenant_id=$1 AND run_id=$2 AND worker_id=$3 AND acknowledged_at IS NULL AND resume_attempt=(SELECT COALESCE(resume_attempt,0) FROM task_runs WHERE id=$2)", &[Some(&worker.tenant),Some(completion.run),Some(&worker.id),Some(&now)]).map_err(|_|Error::Unavailable)?;
+    }
     if let Some(retry) = retry {
         let metadata = json::encode(&Value::Object(retry.metadata));
         let delay = retry.delay_seconds.to_string();

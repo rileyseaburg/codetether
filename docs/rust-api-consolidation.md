@@ -4897,3 +4897,23 @@ Validation: the PostgreSQL remediation lifecycle fixture passed with
 expired lease and a different worker, retains the cancelling journal state,
 then accepts an owning-worker completion and proceeds through finalization and
 signed retry. Duplicate completion is rejected. Strict Clippy passed all targets.
+
+### Durable cancellation intent
+
+Migration 167 adds cancellation requests bound to tenant, task, run, worker and
+resume attempt. A cancelling native Forgejo workflow persists an idempotent
+request for a claimed running task, rechecks authorization before commit, and
+continues waiting. It does not overwrite the task or run status. Unacknowledged
+requests block execution claim/resume, including after lease expiry.
+
+A matching worker terminal completion acknowledges the request in the same
+transaction. Cancellation suppresses automatic transient retries and post-clone
+follow-up creation. Existing lease ownership checks still apply to completion.
+Worker polling/delivery and a fenced late-acknowledgment endpoint remain to be
+implemented; this change establishes their durable backing state.
+
+Validation: PostgreSQL tests passed for running-worker cancellation, cancellation
+settled by a normally retryable worker failure, and the existing signed issue
+control flow. They check authorization rollback, request deduplication, blocked
+resume, terminal acknowledgment and finalization without requeueing.
+Strict Clippy checks passed for all targets.

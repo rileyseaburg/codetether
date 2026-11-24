@@ -23467,20 +23467,32 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
         c.query("UPDATE task_runs SET lease_owner=NULL,status='running' WHERE id=$1",&[Some(&admitted.run)]).unwrap();
         c.query("UPDATE tasks SET status='running' WHERE id=$1",&[Some(&admitted.task)]).unwrap();
         assert!(!cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap().advanced);
+        let worker_failed=std::env::var_os("FORGEJO_REMEDIATION_CANCEL_TRANSIENT").is_some();
+        let worker_terminal=if worker_failed {"failed"}else{"cancelled"};
         if std::env::var_os("FORGEJO_REMEDIATION_WORKER_CANCEL").is_some() {
             use codetether_api::{conversations::worker_sync::WorkerIdentity,postgres::execution_finish::{finish,Completion}};
             c.query("INSERT INTO workers(worker_id,name,tenant_id,status) VALUES('cancel-worker',$1,'tenant','active'),('foreign-worker','foreign','tenant','active')",&[Some(agent)]).unwrap();
             c.query("UPDATE tasks SET worker_id='cancel-worker' WHERE id=$1",&[Some(&admitted.task)]).unwrap();
             c.query("UPDATE task_runs SET lease_owner='cancel-worker',started_at=$2::timestamptz,lease_expires_at=$2::timestamptz-interval '1 second' WHERE id=$1",&[Some(&admitted.run),Some(&now.isoformat())]).unwrap();
             let worker=WorkerIdentity{id:"cancel-worker".into(),tenant:"tenant".into()};
-            let completion=Completion{task:&admitted.task,run:&admitted.run,status:"cancelled",result:None,error:None};
+            let completion=Completion{task:&admitted.task,run:&admitted.run,status:worker_terminal,result:None,error:worker_failed.then_some("connection reset")};
             assert_eq!(finish(&config,&worker,&completion,&now),Err(Error::Conflict));
+            let mut calls=0;
+            assert_eq!(cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|{calls+=1;if calls==3 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
+            assert_eq!(c.query("SELECT count(*)::text FROM execution_cancellation_requests",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
             assert!(!cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap().advanced);
+            assert!(!cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap().advanced);
+            assert_eq!(c.query("SELECT worker_id,(acknowledged_at IS NULL)::text FROM execution_cancellation_requests",&[]).unwrap().rows,vec![vec![Some("cancel-worker".into()),Some("true".into())]]);
+            c.query("UPDATE workspaces SET worker_id='cancel-worker' WHERE id='rem-proof'",&[]).unwrap();
+            assert_eq!(codetether_api::postgres::execution_claim::resume(&config,&worker,&admitted.task,300,&now),Err(Error::Conflict));
             c.query("UPDATE task_runs SET lease_expires_at=$2::timestamptz+interval '5 minutes' WHERE id=$1",&[Some(&admitted.run),Some(&now.isoformat())]).unwrap();
             let wrong=WorkerIdentity{id:"foreign-worker".into(),tenant:"tenant".into()};
             assert_eq!(finish(&config,&wrong,&completion,&now),Err(Error::Forbidden));
             assert_eq!(journal::advance_remediation(&config,&binding,request.head(),None,|_|Ok(())).unwrap().revision,2);
-            finish(&config,&worker,&completion,&now).unwrap();
+            let policy=codetether_api::retry::Policy::default();
+            if worker_failed {assert!(policy.plan("failed",completion.error,&json::Object::new()).unwrap().is_some());}
+            codetether_api::postgres::execution_finish::release_and_publish(&config,&worker,&completion,&now,&policy,None,&|_:&codetether_api::execution::AgentTask|Ok::<_,()>(())).unwrap();
+            assert_eq!(c.query("SELECT (acknowledged_at IS NOT NULL)::text FROM execution_cancellation_requests",&[]).unwrap().rows,vec![vec![Some("true".into())]]);
             assert_eq!(finish(&config,&worker,&completion,&now),Err(Error::Conflict));
         } else {
         c.query("UPDATE task_runs SET status='queued' WHERE id=$1",&[Some(&admitted.run)]).unwrap();
@@ -23492,7 +23504,7 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
         assert_eq!(tick().advanced,1);
         let cancelled=cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap();assert!(!cancelled.advanced);
         assert!(matches!(cancelled.snapshot.state.phase(),Phase::Finalize{status,..} if *status==if timeout {Status::Failed} else {Status::Cancelled}));assert_eq!(cancelled.snapshot.revision,3);
-        assert_eq!(c.query("SELECT t.status,r.status FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some("cancelled".into()),Some("cancelled".into())]]);
+        assert_eq!(c.query("SELECT t.status,r.status FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some(worker_terminal.into()),Some(worker_terminal.into())]]);
         assert!(!cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap().advanced);
         assert_eq!(finalize(if timeout {"failed"} else {"cancelled"}).snapshot.state.phase(),&Phase::AwaitRetry);
         let retry=signed_control("retry","remediation-retry");

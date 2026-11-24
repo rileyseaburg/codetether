@@ -262,6 +262,9 @@ fn claim_inner(
         }
         id
     };
+    if one(&mut connection,"SELECT jsonb_build_object('id',id) FROM execution_cancellation_requests WHERE tenant_id=$1 AND task_id=$2 AND acknowledged_at IS NULL LIMIT 1",&[Some(&worker.tenant),Some(task_id)])?.is_some() {
+        return Err(Error::Conflict);
+    }
     let lease = lease_seconds.to_string();
     let mut receipt = one(
         &mut connection,
