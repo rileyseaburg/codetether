@@ -22284,6 +22284,26 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     assert!(!resolved.advanced);assert!(resolved.closure.is_none());
     assert_eq!(resolved.snapshot.revision,5);
     assert_eq!(resolved.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Dispatch(codetether_api::forgejo::workflow::Stage::Review));
+    use codetether_api::postgres::forgejo_workflow_review_target as review_target;
+    assert!(matches!(review_target::resolve(&config,&binding,&key,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+    let listener=std::net::TcpListener::bind(address).unwrap();
+    let branch=plan.work_branch.clone();
+    let target_server=std::thread::spawn(move || {
+        let list=format!(r#"[{{"number":7,"head":{{"ref":"{branch}","repo":{{"full_name":"owner/repo"}}}}}}]"#);
+        let pr=format!(r#"{{"number":7,"state":"open","head":{{"ref":"{branch}","sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","repo":{{"full_name":"owner/repo"}}}},"title":"Review target","body":"Ready","html_url":"https://forgejo.example/owner/repo/pulls/7"}}"#);
+        for (path,body) in [("/api/v1/repos/owner/repo/pulls?state=open&limit=50&page=1",list.as_str()),("/api/v1/repos/owner/repo/pulls?state=open&limit=50&page=2","[]"),("/api/v1/repos/owner/repo/pulls/7",pr.as_str())] {
+            let (socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(request.target,path);
+            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let selected=review_target::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap();
+    assert_eq!(selected.number,7);assert_eq!(selected.head_sha,"b".repeat(40));
+    target_server.join().unwrap();
+    let saved=review_target::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap();
+    assert_eq!(saved.number,selected.number);assert_eq!(saved.head_sha,selected.head_sha);assert_eq!(saved.branch,selected.branch);
+    assert!(matches!(review_target::resolve(&config,&binding,&key,&changed_target,|_|Ok(())),Err(Error::Conflict)));
+
 
 
     }

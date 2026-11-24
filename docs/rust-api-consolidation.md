@@ -4003,3 +4003,23 @@ They cover short-page pagination and fresh PR reads, fork exclusion, duplicate
 or ambiguous results, changed branch identity and denied/invalid requests
 without network access. No live Forgejo repository was accessed.
 Strict Clippy passed for all targets.
+
+### Persist native workflow review targets
+
+Migration 159 stores the selected PR snapshot per completed code/fix parent.
+Selection requires the authorized workflow to be dispatching review and checks
+its parent task, tenant, workspace, attempt, branch and remote task binding.
+A configured PR number is freshly checked against the expected repository and
+branch; issue-only plans use bounded branch discovery. The selected head is
+frozen for replay, and unchanged fix heads are rejected. Saved targets are
+revalidated against routing but do not silently refresh to a different commit.
+Review admission must still validate the pinned head before executing.
+
+This checkpoint is not yet review admission. The Python issue path also creates
+a PR when the pushed branch has none; that publication path and native
+review-owner attachment remain required migration work.
+
+Validation: the scoped PostgreSQL workflow test passed with added denied-access,
+branch lookup, exact-head persistence, replay with the provider stopped and
+changed-destination checks. No live Forgejo repository was accessed.
+Strict Clippy passed for all targets.

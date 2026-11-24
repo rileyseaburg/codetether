@@ -189,3 +189,54 @@ fn same_branch(row: &Object, repository: &str, branch: &str) -> Result<bool, Err
     };
     Ok(text(repo, "full_name")? == repository)
 }
+
+impl PullRequest {
+    pub(crate) fn snapshot(&self) -> Object {
+        Object::from([
+            ("number".into(), self.number.into()),
+            (
+                "state".into(),
+                Value::String(if self.open { "open" } else { "closed" }.into()),
+            ),
+            (
+                "head".into(),
+                Value::Object(Object::from([
+                    ("sha".into(), Value::String(self.head_sha.clone())),
+                    ("ref".into(), Value::String(self.branch.clone())),
+                ])),
+            ),
+            ("title".into(), Value::String(self.title.clone())),
+            ("body".into(), Value::String(self.body.clone())),
+            ("html_url".into(), Value::String(self.url.clone())),
+        ])
+    }
+    pub(crate) fn from_snapshot(row: Object) -> Result<Self, Error> {
+        let id = row
+            .get("number")
+            .and_then(number)
+            .filter(|n| *n > 0 && *n <= i64::MAX as u64)
+            .ok_or(Error::Invalid)?;
+        Self::parse(row, id)
+    }
+}
+impl Client {
+    pub fn bound_pull_request(
+        &self,
+        number: u64,
+        branch: &str,
+        authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<PullRequest, Error> {
+        if branch.is_empty() || branch.len() > 1024 || branch.chars().any(char::is_control) {
+            return Err(Error::Invalid);
+        }
+        let row = self.pull_request_record(number, authorize)?;
+        if !same_branch(&row, self.repository(), branch)? {
+            return Err(Error::Unavailable);
+        }
+        let pr = PullRequest::parse(row, number)?;
+        if !pr.open {
+            return Err(Error::Unavailable);
+        }
+        Ok(pr)
+    }
+}
