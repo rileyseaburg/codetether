@@ -5770,3 +5770,20 @@ both query paths pass, covering priority precedence, both recency directions
 and stable ties. All 56 focused legacy Python tests and strict native Clippy
 pass. The remaining task get/upsert helpers still support legacy producers.
 The full native runtime-over-TCP integration test also passes (198.52 seconds).
+
+### Retire unused Python tenant lifecycle helpers
+
+Removed create_tenant, get_tenant_by_id, list_tenants, update_tenant and
+update_tenant_stripe from the Python database module, plus the unused UUID
+import (213 lines). Searches found no external callers; only the removed
+update helpers called get_tenant_by_id. The realm lookup and row conversion
+remain for legacy Keycloak, user-auth and tenant middleware callers. No tenant
+or billing records are changed.
+
+Validation: 158 Python authentication, policy and schema-startup tests pass
+with a dummy DATABASE_URL. Nine native billing, realm and signup-storage tests
+pass; the real Keycloak realm-import test is not run. Native PostgreSQL tests
+for Keycloak tenant resolution/worker-impersonation denial and tenant provisioning
+with failure recovery both pass (5.63 and 9.17 seconds). These use isolated
+databases and synthetic gateways; they do not prove deployed login or complete
+the remaining Python migration.
