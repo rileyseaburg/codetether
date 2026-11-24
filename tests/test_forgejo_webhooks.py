@@ -97,19 +97,6 @@ async def test_rejects_invalid_signature(app):
     assert response.status_code == 401
 
 
-def test_opened_issue_body_is_normalized_as_actionable_context():
-    payload = _payload(action='opened')
-    payload['issue']['body'] = payload.pop('comment')['body']
-
-    context = fw._context('issues', payload)
-
-    assert context is not None
-    assert context['repo'] == 'owner/repo'
-    assert context['number'] == 12
-    assert context['comment_id'] == 0
-    assert context['body'] == '@codetether handle this issue'
-
-
 @pytest.mark.asyncio
 async def test_issue_dispatch_isolates_workspace_by_work_branch(monkeypatch):
     monkeypatch.setenv('FORGEJO_API_URL', 'https://forge.example/api/v1')

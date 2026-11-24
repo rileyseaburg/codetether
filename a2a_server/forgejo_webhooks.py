@@ -19,7 +19,7 @@ import httpx
 
 from fastapi import APIRouter, HTTPException, Request
 
-from a2a_server.github_app.mention import is_fix_request, mentions_bot
+from a2a_server.github_app.mention import is_fix_request
 from a2a_server.github_app.routing import resolve_task_target
 from a2a_server.github_app.settings import MODEL_REF, TASK_PRIORITY
 from a2a_server.github_app.workspace import workspace_id
@@ -61,96 +61,6 @@ def verify_forgejo_signature(signature: str, body: bytes) -> None:
     supplied = signature.removeprefix('sha256=')
     if not supplied or not hmac.compare_digest(supplied, expected):
         raise HTTPException(401, 'Invalid Forgejo webhook signature')
-
-
-def _context(event: str, payload: dict[str, Any]) -> dict[str, Any] | None:
-    """Extract a mention context from an issue-comment or issue-open event.
-
-    Filing an issue whose *body* mentions @codetether delivers `issues` with
-    action `opened`, not `issue_comment`. Handling only comments meant such a
-    mention was silently dropped and the bot never responded, so users had to
-    add a second comment repeating themselves.
-    """
-    if event in {'issues', 'issue'}:
-        return _opened_issue_context(event, payload)
-    if event not in {'issue_comment', 'pull_request_comment'} or payload.get(
-        'action'
-    ) not in {
-        'created',
-        'edited',
-    }:
-        return None
-    comment = payload.get('comment') or {}
-    issue = payload.get('issue') or {}
-    repo = payload.get('repository') or {}
-    body = str(comment.get('body') or '')
-    if payload.get('action') == 'edited':
-        old = ((payload.get('changes') or {}).get('body') or {}).get(
-            'from'
-        ) or ''
-        if mentions_bot(str(old)):
-            return None
-    if not mentions_bot(body):
-        return None
-    full_name = str(repo.get('full_name') or repo.get('name') or '')
-    number = int(issue.get('number') or issue.get('index') or 0)
-    if not full_name or not number:
-        return None
-    pull = issue.get('pull_request') or {}
-    return {
-        'repo': full_name,
-        'number': number,
-        'is_pr': bool(pull),
-        'body': body,
-        'issue': issue,
-        'repo_data': repo,
-        'comment': comment,
-        'comment_id': int(comment.get('id') or 0),
-        'html_url': str(issue.get('html_url') or ''),
-        'actor_login': str(
-            (payload.get('sender') or {}).get('login')
-            or (payload.get('sender') or {}).get('username')
-            or (comment.get('user') or {}).get('login')
-            or ''
-        ),
-    }
-
-
-def _opened_issue_context(
-    event: str, payload: dict[str, Any]
-) -> dict[str, Any] | None:
-    """Build a mention context from a newly opened issue's body."""
-    del event  # Both `issues` and `issue` carry the same payload shape.
-    if payload.get('action') != 'opened':
-        return None
-    issue = payload.get('issue') or {}
-    repo = payload.get('repository') or {}
-    body = str(issue.get('body') or '')
-    if not mentions_bot(body):
-        return None
-    full_name = str(repo.get('full_name') or repo.get('name') or '')
-    number = int(issue.get('number') or issue.get('index') or 0)
-    if not full_name or not number:
-        return None
-    return {
-        'repo': full_name,
-        'number': number,
-        'is_pr': bool(issue.get('pull_request') or {}),
-        'body': body,
-        'issue': issue,
-        'repo_data': repo,
-        'comment': {},
-        # No comment exists yet; key dedupe off the issue itself so a later
-        # comment mention is still treated as distinct work.
-        'comment_id': 0,
-        'html_url': str(issue.get('html_url') or ''),
-        'actor_login': str(
-            (payload.get('sender') or {}).get('login')
-            or (payload.get('sender') or {}).get('username')
-            or (issue.get('user') or {}).get('login')
-            or ''
-        ),
-    }
 
 
 def _is_self_authored(payload: dict[str, Any], event: str = '') -> bool:

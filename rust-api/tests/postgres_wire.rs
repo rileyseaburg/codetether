@@ -23063,6 +23063,7 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
     assert_eq!(c.query("SELECT count(*)::text FROM forgejo_issue_inbox",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
     assert_eq!(c.query("SELECT count(*)::text FROM forgejo_webhook_inbox",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
     forgejo_status_http_tests::exercise(&db,runtime.as_ref(),&allowed,&intake,&intake_dir);
+    forgejo_recovery_http_tests::exercise(&db,runtime.as_ref(),&allowed,&intake_dir);
     fs::remove_dir_all(intake_dir).unwrap();
 
     let key=first.delivery_key();
@@ -23598,3 +23599,6 @@ mod forgejo_status_http_tests;
 
 #[path = "support/forgejo_legacy_recovery.rs"]
 mod forgejo_legacy_recovery_tests;
+
+#[path = "support/forgejo_recovery_http.rs"]
+mod forgejo_recovery_http_tests;

@@ -1,83 +1,77 @@
-# Durable Forgejo mention intake
+# Durable Forgejo intake and recovery
 
-## Acceptance contract
+## Native intake
 
-`POST /v1/webhooks/forgejo` verifies the existing webhook HMAC and filters
-self-authored/non-actionable event types before storing a receipt in PostgreSQL.
-For a mention-bearing event, HTTP success means **receipt committed**, not
-repository work finished. The response includes `delivery_id`, `state`, and any
-recorded handoff result. A duplicate returns the same receipt; it does not create
-new work. Storage failure is not acknowledged as acceptance.
+Send repository and instance hooks to the Rust API's `POST /v1/webhooks/forgejo`.
+The retired Python endpoint returns 410. Configure signed-hook repositories in
+`CODETETHER_FORGEJO_WEBHOOK_FILE` and native issue processing in
+`CODETETHER_FORGEJO_PUBLICATION_FILE`. Repository, tenant, workspace, worker and
+model routing come from operator configuration, not webhook payloads.
 
-The inbox is upstream of Vault, repository lookup, worker dispatch and Temporal.
-No credentials, HTTP headers or raw webhook object are stored. The request body
-needed by the worker is retained in the private CodeTether database, never in
-Temporal history. Temporal continues to own prepare/code/review stages.
+Successful accepted intake means a PostgreSQL receipt committed, not that
+repository work finished. The response reports `accepted`, `duplicate` and
+`reason`. Native issue receipts live in `forgejo_issue_inbox`; review and status
+receipts have separate native tables. The owned native worker processes the
+receipt through planning, preparation and execution. Storage and authorization
+failures do not count as acceptance. Receipt replay does not replace stored
+intent or routing.
 
-## Recovery properties
+The legacy `forgejo_webhook_inbox` remains separate. Its Python drain still
+handles existing records while that remaining implementation is migrated.
+Do not copy records between queues or delete audit rows to force a replay.
 
-- API startup runs an independent inbox pump; Forgejo redelivery is unnecessary.
-- Receipt notification is independent of workspace preparation. An unavailable
-  Vault cannot silently erase an accepted request.
-- A PostgreSQL session advisory lock serializes each repository/issue across
-  replicas. Process/connection death releases the lock without deleting work.
-- Earlier receipts and native tasks retain issue ownership until terminal;
-  two different mentions cannot race into the same mutable issue workspace.
-- Native Retry is checked both at the signal boundary and at stage creation.
-  A superseded retry cannot resume over a newer actionable request. Ordinary
-  stages finish without being aborted by queued followup comments.
-- Repository/PR planning is checkpointed, fixing the target head for retries.
-- Native tasks, CodeTether task work keys and Temporal workflow IDs are reused.
-  Terminal native tasks and workflows are never restarted by intake replay.
-- A CodeTether task row without its fire-and-forget run is repaired under the
-  existing task-creation advisory lock, without repeating started/terminal work.
-- Handoff results are checkpointed before the final acknowledgement. A failed
-  comment POST does not redispatch work. Provider comment markers are checked
-  across all pages and must be authored by the configured bot identity.
-- Pending work uses capped backoff and bounded per-attempt execution. Error
-  class/status and attempt count remain inspectable; raw provider errors are
-  not copied into the inbox or workflow history.
+## Recovering an orphan legacy claim
 
-This is durable at-least-once processing with idempotent handoffs, not a claim of
-distributed exactly-once side effects. Database backups and normal provider
-retention still matter. A provider outage retains pending work; it cannot be
-turned into success by a webhook HTTP 200 alone.
+The native recovery command handles named `forgejo_webhook_deliveries` records.
+It reads current Forgejo state through the configured gateway, requires an open,
+actionable issue or comment, and refuses existing local tasks, remote agent
+tasks, or inbox receipts for the issue. The API authorizes the caller against
+the enrolled tenant and workspace. Issue enrollment is required; review or
+status enrollment alone does not grant recovery routing.
 
-## Inspecting pending intake
-
-Use an authorized CodeTether database session to inspect
-`forgejo_webhook_inbox`: `delivery_id`, `state`, `native_task_id`, `attempts`,
-`error_code`, `received_at`, `updated_at`, and `next_attempt_at`. Avoid exporting
-`context` or `plan` into general logs. States are `pending`, `dispatched`, and
-`acknowledged`; the last state describes intake only, not completed coding work.
-
-## Recovering pre-inbox orphan claims
-
-Legacy `forgejo_webhook_deliveries` rows lack payloads. Do not delete them or
-blindly bulk replay them. Rehydrate a named event from Forgejo, check that its
-issue remains open and actionable, and refuse existing CodeTether/native work.
-Run inside the configured CodeTether environment:
+Run against an already running Rust API, using a valid caller token in a file:
 
 ```bash
-# Read-only eligibility check; no issue comment or task is created.
-python -m a2a_server.forgejo_inbox_recovery \
-  'riley/spotlessbinco#5863:issues:body'
+# Read-only eligibility check; no task, receipt or provider comment is created.
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline \
+  --bin codetether-forgejo-recover -- \
+  'riley/spotlessbinco#5863:issues:body' \
+  --address 127.0.0.1:8003 --token-file /path/to/caller.jwt
 
-# Explicitly enqueue that eligible request through the canonical inbox.
-python -m a2a_server.forgejo_inbox_recovery \
-  'riley/spotlessbinco#5863:issues:body' --enqueue
+# Commit an eligible delivery into native intake.
+cargo run --manifest-path rust-api/Cargo.toml --locked --offline \
+  --bin codetether-forgejo-recover -- \
+  'riley/spotlessbinco#5863:issues:body' \
+  --address 127.0.0.1:8003 --token-file /path/to/caller.jwt --enqueue
 ```
 
-Enqueueing starts the normal repository-changing agent workflow. It is not a
-read-only check. The legacy audit row remains intact and repeated enqueue is
-idempotent. Verify the returned receipt and native task/workflow IDs afterwards.
+Use the actual API port printed by local startup. With an installed binary,
+invoke `codetether-forgejo-recover` directly. The command uses loopback HTTP and
+does not read database credentials, launch workers, or print its token. The
+corresponding authenticated API is `POST /v1/agent/forgejo/legacy-recovery` with
+`delivery_key` and optional Boolean `enqueue`; omission means dry run.
 
-## Rollout gate
+The JSON result contains `eligible`, `queued`, `reason` and `delivery_key`.
+Only `queued: true` confirms a new committed native receipt. A later invocation
+normally reports `existing-native-receipt`. Enqueue can lead to repository
+changes when the native issue worker processes that receipt. The old audit row
+is preserved. If an enqueue request times out, run the dry check before retrying:
+the commit may have succeeded despite a lost response.
 
-Deploy the same reviewed server code to API and Temporal workers. Verify the
-inbox table, pump, Vault Kubernetes authentication, and Temporal poller before
-recovering old deliveries. Temporal handoff requires `FORGEJO_API_URL` to match
-the receipt's provider; payload-derived URLs alone are insufficient because
-activities load provider configuration separately. `tests/test_forgejo_inbox.py` exercises real
-PostgreSQL locking/checkpoints with mocked external provider effects; its
-results are not evidence of live Forgejo dispatch or completed repository work.
+Recovery rechecks the local snapshot after provider reads and under bounded
+write-excluding locks before commit. These broad locks are for explicit orphan
+recovery, not periodic queue draining. Concurrent changes or authorization loss
+cause failure rather than admission based on stale evidence.
+
+## Verification and remaining migration
+
+`scripts/verify_duplicate_delivery.sh` exercises native issue receipt
+arbitration against a disposable PostgreSQL container. Native recovery tests
+cover provider identity, stale snapshots, authorization, competing writes,
+rollback and replay. These tests use local provider fixtures; they do not prove
+a deployed agent has completed repository work.
+
+Legacy inbox draining and remaining Temporal workflows are still migration
+work. Existing legacy records can be inspected in `forgejo_webhook_inbox` using
+`delivery_id`, `state`, `native_task_id`, `attempts` and `error_code`. Avoid
+exporting private `context` or `plan` data into general logs.

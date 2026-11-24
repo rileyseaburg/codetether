@@ -5226,7 +5226,8 @@ native receipt, leaving task creation to the existing native issue worker.
 The locks are deliberately broad for this explicit recovery operation, with
 five-second lock and statement timeouts. This is not a periodic polling path.
 The runtime wrapper pins service identity and uses the normal OPA workspace
-authorization. CLI wiring and retirement of the Python recovery command remain.
+authorization. The operator command and authenticated API are connected below; the Python
+recovery command has been removed.
 
 Validation: PostgreSQL integration passed late-authorization rollback, successful
 single receipt admission, replay without provider access, retained audit history
@@ -5234,3 +5235,32 @@ and zero task creation. Competing writes to each of the four locked tables
 received PostgreSQL lock-timeout errors before commit. The normal signed issue
 intake integration passed unchanged duplicate/immutability checks. Strict
 all-target Rust Clippy passed; no third-party dependency was added.
+
+### Native recovery command and Python recovery removal
+
+`codetether-forgejo-recover DELIVERY_KEY --token-file PATH` now calls the running
+native API at `/v1/agent/forgejo/legacy-recovery`. It defaults to a read-only
+provider/database verification; only `--enqueue` requests atomic admission.
+`--address` selects a nonzero loopback API endpoint (default `127.0.0.1:8003`).
+The command does not initialize background workers or load database credentials.
+It reads a bounded token file, does not print the token and rejects duplicate
+options and non-loopback destinations.
+
+The API accepts only `delivery_key` and optional Boolean `enqueue`. It selects
+operator-owned issue enrollment, pins the caller's verified subject and uses
+normal tenant/workspace OPA checks at every recovery boundary. Tenant, workspace,
+model, worker and provider destinations cannot be supplied in the request.
+Responses contain only eligibility, queue status, reason and delivery key.
+
+The Python `forgejo_inbox_recovery.py` command and obsolete recovery/context
+parser tests are removed, along with the now-unused Python issue-context
+parsers. Existing legacy inbox draining and its shared helpers still remain.
+Operational commands and cutover boundaries are documented in
+`docs/operations/forgejo-inbox.md`.
+
+Validation: the PostgreSQL/OPA runtime fixture passed the new HTTP dry run,
+explicit enqueue, replay, authorization failure, unknown-field rejection and
+zero-task side-effect checks. Two executable CLI tests passed default mode,
+explicit enqueue, credential transport and invalid/remote endpoint handling.
+All 26 focused remaining Python webhook/automation tests passed. Strict
+all-target Rust Clippy passed. No third-party dependency was introduced.
