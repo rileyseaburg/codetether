@@ -85,14 +85,20 @@ impl<A: Authenticate> Runtime<A> {
     pub fn tick_forgejo_issue_workflows(
         &self,
         binding: &Binding<'_>,
+        target: &Target<'_>,
         after: Option<&str>,
         now: &crate::timestamp::Timestamp,
         credential: &Request,
     ) -> Result<super::forgejo_workflow_scheduler::Report, Error> {
         let subject = self.issue_subject(binding, credential)?;
-        super::forgejo_workflow_scheduler::tick(&self.database, binding, after, now, |row| {
-            self.authorize_issue_workspace(binding, credential, &subject, row)
-        })
+        super::forgejo_workflow_scheduler::tick(
+            &self.database,
+            binding,
+            target,
+            after,
+            now,
+            |row| self.authorize_issue_workspace(binding, credential, &subject, row),
+        )
     }
 
     /// Observe the admitted code task/run and commit its terminal event.

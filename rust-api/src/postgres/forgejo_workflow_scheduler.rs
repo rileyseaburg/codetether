@@ -24,6 +24,7 @@ pub struct Report {
 pub fn tick(
     config: &Config,
     b: &Binding<'_>,
+    target: &super::forgejo_issue_plans::Target<'_>,
     after: Option<&str>,
     now: &Timestamp,
     mut authorize: impl FnMut(&Object) -> Result<(), Error>,
@@ -93,6 +94,7 @@ pub fn tick(
                     report.advanced += u64::from(result.advanced);
                 }
                 Phase::Dispatch(Stage::Code) => {
+                    super::forgejo_triage_context::freeze(config, b, key, target, &mut authorize)?;
                     let result = super::forgejo_prepare_admission::admit_code(
                         config,
                         b,

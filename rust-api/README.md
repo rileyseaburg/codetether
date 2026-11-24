@@ -10647,8 +10647,8 @@ the preparation task as its parent, and shares the preparation admission's
 budget, pause, cleanup, and active-work guards. Task, run, and workflow dispatch
 event commit atomically; repeated admission while waiting returns the same IDs.
 
-Code-stage scheduling and completion observation are connected below. Optional
-similar-open-work triage prompt enrichment remains to be connected. The current
+Code-stage scheduling, completion observation, and persisted triage prompt
+enrichment are connected below. The current
 code-admission method does not fetch fresh issue text or branch heads.
 
 The background workflow scheduler now admits code tasks and observes their
@@ -10674,4 +10674,16 @@ with numeric tie breaking, deduplicates issue numbers, and returns at most 15
 suggestions. HTTP/malformed-data failures are distinct from an empty result.
 This evidence is bounded, not an exhaustive repository inventory. Prompt
 construction retains the existing `CODETETHER_TRIAGE` verdict contract.
-Integration into code prompts and durable issue-closing effects remains pending.
+Code-prompt integration is described below; durable issue-closing effects remain pending.
+
+Migration 153 stores a triage-context snapshot for each confirmed issue receipt.
+Before scheduling code, the workflow worker freezes suggestions from the saved
+issue title and the configured Forgejo gateway. Non-PR code tasks prepend this
+saved context to the unchanged remote-creation prompt. Retries reuse the prefix
+without querying moving repository state. PR-targeted work does not need triage
+enrichment. A provider discovery failure records an unavailable/empty prefix,
+retaining the legacy base-prompt fallback; authorization failures never take that
+fallback. Changed gateways or configured clone URLs are rejected.
+
+This connects triage instructions to code execution. Parsing the resulting
+verdict and performing durable, authorized issue-closing effects remain pending.

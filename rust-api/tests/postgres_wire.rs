@@ -21991,6 +21991,14 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
             let body=r#"{"id":42,"html_url":"https://forgejo.example/owner/repo/agent/tasks/42"}"#;
             write!(reader.get_mut(),"HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
         }
+        for (path,body) in [
+            ("/api/v1/repos/owner/repo/pulls?state=open&limit=50&page=1",r#"[{"number":6,"title":"Title existing work","head":{"ref":"codetether/issue-6"}}]"#),
+            ("/api/v1/repos/owner/repo/issues?state=open&type=issues&limit=50&page=1","[]"),
+        ] {
+            let(socket,_)=listener.accept().unwrap();let mut reader=std::io::BufReader::new(socket);
+            let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(request.target,path);
+            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
     });
     let mut request=Create {operation:Operation::Fix,prompt:"Resolved issue requirements",idempotency_key:"stable-creation-id",issue:9,pull_request:0,head_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",actor:"human",comment:17};
     assert_eq!(creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|Ok(())),Err(Error::Conflict));
@@ -22016,7 +22024,23 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     assert_eq!(creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|Ok(())),Err(Error::Conflict));
     request.prompt=&prompt;
     let result=creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|Ok(())).unwrap();
-    assert_eq!(result.id,42);server.join().unwrap();
+    assert_eq!(result.id,42);
+    use codetether_api::postgres::{forgejo_triage_context as triage_context,forgejo_prepare_admission as direct,forgejo_prepare_observation as observation};
+    assert_eq!(triage_context::freeze(&config,&binding,&key,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+    let context=triage_context::freeze(&config,&binding,&key,&target,|_|Ok(())).unwrap();
+    assert!(context.available);assert!(context.prefix.contains("PR #6 (branch `codetether/issue-6`)"));
+    server.join().unwrap();
+    // The provider is gone: the saved prefix must be returned without refetching.
+    assert_eq!(triage_context::freeze(&config,&binding,&key,&target,|_|Ok(())).unwrap(),context);
+    assert_eq!(triage_context::freeze(&config,&binding,&key,&changed_target,|_|Ok(())),Err(Error::Conflict));
+    let now=codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
+    let preparation=direct::admit(&config,&binding,&key,&now,|_|Ok(())).unwrap();
+    c.query("UPDATE tasks SET status='completed' WHERE id=$1",&[Some(&preparation.task)]).unwrap();
+    c.query("UPDATE task_runs SET status='completed' WHERE id=$1",&[Some(&preparation.run)]).unwrap();
+    assert!(observation::observe(&config,&binding,&key,|_|Ok(())).unwrap().advanced);
+    let code=direct::admit_code(&config,&binding,&key,&now,|_|Ok(())).unwrap();
+    assert_eq!(c.query("SELECT prompt FROM tasks WHERE id=$1",&[Some(&code.task)]).unwrap().rows,vec![vec![Some(format!("{}{}",context.prefix,prompt))]]);
+    assert!(!direct::admit_code(&config,&binding,&key,&now,|_|Ok(())).unwrap().created);
     assert_eq!(plans::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap(),plan);
     assert_eq!(creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|Ok(())).unwrap(),result);
     forgejo_issue_inbox::accept(&config,&binding,&next,|_|Ok(())).unwrap();
@@ -22278,7 +22302,7 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
     }
     worker.shutdown();fs::remove_dir_all(dir).unwrap();
     let updated=runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap();
-    let exhausted=runtime.tick_forgejo_issue_workflows(&binding,Some(&key),&now,&credential).unwrap();
+    let exhausted=runtime.tick_forgejo_issue_workflows(&binding,&target,Some(&key),&now,&credential).unwrap();
     assert!(exhausted.next.is_none());assert_eq!(exhausted.prepared,0);assert_eq!(exhausted.advanced,0);
     let repeated=runtime.observe_forgejo_preparation(&binding,&key,&credential).unwrap();assert!(!repeated.advanced);assert_eq!(repeated.snapshot,updated);
     assert_eq!(updated.revision,2);assert_eq!(updated.state.phase(),&Phase::Dispatch(Stage::Code));
@@ -22296,7 +22320,7 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
     assert_eq!(codetether_api::postgres::forgejo_prepare_admission::admit_code(&config,&binding,&key,&now,|_|{checks+=1;if checks==4{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
     assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE workspace_id='issue-workspace'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
     assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap().revision,2);
-    let scheduled=runtime.tick_forgejo_issue_workflows(&binding,None,&now,&credential).unwrap();assert_eq!(scheduled.coded,1);assert!(scheduled.deferred.is_empty());
+    let scheduled=runtime.tick_forgejo_issue_workflows(&binding,&target,None,&now,&credential).unwrap();assert_eq!(scheduled.coded,1);assert!(scheduled.deferred.is_empty());
     let code=runtime.code_forgejo_issue(&binding,&key,&now,&credential).unwrap();assert!(!code.created);
     let replay=runtime.code_forgejo_issue(&binding,&key,&now,&credential).unwrap();assert!(!replay.created);assert_eq!(code.task,replay.task);assert_eq!(code.run,replay.run);
     assert_eq!(c.query("SELECT t.agent_type,r.status,t.metadata->>'parent_task_id',(t.prompt=f.payload->>'prompt')::text FROM tasks t JOIN task_runs r ON r.task_id=t.id JOIN forgejo_task_creation f ON f.delivery_key=t.metadata->>'native_workflow_receipt' AND f.tenant_id=t.tenant_id WHERE t.id=$1",&[Some(&code.task)]).unwrap().rows,vec![vec![Some("build".into()),Some("queued".into()),Some(prepared.task.clone()),Some("true".into())]]);
@@ -22307,10 +22331,10 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
     c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{parent_task_id}',to_jsonb($2::text)),status='completed' WHERE id=$1",&[Some(&code.task),Some(&prepared.task)]).unwrap();
     assert_eq!(runtime.observe_forgejo_code(&binding,&key,&credential),Err(Error::Conflict));
     c.query("UPDATE task_runs SET status='completed' WHERE id=$1",&[Some(&code.run)]).unwrap();
-    let completed=runtime.tick_forgejo_issue_workflows(&binding,None,&now,&credential).unwrap();assert_eq!(completed.advanced,1);assert!(completed.deferred.is_empty());
+    let completed=runtime.tick_forgejo_issue_workflows(&binding,&target,None,&now,&credential).unwrap();assert_eq!(completed.advanced,1);assert!(completed.deferred.is_empty());
     let review=runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap();assert_eq!(review.revision,4);assert_eq!(review.state.phase(),&Phase::Dispatch(Stage::Review));
     assert!(!runtime.observe_forgejo_code(&binding,&key,&credential).unwrap().advanced);
-    assert_eq!(runtime.tick_forgejo_issue_workflows(&binding,None,&now,&credential).unwrap().advanced,0);
+    assert_eq!(runtime.tick_forgejo_issue_workflows(&binding,&target,None,&now,&credential).unwrap().advanced,0);
     std::thread::scope(|scope| {
         let first=scope.spawn(||runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"cancel-a",expected_revision:4,event:&WorkflowEvent::Cancel}),&credential));
         let second=scope.spawn(||runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"cancel-b",expected_revision:4,event:&WorkflowEvent::Cancel}),&credential));

@@ -1123,3 +1123,5 @@ pub mod forgejo_prepare_admission;
 pub mod forgejo_prepare_observation;
 
 pub mod forgejo_workflow_scheduler;
+
+pub mod forgejo_triage_context;

@@ -196,7 +196,7 @@ impl Worker {
                         }
                         if stopped(&signal) {return;}
                         let Ok(now)=crate::timestamp::Timestamp::now_naive_utc() else {eprintln!("Forgejo workflow tick deferred: clock unavailable");continue;};
-                        match host.tick_forgejo_issue_workflows(&binding,cursor.as_deref(),&now,&request) {
+                        match host.tick_forgejo_issue_workflows(&binding,&target,cursor.as_deref(),&now,&request) {
                             Ok(report)=>{
                                 *cursor=report.next;
                                 if report.prepared>0 || report.coded>0 || report.advanced>0 {eprintln!("Forgejo workflows: {} preparations and {} code tasks admitted, {} stages completed",report.prepared,report.coded,report.advanced);}

@@ -3709,3 +3709,22 @@ ranked HTTP discovery and prompt fields, failed/malformed HTTP responses, and
 authorization denial before network access. The discovery fixture was corrected
 to expect Forgejo's existing `token` authorization scheme. Strict Clippy passed
 for all targets. No live provider calls or issue mutations were performed.
+
+### Freeze triage prompts before code admission
+
+Added migration 153 and a context-preparation operation that freezes triage
+suggestions under the workflow lock. The scheduler calls it before code
+admission. Non-PR code admission requires the saved prefix and appends the
+original remote-creation prompt unchanged; PR-targeted work retains its original
+prompt. Provider failures persist the legacy no-enrichment fallback, while
+authorization errors propagate and cannot create a fallback record. Saved
+contexts recheck binding/authorization and reject changed destinations.
+
+Verdict application, fresh duplicate validation, and durable closing/comment
+publication remain unfinished. The Python triage activity is still required.
+
+Validation: both scoped PostgreSQL tests passed. The ordinary-issue test
+checks authorization rejection, saved candidate text, replay with the provider
+stopped, destination-change rejection, and the exact prefix-plus-request stored
+on the build task. The PR-targeted runtime/OPA/worker test remains green. Strict
+Clippy passed for all targets.

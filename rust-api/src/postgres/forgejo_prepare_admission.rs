@@ -168,10 +168,20 @@ fn admit_stage(
         let prompt = text(payload, "prompt")?
             .filter(|p| !p.is_empty() && p.len() <= 256 * 1024 && !p.contains('\0'))
             .ok_or(Error::Invalid)?;
-        (
-            format!("Work Forgejo task #{}", plan.number),
-            prompt.to_owned(),
-        )
+        let prompt = if plan.pull_request == 0 {
+            let saved=one(&mut c,"SELECT to_jsonb(t) FROM forgejo_triage_context t WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3",&[Some(b.tenant),Some(b.repository),Some(key)])?.ok_or(Error::Conflict)?;
+            if text(&saved, "gateway")? != text(&creation, "gateway")? {
+                return Err(Error::Conflict);
+            }
+            let prefix = text(&saved, "prefix")?.ok_or(Error::Conflict)?;
+            if prefix.len() > 64 * 1024 {
+                return Err(Error::Invalid);
+            }
+            format!("{prefix}{prompt}")
+        } else {
+            prompt.to_owned()
+        };
+        (format!("Work Forgejo task #{}", plan.number), prompt)
     } else {
         (
             format!("Prepare Forgejo task #{}", plan.number),
