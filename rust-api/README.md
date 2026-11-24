@@ -10682,3 +10682,9 @@ completion-comment delivery through this scheduler.
 Cancellation supports unclaimed chunks and already-finished owners whose child
 runs are all terminal. It does not claim to terminate a running worker. Owner
 fix/recovery dispatch and active-worker cancellation remain migration gaps.
+
+Confirmed native review targets also populate `forgejo_published_pr` (number
+and URL) on their completed code/fix source task. This makes the writer visible
+to recovery and merge discovery without changing its pinned input head.
+Replaying target resolution restores a missing projection and preserves
+existing publication flags; conflicting PR identities are rejected.

@@ -4332,3 +4332,24 @@ The approved path reached Done through final status/comment delivery. The direct
 review regression and routing ambiguity unit test passed. Strict Clippy passed
 for all targets. Blocked-owner validation stops at fix dispatch; it does not
 claim that recovery execution is implemented.
+
+### Native writer discovery for review recovery
+
+Review-target resolution now records the confirmed PR number and URL on the
+completed code/fix task as `forgejo_published_pr`, in the same transaction as
+the durable review target. The existing recovery and merge discovery paths
+can therefore find native issue writers. This is an output checkpoint; the
+task's original input head remains unchanged.
+
+Saved-target replay repairs a missing projection without another provider
+request. A conflicting PR number rejects the operation. Existing publication
+flags, including merge completion, are preserved, and authorization failure
+rolls back a new projection. Recovery still independently verifies the source
+workspace, native request, current PR/head and writer ownership before admission.
+
+Validation: the PostgreSQL fixture passed for both existing and newly-created
+PRs, projection repair, late authorization rollback, conflicting identity
+rejection, and publication-flag/input-head preservation. Its blocked-owner case
+also loaded the native source through the real recovery context reader. Strict
+Clippy passed after removing a redundant unit expression. Full workflow
+attachment to recovery and the subsequent review remain unfinished.

@@ -22407,6 +22407,22 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     let saved=review_target::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap();
     assert_eq!(saved.number,selected.number);assert_eq!(saved.head_sha,selected.head_sha);assert_eq!(saved.branch,selected.branch);
     assert!(matches!(review_target::resolve(&config,&binding,&key,&changed_target,|_|Ok(())),Err(Error::Conflict)));
+    assert_eq!(c.query("SELECT metadata->'forgejo_published_pr'->>'number',metadata->'forgejo_published_pr'->>'url' FROM tasks WHERE id=$1",&[Some(&code.task)]).unwrap().rows,vec![vec![Some("7".into()),Some(selected.url.clone())]]);
+    let input_head=c.query("SELECT metadata->>'pr_head_sha' FROM tasks WHERE id=$1",&[Some(&code.task)]).unwrap().rows;
+    let mut checks=0;
+    review_target::resolve(&config,&binding,&key,&target,|_|{checks+=1;Ok(())}).unwrap();
+    c.query("UPDATE tasks SET metadata=metadata-'forgejo_published_pr' WHERE id=$1",&[Some(&code.task)]).unwrap();
+    let mut calls=0;
+    assert!(matches!(review_target::resolve(&config,&binding,&key,&target,|_|{calls+=1;if calls==checks{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+    assert_eq!(c.query("SELECT (metadata ? 'forgejo_published_pr')::text FROM tasks WHERE id=$1",&[Some(&code.task)]).unwrap().rows,vec![vec![Some("false".into())]]);
+    review_target::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap();
+    c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{forgejo_published_pr,automerge_terminal}','true') WHERE id=$1",&[Some(&code.task)]).unwrap();
+    review_target::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap();
+    assert_eq!(c.query("SELECT metadata->'forgejo_published_pr'->>'automerge_terminal' FROM tasks WHERE id=$1",&[Some(&code.task)]).unwrap().rows,vec![vec![Some("true".into())]]);
+    c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{forgejo_published_pr,number}','999') WHERE id=$1",&[Some(&code.task)]).unwrap();
+    assert!(matches!(review_target::resolve(&config,&binding,&key,&target,|_|Ok(())),Err(Error::Conflict)));
+    c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{forgejo_published_pr,number}','7') WHERE id=$1",&[Some(&code.task)]).unwrap();
+    assert_eq!(c.query("SELECT metadata->>'pr_head_sha' FROM tasks WHERE id=$1",&[Some(&code.task)]).unwrap().rows,input_head);
     if std::env::var_os("FORGEJO_OWNER_ATTACH").is_some() {
         use codetether_api::postgres::{forgejo_workflow_owner_attach as attach,forgejo_owner_create as owner_create};
         let owner_workspace="separate-review-workspace";
@@ -22508,6 +22524,14 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
         if blocked {assert_eq!(published.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Dispatch(codetether_api::forgejo::workflow::Stage::Fix));}
         else {assert!(matches!(published.snapshot.state.phase(),codetether_api::forgejo::workflow::Phase::Finalize{status:codetether_api::forgejo::workflow::Status::Completed,..}));}
         assert!(!owner_result::publish(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap().advanced);
+        if blocked {
+            use codetether_api::postgres::{forgejo_recovery_context as recovery,forgejo_review_snapshot::Scope};
+            c.batch("BEGIN").unwrap();
+            let state=recovery::load(&mut c,&Scope{tenant:binding.tenant,owner:&owner.task_id,repository:binding.repository,number:selected.number,head:&selected.head_sha},|_|Ok(())).unwrap();
+            let recovery::State::Ready{source,..}=state else{panic!("native writer must be discoverable for recovery")};
+            assert_eq!(source.get("id"),Some(&codetether_api::json::Value::String(code.task.clone())));
+            c.batch("ROLLBACK").unwrap();
+        }
         if !blocked {
             use codetether_api::postgres::forgejo_finalization_status as final_status;
             assert_eq!(final_status::deliver(&config,&binding,&key,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));

@@ -45,7 +45,7 @@ fn resolve_inner(
     let parent = state.parent_task();
     let task = one(
         &mut c,
-        "SELECT to_jsonb(t) FROM tasks t JOIN task_runs r ON r.id=t.metadata->>'workflow_run_id' AND r.task_id=t.id AND r.tenant_id=t.tenant_id WHERE t.id=$1 AND r.status='completed' FOR SHARE OF t,r",
+        "SELECT to_jsonb(t) FROM tasks t JOIN task_runs r ON r.id=t.metadata->>'workflow_run_id' AND r.task_id=t.id AND r.tenant_id=t.tenant_id WHERE t.id=$1 AND r.status='completed' FOR UPDATE OF t FOR SHARE OF r",
         &[Some(parent)],
     )?
     .ok_or(Error::Conflict)?;
@@ -235,6 +235,18 @@ fn resolve_inner(
         || (plan.pull_request > 0 && pr.number != plan.pull_request)
     {
         return Err(Error::Conflict);
+    }
+    // Expose the confirmed output PR to the recovery/merge writer discovery
+    // contract. Keep the task's input head and any later publication flags intact.
+    match meta.get("forgejo_published_pr") {
+        None | Some(Value::Null) => {
+            c.query("UPDATE tasks SET metadata=metadata || jsonb_build_object('forgejo_published_pr',jsonb_build_object('number',$3::bigint,'url',$4::text)) WHERE id=$1 AND tenant_id=$2",
+                &[Some(parent), Some(b.tenant), Some(&pr.number.to_string()), Some(&pr.url)])
+                .map_err(|_| Error::Unavailable)?;
+        }
+        Some(Value::Object(publication))
+            if publication.get("number") == Some(&pr.number.into()) => {}
+        _ => return Err(Error::Conflict),
     }
     authorize(&workspace)?;
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
