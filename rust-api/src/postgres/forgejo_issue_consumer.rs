@@ -57,7 +57,7 @@ pub fn consume_one(
     }
     let candidate = one(
         &mut c,
-        "SELECT to_jsonb(r) FROM forgejo_issue_inbox r WHERE tenant_id=$1 AND repository=$2 AND workspace_id=$3 AND worker=$4 AND model=$5 AND context->'actionable'='true'::jsonb AND next_dispatch_at<=NOW() AND NOT EXISTS (SELECT 1 FROM forgejo_task_creation c WHERE c.tenant_id=r.tenant_id AND c.repository=r.repository AND c.delivery_key=r.delivery_key AND c.remote_task_id IS NOT NULL) ORDER BY next_dispatch_at,received_at,delivery_key LIMIT 1",
+        "SELECT to_jsonb(r) FROM forgejo_issue_inbox r WHERE tenant_id=$1 AND repository=$2 AND workspace_id=$3 AND worker=$4 AND model=$5 AND context->'actionable'='true'::jsonb AND next_dispatch_at<=NOW() AND NOT EXISTS (SELECT 1 FROM forgejo_task_creation c WHERE c.tenant_id=r.tenant_id AND c.repository=r.repository AND c.delivery_key=r.delivery_key AND c.remote_task_id IS NOT NULL) ORDER BY next_dispatch_at,received_at,COALESCE(legacy_delivery_order,delivery_key),delivery_key LIMIT 1",
         &[
             Some(binding.tenant),
             Some(binding.repository),

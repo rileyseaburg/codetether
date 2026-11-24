@@ -129,10 +129,7 @@ pub fn transfer(
         command(&mut c, "ROLLBACK", Transaction::Idle)?;
         return Ok(Outcome::RequiresReconciliation);
     }
-    forgejo_issue_inbox::insert(&mut c, b, &event)?;
-    let fingerprint = digest(json::encode(&Value::Object(original)).as_bytes());
-    c.query("INSERT INTO forgejo_legacy_transfers(delivery_id,tenant_id,repository,delivery_key,workspace_id,worker,model,source_digest) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",&[Some(id),Some(b.tenant),Some(b.repository),Some(&event.delivery_key()),Some(b.workspace),Some(b.worker),Some(b.model),Some(&fingerprint)]).map_err(|_|Error::Unavailable)?;
-    c.query("UPDATE forgejo_webhook_inbox SET state='acknowledged',updated_at=clock_timestamp() WHERE delivery_id=$1",&[Some(id)]).map_err(|_|Error::Unavailable)?;
+    record(&mut c, b, id, &event, &original)?;
     authorize(&workspace)?;
     if super::forgejo_recovery_runtime::paused(b.repository, event.issue_number()) {
         return Err(Error::Conflict);
@@ -155,4 +152,18 @@ impl<A: super::conversation_runtime::Authenticate> super::conversation_runtime::
             self.authorize_issue_workspace(binding, credential, &subject, row)
         })
     }
+}
+
+pub(super) fn record(
+    c: &mut super::Session,
+    b: &Binding<'_>,
+    id: &str,
+    event: &crate::forgejo::issue_event::Event,
+    original: &Object,
+) -> Result<(), Error> {
+    forgejo_issue_inbox::insert(c, b, event)?;
+    let fingerprint = digest(json::encode(&Value::Object(original.clone())).as_bytes());
+    c.query("INSERT INTO forgejo_legacy_transfers(delivery_id,tenant_id,repository,delivery_key,workspace_id,worker,model,source_digest) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",&[Some(id),Some(b.tenant),Some(b.repository),Some(&event.delivery_key()),Some(b.workspace),Some(b.worker),Some(b.model),Some(&fingerprint)]).map_err(|_|Error::Unavailable)?;
+    c.query("UPDATE forgejo_webhook_inbox SET state='acknowledged',updated_at=clock_timestamp() WHERE delivery_id=$1",&[Some(id)]).map_err(|_|Error::Unavailable)?;
+    Ok(())
 }

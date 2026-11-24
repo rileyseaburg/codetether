@@ -202,3 +202,164 @@ fn pristine_legacy_receipts_transfer_atomically_under_old_worker_lock() {
         vec![vec![Some("0".into())]]
     );
 }
+
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image"]
+fn pristine_legacy_groups_preserve_order_and_transfer_all_or_none() {
+    use codetether_api::postgres::{
+        forgejo_issue_consumer, forgejo_issue_plans::Target, forgejo_legacy_group as group,
+    };
+    let db = Database::start_transport(true);
+    let config = usage::Config {
+        endpoint: db.endpoint(),
+        password: None,
+        user: "postgres".into(),
+        database: "postgres".into(),
+        timeout: Duration::from_secs(5),
+    };
+    codetether_api::migrations::run(
+        codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),
+        &codetether_api::migrations::bundled(),
+    )
+    .unwrap();
+    let mut c = db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('group-a','group-a'); INSERT INTO workspaces(id,tenant_id,name,path) VALUES('group-workspace','group-a','Group','/group')").unwrap();
+    let b = Binding {
+        tenant: "group-a",
+        repository: "owner/repo",
+        workspace: "group-workspace",
+        worker: "worker",
+        model: "provider:model",
+    };
+    let base = "https://forge.example/api/v1";
+    let mentions = Mentions::new("codetether", "");
+    let source = Source {
+        api_base: base,
+        mentions: &mentions,
+        bot: "codetether",
+    };
+    assert_eq!(
+        group::transfer(&config, &b, 7, &source, |_| Ok(())),
+        Ok(group::Outcome::Empty)
+    );
+    let mut order = vec![];
+    for comment in [17_u64, 18, 19] {
+        let key = format!("owner/repo#7:comment:{comment}");
+        let id = digest(format!("{base}:{key}").as_bytes());
+        let context = json::encode(&Value::Object(Object::from([
+            ("repo".into(), Value::String("owner/repo".into())),
+            ("number".into(), 7_u64.into()),
+            ("comment_id".into(), comment.into()),
+            ("is_pr".into(), Value::Bool(false)),
+            ("body".into(), Value::String("@codetether fix this".into())),
+            ("actor_login".into(), Value::String("human".into())),
+        ])));
+        c.query("INSERT INTO forgejo_webhook_inbox(delivery_id,event,context,api_base,received_at) VALUES($1,'issue_comment',$2::jsonb,$3,'2020-01-01T00:00:00Z')",&[Some(&id),Some(&context),Some(base)]).unwrap();
+        order.push((id, key));
+    }
+    order.sort();
+    c.query(
+        "UPDATE forgejo_webhook_inbox SET attempts=1 WHERE delivery_id=$1",
+        &[Some(&order[1].0)],
+    )
+    .unwrap();
+    assert_eq!(
+        group::transfer(&config, &b, 7, &source, |_| Ok(())),
+        Ok(group::Outcome::RequiresReconciliation)
+    );
+    c.batch("UPDATE forgejo_webhook_inbox SET attempts=0")
+        .unwrap();
+    let mut checks = 0;
+    assert_eq!(
+        group::transfer(&config, &b, 7, &source, |_| {
+            checks += 1;
+            if checks == 2 {
+                Err(Error::Forbidden)
+            } else {
+                Ok(())
+            }
+        }),
+        Err(Error::Forbidden)
+    );
+    assert_eq!(
+        c.query("SELECT count(*)::text FROM forgejo_issue_inbox", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some("0".into())]]
+    );
+    assert_eq!(
+        c.query("SELECT count(*)::text FROM forgejo_legacy_transfers", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some("0".into())]]
+    );
+    assert_eq!(
+        c.query(
+            "SELECT count(*)::text FROM forgejo_webhook_inbox WHERE state='pending'",
+            &[]
+        )
+        .unwrap()
+        .rows,
+        vec![vec![Some("3".into())]]
+    );
+    assert_eq!(
+        group::transfer(&config, &b, 7, &source, |_| Ok(())),
+        Ok(group::Outcome::Transferred(3))
+    );
+    assert_eq!(
+        group::transfer(&config, &b, 7, &source, |_| Ok(())),
+        Ok(group::Outcome::Duplicate(3))
+    );
+    assert_eq!(
+        group::transfer(
+            &config,
+            &Binding {
+                worker: "different",
+                ..b
+            },
+            7,
+            &source,
+            |_| Ok(())
+        ),
+        Err(Error::Conflict)
+    );
+    let observed=c.query("SELECT delivery_key,legacy_delivery_order FROM forgejo_issue_inbox ORDER BY next_dispatch_at,received_at,COALESCE(legacy_delivery_order,delivery_key),delivery_key",&[]).unwrap().rows;
+    assert_eq!(
+        observed,
+        order
+            .iter()
+            .map(|(id, key)| vec![Some(key.clone()), Some(id.clone())])
+            .collect::<Vec<_>>()
+    );
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    let target = Target {
+        address,
+        clone_url: "https://forge.example/owner/repo.git",
+        token: "test-token",
+    };
+    for (_, expected) in order {
+        let forgejo_issue_consumer::Outcome::Failed { key, .. } =
+            forgejo_issue_consumer::consume_one(&config, &b, &target, |_| Ok(())).unwrap()
+        else {
+            panic!("closed test provider must fail after selecting a receipt")
+        };
+        assert_eq!(key, expected);
+    }
+    assert_eq!(
+        c.query("SELECT count(*)::text FROM tasks", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some("0".into())]]
+    );
+    assert_eq!(
+        c.query(
+            "SELECT count(*)::text FROM forgejo_webhook_inbox WHERE state='acknowledged'",
+            &[]
+        )
+        .unwrap()
+        .rows,
+        vec![vec![Some("3".into())]]
+    );
+}

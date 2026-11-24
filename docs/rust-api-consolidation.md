@@ -5299,3 +5299,31 @@ attempt/notification/plan/result/remote-task evidence, grouped-receipt deferral,
 configured-source enforcement, successful transfer and replay, changed-routing
 rejection, preserved original context and zero task creation. Migration 171 was
 applied by the bundled native migration runner. Strict all-target Clippy passed.
+
+### Atomic transfer of untouched legacy issue queues
+
+`forgejo_legacy_group::transfer` moves a complete group of up to 128 untouched
+receipts for one configured repository/issue. It takes the same legacy issue
+advisory lock, excludes inbox writes during classification/commit, and checks
+workspace authority before and after the transfer. Any attempted receipt,
+unmigrated completed receipt, partial prior transfer, oversized group or existing
+native issue receipt leaves the entire group for reconciliation. Fully migrated
+groups replay without creating receipts; changed enrollment is rejected.
+
+Migration 172 adds an optional legacy delivery ordering key. Group transfer
+preserves the source received timestamp and the old delivery-ID tie-breaker.
+The native consumer uses that tie-breaker for transferred receipts and its
+existing delivery key for ordinary intake. Thus equal-timestamp legacy comments
+do not reorder solely because native logical keys differ from old digest IDs.
+The old records and transfer journal remain available for audit.
+
+The grouped runtime method shares the same pinned caller and workspace OPA
+checks as isolated transfer. No provider or task creation occurs during the
+handoff. Attempted-work reconciliation and automatic drain wiring still remain.
+
+Validation: PostgreSQL tests passed both isolated and grouped handoff. Group
+coverage proves rollback of every receipt/journal update on late denial,
+attempted-row deferral, replay and changed-routing rejection. The actual native
+consumer selected three equal-timestamp receipts in the original legacy order.
+The existing authenticated issue-runtime/workflow integration also passed with
+normal receipts after the consumer change. Strict all-target Clippy passed.
