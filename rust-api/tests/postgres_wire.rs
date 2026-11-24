@@ -23467,11 +23467,28 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
         c.query("UPDATE task_runs SET lease_owner=NULL,status='running' WHERE id=$1",&[Some(&admitted.run)]).unwrap();
         c.query("UPDATE tasks SET status='running' WHERE id=$1",&[Some(&admitted.task)]).unwrap();
         assert!(!cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap().advanced);
+        if std::env::var_os("FORGEJO_REMEDIATION_WORKER_CANCEL").is_some() {
+            use codetether_api::{conversations::worker_sync::WorkerIdentity,postgres::execution_finish::{finish,Completion}};
+            c.query("INSERT INTO workers(worker_id,name,tenant_id,status) VALUES('cancel-worker',$1,'tenant','active'),('foreign-worker','foreign','tenant','active')",&[Some(agent)]).unwrap();
+            c.query("UPDATE tasks SET worker_id='cancel-worker' WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+            c.query("UPDATE task_runs SET lease_owner='cancel-worker',started_at=$2::timestamptz,lease_expires_at=$2::timestamptz-interval '1 second' WHERE id=$1",&[Some(&admitted.run),Some(&now.isoformat())]).unwrap();
+            let worker=WorkerIdentity{id:"cancel-worker".into(),tenant:"tenant".into()};
+            let completion=Completion{task:&admitted.task,run:&admitted.run,status:"cancelled",result:None,error:None};
+            assert_eq!(finish(&config,&worker,&completion,&now),Err(Error::Conflict));
+            assert!(!cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap().advanced);
+            c.query("UPDATE task_runs SET lease_expires_at=$2::timestamptz+interval '5 minutes' WHERE id=$1",&[Some(&admitted.run),Some(&now.isoformat())]).unwrap();
+            let wrong=WorkerIdentity{id:"foreign-worker".into(),tenant:"tenant".into()};
+            assert_eq!(finish(&config,&wrong,&completion,&now),Err(Error::Forbidden));
+            assert_eq!(journal::advance_remediation(&config,&binding,request.head(),None,|_|Ok(())).unwrap().revision,2);
+            finish(&config,&worker,&completion,&now).unwrap();
+            assert_eq!(finish(&config,&worker,&completion,&now),Err(Error::Conflict));
+        } else {
         c.query("UPDATE task_runs SET status='queued' WHERE id=$1",&[Some(&admitted.run)]).unwrap();
         c.query("UPDATE tasks SET status='pending' WHERE id=$1",&[Some(&admitted.task)]).unwrap();
         let mut checks=0;
         assert_eq!(cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|{checks+=1;if checks==4 {Err(Error::Forbidden)} else {Ok(())}}),Err(Error::Forbidden));
         assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some("pending".into())]]);
+        }
         assert_eq!(tick().advanced,1);
         let cancelled=cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap();assert!(!cancelled.advanced);
         assert!(matches!(cancelled.snapshot.state.phase(),Phase::Finalize{status,..} if *status==if timeout {Status::Failed} else {Status::Cancelled}));assert_eq!(cancelled.snapshot.revision,3);

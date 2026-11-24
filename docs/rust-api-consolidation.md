@@ -4875,3 +4875,25 @@ Validation: 25 stage/idempotency and legacy replay tests passed; all eight
 remaining workflow tests passed. The additional client rejection test passed
 and proves no Temporal connection is attempted. The initial test collection
 needed a DATABASE_URL, so these mocked tests used an unreachable synthetic URL.
+
+### Running-worker cancellation audit
+
+The native scheduler currently cancels an unclaimed queued run directly. For a
+claimed run it waits for matching terminal task/run records. The existing worker
+completion implementation (`execution_finish`) accepts a cancelled result only
+from the registered owning worker with the current live run lease; an expired
+lease or a different worker cannot acknowledge it.
+
+The separate agent repository's current extended-heartbeat client
+(`crates/codetether-a2a-http/src/worker/heartbeat_response.rs` and
+`worker/heartbeat_loop/lease.rs`) logs failed renewals and does not use them as a
+termination signal. Therefore refusing renewal is not a cancellation-delivery
+mechanism. Remaining work is explicit cancellation delivery and execution-stop
+acknowledgment, including a fenced path for acknowledgments after lease/deadline
+expiry. Keep the workflow waiting until termination is established.
+
+Validation: the PostgreSQL remediation lifecycle fixture passed with
+`FORGEJO_REMEDIATION_CANCEL=1 FORGEJO_REMEDIATION_WORKER_CANCEL=1`. It rejects an
+expired lease and a different worker, retains the cancelling journal state,
+then accepts an owning-worker completion and proceeds through finalization and
+signed retry. Duplicate completion is rejected. Strict Clippy passed all targets.
