@@ -34,6 +34,11 @@ impl Worker {
                     .ok_or("Forgejo service identity missing")?,
             );
         }
+        let mut issue_subjects=Vec::new();
+        for job in &config.issues {
+            let user=verified(&host,&request,&job.tenant).map_err(|_|"Forgejo issue service credential rejected")?;
+            issue_subjects.push(user.get("user_id").cloned().ok_or("Forgejo issue service identity missing")?);
+        }
         let mut owner_subjects=Vec::new();
         for job in &config.owners {
             let user=verified(&host,&request,&job.tenant).map_err(|_|"Forgejo owner service credential verification failed")?;
@@ -168,6 +173,25 @@ impl Worker {
                                 return;
                             }
                             Err(error) => eprintln!("Forgejo publication deferred: {error:?}"),
+                        }
+                    }
+                    for (job,subject) in config.issues.iter().zip(&issue_subjects) {
+                        if stopped(&signal) {return;}
+                        let Some(host)=runtime.upgrade() else {return;};
+                        let Ok(request)=credential(&config) else {eprintln!("Forgejo issue consumer halted: credential unavailable");return;};
+                        let Ok(user)=verified(&host,&request,&job.tenant) else {eprintln!("Forgejo issue consumer halted: credential rejected");return;};
+                        if user.get("user_id")!=Some(subject) {eprintln!("Forgejo issue consumer halted: identity changed");return;}
+                        let Ok(token)=token(&config) else {eprintln!("Forgejo issue consumer halted: token unavailable");return;};
+                        let binding=super::forgejo_issue_inbox::Binding{tenant:&job.tenant,repository:&job.repository,workspace:&job.workspace,worker:&job.worker,model:&job.model};
+                        let target=super::forgejo_issue_plans::Target{address:config.address,clone_url:&job.clone_url,token:&token};
+                        use super::{forgejo_issue_consumer::Outcome,execution_claim::Error as IssueError};
+                        match host.consume_forgejo_issue(&binding,&target,&request) {
+                            Ok(Outcome::Created{..})=>eprintln!("Forgejo issue task creation confirmed"),
+                            Ok(Outcome::Idle|Outcome::Busy)=>(),
+                            Ok(Outcome::Failed{error:IssueError::Forbidden,..})|Err(IssueError::Forbidden)=>{
+                                eprintln!("Forgejo issue consumer halted: authorization rejected");return;
+                            }
+                            Ok(Outcome::Failed{error,..})|Err(error)=>eprintln!("Forgejo issue dispatch deferred: {error:?}"),
                         }
                     }
                     for (job,subject) in config.owners.iter().zip(&owner_subjects) {

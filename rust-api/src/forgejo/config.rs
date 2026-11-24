@@ -50,7 +50,16 @@ pub(crate) struct AutoMerge {
     pub(crate) api_base: String,
     pub(crate) required: Vec<String>,
 }
+pub(crate) struct IssueRepository {
+    pub(crate) tenant: String,
+    pub(crate) workspace: String,
+    pub(crate) repository: String,
+    pub(crate) worker: String,
+    pub(crate) model: String,
+    pub(crate) clone_url: String,
+}
 pub struct Config {
+    pub(crate) issues: Vec<IssueRepository>,
     pub(crate) address: SocketAddr,
     pub(crate) forgejo_token: PathBuf,
     pub(crate) service_token: PathBuf,
@@ -78,6 +87,11 @@ impl Config {
     fn parse(source: &str) -> Result<Self, ()> {
         let Value::Object(mut root) = json::parse(source).map_err(|_| ())? else {
             return Err(());
+        };
+        let issue_rows = match root.remove("issue_repositories") {
+            None => Vec::new(),
+            Some(Value::Array(rows)) if rows.len() <= 128 => rows,
+            _ => return Err(()),
         };
         let task_jobs = crate::task_jobs::config::parse(root.remove("task_jobs"))?;
         let merge_rows = match root.remove("auto_merge") {
@@ -132,8 +146,25 @@ impl Config {
         let Some(Value::Array(rows)) = root.get("bindings") else {
             return Err(());
         };
-        if (rows.is_empty() && owner_rows.is_empty() && repository_rows.is_empty() && merge_rows.is_empty() && task_jobs.is_empty()) || rows.len()+owner_rows.len()+repository_rows.len()+merge_rows.len()+task_jobs.len() > 128 {
+        if (rows.is_empty() && issue_rows.is_empty() && owner_rows.is_empty() && repository_rows.is_empty() && merge_rows.is_empty() && task_jobs.is_empty()) || issue_rows.len()+rows.len()+owner_rows.len()+repository_rows.len()+merge_rows.len()+task_jobs.len() > 128 {
             return Err(());
+        }
+        let mut issues = Vec::new();
+        let mut issue_keys = std::collections::BTreeSet::new();
+        for row in issue_rows {
+            let Value::Object(row) = row else { return Err(()); };
+            fields(&row, &["tenant_id","workspace_id","repository","worker","model","clone_url"])?;
+            let tenant = string(&row,"tenant_id")?.to_owned();
+            let workspace = string(&row,"workspace_id")?.to_owned();
+            let repository = string(&row,"repository")?.to_owned();
+            let worker = string(&row,"worker")?.to_owned();
+            let model = string(&row,"model")?.to_owned();
+            let clone_url = string(&row,"clone_url")?.to_owned();
+            if [&tenant,&workspace,&worker,&model].iter().any(|s|s.len()>255)
+                || matches!(workspace.as_str(),"global"|"__pending__")
+                || !issue_keys.insert(repository.to_ascii_lowercase()) { return Err(()); }
+            super::issue_plan::Client::new(address,&repository,&clone_url,"validation-only").map_err(|_|())?;
+            issues.push(IssueRepository{tenant,workspace,repository,worker,model,clone_url});
         }
         let mut bindings = Vec::new();
         let mut local = std::collections::BTreeSet::new();
@@ -309,6 +340,7 @@ impl Config {
             merges.push(AutoMerge{tenant,workspace,repository,review_workspace,api_base,required});
         }
         Ok(Self {
+            issues,
             address,
             forgejo_token,
             service_token,
@@ -510,6 +542,31 @@ mod task_job_tests {
         let Value::Object(mut root)=json::parse(CONFIG).unwrap() else{panic!()};
         let Some(Value::Array(mut jobs))=root.remove("task_jobs") else{panic!()};
         jobs.push(jobs[0].clone());root.insert("task_jobs".into(),Value::Array(jobs));
+        assert!(Config::parse(&json::encode(&Value::Object(root))).is_err());
+    }
+}
+
+#[cfg(test)]
+mod issue_tests {
+    use super::*;
+    const SOURCE: &str = r#"{"address":"127.0.0.1:3000","forgejo_token_file":"/run/f","service_token_file":"/run/s","interval_seconds":1,"bindings":[],"issue_repositories":[{"tenant_id":"t","workspace_id":"w","repository":"owner/repo","worker":"agent","model":"provider:model","clone_url":"https://forgejo.example/owner/repo.git"}]}"#;
+    #[test]
+    fn issue_consumers_require_explicit_bounded_unique_routing() {
+        let config=Config::parse(SOURCE).unwrap();
+        assert_eq!(config.issues.len(),1);
+        assert_eq!(config.issues[0].clone_url,"https://forgejo.example/owner/repo.git");
+        assert!(config.bindings.is_empty());
+        for invalid in [
+            SOURCE.replace("https://forgejo.example/owner/repo.git","https://forgejo.example/other/repo.git"),
+            SOURCE.replace("https://forgejo.example","http://forgejo.example"),
+            SOURCE.replace("127.0.0.1","192.0.2.1"),
+            SOURCE.replace("\"workspace_id\":\"w\"","\"workspace_id\":\"global\""),
+            SOURCE.replace("\"worker\":\"agent\"","\"worker\":\"\""),
+        ] { assert!(Config::parse(&invalid).is_err()); }
+        let Value::Object(mut root)=json::parse(SOURCE).unwrap() else {panic!()};
+        let Some(Value::Array(mut rows))=root.remove("issue_repositories") else {panic!()};
+        rows.push(rows[0].clone());
+        root.insert("issue_repositories".into(),Value::Array(rows));
         assert!(Config::parse(&json::encode(&Value::Object(root))).is_err());
     }
 }

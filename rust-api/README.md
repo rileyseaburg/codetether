@@ -10451,8 +10451,8 @@ requirements. A changed gateway or configured clone URL is a conflict.
 Native task creation now requires this saved plan and checks its issue, PR,
 commit and gateway against the creation request. Missing plans or changed heads
 cannot create remote work. Workspace reassignment revokes access to saved plans
-and accepted task receipts. The continuous issue consumer and native workflow
-execution remain to be connected.
+and accepted task receipts. Native post-creation workflow execution remains
+to be connected.
 
 `forgejo::issue_prompt::build` constructs worker instructions deterministically
 from the saved plan and admitted request text. It retains issue requirements,
@@ -10497,8 +10497,8 @@ current authorization. The claims used for subject validation are the same
 verified snapshot used by OPA, avoiding a second authentication with a potentially
 different principal within one check.
 
-These entry points connect the durable stages to runtime authorization; the
-continuous issue consumer and native workflow execution are still pending.
+These entry points connect the durable stages to runtime authorization and the
+configured background consumer. Native workflow execution remains pending.
 
 `Runtime::dispatch_forgejo_issue` performs one recoverable handoff from an
 accepted issue receipt through saved planning and remote task creation. Callers
@@ -10508,7 +10508,7 @@ repository, and receipt key. Previously admitted requests reuse their saved
 payload, including their original prompt template and idempotency key. A lost or
 failed response leaves the request pending; a later call repeats the exact
 payload after rechecking authorization. Accepted replay is local and still
-reauthorizes. This is a single-attempt dispatcher, not yet a background scheduler.
+reauthorizes. The background consumer uses this single-attempt dispatcher.
 
 `Runtime::consume_forgejo_issue` processes at most one due receipt for a trusted
 integration binding. It excludes non-actionable receipts and successfully created
@@ -10518,5 +10518,38 @@ an attempt it persists an exponential retry delay (5 seconds initially, capped
 at 5 minutes), so a crash releases the lock without immediately retrying. The
 attempt result distinguishes idle, busy, created, and failed; failures do not
 silently discard the receipt. Database time determines eligibility. Migration
-151 adds the attempt counter, due time, and lookup index. This bounded consumer
-still needs wiring into the process's background scheduling/configuration.
+151 adds the attempt counter, due time, and lookup index. The Forgejo background
+worker calls this bounded consumer using the configuration below.
+
+Issue consumption is now wired into the runtime-owned Forgejo background worker.
+Add `issue_repositories` to the file named by
+`CODETETHER_FORGEJO_PUBLICATION_FILE`:
+
+```json
+{
+  "address": "127.0.0.1:3000",
+  "forgejo_token_file": "/run/secrets/forgejo-token",
+  "service_token_file": "/run/secrets/codetether-service-token",
+  "interval_seconds": 5,
+  "bindings": [],
+  "issue_repositories": [
+    {
+      "tenant_id": "your-tenant",
+      "workspace_id": "your-workspace",
+      "repository": "owner/repo",
+      "worker": "your-worker",
+      "model": "provider:model",
+      "clone_url": "https://forgejo.example/owner/repo.git"
+    }
+  ]
+}
+```
+
+The address is an operator-configured loopback Forgejo frontend or TLS gateway;
+the HTTPS clone URL must identify the same repository. Each configured repository
+gets one due-receipt attempt per worker cycle. Duplicate issue repository entries
+are rejected. The worker reloads token files between cycles, pins its initial
+service subject, reauthorizes every attempt, and stops if credentials are rejected
+or the subject changes. Transient dispatch failures retain durable backoff.
+Issue entries may share this worker with publication/review jobs. The public
+issue intake route and native post-creation workflow remain unfinished.

@@ -22141,11 +22141,11 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
         std::thread::sleep(Duration::from_millis(20));
     }
     let allowed=Arc::new(AtomicBool::new(true));
-    let runtime=Runtime {
+    let runtime=Arc::new(Runtime {
         authentication:Auth(allowed.clone()), database:config.clone(), opa, roles:Default::default(), loops:Default::default(),
         signup:None,tenant_billing:None,billing_portal:None,execution_publisher:Arc::new(|_: &codetether_api::execution::AgentTask|Err(())), mcp:None,
         workers:codetether_api::workers::ConnectedRegistry::new(3,8).unwrap(), routing:Default::default(),local_bearer:None,local_runtime:None,
-    };
+    });
     let credential=Request {method:"POST".into(),target:"/internal".into(),headers:vec![],trailers:vec![],body:vec![]};
     assert!(runtime.accept_forgejo_issue(&binding,&first,&credential).unwrap());
 
@@ -22192,8 +22192,29 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
     assert_eq!(runtime.consume_forgejo_issue(&binding,&target,&credential),Err(Error::Forbidden));
     allowed.store(true,Ordering::SeqCst);
     c.batch("UPDATE forgejo_issue_inbox SET next_dispatch_at=NOW()-interval '1 second'").unwrap();
-    let Outcome::Created{key:created_key,task}=runtime.consume_forgejo_issue(&binding,&target,&credential).unwrap() else {panic!("expected creation")};
-    assert_eq!(created_key,key);assert_eq!(task.id,42);
+    // Start the production worker against the pending durable receipt.
+    let dir=directory("issue-worker");
+    let forgejo_token=dir.join("forgejo-token");let service_token=dir.join("service-token");
+    fs::write(&forgejo_token,"synthetic").unwrap();fs::write(&service_token,"service-credential").unwrap();
+    let config_path=dir.join("publication.json");
+    fs::write(&config_path,format!(r#"{{"address":"{address}","forgejo_token_file":"{}","service_token_file":"{}","interval_seconds":1,"bindings":[],"issue_repositories":[{{"tenant_id":"issue-a","workspace_id":"issue-workspace","repository":"owner/repo","worker":"worker","model":"provider:model","clone_url":"https://forgejo.example/owner/repo.git"}}]}}"#,forgejo_token.display(),service_token.display())).unwrap();
+    let worker_config=codetether_api::forgejo::config::Config::load(&config_path).unwrap();
+    let mut worker=codetether_api::postgres::forgejo_worker::Worker::start(Arc::downgrade(&runtime),worker_config).unwrap();
+    let deadline=Instant::now()+Duration::from_secs(15);
+    loop {
+        if c.query("SELECT remote_task_id::text FROM forgejo_task_creation",&[]).unwrap().rows==vec![vec![Some("42".into())]] {break;}
+        assert!(!worker.is_finished(),"worker stopped before dispatch");
+        assert!(Instant::now()<deadline,"worker did not consume receipt");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    allowed.store(false,Ordering::SeqCst);
+    let deadline=Instant::now()+Duration::from_secs(5);
+    while !worker.is_finished() {
+        assert!(Instant::now()<deadline,"worker did not stop on revoked credential");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    worker.shutdown();fs::remove_dir_all(dir).unwrap();
+    allowed.store(true,Ordering::SeqCst);
     c.batch("UPDATE forgejo_issue_inbox SET next_dispatch_at=NOW()-interval '1 second'").unwrap();
     assert_eq!(runtime.consume_forgejo_issue(&binding,&target,&credential).unwrap(),Outcome::Idle);
     assert_eq!(c.query("SELECT dispatch_attempts::text FROM forgejo_issue_inbox",&[]).unwrap().rows,vec![vec![Some("2".into())]]);

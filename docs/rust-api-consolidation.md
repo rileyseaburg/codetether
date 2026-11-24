@@ -3513,3 +3513,21 @@ contention, persisted attempt counts, a deferred receipt skipped until due,
 The first run exposed the shared query helper's transaction requirement; the
 consumer now commits selection/backoff before dispatch. The corrected test and
 strict Clippy for all targets passed.
+
+### Start the native issue consumer with the application
+
+The existing Forgejo background worker now accepts `issue_repositories` in its
+operator configuration. Startup verifies the service identity for each tenant;
+cycles reload credential files and consume one due receipt per repository under
+the pinned subject. Authorization failure stops the worker; transient failures
+remain eligible after durable backoff. Configuration requires bounded, unique
+repository routing and a matching HTTPS clone URL with a loopback gateway.
+
+This completes process-loop wiring for native issue consumption. Public issue
+intake and the workflow after remote task creation are still pending.
+
+Validation: all seven Forgejo configuration tests passed. The PostgreSQL/OPA
+integration now starts the production `forgejo_worker::Worker` with an issue-only
+configuration, observes it recover a pending creation, and verifies that the
+thread exits after service credential revocation. Strict Clippy passed for all
+targets. No live Forgejo requests were used; the provider fixture is loopback.
