@@ -23368,8 +23368,21 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
     c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{resume_session_id}','\"other-session\"'::jsonb) WHERE id=$1",&[Some(&admitted.task)]).unwrap();
     assert_eq!(observe_remediation(&config,&binding,request.head(),|_|Ok(())),Err(Error::Conflict));
     c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{resume_session_id}','\"author-session\"'::jsonb) WHERE id=$1",&[Some(&admitted.task)]).unwrap();
-    if std::env::var_os("FORGEJO_REMEDIATION_CANCEL").is_some() {
-        journal::advance_remediation(&config,&binding,request.head(),Some(journal::Delivery{id:"cancel",expected_revision:1,event:&Event::Cancel}),|_|Ok(())).unwrap();
+    let timeout=std::env::var_os("FORGEJO_REMEDIATION_TIMEOUT").is_some();
+    if timeout || std::env::var_os("FORGEJO_REMEDIATION_CANCEL").is_some() {
+        if timeout {
+            use codetether_api::postgres::forgejo_workflow_timer::expire_remediation_stage;
+            assert!(!expire_remediation_stage(&config,&binding,request.head(),|_|Ok(())).unwrap().advanced);
+            c.query("UPDATE forgejo_workflow_events SET received_at=clock_timestamp()-interval '8 days' WHERE tenant_id='tenant' AND repository='owner/repo' AND delivery_key=$1 AND revision=1",&[Some(request.head())]).unwrap();
+            let mut calls=0;
+            assert_eq!(expire_remediation_stage(&config,&binding,request.head(),|_|{calls+=1;if calls==4 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
+            assert_eq!(journal::advance_remediation(&config,&binding,request.head(),None,|_|Ok(())).unwrap().revision,1);
+            let expired=expire_remediation_stage(&config,&binding,request.head(),|_|Ok(())).unwrap();assert!(expired.advanced);assert_eq!(expired.snapshot.revision,2);
+            assert!(matches!(expired.snapshot.state.phase(),Phase::Cancel{stage:Stage::Remediate,status:Status::Failed}));
+            assert!(!expire_remediation_stage(&config,&binding,request.head(),|_|Ok(())).unwrap().advanced);
+        } else {
+            journal::advance_remediation(&config,&binding,request.head(),Some(journal::Delivery{id:"cancel",expected_revision:1,event:&Event::Cancel}),|_|Ok(())).unwrap();
+        }
         c.query("UPDATE task_runs SET lease_owner='worker' WHERE id=$1",&[Some(&admitted.run)]).unwrap();
         assert!(!cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap().advanced);
         c.query("UPDATE task_runs SET lease_owner=NULL,status='running' WHERE id=$1",&[Some(&admitted.run)]).unwrap();
@@ -23381,12 +23394,13 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
         assert_eq!(cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|{checks+=1;if checks==4 {Err(Error::Forbidden)} else {Ok(())}}),Err(Error::Forbidden));
         assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some("pending".into())]]);
         let cancelled=cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap();assert!(cancelled.advanced);
-        assert!(matches!(cancelled.snapshot.state.phase(),Phase::Finalize{status:Status::Cancelled,..}));assert_eq!(cancelled.snapshot.revision,3);
+        assert!(matches!(cancelled.snapshot.state.phase(),Phase::Finalize{status,..} if *status==if timeout {Status::Failed} else {Status::Cancelled}));assert_eq!(cancelled.snapshot.revision,3);
         assert_eq!(c.query("SELECT t.status,r.status FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some("cancelled".into()),Some("cancelled".into())]]);
         assert!(!cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap().advanced);
         return;
     }
-    let failed=std::env::var_os("FORGEJO_REMEDIATION_FAILED").is_some();
+    let retry_timer=std::env::var_os("FORGEJO_REMEDIATION_RETRY_TIMER").is_some();
+    let failed=retry_timer || std::env::var_os("FORGEJO_REMEDIATION_FAILED").is_some();
     let terminal=if failed {"failed"} else {"completed"};
     c.query("UPDATE tasks SET status=$2,result='worker result' WHERE id=$1",&[Some(&admitted.task),Some(terminal)]).unwrap();
     assert_eq!(observe_remediation(&config,&binding,request.head(),|_|Ok(())),Err(Error::Conflict));
@@ -23402,4 +23416,18 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
     assert!(matches!(observed.snapshot.state.phase(),Phase::Finalize{status,..} if *status==if failed {Status::Failed} else {Status::Completed}));
     assert!(!observe_remediation(&config,&binding,request.head(),|_|Ok(())).unwrap().advanced);
     assert_eq!(c.query("SELECT to_jsonb(t)::text,to_jsonb(r)::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows,before);
+    if retry_timer {
+        use codetether_api::postgres::forgejo_workflow_timer::expire_remediation_retry;
+        assert!(!expire_remediation_retry(&config,&binding,request.head(),|_|Ok(())).unwrap().advanced);
+        // Simulate the finalizer's confirmed delivery event to isolate the timer.
+        let finalized=journal::advance_remediation(&config,&binding,request.head(),Some(journal::Delivery{id:"finalized",expected_revision:2,event:&Event::Finalized}),|_|Ok(())).unwrap();
+        assert_eq!(finalized.state.phase(),&Phase::AwaitRetry);
+        assert!(!expire_remediation_retry(&config,&binding,request.head(),|_|Ok(())).unwrap().advanced);
+        c.query("UPDATE forgejo_workflow_events SET received_at=clock_timestamp()-interval '8 days' WHERE tenant_id='tenant' AND repository='owner/repo' AND delivery_key=$1 AND revision=3",&[Some(request.head())]).unwrap();
+        let mut calls=0;
+        assert_eq!(expire_remediation_retry(&config,&binding,request.head(),|_|{calls+=1;if calls==4 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
+        assert_eq!(journal::advance_remediation(&config,&binding,request.head(),None,|_|Ok(())).unwrap().revision,3);
+        let expired=expire_remediation_retry(&config,&binding,request.head(),|_|Ok(())).unwrap();assert!(expired.advanced);assert_eq!(expired.snapshot.state.phase(),&Phase::Done);assert_eq!(expired.snapshot.revision,4);
+        assert!(!expire_remediation_retry(&config,&binding,request.head(),|_|Ok(())).unwrap().advanced);
+    }
 }

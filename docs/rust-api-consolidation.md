@@ -4739,3 +4739,27 @@ an extra active run, authorization rollback, idempotent observation, preserved
 terminal records, and refusal to cancel leased or running work. The existing
 issue workflow integration also passed after the shared-observer changes.
 Strict Clippy passed for all targets.
+
+### Shared durable remediation deadlines
+
+The existing issue workflow timer now also handles remediation through the
+same implementation. Stage expiry is measured from the current task's saved
+Dispatched event; retry expiry is measured from the latest Finalized event.
+Both retain the seven-day interval and use PostgreSQL's clock, so process
+restarts and polling do not reset deadlines. Expired stages request
+cancellation, preserving the requirement for unclaimed or terminal work before
+cancellation can complete. Retry expiry ends an already-finalized failed or
+cancelled attempt's retry window.
+
+Runtime timer entry points pin the service identity and repeat workspace
+authorization before the event commits. Remediation scheduler and finalization
+publication are still unfinished. The retry timer test explicitly simulates
+the finalizer's confirmed-delivery event; it does not claim publication has
+been implemented.
+
+Validation: remediation stage-timeout and retry-window PostgreSQL modes passed,
+including early polling, expiry, authorization rollback and replay. The stage
+test also confirms that timeout leaves leased/running work awaiting cancellation
+and only cancels it once unclaimed. Existing issue stage-timeout and queued-cancel/
+retry-expiry regression modes passed after consolidating the timer implementation.
+Strict Clippy passed for all targets.

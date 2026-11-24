@@ -10734,4 +10734,5 @@ outcomes retain the same retry intent. Native admission now queues an author-ses
 build run and records its dispatch in the shared workflow journal atomically.
 Observation now verifies the admitted task/run and saved session claims before
 advancing to finalization; cancellation can stop an unclaimed queued run.
-Finalization delivery, timers, scheduler integration and HTTP routing remain unfinished.
+Stage and retry deadlines use committed journal timestamps and the database clock.
+Finalization delivery, scheduler integration and HTTP routing remain unfinished.

@@ -256,6 +256,36 @@ impl<A: Authenticate> Runtime<A> {
         )
     }
 
+    pub fn expire_forgejo_remediation_stage(
+        &self,
+        binding: &Binding<'_>,
+        head: &str,
+        credential: &Request,
+    ) -> Result<super::forgejo_prepare_observation::Observed, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_workflow_timer::expire_remediation_stage(
+            &self.database,
+            binding,
+            head,
+            |row| self.authorize_issue_workspace(binding, credential, &subject, row),
+        )
+    }
+
+    pub fn expire_forgejo_remediation_retry(
+        &self,
+        binding: &Binding<'_>,
+        head: &str,
+        credential: &Request,
+    ) -> Result<super::forgejo_prepare_observation::Observed, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_workflow_timer::expire_remediation_retry(
+            &self.database,
+            binding,
+            head,
+            |row| self.authorize_issue_workspace(binding, credential, &subject, row),
+        )
+    }
+
     /// Observe the admitted author-session task and its exact execution run.
     pub fn observe_forgejo_remediation(
         &self,
