@@ -60,18 +60,20 @@ pub(super) fn checked(
     if !task.is_empty() {
         let link = one(
             c,
-            "SELECT to_jsonb(l) FROM forgejo_workflow_owner_reviews l WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND parent_task_id=$4 AND owner_task_id=$5",
+            "SELECT to_jsonb(l) FROM forgejo_workflow_owner_reviews l WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND parent_task_id=$4 AND (owner_task_id=$5 OR owner_task_id=$6)",
             &[
                 Some(b.tenant),
                 Some(b.repository),
                 Some(key),
                 Some(snapshot.state.parent_task()),
                 Some(task),
+                Some(snapshot.state.review_task()),
             ],
         )?;
         let validation_task = if let Some(link) = link {
+            let owner_id = text(&link, "owner_task_id")?.ok_or(Error::Conflict)?;
             let owner_workspace = text(&link, "owner_workspace_id")?.ok_or(Error::Conflict)?;
-            let owner=one(c,"SELECT to_jsonb(t) FROM tasks t WHERE id=$1 AND tenant_id=$2 AND workspace_id=$3 FOR SHARE",&[Some(task),Some(b.tenant),Some(owner_workspace)])?.ok_or(Error::Forbidden)?;
+            let owner=one(c,"SELECT to_jsonb(t) FROM tasks t WHERE id=$1 AND tenant_id=$2 AND workspace_id=$3 FOR SHARE",&[Some(owner_id),Some(b.tenant),Some(owner_workspace)])?.ok_or(Error::Forbidden)?;
             let Some(Value::Object(meta)) = owner.get("metadata") else {
                 return Err(Error::Conflict);
             };
@@ -81,7 +83,7 @@ pub(super) fn checked(
             let (id, workflow) =
                 crate::forgejo::owner_identity::identities(b.repository, pr.number, &pr.head_sha)
                     .map_err(|_| Error::Conflict)?;
-            if task != id
+            if owner_id != id
                 || text(&owner, "agent_type")? != Some("review_aggregate")
                 || text(meta, "source")? != Some("forgejo-review-owner")
                 || meta.get("review_owner") != Some(&Value::Bool(true))
@@ -91,6 +93,9 @@ pub(super) fn checked(
                 || text(meta, "review_workflow_id")? != Some(&workflow)
             {
                 return Err(Error::Conflict);
+            }
+            if task != owner_id {
+                check_recovery(c, b, key, &snapshot, &link, &pr, remote)?;
             }
             // The owner is shared and may have progressed to another review
             // attempt. Finalize this workflow from its recorded association and
@@ -232,4 +237,77 @@ pub fn deliver(
     c.query("UPDATE forgejo_finalization_status SET confirmed_at=NOW() WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND attempt=$4::bigint",&args).map_err(|_|Error::OutcomeUnknown)?;
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(true)
+}
+
+// Finalization uses the attachment and source provenance, not metadata invented
+// on a shared recovery task. It must not mutate that task to make it look local.
+fn check_recovery(
+    c: &mut Session,
+    b: &Binding<'_>,
+    key: &str,
+    snapshot: &journal::Snapshot,
+    link: &Object,
+    pr: &crate::forgejo::pull_request::PullRequest,
+    remote: u64,
+) -> Result<(), Error> {
+    let task_id = snapshot.state.active_task();
+    let owner = text(link, "owner_task_id")?.ok_or(Error::Conflict)?;
+    let attempt = match link.get("owner_attempt") {
+        Some(Value::Number(n)) => n
+            .as_str()
+            .parse::<u64>()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or(Error::Conflict)?,
+        _ => return Err(Error::Conflict),
+    };
+    let work_key = format!("forgejo-review-recovery:{owner}:{attempt}");
+    let admission=one(c,"SELECT to_jsonb(a) FROM forgejo_review_admissions a WHERE tenant_id=$1 AND work_key=$2 AND parent_task_id=$3 AND task_id=$4 FOR SHARE",&[Some(b.tenant),Some(&work_key),Some(owner),Some(task_id)])?.ok_or(Error::Conflict)?;
+    let task=one(c,"SELECT to_jsonb(t) FROM tasks t JOIN task_runs r ON r.id=$3 AND r.task_id=t.id AND r.tenant_id=t.tenant_id WHERE t.id=$1 AND t.tenant_id=$2 FOR SHARE OF t,r",&[Some(task_id),Some(b.tenant),text(&admission,"run_id")?])?.ok_or(Error::Conflict)?;
+    let Some(Value::Object(meta)) = task.get("metadata") else {
+        return Err(Error::Conflict);
+    };
+    let Some(Value::Object(request)) = admission.get("request") else {
+        return Err(Error::Conflict);
+    };
+    let Some(Value::Object(saved_meta)) = request.get("metadata") else {
+        return Err(Error::Conflict);
+    };
+    if text(&task, "workspace_id")? != Some(b.workspace)
+        || text(&task, "agent_type")? != Some("build")
+        || text(meta, "source")? != Some("forgejo-webhook")
+        || text(meta, "workflow_stage")? != Some("review_recovery")
+        || text(meta, "repo")? != Some(b.repository)
+        || text(meta, "review_owner_id")? != Some(owner)
+        || meta.get("recovery_review_attempt") != Some(&attempt.into())
+        || meta.get("recovery_native_request") != Some(&remote.into())
+        || meta.get("pr_number") != Some(&pr.number.into())
+        || text(meta, "pr_head_sha")? != Some(&pr.head_sha)
+        || text(meta, "branch_name")? != Some(&pr.branch)
+        || saved_meta.iter().any(|(k, v)| meta.get(k) != Some(v))
+    {
+        return Err(Error::Conflict);
+    }
+    for (saved, live) in [
+        ("workspace", "workspace_id"),
+        ("prompt", "prompt"),
+        ("title", "title"),
+        ("model", "model"),
+    ] {
+        if request.get(saved) != task.get(live) {
+            return Err(Error::Conflict);
+        }
+    }
+    let event_id = format!(
+        "owner-fix:{}:{}",
+        snapshot.state.attempt(),
+        snapshot.state.fix_round()
+    );
+    let dispatched=one(c,"SELECT jsonb_build_object('event',payload) FROM forgejo_workflow_events WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND event_id=$4",&[Some(b.tenant),Some(b.repository),Some(key),Some(&event_id)])?.ok_or(Error::Conflict)?;
+    if dispatched.get("event")
+        != Some(&crate::forgejo::workflow::Event::Dispatched(task_id.into()).to_value())
+    {
+        return Err(Error::Conflict);
+    }
+    Ok(())
 }

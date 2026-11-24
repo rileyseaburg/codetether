@@ -10680,8 +10680,8 @@ if admission routing later changes. Approved reviews can reach final status and
 completion-comment delivery through this scheduler.
 
 Cancellation supports unclaimed chunks and already-finished owners whose child
-runs are all terminal. It does not claim to terminate a running worker. Owner
-fix/recovery dispatch and active-worker cancellation remain migration gaps.
+runs are all terminal. It does not claim to terminate a running worker.
+Recovery-task and active-worker cancellation remain migration gaps.
 
 Confirmed native review targets also populate `forgejo_published_pr` (number
 and URL) on their completed code/fix source task. This makes the writer visible
@@ -10693,11 +10693,15 @@ Shared-owner fix dispatch now attaches to the recovery task recorded by the
 independent recovery worker for that exact owner attempt. It waits if no task
 has been admitted and rejects a different native request, PR/head, tenant or
 writer workspace. Attachment adds a workflow event without modifying the
-recovery task. Recovery completion, subsequent review attachment and recovery
-cancellation are still pending integration into this workflow scheduler.
+recovery task.
 
 Attached recovery completion is now observed by the scheduler. A task marked
 completed needs a matching terminal run and durable recovery receipt before
 advancing. Verified new-head/validation outcomes proceed to review dispatch;
-no-progress outcomes fail the fix stage. The subsequent review attachment,
-terminal publication and cancellation of recovery tasks remain incomplete.
+no-progress outcomes fail the fix stage. Subsequent review attachment and
+cancellation of recovery tasks remain incomplete.
+
+Terminal publication now supports attached recovery tasks as well. It validates
+the recorded attachment and original writer provenance, publishes the recovery
+task ID, and preserves the shared tasks. A failed workflow enters its retry
+window after both status and completion-comment delivery are confirmed.

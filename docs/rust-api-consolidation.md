@@ -4397,3 +4397,24 @@ the native recovery recorder. They also cover waiting for a receipt, task/run
 status mismatch, altered outcome metadata, late authorization rollback and
 idempotent observation. The direct-fix regression passed. Strict Clippy passed
 for all targets.
+
+### Finalize a workflow whose active task is shared recovery
+
+Terminal status and completion-comment delivery now recognize the workflow's
+attached recovery task. They verify the saved owner association, canonical
+owner, admission/task/run binding, original native request, PR/head and writer
+workspace, plus the workflow's recorded recovery-dispatch event. Native
+workflow provenance is checked on the original code/fix parent rather than
+requiring workflow-specific metadata on the shared recovery task.
+
+The external terminal status still identifies the recovery task. Neither the
+recovery task nor its shared owner is changed, and a newer owner attempt does
+not invalidate this workflow's recorded recovery. The existing durable status
+and comment receipts continue to gate the Finalized event.
+
+Validation: the PostgreSQL no-progress recovery case published failed status
+with the recovery task ID, delivered its completion comment, and entered
+AwaitRetry. It rejected changed workspace/native-request bindings and preserved
+all task records despite a newer owner attempt. Existing approved-owner and
+direct triage finalization regressions passed, including their delivery/replay
+checks. Strict Clippy passed for all targets.
