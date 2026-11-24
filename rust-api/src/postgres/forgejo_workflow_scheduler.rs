@@ -230,12 +230,23 @@ pub fn tick_with_owners(
                     }
                 }
                 Phase::Wait(Stage::Fix) => {
-                    let result = super::forgejo_prepare_observation::observe_fix(
-                        config,
-                        b,
-                        key,
-                        &mut authorize,
-                    )?;
+                    let result = if attached_owner(config, b, key, &current)? {
+                        super::forgejo_workflow_recovery_attach::observe(
+                            config,
+                            b,
+                            key,
+                            target,
+                            &mut authorize,
+                            &mut authorize_owner,
+                        )?
+                    } else {
+                        super::forgejo_prepare_observation::observe_fix(
+                            config,
+                            b,
+                            key,
+                            &mut authorize,
+                        )?
+                    };
                     report.advanced += u64::from(result.advanced);
                     if !result.advanced {
                         let expired = super::forgejo_workflow_timer::expire_stage(
@@ -410,7 +421,11 @@ fn attached_owner(
             Some(b.repository),
             Some(key),
             Some(snapshot.state.parent_task()),
-            Some(snapshot.state.active_task()),
+            Some(if snapshot.state.phase() == &Phase::Wait(Stage::Fix) {
+                snapshot.state.review_task()
+            } else {
+                snapshot.state.active_task()
+            }),
         ],
     )?;
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::Unavailable)?;

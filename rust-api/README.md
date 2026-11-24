@@ -10695,3 +10695,9 @@ has been admitted and rejects a different native request, PR/head, tenant or
 writer workspace. Attachment adds a workflow event without modifying the
 recovery task. Recovery completion, subsequent review attachment and recovery
 cancellation are still pending integration into this workflow scheduler.
+
+Attached recovery completion is now observed by the scheduler. A task marked
+completed needs a matching terminal run and durable recovery receipt before
+advancing. Verified new-head/validation outcomes proceed to review dispatch;
+no-progress outcomes fail the fix stage. The subsequent review attachment,
+terminal publication and cancellation of recovery tasks remain incomplete.

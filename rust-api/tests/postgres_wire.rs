@@ -22556,6 +22556,31 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
             assert!(!replay.advanced);assert_eq!(replay.snapshot.revision,9);assert_eq!(replay.snapshot.state.active_task(),"workflow-recovery");
             assert_eq!(replay.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Wait(codetether_api::forgejo::workflow::Stage::Fix));
             assert_eq!(c.query("SELECT id,metadata::text,status FROM tasks ORDER BY id",&[]).unwrap().rows,before);
+            let waiting=tick_owner().unwrap();assert_eq!(waiting.advanced,0);assert!(waiting.deferred.is_empty());
+            c.query("UPDATE tasks SET status='completed' WHERE id='workflow-recovery'",&[]).unwrap();
+            assert!(matches!(recovery_attach::observe(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
+            c.query("UPDATE task_runs SET status='completed' WHERE id='workflow-recovery-run'",&[]).unwrap();
+            assert!(!recovery_attach::observe(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap().advanced);
+            c.query("UPDATE tasks SET completed_at=NOW(),metadata=metadata||jsonb_build_object('recovery_task_id','workflow-recovery') WHERE id=$1",&[Some(&owner.task_id)]).unwrap();
+            use codetether_api::forgejo::recovery_progress::Progress;
+            let no_progress=std::env::var_os("FORGEJO_RECOVERY_NO_PROGRESS").is_some();
+            let validation=std::env::var_os("FORGEJO_RECOVERY_VALIDATION").is_some();
+            let progress=if no_progress {Progress::Unverified{reason:"no_progress"}} else if validation {Progress::Validation{head:selected.head_sha.clone()}} else {
+                let mut next=selected.clone();next.head_sha="c".repeat(40);
+                owner_create::ensure(&config,&owner_create::Input{tenant:binding.tenant,workspace:owner_workspace,repository:binding.repository,pr:&next},|_,_|Ok(())).unwrap();
+                Progress::NewHead{head:next.head_sha}
+            };
+            codetether_api::postgres::forgejo_recovery_outcome::record(&config,&Scope{tenant:binding.tenant,owner:&owner.task_id,repository:binding.repository,number:selected.number,head:&selected.head_sha},"workflow-recovery",1,&progress,|_|Ok(())).unwrap();
+            c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{recovery_reconciled}','false') WHERE id='workflow-recovery'",&[]).unwrap();
+            assert!(matches!(recovery_attach::observe(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
+            c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{recovery_reconciled}','true') WHERE id='workflow-recovery'",&[]).unwrap();
+            let mut checks=0;
+            assert!(matches!(recovery_attach::observe(&config,&binding,&key,&target,|_|Ok(()),|_|{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+            assert_eq!(c.query("SELECT revision::text FROM forgejo_workflow_journal",&[]).unwrap().rows,vec![vec![Some("9".into())]]);
+            let report=tick_owner().unwrap();assert_eq!(report.advanced,1);assert!(report.deferred.is_empty(),"{:?}",report.deferred);
+            let observed=recovery_attach::observe(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap();assert!(!observed.advanced);assert_eq!(observed.snapshot.revision,10);
+            if no_progress {assert!(matches!(observed.snapshot.state.phase(),codetether_api::forgejo::workflow::Phase::Finalize{status:codetether_api::forgejo::workflow::Status::Failed,..}));}
+            else {assert_eq!(observed.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Dispatch(codetether_api::forgejo::workflow::Stage::Review));assert_eq!(observed.snapshot.state.parent_task(),"workflow-recovery");}
         }
         if !needs_recovery {
             use codetether_api::postgres::forgejo_finalization_status as final_status;

@@ -1,7 +1,7 @@
 //! Attach fix dispatch to the independently admitted shared-owner recovery.
 use super::{
     Transaction,
-    execution_claim::{Error, command, one, text},
+    execution_claim::{Error, command, one, rows, text},
     forgejo_issue_inbox::Binding,
     forgejo_issue_plans::Target,
     forgejo_prepare_observation::Observed,
@@ -12,7 +12,7 @@ use crate::{
     forgejo::{
         owner_identity::identities,
         pull_request::PullRequest,
-        workflow::{Event, Phase, Stage, Verdict},
+        workflow::{Event, Phase, Stage, Status, Verdict},
     },
     json::{Object, Value},
 };
@@ -25,9 +25,55 @@ pub fn attach(
     mut authorize: impl FnMut(&Object) -> Result<(), Error>,
     mut authorize_owner: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<Observed, Error> {
+    step(
+        config,
+        b,
+        key,
+        target,
+        false,
+        &mut authorize,
+        &mut authorize_owner,
+    )
+}
+
+pub fn observe(
+    config: &Config,
+    b: &Binding<'_>,
+    key: &str,
+    target: &Target<'_>,
+    mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+    mut authorize_owner: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Observed, Error> {
+    step(
+        config,
+        b,
+        key,
+        target,
+        true,
+        &mut authorize,
+        &mut authorize_owner,
+    )
+}
+
+fn step(
+    config: &Config,
+    b: &Binding<'_>,
+    key: &str,
+    target: &Target<'_>,
+    observing: bool,
+    mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+    mut authorize_owner: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Observed, Error> {
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
     let mut snapshot = journal::advance_on(&mut c, b, key, None, &mut authorize)?;
+    if observing && snapshot.state.phase() != &Phase::Wait(Stage::Fix) {
+        command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+        return Ok(Observed {
+            snapshot,
+            advanced: false,
+        });
+    }
     let fresh = snapshot.state.phase() == &Phase::Dispatch(Stage::Fix);
     if !fresh
         && !matches!(
@@ -159,6 +205,33 @@ pub fn attach(
     {
         return Err(Error::Conflict);
     }
+    if observing {
+        if snapshot.state.active_task() != task_id {
+            return Err(Error::Conflict);
+        }
+        let event = terminal(&mut c, b, &task, &admission, owner_id, attempt, &pr)?;
+        let advanced = event.is_some();
+        if let Some(event) = event {
+            snapshot = journal::advance_on(
+                &mut c,
+                b,
+                key,
+                Some(Delivery {
+                    id: &format!(
+                        "owner-fix-terminal:{}:{}",
+                        snapshot.state.attempt(),
+                        snapshot.state.fix_round()
+                    ),
+                    expected_revision: snapshot.revision,
+                    event: &event,
+                }),
+                &mut authorize,
+            )?;
+        }
+        authorize_owner(&workspace)?;
+        command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+        return Ok(Observed { snapshot, advanced });
+    }
     if fresh {
         snapshot = journal::advance_on(
             &mut c,
@@ -190,4 +263,82 @@ fn object<'a>(row: &'a Object, key: &str) -> Result<&'a Object, Error> {
         Some(Value::Object(o)) => Ok(o),
         _ => Err(Error::Conflict),
     }
+}
+
+fn terminal(
+    c: &mut super::Session,
+    b: &Binding<'_>,
+    task: &Object,
+    admission: &Object,
+    owner: &str,
+    attempt: u64,
+    pr: &PullRequest,
+) -> Result<Option<Event>, Error> {
+    let status = match text(task, "status")? {
+        Some("completed") => Status::Completed,
+        Some("failed") => Status::Failed,
+        Some("cancelled") => Status::Cancelled,
+        _ => return Ok(None),
+    };
+    let id = text(task, "id")?.ok_or(Error::Conflict)?;
+    let runs = rows(
+        c,
+        "SELECT to_jsonb(r) FROM task_runs r WHERE task_id=$1 AND (id=$2 OR status IN ('queued','running','needs_input')) ORDER BY id LIMIT 3 FOR SHARE",
+        &[Some(id), text(admission, "run_id")?],
+    )?;
+    if runs.len() != 1
+        || runs[0].get("id") != admission.get("run_id")
+        || text(&runs[0], "tenant_id")? != Some(b.tenant)
+        || runs[0].get("status") != task.get("status")
+    {
+        return Err(Error::Conflict);
+    }
+    let Some(receipt) = one(
+        c,
+        "SELECT to_jsonb(o) FROM forgejo_recovery_outcomes o WHERE tenant_id=$1 AND task_id=$2 FOR SHARE",
+        &[Some(b.tenant), Some(id)],
+    )?
+    else {
+        return Ok(None);
+    };
+    let outcome = object(&receipt, "outcome")?;
+    let meta = object(task, "metadata")?;
+    if text(&receipt, "owner_task_id")? != Some(owner)
+        || receipt.get("attempt") != Some(&attempt.into())
+        || text(outcome, "recovery_task_id")? != Some(id)
+        || outcome.get("recovery_reconciled") != Some(&Value::Bool(true))
+        || outcome.iter().any(|(k, v)| meta.get(k) != Some(v))
+    {
+        return Err(Error::Conflict);
+    }
+    match text(outcome, "recovery_state")? {
+        Some("new_head_review") if status == Status::Completed => {
+            let head = text(outcome, "recovery_head")?.ok_or(Error::Conflict)?;
+            let (next, _) =
+                identities(b.repository, pr.number, head).map_err(|_| Error::Conflict)?;
+            if head.eq_ignore_ascii_case(&pr.head_sha)
+                || text(outcome, "recovery_next_owner")? != Some(&next)
+            {
+                return Err(Error::Conflict);
+            }
+        }
+        Some("validation_review") if status == Status::Completed => (),
+        Some("needs_input") => {
+            if status == Status::Completed {
+                return Ok(Some(Event::Terminal {
+                    task: id.into(),
+                    status: Status::Failed,
+                    verdict: Verdict::Unknown,
+                    review_owner: false,
+                }));
+            }
+        }
+        _ => return Err(Error::Conflict),
+    }
+    Ok(Some(Event::Terminal {
+        task: id.into(),
+        status,
+        verdict: Verdict::Unknown,
+        review_owner: false,
+    }))
 }

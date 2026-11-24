@@ -4375,3 +4375,25 @@ wrong writer workspace, wrong run tenant, mismatched native request, late
 authorization rollback, successful scheduler attachment and replay without
 changing task records. The direct-review fix-cycle regression also passed.
 Strict Clippy passed for all targets.
+
+### Observe shared-owner recovery completion
+
+The native scheduler now observes attached recovery tasks during the fix wait
+stage. It reuses the attachment checks for owner attempt, source request,
+workspace and admission payload, then requires matching terminal task/run
+states and a reconciled recovery outcome. Active or ambiguously active runs
+prevent advancement. A completed task without a receipt remains waiting.
+
+A verified new-head or validation outcome completes the fix stage. A completed
+task with a needs-input/no-progress outcome fails the workflow fix stage;
+failed and cancelled tasks retain their terminal status. Outcome metadata must
+match its durable receipt. The workflow event and final authorization check
+share one transaction. This does not yet connect the subsequent review or
+terminal publication for recovery tasks.
+
+Validation: PostgreSQL scheduler cases passed for verified new-head progress,
+validation-only progress and no-progress failure, using receipts produced by
+the native recovery recorder. They also cover waiting for a receipt, task/run
+status mismatch, altered outcome metadata, late authorization rollback and
+idempotent observation. The direct-fix regression passed. Strict Clippy passed
+for all targets.
