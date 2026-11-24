@@ -5428,3 +5428,21 @@ issue isolation, empty or absent ledgers, and lock release after rejection.
 The changed Python files pass Ruff. This is a prerequisite, not completed live
 adoption: legacy status publication and finalization still have writes outside
 this stage-admission lock and must be fenced before transferring active tasks.
+
+### Keep legacy publication inside issue ownership
+
+Legacy direct-stage and fix activities now retain their existing issue lock
+through checkpoint reads, status updates and progress publication. Review
+progress reacquires ownership before publication. Finalization requires a
+configured provider and positive issue number, acquires the same ownership
+context, and holds it through both terminal status and comment operations.
+The native transfer ledger therefore fences these writes, including late
+finalizers, before any provider side effect.
+
+Validation: 53 selected Python tests pass, including a real PostgreSQL test that
+asserts the issue lock remains held during status, comment reads and comment
+writes, and verifies that transferred receipts prevent both direct-stage and
+finalizer effects. Replay/idempotency and finalizer message regressions pass.
+The new database test passes Ruff; the legacy activity/integration files retain
+pre-existing lint findings. Formal review publication and cancellation callbacks
+still require a separate ownership audit before active-work adoption is safe.

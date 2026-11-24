@@ -266,8 +266,21 @@ async def test_stage_progress_comment_is_visible_and_idempotent(monkeypatch):
     assert len(comments) == 1
 
 
+@pytest.fixture
+def finalization_ownership(monkeypatch):
+    """Isolate storage here; PostgreSQL tests cover the ownership fence."""
+
+    @asynccontextmanager
+    async def owned(*args, **kwargs):
+        yield
+
+    monkeypatch.setattr('a2a_server.forgejo_inbox.execution_ownership', owned)
+
+
 @pytest.mark.asyncio
-async def test_finalize_handles_non_list_comment_response(monkeypatch):
+async def test_finalize_handles_non_list_comment_response(
+    monkeypatch, finalization_ownership
+):
     updates = []
     comments = []
 
@@ -315,10 +328,10 @@ async def _async_value(value):
     return value
 
 
-
-
 @pytest.mark.asyncio
-async def test_finalize_failed_comment_explains_why(monkeypatch):
+async def test_finalize_failed_comment_explains_why(
+    monkeypatch, finalization_ownership
+):
     """Regression: riley/spotlessbinco#5847 only said 'status failed'."""
     comments = []
 

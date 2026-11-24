@@ -464,3 +464,133 @@ async def test_rust_transfer_fences_every_legacy_attempt_for_only_its_issue(db):
     # Refusal still releases the session lock for a native owner.
     async with inbox.locked_delivery(identity) as successor:
         assert successor is not None
+
+
+async def test_legacy_finalizer_holds_ownership_and_cannot_publish_after_transfer(
+    db, monkeypatch
+):
+    from temporalio.exceptions import ApplicationError
+
+    from a2a_server import forgejo_webhooks as hooks
+    from a2a_server.temporal import activities
+
+    identity = (await seed_receipt('issues', CONTEXT, BASE))['delivery_id']
+    await effects.bind_native(identity, 42)
+    monkeypatch.setenv('FORGEJO_API_URL', BASE)
+    calls = []
+
+    async def update(**kwargs):
+        async with inbox.locked_delivery(identity) as contender:
+            assert contender is None
+        calls.append('status')
+
+    async def comments(*args):
+        async with inbox.locked_delivery(identity) as contender:
+            assert contender is None
+        calls.append('read-comments')
+        return []
+
+    async def comment(*args):
+        async with inbox.locked_delivery(identity) as contender:
+            assert contender is None
+        calls.append('comment')
+
+    monkeypatch.setattr('a2a_server.forgejo_agent_client.update_task', update)
+    monkeypatch.setattr(hooks, 'forgejo_json', comments)
+    monkeypatch.setattr(hooks, '_comment', comment)
+    payload = {
+        'repository': 'owner/repo',
+        'forgejo_task_id': 42,
+        'issue_number': 5863,
+        'status': 'completed',
+    }
+    await activities.finalize_workflow(payload)
+    assert calls == ['status', 'read-comments', 'comment']
+    calls.clear()
+    request = mock_checkpointed_stage(monkeypatch)
+    await activities.dispatch_stage(request)
+    assert calls == ['status', 'read-comments', 'comment']
+    calls.clear()
+    async with db.acquire() as conn:
+        await conn.execute(
+            'CREATE TABLE forgejo_legacy_transfers '
+            '(delivery_id TEXT PRIMARY KEY REFERENCES forgejo_webhook_inbox)'
+        )
+        await conn.execute(
+            'INSERT INTO forgejo_legacy_transfers VALUES ($1)', identity
+        )
+    with pytest.raises(ApplicationError) as refused:
+        await activities.finalize_workflow(payload)
+    assert refused.value.type == 'forgejo_finalize_workflow_failed'
+    assert calls == []
+    with pytest.raises(ApplicationError):
+        await activities.dispatch_stage(request)
+    assert calls == []
+    async with inbox.locked_delivery(identity) as successor:
+        assert successor is not None
+    for missing in ('issue_number',):
+        incomplete = {k: v for k, v in payload.items() if k != missing}
+        with pytest.raises(ApplicationError):
+            await activities.finalize_workflow(incomplete)
+    monkeypatch.delenv('FORGEJO_API_URL')
+    with pytest.raises(ApplicationError):
+        await activities.finalize_workflow(payload)
+    assert calls == []
+
+
+def mock_checkpointed_stage(monkeypatch):
+    from a2a_server.temporal import activities
+    from a2a_server.temporal.models import (
+        ForgejoAgentWorkflowInput,
+        ForgejoStageRequest,
+    )
+
+    request = ForgejoStageRequest(
+        workflow=ForgejoAgentWorkflowInput(
+            forgejo_task_id=42,
+            repository='owner/repo',
+            issue_number=5863,
+            pull_request_number=0,
+            workspace_id='workspace',
+            branch='main',
+            head_sha='',
+            operation='fix',
+        ),
+        workflow_id='workflow',
+        stage='prepare',
+    )
+    monkeypatch.setattr(
+        activities,
+        '_forgejo_context',
+        AsyncMock(
+            return_value=(
+                {},
+                'main',
+                '',
+                0,
+                'https://forge.example/owner/repo.git',
+                'main',
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        'a2a_server.github_app.routing.resolve_task_target',
+        AsyncMock(return_value={}),
+    )
+    monkeypatch.setattr(
+        activities, '_reuse_legacy_stage', AsyncMock(return_value='existing')
+    )
+    monkeypatch.setattr(
+        activities,
+        '_codetether_task',
+        AsyncMock(
+            return_value={
+                'metadata': {
+                    'branch_name': 'main',
+                    'pr_head_sha': '',
+                    'pr_number': 0,
+                },
+            }
+        ),
+    )
+    return request

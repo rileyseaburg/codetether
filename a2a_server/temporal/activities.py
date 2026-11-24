@@ -487,36 +487,36 @@ async def dispatch_stage(request: ForgejoStageRequest) -> ForgejoStageResult:
                 task_timeout_seconds=604800,
                 github_issue_url=metadata.get('forgejo_issue_url') or None,
             )
-    # A deduplicated task may belong to an earlier activity attempt. Its saved
-    # checkpoint is authoritative, even if the PR advanced after dispatch.
-    # Missing checkpoint values must not fall back to today's mutable PR head.
-    task = await _codetether_task(str(task_id))
-    checkpoint = task.get('metadata') or {}
-    branch = str(checkpoint.get('branch_name') or '')
-    head_sha = str(checkpoint.get('pr_head_sha') or '')
-    pull_number = int(checkpoint.get('pr_number') or 0)
-    await update_task(
-        repo=request.workflow.repository,
-        task_id=request.workflow.forgejo_task_id,
-        status='running',
-        external_task_id=str(task_id),
-        head_sha=head_sha,
-        branch=branch,
-    )
-    await _report_stage_progress_safely(
-        request,
-        task_id=str(task_id),
-        stage=request.stage,
-        branch=branch,
-        head_sha=head_sha,
-    )
-    return ForgejoStageResult(
-        task_id=str(task_id),
-        stage=request.stage,
-        pull_request_number=pull_number,
-        branch=branch,
-        head_sha=head_sha,
-    )
+        # A reused task may belong to an earlier activity attempt. Its saved
+        # checkpoint is authoritative, even if the PR advanced after dispatch.
+        # Missing values must not fall back to the current mutable PR head.
+        task = await _codetether_task(str(task_id))
+        checkpoint = task.get('metadata') or {}
+        branch = str(checkpoint.get('branch_name') or '')
+        head_sha = str(checkpoint.get('pr_head_sha') or '')
+        pull_number = int(checkpoint.get('pr_number') or 0)
+        await update_task(
+            repo=request.workflow.repository,
+            task_id=request.workflow.forgejo_task_id,
+            status='running',
+            external_task_id=str(task_id),
+            head_sha=head_sha,
+            branch=branch,
+        )
+        await _report_stage_progress_safely(
+            request,
+            task_id=str(task_id),
+            stage=request.stage,
+            branch=branch,
+            head_sha=head_sha,
+        )
+        return ForgejoStageResult(
+            task_id=str(task_id),
+            stage=request.stage,
+            pull_request_number=pull_number,
+            branch=branch,
+            head_sha=head_sha,
+        )
 
 
 @activity.defn(name='forgejo_dispatch_review')
@@ -541,39 +541,55 @@ async def dispatch_review(request: ForgejoStageRequest) -> ForgejoStageResult:
             receipt = await conn.fetchrow(
                 'SELECT owner_task_id,attempt,outcome FROM forgejo_recovery_outcomes '
                 'WHERE tenant_id=$1 AND task_id=$2',
-                parent.get('tenant_id'), str(parent['id']),
+                parent.get('tenant_id'),
+                str(parent['id']),
             )
         if not receipt:
             raise ApplicationError(
-                'review_recovery_progress_pending', type='review_recovery_progress_pending'
+                'review_recovery_progress_pending',
+                type='review_recovery_progress_pending',
             )
         outcome = receipt['outcome']
         if isinstance(outcome, str):
             outcome = json.loads(outcome)
         metadata = parent['metadata']
-        if (receipt['owner_task_id'] != metadata.get('review_owner_id')
-                or receipt['attempt'] != metadata.get('recovery_review_attempt')):
-            raise ApplicationError('review_recovery_receipt_mismatch', non_retryable=True)
+        if receipt['owner_task_id'] != metadata.get(
+            'review_owner_id'
+        ) or receipt['attempt'] != metadata.get('recovery_review_attempt'):
+            raise ApplicationError(
+                'review_recovery_receipt_mismatch', non_retryable=True
+            )
         progress = outcome.get('recovery_state')
         if progress not in {'new_head_review', 'validation_review'}:
             raise ApplicationError(
-                'review_recovery_no_progress', type='review_recovery_no_progress',
+                'review_recovery_no_progress',
+                type='review_recovery_no_progress',
                 non_retryable=True,
             )
-        task_id = (outcome.get('recovery_next_owner') if progress == 'new_head_review'
-                   else receipt['owner_task_id'])
+        task_id = (
+            outcome.get('recovery_next_owner')
+            if progress == 'new_head_review'
+            else receipt['owner_task_id']
+        )
         target = await _codetether_task(str(task_id))
         target_meta = target.get('metadata') or {}
-        expected_head = (outcome.get('recovery_head') if progress == 'new_head_review'
-                         else metadata.get('pr_head_sha'))
-        if (target.get('tenant_id') != parent.get('tenant_id')
-                or target_meta.get('source') != 'forgejo-review-owner'
-                or target_meta.get('review_owner') is not True
-                or target_meta.get('repo') != request.workflow.repository
-                or target_meta.get('repo') != metadata.get('repo')
-                or target_meta.get('pr_number') != metadata.get('pr_number')
-                or target_meta.get('pr_head_sha') != expected_head):
-            raise ApplicationError('review_recovery_receipt_mismatch', non_retryable=True)
+        expected_head = (
+            outcome.get('recovery_head')
+            if progress == 'new_head_review'
+            else metadata.get('pr_head_sha')
+        )
+        if (
+            target.get('tenant_id') != parent.get('tenant_id')
+            or target_meta.get('source') != 'forgejo-review-owner'
+            or target_meta.get('review_owner') is not True
+            or target_meta.get('repo') != request.workflow.repository
+            or target_meta.get('repo') != metadata.get('repo')
+            or target_meta.get('pr_number') != metadata.get('pr_number')
+            or target_meta.get('pr_head_sha') != expected_head
+        ):
+            raise ApplicationError(
+                'review_recovery_receipt_mismatch', non_retryable=True
+            )
     else:
         async with _execution_ownership(request):
             try:
@@ -582,25 +598,30 @@ async def dispatch_review(request: ForgejoStageRequest) -> ForgejoStageResult:
                 raise ApplicationError(
                     error.reason, type=error.reason, non_retryable=True
                 ) from None
-    if not task_id:
-        raise RuntimeError('Forgejo review task was not created')
-    task = (target if (parent.get('metadata') or {}).get('workflow_stage') == 'review_recovery'
-            else await _codetether_task(str(task_id)))
-    metadata = task.get('metadata') or {}
-    await _report_stage_progress_safely(
-        request,
-        task_id=str(task_id),
-        stage='review',
-        branch=str(metadata.get('branch_name') or ''),
-        head_sha=str(metadata.get('pr_head_sha') or ''),
-    )
-    return ForgejoStageResult(
-        task_id=str(task_id),
-        stage='review',
-        pull_request_number=int(metadata.get('pr_number') or 0),
-        branch=str(metadata.get('branch_name') or ''),
-        head_sha=str(metadata.get('pr_head_sha') or ''),
-    )
+    async with _execution_ownership(request):
+        if not task_id:
+            raise RuntimeError('Forgejo review task was not created')
+        task = (
+            target
+            if (parent.get('metadata') or {}).get('workflow_stage')
+            == 'review_recovery'
+            else await _codetether_task(str(task_id))
+        )
+        metadata = task.get('metadata') or {}
+        await _report_stage_progress_safely(
+            request,
+            task_id=str(task_id),
+            stage='review',
+            branch=str(metadata.get('branch_name') or ''),
+            head_sha=str(metadata.get('pr_head_sha') or ''),
+        )
+        return ForgejoStageResult(
+            task_id=str(task_id),
+            stage='review',
+            pull_request_number=int(metadata.get('pr_number') or 0),
+            branch=str(metadata.get('branch_name') or ''),
+            head_sha=str(metadata.get('pr_head_sha') or ''),
+        )
 
 
 @activity.defn(name='forgejo_publish_review')
@@ -650,24 +671,24 @@ async def dispatch_fix(request: ForgejoStageRequest) -> ForgejoStageResult:
             )
         else:
             task_id = await create_forgejo_fix_followup(review_task)
-    if not task_id:
-        raise RuntimeError('Forgejo fix task was not created')
-    task = await _codetether_task(str(task_id))
-    metadata = task.get('metadata') or {}
-    await _report_stage_progress_safely(
-        request,
-        task_id=str(task_id),
-        stage='fix',
-        branch=str(metadata.get('branch_name') or ''),
-        head_sha=str(metadata.get('pr_head_sha') or ''),
-    )
-    return ForgejoStageResult(
-        task_id=str(task_id),
-        stage='fix',
-        pull_request_number=int(metadata.get('pr_number') or 0),
-        branch=str(metadata.get('branch_name') or ''),
-        head_sha=str(metadata.get('pr_head_sha') or ''),
-    )
+        if not task_id:
+            raise RuntimeError('Forgejo fix task was not created')
+        task = await _codetether_task(str(task_id))
+        metadata = task.get('metadata') or {}
+        await _report_stage_progress_safely(
+            request,
+            task_id=str(task_id),
+            stage='fix',
+            branch=str(metadata.get('branch_name') or ''),
+            head_sha=str(metadata.get('pr_head_sha') or ''),
+        )
+        return ForgejoStageResult(
+            task_id=str(task_id),
+            stage='fix',
+            pull_request_number=int(metadata.get('pr_number') or 0),
+            branch=str(metadata.get('branch_name') or ''),
+            head_sha=str(metadata.get('pr_head_sha') or ''),
+        )
 
 
 @activity.defn(name='forgejo_cancel_task')
@@ -704,41 +725,52 @@ async def finalize_workflow(payload: dict[str, Any]) -> None:
     forgejo_task_id = int(payload['forgejo_task_id'])
     status = str(payload['status'])
     active_task_id = str(payload.get('active_task_id') or '')
-    await update_task(
-        repo=repository,
-        task_id=forgejo_task_id,
-        status=status,
-        external_task_id=active_task_id,
-    )
-    issue_number = int(payload.get('issue_number') or 0)
-    if issue_number:
-        base = os.environ.get('FORGEJO_API_URL', '').rstrip('/')
-        task_url = str(payload.get('task_url') or '')
-        marker = (
-            f'<!-- codetether-temporal:{forgejo_task_id}:'
-            f'{payload.get("attempt", 1)} -->'
-        )
-        body = (
-            f'## CodeTether Agent\n\nTemporal workflow finished with '
-            f'status `{status}`.'
-        )
-        body += _failure_explanation(payload)
-        if task_url:
-            body += f'\n\n[View native session]({task_url})'
-        from a2a_server.forgejo_webhooks import forgejo_json
+    from a2a_server.forgejo_inbox import execution_ownership  # noqa: PLC0415
 
-        owner, name = repository.split('/', 1)
-        comments = await forgejo_json(
-            'GET',
-            base,
-            f'/repos/{quote(owner, safe="")}/{quote(name, safe="")}'
-            f'/issues/{issue_number}/comments',
+    issue_number = int(payload.get('issue_number') or 0)
+    base = os.environ.get('FORGEJO_API_URL', '').rstrip('/')
+    if issue_number <= 0 or not base:
+        raise ValueError(
+            'Legacy finalization requires configured issue ownership'
         )
-        if not isinstance(comments, list):
-            comments = []
-        if not any(
-            marker in str((comment or {}).get('body') or '')
-            for comment in comments
-        ):
-            body += f'\n\n{marker}'
-            await _comment(base, repository, issue_number, body)
+    # Finalization is allowed after a newer mention, but never after transfer.
+    # Hold ownership through both status and comment effects.
+    async with execution_ownership(
+        repository, issue_number, forgejo_task_id, base
+    ):
+        await update_task(
+            repo=repository,
+            task_id=forgejo_task_id,
+            status=status,
+            external_task_id=active_task_id,
+        )
+        if issue_number:
+            task_url = str(payload.get('task_url') or '')
+            marker = (
+                f'<!-- codetether-temporal:{forgejo_task_id}:'
+                f'{payload.get("attempt", 1)} -->'
+            )
+            body = (
+                f'## CodeTether Agent\n\nTemporal workflow finished with '
+                f'status `{status}`.'
+            )
+            body += _failure_explanation(payload)
+            if task_url:
+                body += f'\n\n[View native session]({task_url})'
+            from a2a_server.forgejo_webhooks import forgejo_json
+
+            owner, name = repository.split('/', 1)
+            comments = await forgejo_json(
+                'GET',
+                base,
+                f'/repos/{quote(owner, safe="")}/{quote(name, safe="")}'
+                f'/issues/{issue_number}/comments',
+            )
+            if not isinstance(comments, list):
+                comments = []
+            if not any(
+                marker in str((comment or {}).get('body') or '')
+                for comment in comments
+            ):
+                body += f'\n\n{marker}'
+                await _comment(base, repository, issue_number, body)
