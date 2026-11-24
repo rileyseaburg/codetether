@@ -10302,3 +10302,19 @@ helpers for the remaining Forgejo implementation: package marker, mention
 detection, routing settings, worker selection, workspace-ID hashing and review
 verdict parsing. They do not start a GitHub workflow. The last two functions
 retain their prior behavior; their surrounding GitHub execution code is gone.
+
+### Forgejo workflow control transport
+
+`temporal::Client::signal_control_run` sends the existing `control` signal
+(`cancel` or `retry`) to a configured local Temporal HTTP frontend or TLS gateway.
+It requires an explicit workflow run ID and request ID; the workflow task ID
+and request ID in the JSON payload are derived from the same arguments used for
+the destination and Temporal deduplication envelope. Authorization runs immediately
+before the single HTTP attempt. Uncertain responses remain uncertain and are not
+automatically retried.
+
+This is a transport primitive, not an activated public control route. The Python
+`/v1/webhooks/forgejo/agent-control` endpoint remains until its replacement durably
+stores requests, verifies the signed delivery, resolves tenant authority, and
+checks that retry still owns the issue execution. Callers must retain the exact
+request ID, run ID and payload when retrying an uncertain send.

@@ -57,6 +57,41 @@ impl TerminalSignal<'_> {
         ])))
     }
 }
+/// Existing Forgejo workflow control operations; no arbitrary signal names.
+#[derive(Clone, Copy)]
+pub enum ControlAction {
+    Cancel,
+    Retry,
+}
+pub struct ControlSignal<'a> {
+    pub action: ControlAction,
+    pub requested_by: &'a str,
+}
+impl ControlSignal<'_> {
+    fn payload(&self, remote_task: u64, request_id: &str) -> Result<Value, Error> {
+        if self.requested_by.len() > 1024 || self.requested_by.chars().any(char::is_control) {
+            return Err(Error::Invalid);
+        }
+        Ok(Value::Object(Object::from([
+            (
+                "action".into(),
+                Value::String(
+                    match self.action {
+                        ControlAction::Cancel => "cancel",
+                        ControlAction::Retry => "retry",
+                    }
+                    .into(),
+                ),
+            ),
+            ("forgejo_task_id".into(), remote_task.into()),
+            (
+                "requested_by".into(),
+                Value::String(self.requested_by.into()),
+            ),
+            ("request_id".into(), Value::String(request_id.into())),
+        ])))
+    }
+}
 pub struct Client {
     http: LocalClient,
     namespace: String,
@@ -95,6 +130,47 @@ impl Client {
         run_id: &str,
         request_id: &str,
         signal: &TerminalSignal<'_>,
+        authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.send_signal(
+            remote_task,
+            run_id,
+            request_id,
+            "task_terminal",
+            signal.payload()?,
+            authorize,
+        )
+    }
+    /// Signal the existing workflow's control handler. The caller must persist
+    /// the request and verify tenant authority and retry execution ownership.
+    /// Controls require a pinned execution so a retry cannot affect a later run.
+    pub fn signal_control_run(
+        &self,
+        remote_task: u64,
+        run_id: &str,
+        request_id: &str,
+        signal: &ControlSignal<'_>,
+        authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        if run_id.is_empty() {
+            return Err(Error::Invalid);
+        }
+        self.send_signal(
+            remote_task,
+            run_id,
+            request_id,
+            "control",
+            signal.payload(remote_task, request_id)?,
+            authorize,
+        )
+    }
+    fn send_signal(
+        &self,
+        remote_task: u64,
+        run_id: &str,
+        request_id: &str,
+        name: &str,
+        payload: Value,
         mut authorize: impl FnMut() -> Result<(), Error>,
     ) -> Result<(), Error> {
         if !run_id.is_empty() && !identifier(run_id) {
@@ -103,7 +179,7 @@ impl Client {
         if remote_task == 0 || remote_task > i64::MAX as u64 || !identifier(request_id) {
             return Err(Error::Invalid);
         }
-        let data = json::encode(&signal.payload()?);
+        let data = json::encode(&payload);
         let workflow = format!("forgejo-agent-task-{remote_task}");
         let payload = Value::Object(Object::from([
             (
@@ -127,7 +203,7 @@ impl Client {
                     ("run_id".into(), Value::String(run_id.into())),
                 ])),
             ),
-            ("signal_name".into(), Value::String("task_terminal".into())),
+            ("signal_name".into(), Value::String(name.into())),
             (
                 "input".into(),
                 Value::Object(Object::from([(
@@ -139,7 +215,7 @@ impl Client {
             ("request_id".into(), Value::String(request_id.into())),
         ]));
         let path = format!(
-            "/api/v1/namespaces/{}/workflows/{workflow}/signal/task_terminal",
+            "/api/v1/namespaces/{}/workflows/{workflow}/signal/{name}",
             self.namespace
         );
         authorize()?;

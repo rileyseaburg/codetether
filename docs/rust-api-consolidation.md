@@ -3174,3 +3174,21 @@ tests passed, and the remaining server/Forgejo/Temporal modules import. The
 native HTTP PostgreSQL suite passed during the incident-route migration; no
 Rust implementation changed in this cleanup. Existing stored work is not
 deleted or automatically adopted, and the full migration remains incomplete.
+
+## Native Forgejo workflow control transport
+
+Added std-only Temporal cancel/retry transport using the existing `control`
+signal and ForgejoControlSignal payload. A required run ID prevents controls
+from following a reused workflow ID into a different execution. The remote task
+and request IDs come from one source for the destination, envelope and payload.
+Control and terminal signals share authorization-before-I/O, single-attempt
+sending and receipt validation. No new protocol or dependency was introduced.
+
+The Python control endpoint remains active: durable request admission, signature
+verification, tenant routing and retry execution ownership must be connected
+before retiring it. This change alone does not migrate the workflow worker or
+activate a Rust HTTP control endpoint.
+
+Validation passed: all five Temporal HTTP integration tests, including exact
+cancel/retry payloads, pinned execution, invalid input and denied authorization;
+strict Clippy across all Rust targets. No live Temporal mutation was performed.
