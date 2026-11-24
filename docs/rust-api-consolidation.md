@@ -3983,3 +3983,23 @@ It verifies fresh-deadline no-op, late authorization rollback, scheduler-driven
 timeout, unchanged task status until cancellation, subsequent queued-run
 cancellation, failed finalization and replay without a duplicate timeout event.
 Strict Clippy passed for all targets.
+
+### Resolve work branches for native review dispatch
+
+Added read-only PR discovery for an issue workflow that knows its work branch
+but has no PR number yet. It scans open PRs through an empty page, tolerating
+server page-size caps, and requires an exact branch in the configured source
+repository. Same-named fork branches are excluded. Duplicate IDs, multiple
+matching PRs and incomplete scans fail rather than selecting arbitrary work.
+The selected PR is freshly fetched and revalidated before returning its head.
+The scan is capped at 100 pages and stops starting requests after 30 seconds;
+each individual request also retains the transport timeout.
+
+This supplies branch resolution for the forthcoming workflow review handoff.
+Atomic native review admission/attachment to the issue journal remains open.
+
+Validation: four branch-discovery tests passed after adding the time budget.
+They cover short-page pagination and fresh PR reads, fork exclusion, duplicate
+or ambiguous results, changed branch identity and denied/invalid requests
+without network access. No live Forgejo repository was accessed.
+Strict Clippy passed for all targets.

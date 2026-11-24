@@ -98,3 +98,94 @@ fn text<'a>(row: &'a Object, key: &str) -> Result<&'a str, Error> {
         _ => Err(Error::Unavailable),
     }
 }
+
+impl Client {
+    /// Resolve an issue's work branch before review admission. Scan to an empty
+    /// page (servers may cap page size), then refresh the selected PR. Multiple
+    /// matching PRs or an incomplete/unstable scan require reconciliation.
+    pub fn find_open_pull_request(
+        &self,
+        branch: &str,
+        mut authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<Option<PullRequest>, Error> {
+        if branch.is_empty() || branch.len() > 1024 || branch.chars().any(char::is_control) {
+            return Err(Error::Invalid);
+        }
+        let (root, _) = self
+            .path
+            .rsplit_once("/agent/tasks/")
+            .ok_or(Error::Invalid)?;
+        let mut seen = std::collections::BTreeSet::new();
+        let mut found = None;
+        let started = std::time::Instant::now();
+        for page in 1..=100 {
+            if started.elapsed() >= std::time::Duration::from_secs(30) {
+                return Err(Error::Unavailable);
+            }
+            authorize()?;
+            let response = self
+                .http
+                .get_json(&format!("{root}/pulls?state=open&limit=50&page={page}"))
+                .map_err(|_| Error::Unavailable)?;
+            if response.status != 200 {
+                return Err(Error::Unavailable);
+            }
+            let Value::Array(rows) = crate::json::parse(
+                std::str::from_utf8(&response.body).map_err(|_| Error::Unavailable)?,
+            )
+            .map_err(|_| Error::Unavailable)?
+            else {
+                return Err(Error::Unavailable);
+            };
+            if rows.is_empty() {
+                let Some(number) = found else {
+                    return Ok(None);
+                };
+                if started.elapsed() >= std::time::Duration::from_secs(30) {
+                    return Err(Error::Unavailable);
+                }
+                let row = self.pull_request_record(number, &mut authorize)?;
+                if !same_branch(&row, self.repository(), branch)? {
+                    return Err(Error::Unavailable);
+                }
+                let pr = PullRequest::parse(row, number)?;
+                if !pr.open {
+                    return Err(Error::Unavailable);
+                }
+                return Ok(Some(pr));
+            }
+            if rows.len() > 50 {
+                return Err(Error::Unavailable);
+            }
+            for value in rows {
+                let Value::Object(row) = value else {
+                    return Err(Error::Unavailable);
+                };
+                let id = row
+                    .get("number")
+                    .and_then(number)
+                    .filter(|n| *n > 0 && *n <= i64::MAX as u64)
+                    .ok_or(Error::Unavailable)?;
+                if !seen.insert(id) {
+                    return Err(Error::Unavailable);
+                }
+                if same_branch(&row, self.repository(), branch)? && found.replace(id).is_some() {
+                    return Err(Error::Unavailable);
+                }
+            }
+        }
+        Err(Error::Unavailable)
+    }
+}
+fn same_branch(row: &Object, repository: &str, branch: &str) -> Result<bool, Error> {
+    let Some(Value::Object(head)) = row.get("head") else {
+        return Err(Error::Unavailable);
+    };
+    if text(head, "ref")? != branch {
+        return Ok(false);
+    }
+    let Some(Value::Object(repo)) = head.get("repo") else {
+        return Err(Error::Unavailable);
+    };
+    Ok(text(repo, "full_name")? == repository)
+}
