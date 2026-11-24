@@ -17401,6 +17401,14 @@ fn github_mention_intake_is_atomic_and_deduplicated() {
     let review_digest=review.body_digest().iter().map(|b|format!("{b:02x}")).collect::<String>();
     let pr_checkout=Checkout{checkout_branch:"feature".into(),work_branch:"feature".into(),pull_request:true,..checkout};
     assert!(matches!(github_admission::admit(&config,&binding,&review_digest,&pr_checkout,&now,|_|Ok(())),Err(Error::Conflict)));
+    request.body=br#"{"action":"completed","installation":{"id":7},"repository":{"full_name":"owner/repo"},"check_run":{"id":777,"name":"Build","conclusion":"failure","pull_requests":[{"number":42}]}}"#.to_vec();
+    request.headers[0].value=b"check_run".to_vec();
+    request.headers[1].value=b"sha256=1f92deb2f5d7a35b72660cb920b15ad354ddedbf07f0b175310b1d32d67e4b01".to_vec();
+    let failed=webhook::verify(&request,b"synthetic-webhook-secret").unwrap();
+    assert_eq!(inbox::accept(&config,&binding,&failed,"codetether",&mentions,|_|Ok(())).unwrap(),Some(true));
+    assert_eq!(inbox::accept(&config,&binding,&failed,"codetether",&mentions,|_|Ok(())).unwrap(),Some(false));
+    assert_eq!(c.query("SELECT context->>'pr_number',context->>'comment_id',context->>'fix_requested',consumed_at IS NULL FROM github_mention_inbox WHERE event_name='check_run'",&[]).unwrap().rows,vec![vec![Some("42".into()),Some("777".into()),Some("true".into()),Some("t".into())]]);
+
 
 }
 

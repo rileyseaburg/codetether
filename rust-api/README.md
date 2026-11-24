@@ -510,9 +510,9 @@ and contain the exact fingerprint marker. Ambiguous matches fail explicitly.
 the repository/fingerprint search, and rechecks authorization before returning
 a plan. It accepts only a complete result of at most 100 issues; incomplete,
 paginated, malformed, redirected, and failed responses cannot produce a plan.
-The authenticated Rudder HTTP route and durable issue publication still need
-to replace the Python incident broker. The callback must verify the requested
-installation and repository against the trusted service binding.
+The authenticated Rudder HTTP route uses durable native issue publication.
+Its callback verifies the requested installation and repository against the
+trusted service binding.
 
 Search behavior follows [GitHub's search documentation](https://docs.github.com/en/rest/search/search#search-issues-and-pull-requests),
 including explicit rejection of responses marked `incomplete_results`.
@@ -10263,3 +10263,27 @@ Existing task runs, leases and `hosted_workers` rows are retained. This change
 does not replay or adopt abandoned runs, or translate legacy hosted-pool
 capacity into registered-worker capacity. Administrative hosted-pool summaries
 remain historical data and are not a measure of native worker availability.
+
+### GitHub webhook cutover
+
+The Python GitHub webhook router and its installation-wide scanner are removed.
+`POST /v1/webhooks/github` uses native signature verification and durable intake.
+Configure `CODETETHER_GITHUB_WEBHOOK_FILE` for explicit repository enrollment
+and `CODETETHER_GITHUB_WORKER_FILE` for workflow polling and signing. Intake
+acknowledgement means the request was recorded, not that execution completed.
+The incoming webhook cannot choose an unconfigured tenant, workspace or worker.
+
+In addition to mentions and requested-change reviews, completed/requested-action
+`check_run`, `check_suite` and `workflow_run` events can enter PR fix intake for
+`failure`, `cancelled`, `timed_out`, `startup_failure` or `action_required`.
+CodeTether's own checks and self-authored events are ignored to avoid loops.
+A check must identify exactly one PR and a positive check/run ID; ambiguous
+multi-PR checks are ignored rather than selecting an arbitrary branch. Log
+excerpts are bounded diagnostic input, not authority. Current repository and
+PR state are checked by the existing workflow before execution.
+
+Installation-scope events no longer return the Python welcome/guidance body.
+They do not enroll repositories or dispatch existing open items. The removed
+installation scanner is not replaced with a fleet-wide automatic scan; native
+polling processes explicitly enrolled durable work. Existing Python helper
+modules needed by the remaining Forgejo integration are retained temporarily.

@@ -25,13 +25,13 @@ fn value<'a>(root: &'a Object, path: &[&str]) -> Option<&'a Value> {
     }
     Some(v)
 }
-fn text<'a>(root: &'a Object, path: &[&str]) -> &'a str {
+pub(super) fn text<'a>(root: &'a Object, path: &[&str]) -> &'a str {
     match value(root, path) {
         Some(Value::String(s)) => s,
         _ => "",
     }
 }
-fn id(root: &Object, path: &[&str]) -> Option<u64> {
+pub(super) fn id(root: &Object, path: &[&str]) -> Option<u64> {
     let Some(Value::Number(n)) = value(root, path) else {
         return None;
     };
@@ -41,6 +41,9 @@ pub fn extract(envelope: &Envelope, slug: &str, mentions: &Mentions) -> Option<C
     extract_payload(envelope.event_hint(), envelope.payload(), slug, mentions)
 }
 fn extract_payload(event: &str, p: &Object, slug: &str, mentions: &Mentions) -> Option<Context> {
+    if matches!(event, "check_run" | "check_suite" | "workflow_run") {
+        return super::failed_check::extract(event, p, slug);
+    }
     let (object, number_object, is_pr) = match event {
         "issue_comment" => ("comment", "issue", false),
         "pull_request_review_comment" => ("comment", "pull_request", true),

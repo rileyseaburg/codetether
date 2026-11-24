@@ -1,7 +1,4 @@
-"""Remaining GitHub App webhook routes."""
+"""Shared legacy GitHub helpers still used by Python Forgejo integrations.
 
-from .router import github_webhook_router
-
-__all__ = [
-    "github_webhook_router",
-]
+GitHub webhook intake and workflow hosting are owned by the Rust API.
+"""

@@ -3135,3 +3135,24 @@ Validation passed: 15 native incident tests (including mounted-route rejection
 and exact credential enrollment), the full PostgreSQL HTTP runtime suite,
 strict Clippy across all targets, 23 remaining Python authentication/bridge
 tests, and a legacy-server import check. Live external publication was not run.
+
+## Cut GitHub webhook intake over to Rust
+
+Added failed-check normalization to the signed native intake path, covering
+check runs, check suites and workflow runs with failed terminal conclusions.
+The resulting context enters the existing durable PR-fix workflow. Native
+checks retain repository enrollment, tenant authorization and body-digest
+deduplication. Self-authored checks, successes, invalid IDs and ambiguous
+multi-PR events do not dispatch work; diagnostic excerpts are bounded.
+
+Removed the Python GitHub router, its private webhook dispatch package, the
+failed-check helper and the uncalled installation-wide scanner. Shared helpers
+used by Python Forgejo remain. Removed their dedicated Python tests and updated
+the Forgejo CI file list, including older stale completion-module paths.
+Installation welcome-response bodies and installation-wide scanning are retired
+behavior, documented in the Rust README. Stored tasks and intake data remain.
+
+Validation passed: 101 native GitHub tests, the signed PostgreSQL intake and
+deduplication integration test, strict Clippy across all targets, 39 remaining
+Python webhook/helper tests, a legacy-server import check, and CI YAML/path
+validation. No live GitHub write or deployment was performed.
