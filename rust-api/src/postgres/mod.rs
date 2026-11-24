@@ -1163,3 +1163,5 @@ pub mod forgejo_remediation_scheduler;
 pub mod forgejo_remediation_http;
 
 mod execution_cancellation;
+
+pub mod worker_cancellation;

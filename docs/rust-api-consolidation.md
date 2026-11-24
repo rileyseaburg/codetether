@@ -4917,3 +4917,24 @@ settled by a normally retryable worker failure, and the existing signed issue
 control flow. They check authorization rollback, request deduplication, blocked
 resume, terminal acknowledgment and finalization without requeueing.
 Strict Clippy checks passed for all targets.
+
+### Cancellation discovery and late acknowledgments
+
+Worker run discovery and successful lease-renewal responses now expose the
+matching cancellation request. The new authenticated acknowledgment endpoint
+reuses terminal completion with an exact request ID and resume-generation
+check. Only that explicit path may settle a cancellation after lease/deadline
+expiry; normal completion retains its live-lease requirement. The transaction
+also requires the current task/run owner and rejects any other active run.
+Completion publication and loop feedback remain after commit.
+
+See [worker cancellation](worker-cancellation.md) for the wire contract and
+rollout boundary. Consuming the field and stopping execution in the separate
+agent is still pending.
+
+Validation: all seven application-server tests and the acknowledgment parser test
+passed. The PostgreSQL late-cancellation fixture verifies discovery after
+expiry, heartbeat delivery, foreign-worker filtering, wrong request IDs, stale
+resume attempts, publication after acknowledgment, and no repeat publication
+on a duplicate HTTP acknowledgment. Strict Clippy passed all targets.
+The ordinary live-lease transient-failure cancellation regression also passed.

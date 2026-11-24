@@ -10783,3 +10783,10 @@ The response retains `id`, `forgejo_task_id`, `workflow_id` and `html_url`.
 identifies native journal orchestration; it no longer implies Temporal.
 If a submission returns 503 after an uncertain remote result, retry the identical
 request. Its stored creation intent is also reconciled by the background worker.
+
+Workers receive pending cancellation IDs in `GET /v1/worker/runs` and successful
+extended heartbeat responses. After stopping execution, a worker can acknowledge
+at `POST /v1/worker/tasks/cancellation-ack`, including after lease expiry. This
+requires the exact recorded request ID and run generation. See the
+[worker cancellation contract](../docs/worker-cancellation.md). Agent-side
+consumption and execution termination are still pending integration.

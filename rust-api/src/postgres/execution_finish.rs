@@ -28,7 +28,7 @@ pub fn finish(
     completion: &Completion<'_>,
     now: &Timestamp,
 ) -> Result<Object, Error> {
-    finish_committed(config, worker, completion, now, None, None, &[]).map(|(receipt, _)| receipt)
+    finish_committed(config, worker, completion, now, FinishOptions::default()).map(|(receipt, _)| receipt)
 }
 
 pub struct Published<E> {
@@ -46,7 +46,7 @@ pub fn finish_and_publish<P: Publisher>(
     now: &Timestamp,
     publisher: &P,
 ) -> Result<Published<P::Error>, Error> {
-    let (receipt, task) = finish_committed(config, worker, completion, now, None, None, &[])?;
+    let (receipt, task) = finish_committed(config, worker, completion, now, FinishOptions::default())?;
     let loop_feedback_failed =
         super::loop_completion::record(config, &worker.tenant, &task, now).is_err();
     Ok(Published {
@@ -66,7 +66,7 @@ pub fn release_and_publish<P: Publisher>(
     session: Option<&str>,
     publisher: &P,
 ) -> Result<Published<P::Error>, Error> {
-    let (receipt, task) = finish_committed(config, worker, completion, now, Some(policy), session, &[])?;
+    let (receipt, task) = finish_committed(config, worker, completion, now, FinishOptions { retry_policy:Some(policy), session, ..Default::default() })?;
     let loop_feedback_failed =
         super::loop_completion::record(config, &worker.tenant, &task, now).is_err();
     Ok(Published {
@@ -87,9 +87,38 @@ pub fn complete_and_publish<P: Publisher>(
     now: &Timestamp, options: &Options<'_>, publisher: &P,
 ) -> Result<Published<P::Error>, Error> {
     let (receipt, task) = finish_committed(config, worker, completion, now,
-        options.retry_policy, options.session, options.job_scopes)?;
+        FinishOptions { retry_policy:options.retry_policy, session:options.session, job_scopes:options.job_scopes, cancellation_id:None })?;
     let loop_feedback_failed = super::loop_completion::record(config, &worker.tenant, &task, now).is_err();
     Ok(Published { receipt, publication: publisher.publish(&task), loop_feedback_failed })
+}
+
+#[derive(Default)]
+struct FinishOptions<'a> {
+    retry_policy: Option<&'a Policy>,
+    session: Option<&'a str>,
+    job_scopes: &'a [crate::task_jobs::Scope],
+    cancellation_id: Option<&'a str>,
+}
+
+pub struct CancellationAck<'a> {
+    pub task: &'a str,
+    pub run: &'a str,
+    pub cancellation_id: &'a str,
+}
+fn acknowledge_committed(config:&Config,worker:&WorkerIdentity,ack:&CancellationAck<'_>,now:&Timestamp)->Result<(Object,AgentTask),Error> {
+    if ack.cancellation_id.is_empty() || ack.cancellation_id.len()>128 {return Err(Error::Invalid);}
+    let completion=Completion{task:ack.task,run:ack.run,status:"cancelled",result:None,error:None};
+    finish_committed(config,worker,&completion,now,FinishOptions{cancellation_id:Some(ack.cancellation_id),..Default::default()})
+}
+/// A worker may acknowledge a specific cancellation after its lease expires.
+/// The request ID binds the acknowledgment to the recorded execution generation.
+pub fn acknowledge_cancellation(config:&Config,worker:&WorkerIdentity,task:&str,run:&str,cancellation_id:&str,now:&Timestamp)->Result<Object,Error> {
+    acknowledge_committed(config,worker,&CancellationAck{task,run,cancellation_id},now).map(|(receipt,_)|receipt)
+}
+pub fn acknowledge_cancellation_and_publish<P:Publisher>(config:&Config,worker:&WorkerIdentity,ack:&CancellationAck<'_>,now:&Timestamp,publisher:&P)->Result<Published<P::Error>,Error> {
+    let (receipt,task)=acknowledge_committed(config,worker,ack,now)?;
+    let loop_feedback_failed=super::loop_completion::record(config,&worker.tenant,&task,now).is_err();
+    Ok(Published{receipt,publication:publisher.publish(&task),loop_feedback_failed})
 }
 
 fn finish_committed(
@@ -97,10 +126,9 @@ fn finish_committed(
     worker: &WorkerIdentity,
     completion: &Completion<'_>,
     now: &Timestamp,
-    retry_policy: Option<&Policy>,
-    session: Option<&str>,
-    job_scopes: &[crate::task_jobs::Scope],
+    options: FinishOptions<'_>,
 ) -> Result<(Object, AgentTask), Error> {
+    let FinishOptions{retry_policy,session,job_scopes,cancellation_id}=options;
     if completion.task.is_empty()
         || completion.run.is_empty()
         || completion.task.len() > 1024
@@ -147,7 +175,12 @@ fn finish_committed(
     } else {
         None
     };
-    let cancellation = one(&mut connection,"SELECT to_jsonb(r) FROM execution_cancellation_requests r WHERE tenant_id=$1 AND run_id=$2 AND worker_id=$3 AND acknowledged_at IS NULL AND resume_attempt=(SELECT COALESCE(resume_attempt,0) FROM task_runs WHERE id=$2)",&[Some(&worker.tenant),Some(completion.run),Some(&worker.id)])?.is_some();
+    let request = one(&mut connection,"SELECT to_jsonb(r) FROM execution_cancellation_requests r WHERE tenant_id=$1 AND run_id=$2 AND task_id=$4 AND worker_id=$3 AND acknowledged_at IS NULL AND resume_attempt=(SELECT COALESCE(resume_attempt,0) FROM task_runs WHERE id=$2)",&[Some(&worker.tenant),Some(completion.run),Some(&worker.id),Some(completion.task)])?;
+    if let Some(id)=cancellation_id
+        && (completion.status!="cancelled" || request.as_ref().map(|r|text(r,"id")).transpose()?.flatten()!=Some(id)) {
+        return Err(Error::Conflict);
+    }
+    let cancellation=request.is_some();
     let retry = if cancellation { None } else if let Some(policy) = retry_policy {
         let metadata = match task.get("metadata") {
             Some(Value::Object(metadata)) => metadata.clone(),
@@ -176,6 +209,7 @@ fn finish_committed(
             Some(completion.status),
             completion.result,
             completion.error,
+            Some(if cancellation_id.is_some() {"true"} else {"false"}),
         ],
     )?
     .ok_or(Error::Conflict)?;

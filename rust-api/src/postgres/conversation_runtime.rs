@@ -200,6 +200,10 @@ impl<A: Authenticate> Runtime<A> {
         if path == super::github_webhook::PATH {
             return Some(super::github_webhook::from_env(self, request));
         }
+        if path == super::worker_cancellation::PATH {
+            let identity=match self.authentication.authenticate(request) {Ok(i)=>i,Err(e)=>return Some(failure(e))};
+            return Some(super::worker_cancellation::handle(request,&identity,&self.database,now,&|task:&crate::execution::AgentTask|self.execution_publisher.publish(task)));
+        }
         if path == super::forgejo_remediation_http::PATH {
             return Some(super::forgejo_remediation_http::from_env(self, request));
         }

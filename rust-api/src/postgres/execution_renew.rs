@@ -156,7 +156,7 @@ pub fn renew_with_update(
         json::encode(&Value::Object(data))
     });
     let seconds = seconds.to_string();
-    let receipt = one(
+    let mut receipt = one(
         &mut connection,
         include_str!("../../sql/renew_execution_run.sql"),
         &[
@@ -173,6 +173,8 @@ pub fn renew_with_update(
         ],
     )?
     .ok_or(Error::Conflict)?;
+    let cancellation=one(&mut connection,"SELECT jsonb_build_object('id',c.id,'requested_at',c.requested_at,'resume_attempt',c.resume_attempt) FROM execution_cancellation_requests c JOIN task_runs r ON r.id=c.run_id WHERE c.tenant_id=$1 AND c.task_id=$2 AND c.run_id=$3 AND c.worker_id=$4 AND c.resume_attempt=COALESCE(r.resume_attempt,0) AND c.acknowledged_at IS NULL",&[Some(&worker.tenant),Some(task),Some(run),Some(&worker.id)])?;
+    receipt.insert("cancellation_request".into(),cancellation.map(Value::Object).unwrap_or(Value::Null));
     command(&mut connection, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(receipt)
 }

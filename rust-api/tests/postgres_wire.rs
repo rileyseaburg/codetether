@@ -23489,9 +23489,40 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
             let wrong=WorkerIdentity{id:"foreign-worker".into(),tenant:"tenant".into()};
             assert_eq!(finish(&config,&wrong,&completion,&now),Err(Error::Forbidden));
             assert_eq!(journal::advance_remediation(&config,&binding,request.head(),None,|_|Ok(())).unwrap().revision,2);
-            let policy=codetether_api::retry::Policy::default();
-            if worker_failed {assert!(policy.plan("failed",completion.error,&json::Object::new()).unwrap().is_some());}
-            codetether_api::postgres::execution_finish::release_and_publish(&config,&worker,&completion,&now,&policy,None,&|_:&codetether_api::execution::AgentTask|Ok::<_,()>(())).unwrap();
+            let cancel_id=c.query("SELECT id FROM execution_cancellation_requests",&[]).unwrap().rows[0][0].clone().unwrap();
+            let discovered=codetether_api::postgres::worker_runs::read(&config,&worker,"").unwrap();
+            assert!(json::encode(&discovered).contains(&cancel_id));
+            let foreign=codetether_api::postgres::worker_runs::read(&config,&wrong,"").unwrap();
+            assert!(!json::encode(&foreign).contains(&cancel_id));
+            let heartbeat=codetether_api::postgres::execution_renew::renew(&config,&worker,&admitted.task,&admitted.run,300,&now).unwrap();
+            assert!(json::encode(&Value::Object(heartbeat)).contains(&cancel_id));
+            if std::env::var_os("FORGEJO_REMEDIATION_CANCEL_LATE").is_some() {
+                use codetether_api::postgres::execution_finish::acknowledge_cancellation as ack;
+                c.query("UPDATE task_runs SET started_at=$2::timestamptz-interval '8 days',lease_expires_at=$2::timestamptz-interval '1 second' WHERE id=$1",&[Some(&admitted.run),Some(&now.isoformat())]).unwrap();
+                assert_eq!(finish(&config,&worker,&completion,&now),Err(Error::Conflict));
+                assert_eq!(ack(&config,&wrong,&admitted.task,&admitted.run,&cancel_id,&now),Err(Error::Forbidden));
+                assert_eq!(ack(&config,&worker,&admitted.task,&admitted.run,"wrong-id",&now),Err(Error::Conflict));
+                c.query("UPDATE task_runs SET resume_attempt=1 WHERE id=$1",&[Some(&admitted.run)]).unwrap();
+                assert_eq!(ack(&config,&worker,&admitted.task,&admitted.run,&cancel_id,&now),Err(Error::Conflict));
+                c.query("UPDATE task_runs SET resume_attempt=0 WHERE id=$1",&[Some(&admitted.run)]).unwrap();
+                assert!(json::encode(&codetether_api::postgres::worker_runs::read(&config,&worker,"").unwrap()).contains(&cancel_id));
+                struct Proof;
+                impl codetether_api::conversations::worker_sync::IdentityVerifier for Proof {
+                    fn verify_worker(&self)->Result<WorkerIdentity,codetether_api::conversations::worker_sync::Error> {
+                        Ok(WorkerIdentity{id:"cancel-worker".into(),tenant:"tenant".into()})
+                    }
+                }
+                let http=codetether_api::http::Request{method:"POST".into(),target:codetether_api::postgres::worker_cancellation::PATH.into(),headers:vec![codetether_api::http::Header{name:"Content-Type".into(),value:b"application/json".to_vec()}],trailers:vec![],body:format!(r#"{{"task_id":"{}","run_id":"{}","cancellation_id":"{}"}}"#,admitted.task,admitted.run,cancel_id).into_bytes()};
+                let published=std::cell::Cell::new(0);
+                let publisher=|_:&codetether_api::execution::AgentTask| {published.set(published.get()+1);Ok::<_,()>(())};
+                assert_eq!(codetether_api::postgres::worker_cancellation::handle(&http,&Proof,&config,&now,&publisher).status,200);
+                assert_eq!(codetether_api::postgres::worker_cancellation::handle(&http,&Proof,&config,&now,&publisher).status,409);
+                assert_eq!(published.get(),1);
+            } else {
+                let policy=codetether_api::retry::Policy::default();
+                if worker_failed {assert!(policy.plan("failed",completion.error,&json::Object::new()).unwrap().is_some());}
+                codetether_api::postgres::execution_finish::release_and_publish(&config,&worker,&completion,&now,&policy,None,&|_:&codetether_api::execution::AgentTask|Ok::<_,()>(())).unwrap();
+            }
             assert_eq!(c.query("SELECT (acknowledged_at IS NOT NULL)::text FROM execution_cancellation_requests",&[]).unwrap().rows,vec![vec![Some("true".into())]]);
             assert_eq!(finish(&config,&worker,&completion,&now),Err(Error::Conflict));
         } else {
