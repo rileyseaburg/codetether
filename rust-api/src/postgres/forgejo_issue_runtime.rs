@@ -53,6 +53,29 @@ impl<A: Authenticate> Runtime<A> {
         Ok(())
     }
 
+    /// Select an enrolled native workflow without treating a remote numeric ID
+    /// as globally unique. Subject and workspace checks remain binding-specific.
+    pub fn control_enrolled_forgejo_workflow(
+        &self,
+        bindings: &[Binding<'_>],
+        control: &crate::forgejo::control::Control,
+        credential: &Request,
+    ) -> Result<super::forgejo_workflow_journal::Snapshot, Error> {
+        let mut pinned = None;
+        super::forgejo_native_controls::admit_enrolled(
+            &self.database,
+            bindings,
+            control,
+            |binding, row| {
+                let subject = match &pinned {
+                    Some(subject) => subject,
+                    None => pinned.insert(self.issue_subject(binding, credential)?),
+                };
+                self.authorize_issue_workspace(binding, credential, subject, row)
+            },
+        )
+    }
+
     /// Apply a verified signed control to a native issue workflow.
     pub fn control_native_forgejo_workflow(
         &self,

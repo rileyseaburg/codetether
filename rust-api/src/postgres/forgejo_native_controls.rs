@@ -21,16 +21,55 @@ pub fn admit(
     control: &Control,
     mut authorize: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<Snapshot, Error> {
+    admit_enrolled(config, std::slice::from_ref(b), control, |_, row| {
+        authorize(row)
+    })
+}
+
+/// Resolve one remote task across enrolled repositories before applying it.
+/// A numeric Forgejo task ID alone is not a repository identity.
+pub fn admit_enrolled(
+    config: &Config,
+    bindings: &[Binding<'_>],
+    control: &Control,
+    mut authorize: impl FnMut(&Binding<'_>, &Object) -> Result<(), Error>,
+) -> Result<Snapshot, Error> {
+    if bindings.is_empty() || bindings.len() > 1000 {
+        return Err(Error::Forbidden);
+    }
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
     c.query("SET LOCAL lock_timeout='5s'", &[])
         .map_err(|_| Error::Unavailable)?;
-    one(
-        &mut c,
-        "SELECT jsonb_build_object('id',id) FROM tenants WHERE id=$1 FOR UPDATE",
-        &[Some(b.tenant)],
-    )?
-    .ok_or(Error::Forbidden)?;
+    let tenants: std::collections::BTreeSet<_> = bindings.iter().map(|b| b.tenant).collect();
+    for tenant in tenants {
+        one(
+            &mut c,
+            "SELECT jsonb_build_object('id',id) FROM tenants WHERE id=$1 FOR UPDATE",
+            &[Some(tenant)],
+        )?
+        .ok_or(Error::Forbidden)?;
+    }
+    let mut selected = None;
+    for b in bindings {
+        let rows = rows(
+            &mut c,
+            "SELECT jsonb_build_object('key',delivery_key) FROM forgejo_task_creation WHERE tenant_id=$1 AND repository=$2 AND remote_task_id=$3::bigint LIMIT 2 FOR SHARE",
+            &[
+                Some(b.tenant),
+                Some(b.repository),
+                Some(&control.task().to_string()),
+            ],
+        )?;
+        if rows.len() > 1 {
+            return Err(Error::Conflict);
+        }
+        if !rows.is_empty() && selected.replace(b).is_some() {
+            return Err(Error::Conflict);
+        }
+    }
+    let b = selected.ok_or(Error::Forbidden)?;
+    let mut authorize = |row: &Object| authorize(b, row);
     let matches = rows(
         &mut c,
         "SELECT jsonb_build_object('key',delivery_key) FROM forgejo_task_creation WHERE tenant_id=$1 AND repository=$2 AND remote_task_id=$3::bigint ORDER BY delivery_key LIMIT 2 FOR SHARE",

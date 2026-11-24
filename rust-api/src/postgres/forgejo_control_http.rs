@@ -3,7 +3,7 @@ use super::{
     conversation_runtime::{Authenticate, Runtime},
     execution_claim::Error,
     execution_rest::{failure, no_store},
-    temporal_signals::Destination,
+    forgejo_issue_inbox::Binding,
 };
 use crate::{
     forgejo::{
@@ -41,8 +41,10 @@ pub fn from_env<A: Authenticate>(runtime: &Runtime<A>, request: &Request) -> Res
         &webhook,
         &config,
         now.as_secs(),
-        |d, task, control, token, credential| {
-            runtime.control_forgejo_workflow(d, task, control, token, credential)
+        |bindings, control, credential| {
+            runtime
+                .control_enrolled_forgejo_workflow(bindings, control, credential)
+                .map(|_| ())
         },
     )
 }
@@ -51,7 +53,7 @@ fn handle(
     webhook: &webhook_config::Config,
     config: &Config,
     now: u64,
-    mut dispatch: impl FnMut(&Destination<'_>, &str, &Control, &str, &Request) -> Result<(), Error>,
+    mut dispatch: impl FnMut(&[Binding<'_>], &Control, &Request) -> Result<(), Error>,
 ) -> Response {
     let Ok(secret) = crate::forgejo::config::read(&webhook.signing_secret, 4096) else {
         return failure(503, "forgejo_control_secret_unavailable");
@@ -70,30 +72,29 @@ fn handle(
         }
         Err(_) => return failure(400, "invalid_control"),
     };
-    let mut bindings = config
-        .bindings
+    let bindings: Vec<_> = config
+        .issues
         .iter()
-        .filter(|b| b.remote_task == control.task() && b.temporal.is_some());
-    let Some(binding) = bindings.next() else {
-        return failure(403, "control_task_not_enrolled");
-    };
-    if bindings.next().is_some() {
-        return failure(409, "ambiguous_control_binding");
-    }
-    if !webhook
-        .repositories
-        .iter()
-        .any(|r| r.tenant == binding.tenant && r.repository == binding.repository)
-    {
+        .filter(|b| {
+            webhook.repositories.iter().any(|r| {
+                r.tenant == b.tenant
+                    && r.repository == b.repository
+                    && r.workspace == b.workspace
+                    && r.worker == b.worker
+                    && r.model == b.model
+            })
+        })
+        .map(|b| Binding {
+            tenant: &b.tenant,
+            repository: &b.repository,
+            workspace: &b.workspace,
+            worker: &b.worker,
+            model: &b.model,
+        })
+        .collect();
+    if bindings.is_empty() {
         return failure(403, "control_repository_not_enrolled");
     }
-    let temporal = binding
-        .temporal
-        .as_ref()
-        .expect("filtered temporal binding");
-    let Ok(token) = crate::forgejo::config::read(&temporal.token_file, 4096) else {
-        return failure(503, "temporal_credential_unavailable");
-    };
     let Ok(service) = crate::forgejo::config::read(&config.service_token, 4096) else {
         return failure(503, "forgejo_service_unavailable");
     };
@@ -110,15 +111,7 @@ fn handle(
         body: vec![],
         trailers: vec![],
     };
-    let d = Destination {
-        tenant: &binding.tenant,
-        repository: &binding.repository,
-        remote_task: binding.remote_task,
-        address: temporal.address,
-        namespace: &temporal.namespace,
-        run_id: &temporal.run_id,
-    };
-    match dispatch(&d, &binding.task, &control, token.trim(), &credential) {
+    match dispatch(&bindings, &control, &credential) {
         Ok(()) => no_store(Response::json(
             200,
             &Value::Object(Object::from([
@@ -149,22 +142,20 @@ mod tests {
     use super::*;
     use std::fs;
     #[test]
-    fn signed_route_uses_only_enrolled_binding_and_service_credentials() {
+    fn signed_native_route_uses_enrolled_scope_and_service_credentials() {
         let dir = std::env::temp_dir().join(format!(
-            "ct-control-{}",
+            "native-control-{}",
             crate::ids::Uuid::generate().unwrap().hyphenated()
         ));
         fs::create_dir(&dir).unwrap();
         let secret = dir.join("secret");
         let service = dir.join("service");
-        let token = dir.join("token");
         fs::write(&secret, "signing").unwrap();
         fs::write(&service, "trusted-service").unwrap();
-        fs::write(&token, "trusted-temporal").unwrap();
         let wpath = dir.join("webhook.json");
         let cpath = dir.join("publication.json");
         fs::write(&wpath,format!(r#"{{"signing_secret_file":"{}","service_token_file":"{}","repositories":[{{"tenant_id":"tenant","repository":"owner/repo","workspace_id":"workspace","worker":"worker","model":"provider:model"}}]}}"#,secret.display(),service.display())).unwrap();
-        fs::write(&cpath,format!(r#"{{"address":"127.0.0.1:3000","forgejo_token_file":"{}","service_token_file":"{}","interval_seconds":20,"bindings":[{{"tenant_id":"tenant","task_id":"task","repository":"owner/repo","remote_task_id":7,"temporal":{{"address":"127.0.0.1:8233","namespace":"default","run_id":"pinned-run","token_file":"{}"}}}}]}}"#,token.display(),service.display(),token.display())).unwrap();
+        fs::write(&cpath,format!(r#"{{"address":"127.0.0.1:3000","forgejo_token_file":"{}","service_token_file":"{}","interval_seconds":20,"bindings":[],"issue_repositories":[{{"tenant_id":"tenant","repository":"owner/repo","workspace_id":"workspace","worker":"worker","model":"provider:model","clone_url":"https://forgejo.example/owner/repo.git"}}]}}"#,secret.display(),service.display())).unwrap();
         let mut webhook = webhook_config::Config::load(&wpath).unwrap();
         let mut config = Config::load(&cpath).unwrap();
         let body=br#"{"action":"retry","task_id":7,"issued_at":1000,"request_id":"id","requested_by":"untrusted-attribution"}"#;
@@ -193,13 +184,21 @@ mod tests {
             &webhook,
             &config,
             1000,
-            |d, task, control, token, credential| {
+            |bindings, control, credential| {
+                assert_eq!(bindings.len(), 1);
+                let b = &bindings[0];
                 assert_eq!(
-                    (d.tenant, d.repository, d.run_id, task),
-                    ("tenant", "owner/repo", "pinned-run", "task")
+                    (b.tenant, b.repository, b.workspace, b.worker, b.model),
+                    (
+                        "tenant",
+                        "owner/repo",
+                        "workspace",
+                        "worker",
+                        "provider:model"
+                    )
                 );
-                assert_eq!(token, "trusted-temporal");
                 assert_eq!(control.request_id(), "id");
+                assert_eq!(control.task(), 7);
                 assert_eq!(
                     credential.header_values("authorization").next(),
                     Some(b"Bearer trusted-service".as_slice())
@@ -211,43 +210,34 @@ mod tests {
         for (error, status) in [
             (Error::Forbidden, 403),
             (Error::Conflict, 409),
+            (Error::Invalid, 400),
             (Error::OutcomeUnknown, 503),
             (Error::Unavailable, 503),
-            (Error::Invalid, 400),
         ] {
             assert_eq!(
-                handle(&request, &webhook, &config, 1000, |_, _, _, _, _| Err(
-                    error
-                ))
-                .status,
+                handle(&request, &webhook, &config, 1000, |_, _, _| Err(error)).status,
                 status
             );
         }
         assert_eq!(
-            handle(&request, &webhook, &config, 1301, |_, _, _, _, _| panic!()).status,
+            handle(&request, &webhook, &config, 1301, |_, _, _| panic!()).status,
             401
         );
         request.body.push(b' ');
         assert_eq!(
-            handle(&request, &webhook, &config, 1000, |_, _, _, _, _| panic!()).status,
+            handle(&request, &webhook, &config, 1000, |_, _, _| panic!()).status,
             401
         );
         request.body.pop();
-        webhook.repositories.clear();
+        webhook.repositories[0].workspace = "changed".into();
         assert_eq!(
-            handle(&request, &webhook, &config, 1000, |_, _, _, _, _| panic!()).status,
+            handle(&request, &webhook, &config, 1000, |_, _, _| panic!()).status,
             403
         );
         webhook = webhook_config::Config::load(&wpath).unwrap();
-        let duplicate = Config::load(&cpath).unwrap().bindings.remove(0);
-        config.bindings.push(duplicate);
+        config.issues.clear();
         assert_eq!(
-            handle(&request, &webhook, &config, 1000, |_, _, _, _, _| panic!()).status,
-            409
-        );
-        config.bindings.clear();
-        assert_eq!(
-            handle(&request, &webhook, &config, 1000, |_, _, _, _, _| panic!()).status,
+            handle(&request, &webhook, &config, 1000, |_, _, _| panic!()).status,
             403
         );
         fs::remove_dir_all(dir).unwrap();

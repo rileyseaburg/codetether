@@ -10303,66 +10303,40 @@ detection, routing settings, worker selection, workspace-ID hashing and review
 verdict parsing. They do not start a GitHub workflow. The last two functions
 retain their prior behavior; their surrounding GitHub execution code is gone.
 
-### Forgejo workflow control transport
+### Forgejo workflow controls
 
-`temporal::Client::signal_control_run` sends the existing `control` signal
-(`cancel` or `retry`) to a configured local Temporal HTTP frontend or TLS gateway.
-It requires an explicit workflow run ID and request ID; the workflow task ID
-and request ID in the JSON payload are derived from the same arguments used for
-the destination and Temporal deduplication envelope. Authorization runs immediately
-before the single HTTP attempt. Uncertain responses remain uncertain and are not
-automatically retried.
+`POST /v1/webhooks/forgejo/agent-control` applies signed `cancel` and `retry`
+requests directly to the native workflow journal. Configure
+`CODETETHER_FORGEJO_WEBHOOK_FILE` for the signing secret and repository
+bindings, and `CODETETHER_FORGEJO_PUBLICATION_FILE` for the service credential
+and `issue_repositories`. Tenant, repository, workspace, worker and model must
+match in both configurations. Per-task Temporal destinations are no longer
+used by this endpoint.
 
-The native `POST /v1/webhooks/forgejo/agent-control` route uses this transport.
-The Python handler has been removed. Configure `CODETETHER_FORGEJO_WEBHOOK_FILE`
-for signature verification and repository/tenant enrollment, plus
-`CODETETHER_FORGEJO_PUBLICATION_FILE` for the service credential and a unique
-`bindings` entry for each remote task, including its `temporal` destination and
-pinned `run_id`. Unenrolled tasks and ambiguous remote-task bindings fail closed.
-The service identity must authenticate for the configured tenant and pass OPA
-`tasks:write` for the stored task. Incoming bearer credentials and `requested_by`
-do not choose the executing identity. Retry honors `FORGEJO_AUTOMATION_PAUSED_PRS`;
-cancel remains available for paused issues. Callers must retain the exact request
-ID, run ID and signed payload when retrying an uncertain send.
+The route resolves the signed remote task ID through stored creation receipts.
+A match in more than one enrolled repository is a conflict, since numeric IDs
+are not globally unique. The configured service identity must pass tenant,
+automation, task and workspace authorization; incoming bearer credentials and
+`requested_by` do not select the executing identity.
 
-`forgejo::control::verify` now authenticates the incoming control request without
-performing I/O. It reuses PR webhook HMAC verification (including Forgejo/Gitea
-header aliases), requires the exact control path and POST, bounds the body to
-16 KiB, and applies the existing ±300-second timestamp tolerance. Task IDs and
-timestamps must be positive signed-64-bit-range JSON integers. Request IDs are
-bounded to 255 ASCII letters, digits, hyphens, underscores or periods, excluding
-`.` and `..`; missing or empty IDs receive a stable body-digest ID. Optional
-`requested_by` is bounded text and is attribution only, never authorization.
-Duplicate JSON keys and ambiguous signature headers are rejected. Repository,
-tenant and Temporal destination are not inferred from this payload. This parser
-does not itself prevent replay or activate the HTTP route.
+Signature verification requires the exact path and POST, caps the body at
+16 KiB, and allows a ±300-second timestamp tolerance. Task IDs and timestamps
+must be positive signed-64-bit-range JSON integers. Request IDs are bounded to
+255 ASCII letters, digits, hyphens, underscores or periods, excluding `.` and
+`..`; missing IDs derive from the signed body digest. Ambiguous signature
+headers and duplicate JSON keys are rejected.
 
-`postgres::forgejo_controls::admit` persists verified control requests using
-migration `147_forgejo_control_requests`. The caller supplies a trusted task and
-Temporal destination and authorizes the freshly loaded task. Admission verifies
-the task's tenant, Forgejo repository/remote-task metadata and Temporal marker;
-it rechecks authorization before commit. The same tenant/request ID can only
-replay the exact signed intent with the original task, gateway, namespace and
-workflow run. Conflicting reuse is rejected, and concurrent admission is
-serialized. A server-generated Temporal request UUID prevents collisions
-between different tenants using the same inbound request ID.
+Migration 161 stores each accepted request with its native workflow event in
+one transaction. Exact replays do not apply the control again, even after a
+retry starts a new attempt. Conflicting reuse of a request ID returns 409.
+Authorization failures return 403, and unavailable or uncertain commits return
+503. Retain the exact signed request when retrying within its validity window.
+A 200 response acknowledges control admission, not worker termination: running
+work still needs a worker cancellation acknowledgement.
 
-An admission receipt does not mean a signal was sent. The HTTP route reports
-success only after dispatch returns an accepted receipt. Pending rows contain
-no authentication tokens. The signed request ID in the stored
-intent is inbound provenance; the receipt's UUID is the ID to use for Temporal
-transport and any retry of that transport.
-
-`postgres::forgejo_controls::deliver` now connects admission to the Temporal
-transport. It resolves the issue scope from durable Forgejo intake, acquires the
-shared issue lock, checks that a retry has not been superseded, and retains that
-lock through the HTTP attempt and receipt commit. Both task provenance and caller
-authorization are rechecked. Missing intake evidence blocks dispatch, including
-for legacy tasks. Unknown HTTP outcomes retain the pending server-generated UUID;
-accepted receipts replay locally with current authorization. The public control
-route returns 409 for ownership or intent conflicts and 503 for uncertain delivery;
-it never reports an uncertain send as accepted. Legacy tasks need explicit
-configuration and durable intake evidence before controls can be dispatched.
+The older `temporal::Client` and `postgres::forgejo_controls` modules remain as
+legacy compatibility code, but this HTTP endpoint no longer dispatches through
+them.
 
 ### Forgejo issue mention parsing
 

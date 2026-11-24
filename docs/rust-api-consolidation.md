@@ -4175,3 +4175,23 @@ late authorization rollback, unknown task rejection, conflicting request-ID
 reuse, queued cancellation, retry into a second workflow attempt, and replay
 of the old cancel without affecting that attempt. Strict Clippy passed for all
 targets. No Temporal service was used by the native control test.
+
+### Native HTTP workflow controls
+
+The signed `/v1/webhooks/forgejo/agent-control` route now dispatches directly
+to the native control journal. It uses `issue_repositories` shared with issue
+workflow execution; tenant, repository, workspace, worker and model must agree
+with webhook enrollment. Per-task Temporal configuration is no longer used
+by this route. The signed payload and successful response format are unchanged.
+
+Native admission resolves the remote task across all enrolled candidates in
+one transaction and rejects ambiguous IDs before applying an event. Service
+subject and workspace authorization remain pinned across repeated checks.
+A successful response acknowledges durable control admission; it does not
+claim that a running worker has terminated.
+
+Validation: the native HTTP route test passed for signed requests, configured
+service credentials, enrollment mismatches, expiration and error mapping.
+PostgreSQL integration passed for the same remote task ID in two repositories
+(rejected), native cancel/retry, rollback, and replay after a new attempt.
+Strict Clippy passed for all targets. The route no longer calls Temporal.

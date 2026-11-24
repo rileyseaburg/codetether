@@ -22050,13 +22050,19 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
                 headers:vec![codetether_api::http::Header{name:"X-Forgejo-Signature".into(),value:signature.as_bytes().to_vec()}],
             },b"test-secret",1000).unwrap()
         }).collect();
-        assert_eq!(controls::admit(&config,&binding,&commands[3],|_|Ok(())),Err(Error::Conflict));
+        assert_eq!(controls::admit(&config,&binding,&commands[3],|_|Ok(())),Err(Error::Forbidden));
         assert_eq!(controls::admit(&config,&binding,&commands[0],|_|Err(Error::Forbidden)),Err(Error::Forbidden));
         let mut checks=0;
         assert_eq!(controls::admit(&config,&binding,&commands[0],|_|{checks+=1;if checks==4{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
         assert_eq!(c.query("SELECT count(*)::text FROM forgejo_native_controls",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
         assert_eq!(c.query("SELECT revision::text FROM forgejo_workflow_journal",&[]).unwrap().rows,vec![vec![Some("3".into())]]);
-        let cancelled=controls::admit(&config,&binding,&commands[0],|_|Ok(())).unwrap();
+        c.query("INSERT INTO forgejo_issue_inbox SELECT (jsonb_populate_record(NULL::forgejo_issue_inbox,to_jsonb(i)||jsonb_build_object('repository','other/repo'))).* FROM forgejo_issue_inbox i",&[]).unwrap();
+        c.query("INSERT INTO forgejo_task_creation SELECT (jsonb_populate_record(NULL::forgejo_task_creation,to_jsonb(i)||jsonb_build_object('repository','other/repo'))).* FROM forgejo_task_creation i",&[]).unwrap();
+        let other=forgejo_issue_inbox::Binding{repository:"other/repo",..binding};
+        assert_eq!(controls::admit_enrolled(&config,&[forgejo_issue_inbox::Binding{..binding},other],&commands[0],|_,_|Ok(())),Err(Error::Conflict));
+        c.query("DELETE FROM forgejo_task_creation WHERE repository='other/repo'",&[]).unwrap();
+        c.query("DELETE FROM forgejo_issue_inbox WHERE repository='other/repo'",&[]).unwrap();
+        let cancelled=controls::admit_enrolled(&config,std::slice::from_ref(&binding),&commands[0],|selected,_|{assert_eq!(selected.repository,binding.repository);Ok(())}).unwrap();
         assert_eq!(cancelled.revision,4);assert!(!cancelled.duplicate);
         assert_eq!(cancelled.state.phase(),&Phase::Cancel{stage:Stage::Code,status:Status::Cancelled});
         let replay=controls::admit(&config,&binding,&commands[0],|_|Ok(())).unwrap();assert!(replay.duplicate);assert_eq!(replay.revision,4);
