@@ -5486,3 +5486,29 @@ rejection without the service credential, success through the authenticated
 route, and cancellation of the admitted child run. Strict native Clippy and
 Ruff for the new bridge/tests pass. These checks do not establish deployed
 credential provisioning or confirmed worker process termination.
+
+### Native cancellation transaction for legacy execution tasks
+
+`postgres::forgejo_legacy_cancel` implements cancellation for tenant/workspace-
+bound legacy Temporal tasks under the shared issue lock. It verifies the saved
+provider, repository, issue and legacy workflow provenance, and rejects issues
+already transferred to Rust. Authorization covers both workspace and task and
+is repeated before commit.
+
+Unclaimed pending/queued tasks and their queued runs are cancelled atomically.
+Running work instead records the existing durable execution cancellation intent,
+bound to worker, run and resume attempt, without clearing the lease or marking
+the run terminal. Repeated requests reuse that intent. Unknown, ambiguous or
+unowned active-run states fail closed. Terminal tasks with active runs are not
+reported as completed cancellations.
+
+This transaction is not yet exposed through a legacy execution cancellation
+route or wired into the remaining Python helper. That routing, notification and
+worker acknowledgment integration remains required before removing the helper.
+
+Validation: the PostgreSQL integration test passes after the final query change.
+It verifies authorization rollback for both unclaimed cancellation and running
+intent insertion, shared-lock contention, issue mismatch rejection, idempotent
+intent reuse, preservation of running status/lease/attempt, and refusal when the
+worker lease owner is missing. Strict native Clippy passes. Worker termination
+and Python-to-native routing are not claimed by these transaction tests.

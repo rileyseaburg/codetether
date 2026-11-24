@@ -23613,3 +23613,6 @@ mod forgejo_legacy_transfer_tests;
 
 #[path = "support/forgejo_legacy_task.rs"]
 mod forgejo_legacy_task_tests;
+
+#[path = "support/forgejo_legacy_cancel.rs"]
+mod forgejo_legacy_cancel_tests;
