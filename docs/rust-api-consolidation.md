@@ -5535,3 +5535,24 @@ native Clippy, and Ruff for the bridge/tests. The runtime fixture exercises
 unauthorized and foreign-tenant rejection, queued cancellation, repeated running
 requests returning HTTP 202, and preservation of running lease state. No test
 claims that a live worker process has acknowledged termination.
+
+### Retire the Python transient-retry policy and SQL probe
+
+Removed `a2a_server/transient_retry.py`, its three Python regression test files,
+and `scripts/verify_transient_requeue.py`. The module had no remaining application
+callers. Its source blob exactly matches the recorded 220-case native
+compatibility fixture (`1334a2429a879d68744bf7e30c19f9c6905a092f`); that fixture
+and provenance are retained. Rust now also explicitly tests the original
+observed streaming/provider errors and session continuity over repeated retries.
+
+The replacement PostgreSQL check calls the actual Rust claim/release operations,
+not a copied SQL update. It verifies tenant rejection, one committed retry,
+preserved repository and resume-session metadata, a failed old run, duplicate
+release rejection, delayed reclaim, a new run ID, and terminal failure when the
+retry budget is exhausted. Docker supplies an isolated database with bundled
+migrations. `docs/operations/retry-verification.md` gives the replacement commands.
+
+Validation: all four native retry tests (including the compatibility fixture),
+the focused PostgreSQL release test, and strict native Clippy pass. The separate
+legacy live-server verification script remains to be migrated; these checks do
+not claim deployed HTTP/identity coverage or full application cutover.

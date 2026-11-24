@@ -23620,3 +23620,6 @@ mod forgejo_legacy_cancel_tests;
 
 #[path = "support/forgejo_legacy_cancel_http.rs"]
 mod forgejo_legacy_cancel_http_tests;
+
+#[path = "support/transient_retry.rs"]
+mod transient_retry_tests;

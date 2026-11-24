@@ -89,3 +89,87 @@ fn backoff_is_bounded_and_nonfinite_attempts_are_rejected() {
             .is_err()
     );
 }
+
+#[test]
+fn observed_stream_failures_retry_but_permanent_provider_errors_do_not() {
+    for error in [
+        "Error: SSE stream error: error decoding response body",
+        "SSE stream error: connection closed",
+        "error decoding response body",
+        "unexpected EOF while reading stream",
+        "incomplete message received",
+        "Error: codex-retryable: Our servers are currently overloaded. Please try again later.",
+        "stream error (503 Service Unavailable)",
+        "Bad Gateway",
+        "API error after 5 attempts: 429 Too Many Requests",
+        "connection reset by peer",
+        "codex-retryable: stream closed before response.completed",
+        "idle timeout waiting for websocket",
+    ] {
+        assert!(!retry::is_permanent_failure(Some(error)), "{error}");
+        assert!(
+            Policy::default()
+                .plan("failed", Some(error), &Object::new())
+                .unwrap()
+                .is_some(),
+            "{error}"
+        );
+    }
+    for error in [
+        r#"Non-retryable provider error: 429 {"error":{"code":"1309","message":"package has expired"}}"#,
+        "DeepSeek API error: Insufficient Balance",
+        "OpenRouter API error: Insufficient credits",
+        "stream error (402 Payment Required)",
+        "Google Gemini API error: 403 PERMISSION_DENIED",
+        "OpenAI Codex ChatGPT backend is disabled.",
+        "Error: provider rejected prompt as too long after RLM compaction",
+        "account has been suspended",
+        "package has expired",
+    ] {
+        assert!(retry::is_permanent_failure(Some(error)), "{error}");
+        assert!(!retry::is_transient_failure(Some(error)), "{error}");
+        assert!(
+            Policy::default()
+                .plan("failed", Some(error), &Object::new())
+                .unwrap()
+                .is_none(),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn repeated_retries_keep_the_original_resume_target_and_stop_at_budget() {
+    let mut metadata = Object::from([
+        (
+            "worker_session_id".into(),
+            Value::String("sess-original".into()),
+        ),
+        ("session_id".into(), Value::String("task-transcript".into())),
+        ("repo".into(), Value::String("owner/repo".into())),
+    ]);
+    let error = Some("SSE stream error: error decoding response body");
+    for attempt in 1_u64..=3 {
+        let plan = Policy::default()
+            .plan("failed", error, &metadata)
+            .unwrap()
+            .unwrap();
+        metadata = plan.metadata;
+        assert_eq!(metadata[retry::ATTEMPT_KEY], Value::from(attempt));
+        assert_eq!(
+            metadata[retry::RESUME_KEY],
+            Value::String("sess-original".into())
+        );
+        assert_eq!(metadata["repo"], Value::String("owner/repo".into()));
+        metadata.insert(
+            "worker_session_id".into(),
+            Value::String("sess-later".into()),
+        );
+    }
+    assert!(
+        Policy::default()
+            .plan("failed", error, &metadata)
+            .unwrap()
+            .is_none()
+    );
+}

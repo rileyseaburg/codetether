@@ -257,6 +257,13 @@ invalid limits, derived versus resumable sessions, and Unicode error summaries.
 No task was retried. Native tests additionally bound large backoff inputs and
 reject nonfinite attempt counters.
 
+The captured Python module and its duplicate tests have been retired. Keep this
+fixture and source-blob reference as compatibility evidence. Native regressions
+also retain the observed provider-error examples and check session continuity
+across repeated retries. The PostgreSQL test
+`transient_release_requeues_atomically_with_session_and_budget` replaces the old
+Python scratch-row SQL probe using the production Rust release transaction.
+
 `worker_release.json` contains 64 Pydantic `TaskReleaseRequest` cases and 30
 session-persistence branch cases from `worker_sse.py` (blob
 `683738eb5c9366fd250cb87a6b291adacca87a81`). Capture extracted the request class
