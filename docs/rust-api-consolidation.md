@@ -4062,3 +4062,23 @@ completed-task/queued-run rejection, changed-head rejection, late authorization
 rollback, scheduler-driven terminal observation, persisted approved verdict and
 replay without a second event. The resulting phase is PublishReview.
 Strict Clippy passed for all targets.
+
+### Publish direct reviews from the native workflow
+
+The scheduler now bridges PublishReview to the existing durable Forgejo review
+publisher, preserving its single-attempt submission, exact reconciliation and
+confirmed own-PR rejection fallback. The workflow lock stays held while the
+publisher checks the current task against the recorded terminal verdict and
+saved PR/head/parent identity. A confirmed publication appends Published; if that
+journal commit fails, the independent delivery receipt supports replay without
+a second review. Changed verdicts are rejected before publication.
+
+This connects direct review publication, not merge authorization. Fix dispatch,
+review-owner orchestration, missing-PR publication and running-worker
+termination remain migration work.
+
+Validation: the PostgreSQL workflow test passed with changed-verdict rejection,
+scheduler-driven failed review POST, empty read-only reconciliation, recovery
+of the exact published review, stored review ID, transition to completed
+finalization and replay without further provider access.
+Strict Clippy passed for all targets.

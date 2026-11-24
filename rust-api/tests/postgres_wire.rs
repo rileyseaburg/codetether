@@ -22339,6 +22339,44 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     assert!(!reviewed.advanced);assert_eq!(reviewed.snapshot.revision,7);
     assert_eq!(reviewed.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::PublishReview{recovery_owner:false});
     assert_eq!(c.query("SELECT payload->>3,payload->>4 FROM forgejo_workflow_events WHERE event_id='review-terminal:1:0'",&[]).unwrap().rows,vec![vec![Some("approved".into()),Some("false".into())]]);
+    use codetether_api::postgres::forgejo_workflow_review_publication as review_publication;
+    c.query("UPDATE tasks SET result='FINAL VERDICT: CHANGES_REQUESTED' WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+    assert_eq!(review_publication::publish(&config,&binding,&key,&target,|_|Ok(())),Err(Error::Conflict));
+    c.query("UPDATE tasks SET result='FINAL VERDICT: APPROVED' WHERE id=$1",&[Some(&admitted.task)]).unwrap();
+    let listener=std::net::TcpListener::bind(address).unwrap();
+    let expected=codetether_api::forgejo::pull_reviews::PullReview::new(&admitted.task,&"b".repeat(40),"FINAL VERDICT: APPROVED","").unwrap().body().to_owned();
+    let publication_server=std::thread::spawn(move || {
+        let found=codetether_api::json::encode(&codetether_api::json::Value::Array(vec![codetether_api::json::Value::Object(codetether_api::json::Object::from([
+            ("id".into(),91_u64.into()),("body".into(),codetether_api::json::Value::String(expected.clone())),("commit_id".into(),codetether_api::json::Value::String("b".repeat(40))),("state".into(),codetether_api::json::Value::String("APPROVED".into()))
+        ]))]));
+        for (method,path,status,body) in [
+            ("GET","/api/v1/repos/owner/repo/pulls/7/reviews?page=1&limit=50",200,"[]"),
+            ("POST","/api/v1/repos/owner/repo/pulls/7/reviews",503,"{}"),
+            ("GET","/api/v1/repos/owner/repo/pulls/7/reviews?page=1&limit=50",200,"[]"),
+            ("GET","/api/v1/repos/owner/repo/pulls/7/reviews?page=1&limit=50",200,found.as_str()),
+            ("GET","/api/v1/repos/owner/repo/pulls/7/reviews?page=2&limit=50",200,"[]"),
+        ] {
+            let (socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(request.target,path);assert_eq!(request.method,method);
+            if method=="POST" {
+                let codetether_api::json::Value::Object(payload)=codetether_api::json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else{panic!()};
+                assert_eq!(payload["body"],codetether_api::json::Value::String(expected.clone()));assert_eq!(payload["event"],codetether_api::json::Value::String("APPROVED".into()));
+            }
+            write!(reader.get_mut(),"HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    assert_eq!(review_publication::publish(&config,&binding,&key,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+    for _ in 0..2 {
+        let report=codetether_api::postgres::forgejo_workflow_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();
+        assert_eq!(report.advanced,0);assert_eq!(report.deferred,vec![(key.clone(),Error::OutcomeUnknown)]);
+    }
+    let report=codetether_api::postgres::forgejo_workflow_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();
+    assert_eq!(report.advanced,1);assert!(report.deferred.is_empty());publication_server.join().unwrap();
+    let published=review_publication::publish(&config,&binding,&key,&target,|_|Ok(())).unwrap();
+    assert!(!published.advanced);assert_eq!(published.snapshot.revision,8);
+    assert!(matches!(published.snapshot.state.phase(),codetether_api::forgejo::workflow::Phase::Finalize{status:codetether_api::forgejo::workflow::Status::Completed,..}));
+    assert_eq!(c.query("SELECT review_id::text FROM forgejo_review_deliveries WHERE task_id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some("91".into())]]);
+
 
 
 
