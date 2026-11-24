@@ -3550,3 +3550,25 @@ webhook handler, checks queued/duplicate responses, rejects body tampering,
 revoked authorization and an unenrolled repository, verifies the legacy inbox
 is untouched, then runs the background worker through task creation. It passed,
 along with 29 Forgejo-focused unit tests and strict Clippy for all targets.
+
+### Native workflow decision state
+
+Ported the workflow's stage decisions into a standard-library-only Rust state
+machine: prepare/code, issue triage, review publication, bounded review/fix
+rounds, review-owner recovery, standalone remediation, finalization, and retry.
+The machine identifies the active/parent/review task and preserves completed
+stage history. Event validation is atomic: rejected events cannot partially
+mutate state. An admitted dispatch must return its task ID before a pending
+cancel is applied; retry cannot advance the attempt until finalization is
+acknowledged. Timeouts explicitly request task cancellation before failure.
+
+This is the decision layer only. Durable state/effect transactions, event
+receipts, scheduled deadlines, stage activities and control wiring still need
+implementation before deleting the Python Temporal workflow.
+
+Validation: five native workflow scenario tests passed, covering successful
+issue review, two-fix exhaustion, review-owner recovery versus ordinary blocked
+reviews, cancellation/retry acknowledgement ordering, stale task events,
+timeouts, remediation, triage, and activity failure. Strict Clippy passed for
+all targets. These tests validate decisions, not durable execution or live
+Temporal interoperability.

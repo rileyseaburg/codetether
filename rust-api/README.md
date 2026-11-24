@@ -10571,3 +10571,19 @@ durable intake, not workflow completion. Invalid signatures return 401,
 unregistered repositories or denied service authorization return 403, and changed
 immutable bindings return 409. The Python issue path remains until native
 post-creation execution replaces its workflow.
+
+`forgejo::workflow` now defines deterministic native workflow decisions for
+prepare, code, triage, review publication, up to two fixes across three review
+rounds, and standalone review remediation. It separates dispatch, terminal
+observation, review publication, cancellation, and finalization acknowledgements.
+Stale terminal task IDs and out-of-order events leave the state unchanged.
+Retry starts a fresh attempt only after finalization; completed workflows cannot
+be retried. Cancellation during an admitted dispatch waits for its task ID before
+requesting cancellation, avoiding an untracked running task.
+
+This module performs no I/O and is not yet the durable workflow runner. The
+runner still needs state persistence, activity dispatch, deduplicated event
+receipts, deadline scheduling, and control-signal wiring. In particular, the
+runner must schedule the seven-day stage/retry windows; the state machine only
+accepts their explicit expiry events. The Python workflow remains active until
+that execution path is replaced.
