@@ -3593,3 +3593,22 @@ passed initialization, ordered advancement, recovery on a fresh connection,
 exact duplicate replay, changed-payload rejection, stale revision and invalid
 transition rollback, concurrent writers (one commit, one conflict), credential
 revocation, and tenant reassignment. Strict Clippy passed after two style fixes.
+
+### Atomic native preparation admission
+
+Added preparation task/run admission from the saved issue plan. The workflow
+journal now supports an internal existing-transaction entry point, allowing
+creation of a clone task, queued run, and `Dispatched` event in one commit.
+Admission checks current workspace authorization, pause/cleanup controls and
+FinOps budget, while serializing against active workspace/source-issue work.
+Waiting-stage replays recover the same task/run rather than creating duplicates.
+The metadata preserves the saved checkout inputs and configured worker/model.
+
+Automatic invocation, worker completion observation and later workflow stages
+remain unfinished. This does not yet replace the Python preparation activity.
+
+Validation: the PostgreSQL/OPA integration passed late-authorization rollback
+(with no preparation task left behind), successful clone task/run admission,
+replay returning the same identifiers, saved checkout metadata checks, and
+subsequent workflow event recovery/concurrency checks. Strict Clippy passed for
+all targets. Worker checkout execution itself was not exercised by this test.

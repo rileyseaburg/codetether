@@ -10604,3 +10604,17 @@ initializes issue-created fix workflows. Stage execution, effect receipts,
 deadlines, remediation admission, and automatic advancement still need wiring.
 Callers of the runtime method must authenticate the event source independently;
 workspace authorization alone does not establish a task-terminal event's origin.
+
+`Runtime::prepare_forgejo_issue` now admits a `clone_repo` task and its queued
+run from a confirmed issue creation and saved checkout plan. Admission locks the
+tenant, checks workspace authorization, pause controls, cleanup state, and the
+FinOps guard, and rejects competing active work in the workspace or source issue.
+The task/run inserts and workflow `Dispatched` event commit together. A replay
+while preparation is waiting returns the same task/run identifiers. A failed
+authorization check rolls all three writes back. Metadata carries the configured
+worker/model, saved clone URL/branch/head, target work branch, and native receipt.
+
+This is task admission, not yet automatic preparation scheduling or proof of
+worker checkout completion. The native runner still needs to invoke it, consume
+verified terminal state, and execute subsequent stages. There is no automatic
+post-clone build embedded in this task; workflow advancement owns the next stage.

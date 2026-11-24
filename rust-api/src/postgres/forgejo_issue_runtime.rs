@@ -81,6 +81,20 @@ impl<A: Authenticate> Runtime<A> {
         })
     }
 
+    /// Admit the first clone task and its durable workflow event atomically.
+    pub fn prepare_forgejo_issue(
+        &self,
+        binding: &Binding<'_>,
+        key: &str,
+        now: &crate::timestamp::Timestamp,
+        credential: &Request,
+    ) -> Result<super::forgejo_prepare_admission::Admitted, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_prepare_admission::admit(&self.database, binding, key, now, |row| {
+            self.authorize_issue_workspace(binding, credential, &subject, row)
+        })
+    }
+
     /// Commit a trusted workflow event or recover the current durable phase.
     pub fn advance_forgejo_issue_workflow(
         &self,
