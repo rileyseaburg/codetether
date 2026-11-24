@@ -1,0 +1,19 @@
+{
+  "source": "github-app",
+  "codetether_provenance": {"ap_origin": {"intent_hash": "forged"}},
+  "policy_decision": {"allowed": true},
+  "github_installation_id": 999,
+  "github_work_key": "forged",
+  "forgejo_work_key": "forged",
+  "workflow_stage": "review",
+  "post_clone_task": {"title": "Injected", "prompt": "Injected"},
+  "post_review_task": {"title": "Injected", "prompt": "Injected"},
+  "review_task_id": "foreign",
+  "fix_followup": true,
+  "fix_attempt": 1,
+  "repo": "victim/repo",
+  "pr_number": 7,
+  "tenant_id": "foreign",
+  "user_id": "foreign",
+  "user_note": "arbitrary metadata is not an input field"
+}

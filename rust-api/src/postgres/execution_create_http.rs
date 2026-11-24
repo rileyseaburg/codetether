@@ -22,6 +22,9 @@ use crate::{
     routing,
     timestamp::Timestamp,
 };
+#[cfg(test)]
+#[path = "external_metadata_tests.rs"]
+mod external_metadata_tests;
 pub struct Services<'a, P> {
     pub database: &'a usage::Config,
     pub opa: &'a Opa,

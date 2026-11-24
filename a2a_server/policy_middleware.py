@@ -45,8 +45,8 @@ WORKER_AUTH_TOKEN: str | None = os.environ.get('WORKER_AUTH_TOKEN')
 _WORKER_PATH = re.compile(
     r'^/v1/agent/(workers(/.*)?|tasks(/|/[^/]+/(output|status|claim|complete|cancel|requeue))?/?)$'
 )
-#: Worker-path requests that stay public. The marketing chat widget creates
-#: tasks anonymously; its metadata is sanitized (see task_metadata_trust).
+#: Legacy Python worker-path exception retained until listener retirement.
+#: Native task submission uses authenticated, explicitly typed request fields.
 _PUBLIC_WORKER_ROUTES = frozenset({('/v1/agent/tasks', 'POST')})
 
 

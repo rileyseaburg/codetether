@@ -5577,3 +5577,25 @@ Validation: all nine tests across `routing`, `routing_selection`,
 `routing_config`, and `worker_routing` pass, as does strict native Clippy.
 This removes 872 Python lines; it does not establish deployed worker dispatch
 or complete the remaining application migration.
+
+### Retire the unused Python external-metadata sanitizer
+
+Removed `task_metadata_trust.py` and its Python tests after confirming no
+application or tooling callers remained. The native REST task-creation and MCP
+task/message entry points already reject arbitrary metadata and undeclared
+fields. They construct execution metadata from explicit request fields and
+verified identity rather than passing caller metadata through a sanitizer.
+This existing native contract is stricter than the Python helper, which kept
+ordinary metadata while stripping reserved keys.
+
+Added a documented, hand-written fixture containing every legacy reserved key,
+the original forged automation claims, identity overrides and an ordinary
+metadata key. Three native regression tests verify REST preparation and MCP
+task/message normalization reject these top-level and nested claims. REST
+preparation also verifies that accepted input receives the verified tenant/user
+identity without invented trusted workflow provenance. The stale Python
+middleware comment was corrected; its route policy was not changed.
+
+Validation: all three new tests and strict native Clippy pass. No remaining
+Python imports or calls reference the deleted sanitizer. These tests cover
+request preparation, not deployed authentication or the complete migration.

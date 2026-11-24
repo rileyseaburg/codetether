@@ -130,6 +130,29 @@ pub fn invoke<A>(
 mod tests {
     use super::*;
     #[test]
+    fn external_metadata_cannot_be_forwarded_by_mcp_messages() {
+        let Value::Object(base) = json::parse(
+            r#"{"codebase_id":"space","conversation_id":"session","message":"Continue"}"#,
+        )
+        .unwrap() else {
+            panic!()
+        };
+        assert!(request(&base).is_ok());
+        let Value::Object(forged) =
+            json::parse(include_str!("../../tests/fixtures/external_metadata.json")).unwrap()
+        else {
+            panic!()
+        };
+        for (key, value) in forged.iter() {
+            let mut args = base.clone();
+            args.insert(key.clone(), value.clone());
+            assert!(request(&args).is_err(), "accepted {key}");
+        }
+        let mut args = base;
+        args.insert("metadata".into(), Value::Object(forged));
+        assert!(request(&args).is_err());
+    }
+    #[test]
     fn validates_explicit_session_and_preserves_message_text() {
         let parse = |raw| {
             let Value::Object(v) = json::parse(raw).unwrap() else {

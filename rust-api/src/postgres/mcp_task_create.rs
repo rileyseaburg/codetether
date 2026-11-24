@@ -126,6 +126,26 @@ pub fn invoke<A>(
 mod tests {
     use super::*;
     #[test]
+    fn external_metadata_cannot_be_forwarded_by_mcp_creation() {
+        let Value::Object(base) = json::parse(r#"{"codebase_id":"space","title":"Work"}"#).unwrap()
+        else {
+            panic!()
+        };
+        let Value::Object(forged) =
+            json::parse(include_str!("../../tests/fixtures/external_metadata.json")).unwrap()
+        else {
+            panic!()
+        };
+        for (key, value) in forged.iter() {
+            let mut args = base.clone();
+            args.insert(key.clone(), value.clone());
+            assert!(normalize(&args).is_err(), "accepted {key}");
+        }
+        let mut args = base;
+        args.insert("metadata".into(), Value::Object(forged));
+        assert!(normalize(&args).is_err());
+    }
+    #[test]
     fn task_submission_requires_workspace_and_rejects_identity_injection() {
         let Value::Object(base) = json::parse(r#"{"codebase_id":"space","title":"Work"}"#).unwrap()
         else {
