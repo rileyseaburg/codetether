@@ -1,61 +1,76 @@
-# Harvester Forgejo review access
+# Native harvester Forgejo review access
 
-`forgejo-cli get /repos/riley/spotlessbinco/pulls/5901` authenticates internally.
-No `--token`, copied Vault token, or token printed into a model transcript is
-required. JSON and textual diff responses are supported.
+`forgejo-cli get /repos/OWNER/REPO/pulls/NUMBER` authenticates internally.
+The harvester image installs the Rust `codetether-forgejo-read` executable under
+both names. JSON and textual diff responses are supported. The old Python CLI,
+credential helper, and explicit-token write mode have been removed. Publication
+remains server-owned; do not extract a token or put one in shell arguments.
 
-The wrapper uses `VAULT_ADDR`, `VAULT_ROLE`, `VAULT_AUTH_MOUNT`, and
-`VAULT_K8S_SA_JWT_PATH` from the harvester pod. Each invocation obtains fresh
-Kubernetes authentication rather than using an expired shared CLI token.
+Each invocation obtains fresh Kubernetes authentication using `VAULT_ROLE`,
+`VAULT_AUTH_MOUNT` (default `kubernetes`) and `VAULT_K8S_SA_JWT_PATH`, then reads
+`FORGEJO_REVIEW_CREDENTIAL_PATH` (default
+`kv/data/codetether/harvester/forgejo-review`). Ambient `VAULT_TOKEN` is never used.
+The projected record contains `api_base`, `repo`, and a repository-restricted
+`token`. Use `read:repository` and `read:issue` scopes. Do not include an account
+password or GitOps token. The existing policy is
+`deploy/vault/codetether-harvester-forgejo-read.hcl`.
 
-The dedicated Vault record is `kv/codetether/harvester/forgejo-review` and contains
-only `api_base`, `repo`, `username`, a repository-restricted token, its name,
-and scopes. Scopes are `read:repository` and `read:issue`. Do not copy the source
-account password or its separate GitOps token into this record.
+## Chart configuration
 
-The policy in `deploy/vault/codetether-harvester-forgejo-read.hcl` grants only
-read access to that projected record. Append that policy to the existing
-`codetether-harvester` Kubernetes role without replacing its other bindings.
+Build `docker/Dockerfile.harvester-forgejo-cli`, select that new harvester image,
+and enable the gateway configuration for persistent harvesters and task Jobs:
 
-Opaque mode rejects writes, other API origins, redirects, and paths outside
-the configured repository. PR/review publication remains server-owned. Legacy
-explicit-token mode remains available for existing callers.
+```yaml
+harvester:
+  vault:
+    enabled: true
+    role: codetether-harvester
+    tokenSecret:
+      name: ""
+  reviewAccess:
+    enabled: true
+    image: nginx@sha256:b50897d5c7b1aa08067c3d90c5e8b3e47ec4e3c91c91446f67820228f7b41e34
+    vaultOrigin: https://vault.example
+    apiBase: https://forgejo.example/api/v1
+```
 
-Harvester agents must use opaque mode. Never extract the credential or put it in
-`--token`, shell arguments, command strings, or diagnostics: an outer command
-timeout can echo those arguments even when this wrapper redacts its own errors.
-After rotation, invoke opaque mode again to obtain the current Vault projection.
+The image above was used for the local gateway validation. A replacement must
+provide nginx, wget, and the trusted CA bundle at
+`/etc/ssl/certs/ca-certificates.crt`. Use an image containing your private CA
+roots if needed. TLS verification cannot be disabled by these chart values.
+The `apiBase` must match the scoped Vault record. Vault's review gateway origin
+is configured separately from the agent's existing `harvester.vault.address`.
 
-Build using `docker/Dockerfile.harvester-forgejo-cli`; its private dockerignore
-limits the build context to the wrapper files. No credentials enter the image.
-## Native read-only replacement
+This uses [Kubernetes native sidecars](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/) (`initContainers` with
+`restartPolicy: Always`), available by default from Kubernetes 1.29. The gateway
+starts before the worker and does not keep a completed task Job alive. It runs
+as UID 1000 with a read-only root filesystem and a memory-backed temporary
+volume. Neither listener is exposed as a Service: Vault listens on loopback
+8201 and Forgejo on loopback 8202. Access logging is disabled. Upstream hostname
+and [certificate verification](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_ssl_verify), SNI, and TLS 1.2/1.3 are enabled; redirects and
+upstream retries are not followed.
 
-The image build now includes `codetether-forgejo-read`, a Rust executable with no
-third-party Rust dependencies. Run `codetether-forgejo-read get
-/repos/OWNER/REPO/pulls/NUMBER.diff` for text or use a JSON API path. It obtains
-a fresh Kubernetes login and Vault credential on each invocation, accepts only
-GET, checks the credential's repository and API origin, and never follows
-redirects. Error messages do not include upstream bodies or credentials.
+The chart supplies `CODETETHER_REVIEW_VAULT_GATEWAY`,
+`CODETETHER_REVIEW_FORGEJO_GATEWAY`, and `FORGEJO_REVIEW_API_BASE`. For another
+runtime, supply those variables and equivalent local gateways yourself.
+The Forgejo gateway maps `/` to the exact public API base, including `/api/v1/`.
+The Rust client has no third-party Rust dependencies; NGINX supplies TLS as a
+separate service. No production image or cluster was changed by this source
+cutover; existing deployments continue using their selected image.
 
-Configure these additional variables before switching callers:
+## Limits and verification
 
-| Variable | Meaning |
-| --- | --- |
-| `CODETETHER_REVIEW_VAULT_GATEWAY` | Loopback socket address, e.g. `127.0.0.1:8201`; forwards `/v1/` to Vault over verified TLS |
-| `CODETETHER_REVIEW_FORGEJO_GATEWAY` | Loopback socket address forwarding `/` to the exact Forgejo API base over verified TLS |
-| `FORGEJO_REVIEW_API_BASE` | Public HTTPS API base, including `/api/v1`; must match the Vault credential |
-
-The existing `VAULT_ROLE`, `VAULT_K8S_SA_JWT_PATH`, `VAULT_AUTH_MOUNT` (default
-`kubernetes`) and `FORGEJO_REVIEW_CREDENTIAL_PATH` (default
-`kv/data/codetether/harvester/forgejo-review`) retain their meaning. Ambient
-`VAULT_TOKEN` is never used. The gateway configuration owns upstream identity
-and certificate verification; the Rust executable only connects to loopback.
-Responses are bounded to 20 MB, Vault responses to the native client's 1 MiB
-limit, and each network request to 25 seconds. API path segments must be literal
-ASCII letters/digits or `-_.`; encoded path segments and traversal are rejected.
+The command accepts only GET within the credential repository. It rejects
+ambiguous or encoded path segments, traversal, other origins, and redirects.
 Query values may use percent encoding except encoded control characters.
+Responses are bounded to 20 MB, Vault responses to 1 MiB, and each network
+request to 25 seconds. Errors omit upstream response bodies and credentials.
 
-The Python `forgejo-cli` remains in the image build until pod gateway configuration and
-callers move to the native executable. The Rust replacement deliberately has no
-explicit-token write mode; publication belongs to the server. Packaging the
-binary alone does not complete that deployment cutover.
+```sh
+cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test harvester_review
+cargo test --manifest-path rust-api/Cargo.toml --locked --offline --test harvester_chart -- --ignored
+```
+
+The chart tests require Helm. Local NGINX validation also exercised a complete
+Rust → Vault TLS → scoped Forgejo TLS read and verified rejection of an
+untrusted upstream certificate.

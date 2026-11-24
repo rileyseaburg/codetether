@@ -794,6 +794,13 @@ spiffe:
 #   create_and_dispatch_task() → SSE notification → harvester claims
 harvester:
   enabled: false
+  # Requires Kubernetes native sidecars and an nginx image with CA roots and wget.
+  # Gateway TLS verification cannot be disabled. Select a rebuilt native harvester image.
+  reviewAccess:
+    enabled: false
+    image: ""  # Required nginx image@sha256:... when enabled
+    vaultOrigin: ""  # HTTPS origin; public CA trust required
+    apiBase: ""  # https://forgejo.example/api/v1; matches the scoped Vault record
   replicaCount: 1
   agentName: harvester
   leaseSeconds: 3600

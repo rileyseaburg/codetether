@@ -13,8 +13,13 @@ data:
         "serviceAccountName":{{ printf "%s-harvester" (include "a2a-server.serviceAccountName" .) | toJson }},
         "securityContext":{"runAsNonRoot":true,"runAsUser":1000,"fsGroup":1000},
         "imagePullSecrets":{{ .Values.imagePullSecrets | default list | toJson }},
+        {{- if or $spire .Values.harvester.reviewAccess.enabled }}
+        "initContainers":[
+        {{- if .Values.harvester.reviewAccess.enabled }}
+        {{ include "a2a-server.reviewGateway" . | fromYaml | toJson }}{{ if $spire }},{{ end }}
+        {{- end }}
         {{- if $spire }}
-        "initContainers":[{
+        {
           "name":"spiffe-helper",
           "image":{{ .Values.spiffe.workloadApi.helperImage | toJson }},
           "restartPolicy":"Always",
@@ -26,7 +31,9 @@ data:
             {"name":"spiffe-helper-config","mountPath":"/etc/spiffe-helper","readOnly":true},
             {"name":"svid","mountPath":"/svid"}
           ]
-        }],
+        }
+        {{- end }}
+        ],
         {{- end }}
         "containers":[{
           "name":"worker",
@@ -52,9 +59,14 @@ data:
             {"name":"CODETETHER_OPENAI_CODEX_ALLOW_CHATGPT_BACKEND","value":"1"},
             {"name":"CODETETHER_WORKER_TARGETED_ONLY","value":"true"},
             {"name":"CODETETHER_DEFAULT_MODEL","value":{{ .Values.harvester.defaultModel | toJson }}},
+            {{- if .Values.harvester.reviewAccess.enabled }}
+            {"name":"CODETETHER_REVIEW_VAULT_GATEWAY","value":"127.0.0.1:8201"},
+            {"name":"CODETETHER_REVIEW_FORGEJO_GATEWAY","value":"127.0.0.1:8202"},
+            {"name":"FORGEJO_REVIEW_API_BASE","value":{{ .Values.harvester.reviewAccess.apiBase | toJson }}},
+            {{- end }}
             {"name":"VAULT_ADDR","value":{{ .Values.harvester.vault.address | toJson }}},
             {"name":"VAULT_ROLE","value":{{ .Values.harvester.vault.role | toJson }}},
-            {"name":"VAULT_AUTH_MOUNT","value":"kubernetes"},
+            {"name":"VAULT_AUTH_MOUNT","value":{{ .Values.harvester.vault.authMount | default "kubernetes" | toJson }}},
             {"name":"VAULT_K8S_SA_JWT_PATH","value":"/var/run/secrets/vault/token"},
             {"name":"VAULT_MOUNT","value":"secret"},
             {"name":"VAULT_SECRETS_PATH","value":"codetether/providers"},
@@ -74,6 +86,10 @@ data:
                        "limits":{"cpu":"4","memory":"6Gi","ephemeral-storage":"12Gi"}}
         }],
         "volumes":[
+          {{- if .Values.harvester.reviewAccess.enabled }}
+          {"name":"review-gateway-config","configMap":{"name":{{ printf "%s-review-gateway" (include "a2a-server.fullname" .) | toJson }}}},
+          {"name":"review-gateway-tmp","emptyDir":{"medium":"Memory","sizeLimit":"16Mi"}},
+          {{- end }}
           {"name":"runner","configMap":{"name":{{ printf "%s-task-job-runner" (include "a2a-server.fullname" .) | toJson }},"defaultMode":365}},
           {"name":"home","emptyDir":{"sizeLimit":"8Gi"}},
           {{- if $spire }}

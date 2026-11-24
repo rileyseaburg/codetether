@@ -10829,4 +10829,4 @@ The native `codetether-forgejo-read` harvester command performs fresh
 Kubernetes/Vault authentication and repository-scoped read-only Forgejo calls.
 It uses explicitly configured loopback TLS gateways, not third-party Rust
 libraries. The [harvester guide](../scripts/harvester/README.md#native-read-only-replacement)
-documents gateway mapping, response limits and the remaining caller cutover.
+documents the shared `forgejo-cli` entrypoint, chart gateway configuration and response limits.

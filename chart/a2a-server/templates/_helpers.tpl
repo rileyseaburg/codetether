@@ -205,3 +205,45 @@ Intended for use under a container `env:` list.
 {{- end }}
 {{- end }}
 {{- end }}
+
+{{/* Native review gateway shared by persistent and finite harvesters. */}}
+{{- define "a2a-server.reviewGateway" -}}
+{{- $r := .Values.harvester.reviewAccess -}}
+{{- if not (semverCompare ">=1.29.0-0" .Capabilities.KubeVersion.Version) -}}
+{{- fail "native review access requires Kubernetes 1.29+ native sidecars" -}}
+{{- end -}}
+{{- if not (regexMatch "^https://[A-Za-z0-9.-]+(:[0-9]+)?$" $r.vaultOrigin) -}}
+{{- fail "harvester.reviewAccess.vaultOrigin must be an HTTPS origin" -}}
+{{- end -}}
+{{- if not (regexMatch "^https://[A-Za-z0-9.-]+(:[0-9]+)?/api/v1$" $r.apiBase) -}}
+{{- fail "harvester.reviewAccess.apiBase must be an HTTPS /api/v1 URL" -}}
+{{- end -}}
+{{- if or (not .Values.harvester.vault.enabled) .Values.harvester.vault.tokenSecret.name -}}
+{{- fail "native review access requires projected Kubernetes Vault authentication" -}}
+{{- end -}}
+{{- if not (regexMatch "@sha256:[a-f0-9]{64}$" $r.image) -}}
+{{- fail "harvester.reviewAccess.image must pin an nginx image by sha256 digest" -}}
+{{- end -}}
+name: review-gateway
+image: {{ $r.image | quote }}
+restartPolicy: Always
+command: ["nginx", "-c", "/etc/codetether-review/nginx.conf", "-g", "daemon off;"]
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  runAsNonRoot: true
+  runAsUser: 1000
+  capabilities:
+    drop: [ALL]
+startupProbe:
+  exec:
+    command: ["wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8201/healthz"]
+  periodSeconds: 1
+  failureThreshold: 30
+resources:
+  requests: {cpu: 10m, memory: 16Mi}
+  limits: {cpu: 100m, memory: 64Mi}
+volumeMounts:
+  - {name: review-gateway-config, mountPath: /etc/codetether-review, readOnly: true}
+  - {name: review-gateway-tmp, mountPath: /tmp}
+{{- end -}}

@@ -26,6 +26,9 @@ spec:
         app.kubernetes.io/component: harvester
       annotations:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- if .Values.harvester.reviewAccess.enabled }}
+        checksum/review-gateway: {{ include (print $.Template.BasePath "/harvester-review-gateway.yaml") . | sha256sum }}
+        {{- end }}
     spec:
       serviceAccountName: {{ include "a2a-server.serviceAccountName" . }}-harvester
       {{- with .Values.imagePullSecrets }}
@@ -34,6 +37,10 @@ spec:
       {{- end }}
       securityContext:
         {{- toYaml .Values.harvester.podSecurityContext | nindent 8 }}
+      {{- if .Values.harvester.reviewAccess.enabled }}
+      initContainers:
+        - {{ include "a2a-server.reviewGateway" . | nindent 10 | trim }}
+      {{- end }}
       containers:
         {{- if .Values.harvester.workspaceReclaim.enabled }}
         # Harvester workspaces are per-repository clones on a node-local volume.
@@ -220,6 +227,11 @@ spec:
             - name: CODETETHER_DEFAULT_MODEL
               value: {{ .Values.harvester.defaultModel | quote }}
             {{- end }}
+            {{- if .Values.harvester.reviewAccess.enabled }}
+            - {name: CODETETHER_REVIEW_VAULT_GATEWAY, value: "127.0.0.1:8201"}
+            - {name: CODETETHER_REVIEW_FORGEJO_GATEWAY, value: "127.0.0.1:8202"}
+            - {name: FORGEJO_REVIEW_API_BASE, value: {{ .Values.harvester.reviewAccess.apiBase | quote }}}
+            {{- end }}
             {{- with .Values.harvester.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -263,8 +275,15 @@ spec:
             {{- with .Values.harvester.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
-      {{- if or .Values.harvester.vault.enabled .Values.harvester.extraVolumes }}
+      {{- if or .Values.harvester.vault.enabled .Values.harvester.extraVolumes .Values.harvester.reviewAccess.enabled }}
       volumes:
+        {{- if .Values.harvester.reviewAccess.enabled }}
+        - name: review-gateway-config
+          configMap:
+            name: {{ include "a2a-server.fullname" . }}-review-gateway
+        - name: review-gateway-tmp
+          emptyDir: {medium: Memory, sizeLimit: 16Mi}
+        {{- end }}
         {{- if and .Values.harvester.vault.enabled (not .Values.harvester.vault.tokenSecret.name) }}
         - name: vault-sa-token
           projected:

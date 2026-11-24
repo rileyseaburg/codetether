@@ -37,8 +37,7 @@ COPY --from=bootstrap-builder /out/codetether-job-bootstrap /usr/local/bin/codet
 COPY --from=bootstrap-builder /out/codetether-job-audit /usr/local/bin/codetether-job-audit
 COPY --from=bootstrap-builder /out/codetether-job-supervisor /usr/local/bin/codetether-job-supervisor
 COPY --from=bootstrap-builder /out/codetether-forgejo-read /usr/local/bin/codetether-forgejo-read
-COPY scripts/harvester/forgejo_auth.py /usr/local/lib/codetether/forgejo_auth.py
-COPY scripts/harvester/forgejo-cli /usr/local/bin/forgejo-cli
+COPY --from=bootstrap-builder /out/codetether-forgejo-read /usr/local/bin/forgejo-cli
 RUN chmod 0755 /usr/local/bin/forgejo-cli \
     && /usr/local/bin/forgejo-cli --help >/dev/null \
     && /usr/local/bin/codetether-forgejo-read --help >/dev/null \
