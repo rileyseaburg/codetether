@@ -10737,7 +10737,8 @@ advancing to finalization; cancellation can stop an unclaimed queued run.
 Stage and retry deadlines use committed journal timestamps and the database clock.
 Finalization reuses durable status/comment receipts and reconciles uncertain
 writes before completing the workflow. The background worker now schedules
-enrolled remediation requests; public HTTP routing remains unfinished.
+enrolled remediation requests. Authenticated intake is available at
+`POST /v1/agent/forgejo/review-remediations`.
 
 Remediation scheduling can be enrolled in `CODETETHER_FORGEJO_PUBLICATION_FILE`:
 
@@ -10764,10 +10765,21 @@ The gateway must be loopback and configured for the intended Forgejo instance.
 The author worker and key must match the signed commit provenance. Write the
 provenance key file with exactly the signing secret's bytes, without adding a
 newline. Credentials and key contents reload each cycle; enrollment changes
-require restarting the worker. The public HTTP intake route is not yet wired.
+require restarting the worker.
 
 Signed cancel/retry controls also support remediation tasks. Enroll the same
 repository, tenant, workspace, worker and model in the webhook configuration
 (`CODETETHER_FORGEJO_WEBHOOK_FILE`); only matching routes are eligible. The
 existing control signature and replay protection apply to both workflow types.
 A retry queues a new author-session attempt only after fresh provenance checks.
+
+
+Remediation intake requires a tenant-bearing credential accepted by the native
+identity verifier and workspace write authorization. The legacy optional
+`A2A_AUTH_TOKENS` ingest bypass is not used. Repository and target agent must match
+an enrolled route in that tenant; request fields cannot choose a gateway or key.
+The response retains `id`, `forgejo_task_id`, `workflow_id` and `html_url`.
+`workflow_id` keeps the `forgejo-agent-task-N` format for existing producers but
+identifies native journal orchestration; it no longer implies Temporal.
+If a submission returns 503 after an uncertain remote result, retry the identical
+request. Its stored creation intent is also reconciled by the background worker.

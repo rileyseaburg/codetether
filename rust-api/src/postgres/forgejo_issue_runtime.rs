@@ -172,6 +172,30 @@ impl<A: Authenticate> Runtime<A> {
         )
     }
 
+    /// Accept and create under one pinned principal, then initialize the native journal.
+    pub fn submit_forgejo_remediation(
+        &self,
+        binding: &Binding<'_>,
+        input: &crate::forgejo::remediation::Request,
+        target: &super::forgejo_remediation_creation::Target<'_>,
+        credential: &Request,
+        expected_subject: &Value,
+    ) -> Result<Created, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        if &subject != expected_subject {
+            return Err(Error::Forbidden);
+        }
+        let mut authorize =
+            |row: &Object| self.authorize_issue_workspace(binding, credential, &subject, row);
+        super::forgejo_remediation_creation::submit(
+            &self.database,
+            binding,
+            input,
+            target,
+            &mut authorize,
+        )
+    }
+
     /// Persist remediation claims without granting execution or verified provenance.
     pub fn accept_forgejo_remediation(
         &self,

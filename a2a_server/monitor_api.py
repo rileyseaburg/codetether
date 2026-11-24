@@ -13,10 +13,6 @@ from fastapi import APIRouter, HTTPException, Request
 
 # Import PostgreSQL persistence layer
 from . import database as db
-from .forgejo_review_remediation import (
-    ForgejoReviewRemediationRequest,
-    start_review_remediation,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -173,28 +169,6 @@ async def get_current_policy_user(request: Request) -> dict:
     if not user:
         raise HTTPException(status_code=401, detail='Authentication required')
     return user
-
-
-@agent_router_alias.post('/forgejo/review-remediations')
-async def create_forgejo_review_remediation(
-    raw_request: Request,
-    request: ForgejoReviewRemediationRequest,
-) -> dict[str, object]:
-    """Start one idempotent Temporal remediation for an immutable PR head."""
-    _require_ingest_auth(raw_request)
-    try:
-        return await start_review_remediation(request)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
-    except Exception as exc:
-        logger.warning(
-            'Forgejo review remediation start failed: %s',
-            type(exc).__name__,
-        )
-        raise HTTPException(
-            status_code=503,
-            detail='Forgejo review remediation is temporarily unavailable',
-        ) from None
 
 
 # ========================================

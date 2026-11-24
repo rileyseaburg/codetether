@@ -4837,3 +4837,27 @@ enrollments. PostgreSQL tests passed for existing issue controls and remediation
 cancel/retry, including late authorization rollback, wrong-worker rejection,
 idempotent replay, changed-command rejection and a second remediation attempt.
 Strict Clippy checks passed for all targets.
+
+### Native remediation HTTP intake
+
+`POST /v1/agent/forgejo/review-remediations` now authenticates the caller, selects
+an enrolled tenant/repository/target-agent route, and pins that principal through
+workspace authorization, durable acceptance, remote creation and journal
+initialization. It reads Forgejo and provenance credentials only from operator
+configuration. Claimed provenance is independently checked before creation and
+again at admission. Uncertain outcomes preserve the same request for recovery.
+The response preserves the producer's task and workflow identifier fields; the
+workflow identifier now refers to native orchestration rather than Temporal.
+The native identity verifier and OPA grants replace optional legacy ingest tokens.
+
+The superseded Python remediation intake module, monitor endpoint and Python
+intake/activity fixture have been removed. Native request-validation tests,
+HTTP routing tests and the PostgreSQL lifecycle fixture cover their replacement,
+including priority, timeout, author-session continuity and checklist metadata.
+The shared legacy Temporal modules remain until their other workflows migrate.
+
+Validation passed: two HTTP adapter tests, a live-server unauthenticated-request
+test, and the PostgreSQL lifecycle test using the combined submission path,
+including identical replay after uncertain creation. The edited Python monitor
+module parses, and no Python imports or references to the removed intake remain.
+Strict Clippy checks passed for all targets.

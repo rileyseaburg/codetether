@@ -1159,3 +1159,5 @@ pub mod forgejo_remediation_admission;
 mod forgejo_remediation_finalization;
 
 pub mod forgejo_remediation_scheduler;
+
+pub mod forgejo_remediation_http;

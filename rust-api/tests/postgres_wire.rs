@@ -23346,8 +23346,8 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
     assert_eq!(deliver(&config,&binding,&request,&target,|_|if revoked.load(std::sync::atomic::Ordering::SeqCst) {Err(Error::Forbidden)} else {Ok(())}),Err(Error::OutcomeUnknown));
     assert_eq!(c.query("SELECT payload::text,idempotency_key,(remote_task_id IS NULL)::text FROM forgejo_remediation_creation",&[]).unwrap().rows,pending);
     revoked.store(false,std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(tick().created,1);
-    let created=deliver(&config,&binding,&request,&target,|_|Ok(())).unwrap();assert_eq!(created.id,81);
+    let created=codetether_api::postgres::forgejo_remediation_creation::submit(&config,&binding,&request,&target,|_|Ok(())).unwrap();assert_eq!(created.id,81);
+    assert_eq!(codetether_api::postgres::forgejo_remediation_creation::submit(&config,&binding,&request,&target,|_|Ok(())).unwrap(),created);
     let rotated_target=Target{address:target.address,token:"synthetic",key:rotated};
     assert_eq!(deliver(&config,&binding,&request,&rotated_target,|_|Ok(())).unwrap(),created);
     assert_eq!(deliver(&config,&binding,&request,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));

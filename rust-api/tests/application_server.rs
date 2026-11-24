@@ -229,3 +229,16 @@ fn configured_email_worker_rejects_credentials_before_serving() {
     assert!(!error.to_string().contains("invalid-email-credential"));
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn remediation_route_requires_identity_before_configuration_or_database() {
+    let calls=Arc::new(AtomicUsize::new(0));
+    let runtime=runtime(calls.clone(),Arc::new(AtomicBool::new(false)));
+    let listener=TcpListener::bind("127.0.0.1:0").unwrap();
+    let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(3)).unwrap();
+    let stop=Arc::new(AtomicBool::new(false));let shutdown=stop.clone();
+    let server=std::thread::spawn(move ||runtime.serve(listener,ServerConfig::default(),shutdown));
+    let response=client.post_json(codetether_api::postgres::forgejo_remediation_http::PATH,br#"{"repository":"owner/repo","pull_request_number":7,"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","prompt":"Fix","target_agent_name":"author","resume_session_id":"session:1","context_id":"forgejo_pr_7_4b7ac3b8dcf3e10797ad","author_provenance_id":"ctprov_0123456789abcdef","forgejo_author_login":"author","git_signer":"forgejo:author","blocking_findings":1,"nonblocking_findings":0,"finding_ids":["chunk-1-finding-1"]}"#);
+    stop.store(true,Ordering::Release);server.join().unwrap().unwrap();
+    assert_eq!(response.unwrap().status,401);assert_eq!(calls.load(Ordering::SeqCst),1);
+}

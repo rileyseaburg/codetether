@@ -157,3 +157,24 @@ pub fn deliver(
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(receipt)
 }
+
+/// Durable API submission: record claims, reconcile creation, initialize history.
+/// Partial progress is retained for an identical retry and the background worker.
+pub fn submit(
+    config: &Config,
+    binding: &Binding<'_>,
+    request: &Request,
+    target: &Target<'_>,
+    mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Created, Error> {
+    super::forgejo_remediation_inbox::accept(config, binding, request, &mut authorize)?;
+    let created = deliver(config, binding, request, target, &mut authorize)?;
+    super::forgejo_workflow_journal::advance_remediation(
+        config,
+        binding,
+        request.head(),
+        None,
+        &mut authorize,
+    )?;
+    Ok(created)
+}
