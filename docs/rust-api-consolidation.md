@@ -3631,3 +3631,22 @@ changed-repository rejection, task/run terminal mismatch without journal
 advancement, confirmed completion, and repeated-observation deduplication. The
 existing preparation admission, journal recovery and concurrency checks also
 passed. Strict Clippy passed for all targets.
+
+### Schedule native preparation and completion observation
+
+Connected a bounded workflow scan to each configured issue-consumer cycle. The
+scan visits confirmed receipts using a cursor (32 per page), recovers their
+journal state, and admits preparation or observes its terminal state according
+to the phase. Authorization is rechecked per action. Ordinary errors are reported
+per receipt so later work can progress; authorization rejection stops the worker.
+
+This wires preparation and its completion observation into startup. Code-stage
+admission and later stages, cancellation execution, and deadline scheduling
+remain unfinished; the runner currently leaves those phases untouched.
+
+Validation: PostgreSQL/OPA integration passed with the production worker
+creating preparation automatically, stopping on credential revocation, then
+restarting to observe fixture task/run completion and advance to code. It also
+checks empty cursor continuation, preparation replay without duplicate tasks,
+provenance rejection, and journal replay/concurrency. Strict Clippy passed for
+all targets. Task execution is simulated by database status updates in this test.

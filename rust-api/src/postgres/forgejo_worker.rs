@@ -34,6 +34,7 @@ impl Worker {
                     .ok_or("Forgejo service identity missing")?,
             );
         }
+        let mut issue_cursors=vec![None::<String>;config.issues.len()];
         let mut issue_subjects=Vec::new();
         for job in &config.issues {
             let user=verified(&host,&request,&job.tenant).map_err(|_|"Forgejo issue service credential rejected")?;
@@ -175,7 +176,7 @@ impl Worker {
                             Err(error) => eprintln!("Forgejo publication deferred: {error:?}"),
                         }
                     }
-                    for (job,subject) in config.issues.iter().zip(&issue_subjects) {
+                    for ((job,subject),cursor) in config.issues.iter().zip(&issue_subjects).zip(&mut issue_cursors) {
                         if stopped(&signal) {return;}
                         let Some(host)=runtime.upgrade() else {return;};
                         let Ok(request)=credential(&config) else {eprintln!("Forgejo issue consumer halted: credential unavailable");return;};
@@ -192,6 +193,17 @@ impl Worker {
                                 eprintln!("Forgejo issue consumer halted: authorization rejected");return;
                             }
                             Ok(Outcome::Failed{error,..})|Err(error)=>eprintln!("Forgejo issue dispatch deferred: {error:?}"),
+                        }
+                        if stopped(&signal) {return;}
+                        let Ok(now)=crate::timestamp::Timestamp::now_naive_utc() else {eprintln!("Forgejo workflow tick deferred: clock unavailable");continue;};
+                        match host.tick_forgejo_issue_workflows(&binding,cursor.as_deref(),&now,&request) {
+                            Ok(report)=>{
+                                *cursor=report.next;
+                                if report.prepared>0 || report.advanced>0 {eprintln!("Forgejo workflows: {} preparations admitted, {} completed",report.prepared,report.advanced);}
+                                for (_,error) in report.deferred {eprintln!("Forgejo workflow tick deferred: {error:?}");}
+                            }
+                            Err(IssueError::Forbidden)=>{eprintln!("Forgejo workflow worker halted: authorization rejected");return;}
+                            Err(error)=>eprintln!("Forgejo workflow scan deferred: {error:?}"),
                         }
                     }
                     for (job,subject) in config.owners.iter().zip(&owner_subjects) {

@@ -10614,9 +10614,9 @@ while preparation is waiting returns the same task/run identifiers. A failed
 authorization check rolls all three writes back. Metadata carries the configured
 worker/model, saved clone URL/branch/head, target work branch, and native receipt.
 
-This is task admission, not yet automatic preparation scheduling or proof of
-worker checkout completion. The native runner still needs to invoke it, consume
-verified terminal state, and execute subsequent stages. There is no automatic
+Preparation admission and terminal-state observation are now scheduled by the
+configured background worker. Actual checkout execution depends on a connected
+worker, and subsequent workflow stages remain unfinished. There is no automatic
 post-clone build embedded in this task; workflow advancement owns the next stage.
 
 `Runtime::observe_forgejo_preparation` advances a waiting preparation stage from
@@ -10628,3 +10628,13 @@ repeated observations after advancement do not append another event. For a stage
 already awaiting cancellation, a confirmed terminal task/run acknowledges that
 cancellation. The observer does not itself request cancellation or schedule a
 subsequent stage.
+
+The configured Forgejo worker now runs `tick_forgejo_issue_workflows` after issue
+consumption. It scans up to 32 confirmed receipts per cycle with a key cursor,
+wrapping after the last page. Each receipt is independently reauthorized. The
+saved phase determines whether to admit a preparation task or observe its
+completion; other phases are currently left for later stage implementations.
+One deferred receipt does not prevent processing later receipts on the page.
+Authorization rejection halts the worker. Repeated scans recover the same
+preparation task and do not duplicate terminal events. Worker execution still
+uses the normal queued-task delivery path; no clone process runs in the API.

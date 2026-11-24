@@ -81,6 +81,20 @@ impl<A: Authenticate> Runtime<A> {
         })
     }
 
+    /// Run a bounded page of confirmed native issue workflows.
+    pub fn tick_forgejo_issue_workflows(
+        &self,
+        binding: &Binding<'_>,
+        after: Option<&str>,
+        now: &crate::timestamp::Timestamp,
+        credential: &Request,
+    ) -> Result<super::forgejo_workflow_scheduler::Report, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_workflow_scheduler::tick(&self.database, binding, after, now, |row| {
+            self.authorize_issue_workspace(binding, credential, &subject, row)
+        })
+    }
+
     /// Observe the admitted preparation task/run and commit its terminal event.
     pub fn observe_forgejo_preparation(
         &self,

@@ -22225,7 +22225,7 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
     let mut worker=codetether_api::postgres::forgejo_worker::Worker::start(Arc::downgrade(&runtime),worker_config).unwrap();
     let deadline=Instant::now()+Duration::from_secs(15);
     loop {
-        if c.query("SELECT remote_task_id::text FROM forgejo_task_creation",&[]).unwrap().rows==vec![vec![Some("42".into())]] {break;}
+        if c.query("SELECT revision::text FROM forgejo_workflow_journal",&[]).unwrap().rows==vec![vec![Some("1".into())]] {break;}
         assert!(!worker.is_finished(),"worker stopped before dispatch");
         assert!(Instant::now()<deadline,"worker did not consume receipt");
         std::thread::sleep(Duration::from_millis(20));
@@ -22236,7 +22236,7 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
         assert!(Instant::now()<deadline,"worker did not stop on revoked credential");
         std::thread::sleep(Duration::from_millis(20));
     }
-    worker.shutdown();fs::remove_dir_all(dir).unwrap();
+    worker.shutdown();
     allowed.store(true,Ordering::SeqCst);
     c.batch("UPDATE forgejo_issue_inbox SET next_dispatch_at=NOW()-interval '1 second'").unwrap();
     assert_eq!(runtime.consume_forgejo_issue(&binding,&target,&credential).unwrap(),Outcome::Idle);
@@ -22246,13 +22246,13 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
     assert_eq!(plan.number,9);assert_eq!(plan.pull_request,7);assert_eq!(plan.related_issue,Some(6));
     use codetether_api::{forgejo::workflow::{Event as WorkflowEvent,Phase,Stage,Status,Verdict},postgres::forgejo_workflow_journal::Delivery};
     let initial=runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap();
-    assert_eq!(initial.revision,0);assert_eq!(initial.state.phase(),&Phase::Dispatch(Stage::Prepare));
+    assert_eq!(initial.revision,1);assert_eq!(initial.state.phase(),&Phase::Wait(Stage::Prepare));
     let now=codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
     let mut checks=0;
-    assert_eq!(codetether_api::postgres::forgejo_prepare_admission::admit(&config,&binding,&key,&now,|_|{checks+=1;if checks==4 {Err(Error::Forbidden)} else {Ok(())}}),Err(Error::Forbidden));
-    assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE workspace_id='issue-workspace'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(codetether_api::postgres::forgejo_prepare_admission::admit(&config,&binding,&key,&now,|_|{checks+=1;if checks==2 {Err(Error::Forbidden)} else {Ok(())}}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT count(*)::text FROM tasks WHERE workspace_id='issue-workspace'",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
     let prepared=runtime.prepare_forgejo_issue(&binding,&key,&now,&credential).unwrap();
-    assert!(prepared.created);
+    assert!(!prepared.created);
     let replay=runtime.prepare_forgejo_issue(&binding,&key,&now,&credential).unwrap();
     assert!(!replay.created);assert_eq!(prepared.task,replay.task);assert_eq!(prepared.run,replay.run);
     assert_eq!(c.query("SELECT t.agent_type,r.status,t.metadata->>'git_url',t.metadata->>'git_branch',t.metadata->>'pr_head_sha' FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&prepared.task)]).unwrap().rows,vec![vec![Some("clone_repo".into()),Some("queued".into()),Some("https://forgejo.example/owner/repo.git".into()),Some("codetether/issue-6".into()),Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into())]]);
@@ -22268,8 +22268,18 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
     assert_eq!(runtime.observe_forgejo_preparation(&binding,&key,&credential),Err(Error::Conflict));
     assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap().revision,1);
     c.query("UPDATE task_runs SET status='completed' WHERE id=$1",&[Some(&prepared.run)]).unwrap();
-    let observed=runtime.observe_forgejo_preparation(&binding,&key,&credential).unwrap();assert!(observed.advanced);
-    let updated=observed.snapshot;
+    let worker_config=codetether_api::forgejo::config::Config::load(&config_path).unwrap();
+    let mut worker=codetether_api::postgres::forgejo_worker::Worker::start(Arc::downgrade(&runtime),worker_config).unwrap();
+    let deadline=Instant::now()+Duration::from_secs(10);
+    loop {
+        if c.query("SELECT revision::text FROM forgejo_workflow_journal",&[]).unwrap().rows==vec![vec![Some("2".into())]] {break;}
+        assert!(!worker.is_finished());assert!(Instant::now()<deadline,"worker did not observe preparation completion");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    worker.shutdown();fs::remove_dir_all(dir).unwrap();
+    let updated=runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap();
+    let exhausted=runtime.tick_forgejo_issue_workflows(&binding,Some(&key),&now,&credential).unwrap();
+    assert!(exhausted.next.is_none());assert_eq!(exhausted.prepared,0);assert_eq!(exhausted.advanced,0);
     let repeated=runtime.observe_forgejo_preparation(&binding,&key,&credential).unwrap();assert!(!repeated.advanced);assert_eq!(repeated.snapshot,updated);
     assert_eq!(updated.revision,2);assert_eq!(updated.state.phase(),&Phase::Dispatch(Stage::Code));
     assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap(),updated);
