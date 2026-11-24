@@ -934,12 +934,20 @@ updates session links without taking ownership of workflow lifecycle status.
 
 `./scripts/migrate` (from the repository root) builds and runs the Rust
 `codetether-migrate` binary without Python. It supports `--dev`, `--prod`,
-`--create`, `--url URL`, and `--env-file PATH`. `make dev-migrate` uses this runner.
+`--create`, `--url URL`, `--env-file PATH`, and `--json`. `make dev-migrate` uses this runner.
 The binary reads `.env` in its working directory; the wrapper sets that to the
 repository root. Shell variables take precedence, and an explicit URL overrides
 environment and database-name selectors. Database creation quotes identifiers
 and checks existence before applying the bundled migration plan. URLs are not
 printed. Connections have the same local-only transport limits as the API.
+
+`--json` emits one object containing `applied` and `skipped` migration-name arrays
+and an empty `failed` array after the migration plan succeeds. It omits the human
+summary and table listing. On failure, the command exits nonzero, writes a safe
+diagnostic to stderr and emits no success object. A failure may follow earlier
+committed migrations; it does not imply that the entire plan rolled back. A
+caller must check the exit status before accepting a report. The command owns
+the schema advisory lock; callers must not hold that same lock while invoking it.
 
 ## Checks
 

@@ -13,6 +13,7 @@ struct Options {
     url: Option<String>,
     env_file: Option<PathBuf>,
     help: bool,
+    json: bool,
 }
 impl Options {
     fn parse(args: Vec<String>) -> Result<Self, String> {
@@ -21,6 +22,7 @@ impl Options {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--help" | "-h" => options.help = true,
+                "--json" if !options.json => options.json = true,
                 "--dev" if !options.dev => options.dev = true,
                 "--prod" if !options.prod => options.prod = true,
                 "--create" if !options.create => options.create = true,
@@ -51,7 +53,7 @@ pub fn run(args: Vec<String>) -> Result<(), String> {
     let options = Options::parse(args)?;
     if options.help {
         println!(
-            "Usage: codetether-migrate [--dev | --prod] [--create] [--url URL] [--env-file PATH]\nReads DATABASE_URL then A2A_DATABASE_URL; exported variables override .env values.\nDefault env file: .env in the current directory. --dev/--prod select a2a_server_dev/a2a_server only when the configured name matches either name.\nLocal PostgreSQL only (Unix socket or loopback TCP); no TLS. Does not require API authentication configuration."
+            "Usage: codetether-migrate [--dev | --prod] [--create] [--url URL] [--env-file PATH] [--json]\n--json emits applied/skipped migration names after success; failures use stderr and a nonzero exit.\nReads DATABASE_URL then A2A_DATABASE_URL; exported variables override .env values.\nDefault env file: .env in the current directory. --dev/--prod select a2a_server_dev/a2a_server only when the configured name matches either name.\nLocal PostgreSQL only (Unix socket or loopback TCP); no TLS. Does not require API authentication configuration."
         );
         return Ok(());
     }
@@ -75,6 +77,20 @@ pub fn run(args: Vec<String>) -> Result<(), String> {
         .map_err(|_| "database connection failed")?;
     let report = migrations::run(database, &migrations::bundled())
         .map_err(|_| "database migration failed")?;
+    if options.json {
+        use crate::json::{self, Object, Value};
+        let names =
+            |values: Vec<String>| Value::Array(values.into_iter().map(Value::String).collect());
+        println!(
+            "{}",
+            json::encode(&Value::Object(Object::from([
+                ("applied".into(), names(report.applied)),
+                ("skipped".into(), names(report.skipped)),
+                ("failed".into(), Value::Array(Vec::new())),
+            ])))
+        );
+        return Ok(());
+    }
     println!(
         "Migrations: {} applied, {} already applied.",
         report.applied.len(),
@@ -217,6 +233,7 @@ mod tests {
             vec!["--dev", "--prod"],
             vec!["--url"],
             vec!["--create", "--create"],
+            vec!["--json", "--json"],
             vec!["private-sentinel"],
         ] {
             let error = Options::parse(args.into_iter().map(str::to_owned).collect())

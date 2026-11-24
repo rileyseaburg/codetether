@@ -9222,21 +9222,34 @@ fn standalone_migration_cli_creates_and_selects_databases() {
     let repeat=command().args(["--dev","--create"]).output().unwrap();
     assert!(repeat.status.success(),"{}",String::from_utf8_lossy(&repeat.stderr));
     assert!(String::from_utf8_lossy(&repeat.stdout).contains("Migrations: 0 applied"));
+    let machine=command().args(["--dev","--json"]).output().unwrap();
+    assert!(machine.status.success(),"{}",String::from_utf8_lossy(&machine.stderr));
+    let codetether_api::json::Value::Object(report)=codetether_api::json::parse(std::str::from_utf8(&machine.stdout).unwrap()).unwrap() else {panic!("JSON report")};
+    assert_eq!(report.len(),3);
+    assert_eq!(report["applied"],codetether_api::json::Value::Array(vec![]));
+    assert_eq!(report["failed"],codetether_api::json::Value::Array(vec![]));
+    let codetether_api::json::Value::Array(skipped)=&report["skipped"] else {panic!("skipped names")};
+    assert_eq!(skipped.len(),codetether_api::migrations::bundled().len());
     // Explicit URLs take precedence over development/production name selection.
     let explicit=command().args(["--url",&format!("postgresql://postgres@{address}/a2a_server_dev"),"--prod"]).output().unwrap();
     assert!(explicit.status.success());
     let mut admin=db.connect();
     assert_eq!(admin.query("SELECT count(*)::text FROM pg_database WHERE datname='a2a_server'",&[]).unwrap().rows[0][0].as_deref(),Some("0"));
     fs::write(folder.join(".env"),format!("A2A_DATABASE_URL=postgresql://postgres@{address}/a2a_server_dev\n")).unwrap();
-    let production=command().args(["--prod","--create"]).output().unwrap();
+    let production=command().args(["--prod","--create","--json"]).output().unwrap();
     assert!(production.status.success(),"{}",String::from_utf8_lossy(&production.stderr));
+    let codetether_api::json::Value::Object(created)=codetether_api::json::parse(std::str::from_utf8(&production.stdout).unwrap()).unwrap() else {panic!("JSON report")};
+    assert_eq!(created["applied"], report["skipped"]);
+    assert_eq!(created["skipped"],codetether_api::json::Value::Array(vec![]));
+    assert_eq!(created["failed"],codetether_api::json::Value::Array(vec![]));
     assert_eq!(admin.query("SELECT count(*)::text FROM pg_database WHERE datname='a2a_server'",&[]).unwrap().rows[0][0].as_deref(),Some("1"));
     // An exported URL overrides the file; quoted identifiers cannot escape CREATE DATABASE.
     let quoted=command().env("DATABASE_URL",format!("postgresql://postgres@{address}/quoted%22%3B--")).args(["--create"]).output().unwrap();
     assert!(quoted.status.success(),"{}",String::from_utf8_lossy(&quoted.stderr));
     assert_eq!(admin.query("SELECT datname FROM pg_database WHERE datname=$1",&[Some("quoted\";--")]).unwrap().rows[0][0].as_deref(),Some("quoted\";--"));
-    let invalid=command().args(["--url","postgresql://u:private-sentinel@192.0.2.1/db"]).output().unwrap();
+    let invalid=command().args(["--json","--url","postgresql://u:private-sentinel@192.0.2.1/db"]).output().unwrap();
     assert!(!invalid.status.success());
+    assert!(invalid.stdout.is_empty());
     assert!(!String::from_utf8_lossy(&invalid.stderr).contains("private-sentinel"));
     fs::remove_dir_all(folder).unwrap();
 }

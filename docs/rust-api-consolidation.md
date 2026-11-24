@@ -5787,3 +5787,24 @@ for Keycloak tenant resolution/worker-impersonation denial and tenant provisioni
 with failure recovery both pass (5.63 and 9.17 seconds). These use isolated
 databases and synthetic gateways; they do not prove deployed login or complete
 the remaining Python migration.
+
+### Machine-readable native migration reporting
+
+Added codetether-migrate --json as the integration boundary for replacing the
+remaining Python schema initializer. It emits one object with applied/skipped
+migration names and an empty failed array only after the migration plan
+succeeds. Errors remain nonzero exits with fixed diagnostics; no success object
+is emitted. Earlier migrations may already have committed when a later one
+fails. The existing human-readable mode remains available.
+
+The Python startup wrapper and native migrator currently use the same advisory
+lock. The wrapper must release ownership of that lock before it delegates to
+the native command; nesting the two would deadlock. This commit provides the
+reporting boundary only and does not yet replace that startup wrapper or remove
+Python schema creation.
+
+Validation: both CLI parser tests pass. The standalone copied-binary PostgreSQL
+test passes on the final source (11.19 seconds), including initial JSON reports,
+repeat skipped names, database selection, creation and secret-free failure
+without JSON success output.
+Strict all-target native Clippy also passes.
