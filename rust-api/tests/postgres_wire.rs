@@ -22041,6 +22041,28 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     let code=direct::admit_code(&config,&binding,&key,&now,|_|Ok(())).unwrap();
     assert_eq!(c.query("SELECT prompt FROM tasks WHERE id=$1",&[Some(&code.task)]).unwrap().rows,vec![vec![Some(format!("{}{}",context.prefix,prompt))]]);
     assert!(!direct::admit_code(&config,&binding,&key,&now,|_|Ok(())).unwrap().created);
+    if std::env::var_os("FORGEJO_CANCEL_PENDING").is_some() {
+        use codetether_api::{postgres::forgejo_workflow_journal as journal,forgejo::workflow::{Event,Stage,Phase,Status}};
+        journal::advance(&config,&binding,&key,Some(journal::Delivery{id:"cancel-test",expected_revision:3,event:&Event::Cancel}),|_|Ok(())).unwrap();
+        // A worker that already claimed the task must not be falsely marked stopped.
+        c.query("UPDATE tasks SET status='running' WHERE id=$1",&[Some(&code.task)]).unwrap();
+        c.query("UPDATE task_runs SET status='running',lease_owner='worker',lease_expires_at=NOW()+interval '1 hour' WHERE id=$1",&[Some(&code.run)]).unwrap();
+        assert!(!observation::cancel_pending(&config,&binding,&key,Stage::Code,&now,|_|Ok(())).unwrap().advanced);
+        c.query("UPDATE tasks SET status='pending' WHERE id=$1",&[Some(&code.task)]).unwrap();
+        c.query("UPDATE task_runs SET status='queued',lease_owner=NULL,lease_expires_at=NULL WHERE id=$1",&[Some(&code.run)]).unwrap();
+        let mut checks=0;
+        assert_eq!(observation::cancel_pending(&config,&binding,&key,Stage::Code,&now,|_|{checks+=1;if checks==3{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
+        assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(&code.task)]).unwrap().rows,vec![vec![Some("pending".into())]]);
+        let report=codetether_api::postgres::forgejo_workflow_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();
+        assert_eq!(report.advanced,1);assert!(report.deferred.is_empty());
+        assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(&code.task)]).unwrap().rows,vec![vec![Some("cancelled".into())]]);
+        assert_eq!(c.query("SELECT status FROM task_runs WHERE id=$1",&[Some(&code.run)]).unwrap().rows,vec![vec![Some("cancelled".into())]]);
+        let final_state=observation::cancel_pending(&config,&binding,&key,Stage::Code,&now,|_|Ok(())).unwrap();
+        assert!(!final_state.advanced);assert_eq!(final_state.snapshot.revision,5);
+        assert!(matches!(final_state.snapshot.state.phase(),Phase::Finalize{status:Status::Cancelled,..}));
+        return;
+    }
+
     use codetether_api::postgres::forgejo_triage_intent as triage_intent;
     assert_eq!(triage_intent::freeze(&config,&binding,&key,&target,|_|Ok(())),Err(Error::Conflict));
     c.query("UPDATE tasks SET status='completed',result='CODETETHER_TRIAGE: duplicate #6' WHERE id=$1",&[Some(&code.task)]).unwrap();

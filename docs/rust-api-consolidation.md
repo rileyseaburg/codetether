@@ -3925,3 +3925,23 @@ subsequent exact-comment recovery, atomic receipt plus Finalized, Done at
 revision six, and replay without the provider. It also retains the preceding
 uncertain creation, triage comment, issue closure and final-status checks.
 Strict Clippy passed for all targets.
+
+### Cancel unclaimed native preparation and code work
+
+The scheduler now handles Cancel for preparation/code with an atomic pending
+cancellation path. Under the workflow and task/run locks it verifies the exact
+binding, stage, attempt and remote task; only pending/queued work with an
+unleased queued run is cancelled. It rejects multiple active runs, updates both
+task and run, settles the decision audit, and appends the cancellation
+acknowledgement in one transaction. Final authorization failure rolls it all
+back. Terminal work still follows the existing observation path.
+
+Claimed/running work remains pending cancellation until the worker termination
+protocol is wired. This change does not claim to stop a running process. Review
+and fix cancellation also remain dependent on their native stage integration.
+
+Validation: the scoped PostgreSQL test passed with `FORGEJO_CANCEL_PENDING=1`,
+covering claimed-work deferral, late authorization rollback, scheduler-driven
+cancellation of both records and replay without a second event. The same test
+also passed with `FORGEJO_TRIAGE_CLOSE=1`, retaining the full triage-to-Done path.
+Strict Clippy passed for all targets.

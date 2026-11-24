@@ -1,7 +1,7 @@
 //! Advance direct stages from authoritative task/run state, never caller status.
 use super::{
     Transaction,
-    execution_claim::{Error, command, one, text},
+    execution_claim::{Error, command, one, rows, text},
     forgejo_issue_inbox::Binding,
     forgejo_workflow_journal::{self as journal, Delivery, Snapshot},
     usage::Config,
@@ -27,7 +27,7 @@ pub fn observe(
     key: &str,
     authorize: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<Observed, Error> {
-    observe_stage(config, b, key, Stage::Prepare, authorize)
+    observe_stage(config, b, key, Stage::Prepare, None, authorize)
 }
 pub fn observe_code(
     config: &Config,
@@ -35,13 +35,26 @@ pub fn observe_code(
     key: &str,
     authorize: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<Observed, Error> {
-    observe_stage(config, b, key, Stage::Code, authorize)
+    observe_stage(config, b, key, Stage::Code, None, authorize)
+}
+/// Cancel only work that has not been claimed. Running work remains pending
+/// until the worker cancellation protocol acknowledges termination.
+pub fn cancel_pending(
+    config: &Config,
+    b: &Binding<'_>,
+    key: &str,
+    stage: Stage,
+    now: &crate::timestamp::Timestamp,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Observed, Error> {
+    observe_stage(config, b, key, stage, Some(now), authorize)
 }
 fn observe_stage(
     config: &Config,
     b: &Binding<'_>,
     key: &str,
     stage: Stage,
+    cancel_at: Option<&crate::timestamp::Timestamp>,
     mut authorize: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<Observed, Error> {
     let (stage_name, agent_type) = match stage {
@@ -63,7 +76,7 @@ fn observe_stage(
         });
     }
     let task_id = snapshot.state.active_task().to_owned();
-    let row=one(&mut c,"SELECT jsonb_build_object('task',to_jsonb(t),'run',to_jsonb(r)) FROM tasks t JOIN task_runs r ON r.id=t.metadata->>'workflow_run_id' WHERE t.id=$1 FOR SHARE OF t,r",&[Some(&task_id)])?.ok_or(Error::Conflict)?;
+    let row=one(&mut c,"SELECT jsonb_build_object('task',to_jsonb(t),'run',to_jsonb(r)) FROM tasks t JOIN task_runs r ON r.id=t.metadata->>'workflow_run_id' WHERE t.id=$1 FOR UPDATE OF t,r",&[Some(&task_id)])?.ok_or(Error::Conflict)?;
     let task = object(&row, "task")?;
     let run = object(&row, "run")?;
     let metadata = object(task, "metadata")?;
@@ -87,7 +100,7 @@ fn observe_stage(
         return Err(Error::Conflict);
     }
     let task_status = text(task, "status")?.ok_or(Error::Conflict)?;
-    let status = match task_status {
+    let mut status = match task_status {
         "completed" => Some(Status::Completed),
         "failed" => Some(Status::Failed),
         "cancelled" => Some(Status::Cancelled),
@@ -95,9 +108,34 @@ fn observe_stage(
         | "needs_input" => None,
         _ => return Err(Error::Conflict),
     };
+    let mut cancelled_pending = false;
+    if let Some(now) = cancel_at
+        && cancelling
+        && status.is_none()
+        && matches!(task_status, "pending" | "queued")
+        && text(run, "status")? == Some("queued")
+        && text(run, "lease_owner")?.is_none()
+        && text(run, "lease_expires_at")?.is_none()
+    {
+        let run_id = text(run, "id")?.ok_or(Error::Conflict)?;
+        let active = rows(
+            &mut c,
+            "SELECT to_jsonb(r) FROM task_runs r WHERE task_id=$1 AND status IN ('queued','running','needs_input') ORDER BY id LIMIT 2 FOR UPDATE",
+            &[Some(&task_id)],
+        )?;
+        if active.len() != 1 || text(&active[0], "id")? != Some(run_id) {
+            return Err(Error::Conflict);
+        }
+        let date = now.isoformat();
+        c.query("UPDATE task_runs SET status='cancelled',completed_at=$3::timestamptz,updated_at=$3::timestamptz,lease_owner=NULL,lease_expires_at=NULL WHERE id=$1 AND tenant_id=$2",&[Some(run_id),Some(b.tenant),Some(&date)]).map_err(|_|Error::Unavailable)?;
+        c.query("UPDATE tasks SET status='cancelled',completed_at=COALESCE(completed_at,$3::timestamptz),updated_at=$3::timestamptz WHERE id=$1 AND tenant_id=$2",&[Some(&task_id),Some(b.tenant),Some(&date)]).map_err(|_|Error::Unavailable)?;
+        super::decision_audit::settle_task(&mut c, b.tenant, &task_id)?;
+        status = Some(Status::Cancelled);
+        cancelled_pending = true;
+    }
     let mut advanced = false;
     if let Some(status) = status {
-        if text(run, "status")? != Some(task_status) {
+        if !cancelled_pending && text(run, "status")? != Some(task_status) {
             return Err(Error::Conflict);
         }
         let event = if cancelling {

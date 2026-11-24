@@ -80,11 +80,7 @@ pub fn tick(
                     )?;
                     report.prepared += u64::from(result.created);
                 }
-                Phase::Wait(Stage::Prepare)
-                | Phase::Cancel {
-                    stage: Stage::Prepare,
-                    ..
-                } => {
+                Phase::Wait(Stage::Prepare) => {
                     let result = super::forgejo_prepare_observation::observe(
                         config,
                         b,
@@ -104,14 +100,25 @@ pub fn tick(
                     )?;
                     report.coded += u64::from(result.created);
                 }
-                Phase::Wait(Stage::Code)
-                | Phase::Cancel {
-                    stage: Stage::Code, ..
-                } => {
+                Phase::Wait(Stage::Code) => {
                     let result = super::forgejo_prepare_observation::observe_code(
                         config,
                         b,
                         key,
+                        &mut authorize,
+                    )?;
+                    report.advanced += u64::from(result.advanced);
+                }
+                Phase::Cancel {
+                    stage: stage @ (Stage::Prepare | Stage::Code),
+                    ..
+                } => {
+                    let result = super::forgejo_prepare_observation::cancel_pending(
+                        config,
+                        b,
+                        key,
+                        *stage,
+                        now,
                         &mut authorize,
                     )?;
                     report.advanced += u64::from(result.advanced);
