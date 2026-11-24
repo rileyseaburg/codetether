@@ -4652,3 +4652,35 @@ transport tests, and the PostgreSQL author-evidence integration test passed.
 Strict Clippy passed for all targets. Findings remain structurally validated
 request data (unique IDs and exact counts), not claims authenticated by the
 author signature; task creation and endpoint integration are still pending.
+
+### Durable remediation task creation
+
+Migration 165 adds the remote creation ledger for accepted remediation requests.
+The native runtime pins the service identity and checks workspace authorization.
+Creation checks the exact stored request and routing, verifies fresh author
+and conversation evidence, and commits the payload, gateway and idempotency
+key before attempting a POST. A second transaction rechecks the binding and
+fresh evidence while holding the request/receipt locks, then sends the existing
+Forgejo `review-remediation` payload.
+
+Unknown responses retain the same pending payload and key. Authorization loss
+after a successful POST is also an unknown outcome; the local receipt remains
+unconfirmed. A confirmed receipt is returned on subsequent authorized calls
+without requiring an obsolete PR head to remain current. Changed requests,
+models or destinations are rejected. Pending retries still require a current
+matching PR head and valid signing key. The ledger has a destination/repository/
+key uniqueness constraint so tenants cannot independently create the same
+remote idempotency key.
+
+Author verification now has an internal transaction-taking helper shared with
+creation, preserving its existing standalone operation. No local execution
+work is admitted yet: native remediation workflow dispatch and HTTP routing
+remain to be connected. This stage does not remove the Python endpoint.
+
+Validation: both remediation PostgreSQL integration tests passed with all
+bundled migrations. The creation test observes committed payload state from a
+separate database connection before each POST, checks identical bytes across
+503/201/201 responses, forces authorization loss after the second POST, then
+confirms successful receipt replay without network access. It also checks
+changed prompt/model/gateway rejection and that no local task was created.
+Strict Clippy passed for all targets.

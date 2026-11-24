@@ -114,6 +114,24 @@ impl<A: Authenticate> Runtime<A> {
         })
     }
 
+    /// Create the remote remediation task with durable retry state.
+    pub fn create_forgejo_remediation(
+        &self,
+        binding: &Binding<'_>,
+        request: &crate::forgejo::remediation::Request,
+        target: &super::forgejo_remediation_creation::Target<'_>,
+        credential: &Request,
+    ) -> Result<crate::forgejo::task_creation::Created, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_remediation_creation::deliver(
+            &self.database,
+            binding,
+            request,
+            target,
+            |row| self.authorize_issue_workspace(binding, credential, &subject, row),
+        )
+    }
+
     /// Record fresh author evidence under the pinned service identity.
     pub fn verify_forgejo_remediation(
         &self,

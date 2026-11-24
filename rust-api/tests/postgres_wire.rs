@@ -23274,6 +23274,10 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
     accept(&config,&binding,&request,|_|Ok(())).unwrap();
     let wrong=Binding{model:"provider:other",..binding};
     assert_eq!(verify(&config,&wrong,&request,&client,&key,|_|Ok(())),Err(Error::Conflict));
+    let revoked=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let server_revoked=revoked.clone();
+    let expected_payload=request.creation_payload();
+    let mut observer=db.connect();
     let server=std::thread::spawn(move|| {
         let pr=r#"{"number":7,"state":"open","merged":false,"head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"user":{"login":"author"}}"#;
         let message=format!("CodeTether-Provenance-ID: ctprov_1234567890abcdef\nCodeTether-Session-ID: author-session\nCodeTether-Tenant-ID: tenant\nCodeTether-Agent-Identity: {agent}\nCodeTether-Agent-Name: author\nCodeTether-Origin: worker\nCodeTether-Key-ID: author-key\nCodeTether-Signature: 72bc4744ef5ec3461ed0279c9a0d716d12b87d29e711dd8f6263cfe7149005be\n");
@@ -23282,6 +23286,26 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
             let (socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
             let mut reader=std::io::BufReader::new(socket);let r=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(r.method,"GET");
             write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+        let mut previous=None;
+        for (attempt,status) in [503,201,201].into_iter().enumerate() {
+            for (i,body) in [pr,commit.as_str(),pr,pr,commit.as_str(),pr].into_iter().enumerate() {
+                let(socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut reader=std::io::BufReader::new(socket);let r=codetether_api::http::read_request(&mut reader).unwrap();
+                assert_eq!(r.method,"GET");
+                assert_eq!(r.target,if i%3==1 {format!("/api/v1/repos/owner/repo/git/commits/{}?stat=false&files=false&verification=true","a".repeat(40))} else {"/api/v1/repos/owner/repo/pulls/7".into()});
+                write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+            }
+            let(socket,_)=listener.accept().unwrap();let mut reader=std::io::BufReader::new(socket);
+            let r=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(r.method,"POST");assert_eq!(r.target,"/api/v1/repos/owner/repo/agent/tasks");
+            assert_eq!(json::parse(std::str::from_utf8(&r.body).unwrap()).unwrap(),expected_payload);
+            let saved=observer.query("SELECT payload::text,(remote_task_id IS NULL)::text FROM forgejo_remediation_creation",&[]).unwrap().rows;
+            assert_eq!(json::parse(saved[0][0].as_ref().unwrap()).unwrap(),expected_payload);
+            assert_eq!(saved[0][1].as_deref(),Some("true"));
+            if let Some(old)=&previous {assert_eq!(&r.body,old);} else {previous=Some(r.body);}
+            if attempt==1 {server_revoked.store(true,std::sync::atomic::Ordering::SeqCst);}
+            let body=r#"{"id":81,"html_url":"https://forgejo.example/owner/repo/agent/tasks/81"}"#;
+            write!(reader.get_mut(),"HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
         }
     });
     let mut calls=0;
@@ -23293,8 +23317,26 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
     assert!(!stored[0][1].as_ref().unwrap().contains("test-provenance-secret"));
     let rotated=Key{secret:b"rotated",..key};
     assert_eq!(verify(&config,&binding,&request,&client,&rotated,|_|Ok(())),Err(Error::Conflict));
-    server.join().unwrap();
     assert_eq!(c.query("SELECT state,author_proof::text,(author_verified_at IS NOT NULL)::text FROM forgejo_remediation_inbox",&[]).unwrap().rows,stored);
     assert!(!accept(&config,&binding,&request,|_|Ok(())).unwrap());
+    use codetether_api::postgres::forgejo_remediation_creation::{deliver,Target};
+    let target=Target{address:client.address(),token:"synthetic",key};
+    assert_eq!(deliver(&config,&binding,&request,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+    assert_eq!(deliver(&config,&wrong,&request,&target,|_|Ok(())),Err(Error::Conflict));
+    assert_eq!(deliver(&config,&binding,&request,&target,|_|Ok(())),Err(Error::OutcomeUnknown));
+    let pending=c.query("SELECT payload::text,idempotency_key,(remote_task_id IS NULL)::text FROM forgejo_remediation_creation",&[]).unwrap().rows;
+    assert_eq!(pending[0][1].as_deref(),Some(request.idempotency_key().as_str()));assert_eq!(pending[0][2].as_deref(),Some("true"));
+    let wrong_target=Target{address:"127.0.0.1:1".parse().unwrap(),token:"synthetic",key:Key{id:"author-key",secret:b"test-provenance-secret",tenant:"tenant",agent}};
+    assert_eq!(deliver(&config,&binding,&request,&wrong_target,|_|Ok(())),Err(Error::Conflict));
+    let Value::Object(mut changed)=request.to_value() else {panic!()};changed.insert("prompt".into(),Value::String("changed".into()));
+    assert_eq!(deliver(&config,&binding,&Request::parse(changed).unwrap(),&target,|_|Ok(())),Err(Error::Conflict));
+    assert_eq!(deliver(&config,&binding,&request,&target,|_|if revoked.load(std::sync::atomic::Ordering::SeqCst) {Err(Error::Forbidden)} else {Ok(())}),Err(Error::OutcomeUnknown));
+    assert_eq!(c.query("SELECT payload::text,idempotency_key,(remote_task_id IS NULL)::text FROM forgejo_remediation_creation",&[]).unwrap().rows,pending);
+    revoked.store(false,std::sync::atomic::Ordering::SeqCst);
+    let created=deliver(&config,&binding,&request,&target,|_|Ok(())).unwrap();assert_eq!(created.id,81);
+    server.join().unwrap();
+    let rotated_target=Target{address:target.address,token:"synthetic",key:rotated};
+    assert_eq!(deliver(&config,&binding,&request,&rotated_target,|_|Ok(())).unwrap(),created);
+    assert_eq!(deliver(&config,&binding,&request,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
     assert_eq!(c.query("SELECT count(*)::text FROM tasks",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
 }

@@ -1,6 +1,6 @@
 //! Record independently fetched author evidence for an exact accepted request.
 use super::{
-    Transaction,
+    Session, Transaction,
     execution_claim::{Error, command, one, text},
     forgejo_issue_inbox::Binding,
     usage::Config,
@@ -21,24 +21,36 @@ pub fn verify(
     key: &Key<'_>,
     mut authorize: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<(), Error> {
+    let mut c = config.connect().map_err(|_| Error::Unavailable)?;
+    command(&mut c, "BEGIN", Transaction::InTransaction)?;
+    verify_on(&mut c, b, request, client, key, &mut authorize)?;
+    command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)
+}
+
+pub(super) fn verify_on(
+    c: &mut Session,
+    b: &Binding<'_>,
+    request: &Request,
+    client: &LocalClient,
+    key: &Key<'_>,
+    authorize: &mut impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<(), Error> {
     if request.repository() != b.repository || key.tenant != b.tenant || key.agent != b.worker {
         return Err(Error::Forbidden);
     }
     if super::forgejo_recovery_runtime::paused(b.repository, request.pull_request()) {
         return Err(Error::Conflict);
     }
-    let mut c = config.connect().map_err(|_| Error::Unavailable)?;
-    command(&mut c, "BEGIN", Transaction::InTransaction)?;
     c.query("SET LOCAL lock_timeout='5s'", &[])
         .map_err(|_| Error::Unavailable)?;
     let workspace = one(
-        &mut c,
+        c,
         "SELECT to_jsonb(w) FROM workspaces w WHERE tenant_id=$1 AND id=$2 FOR SHARE",
         &[Some(b.tenant), Some(b.workspace)],
     )?
     .ok_or(Error::Forbidden)?;
     authorize(&workspace)?;
-    let stored=one(&mut c,"SELECT to_jsonb(r) FROM forgejo_remediation_inbox r WHERE tenant_id=$1 AND repository=$2 AND head_sha=$3 FOR UPDATE",&[Some(b.tenant),Some(b.repository),Some(request.head())])?.ok_or(Error::Conflict)?;
+    let stored=one(c,"SELECT to_jsonb(r) FROM forgejo_remediation_inbox r WHERE tenant_id=$1 AND repository=$2 AND head_sha=$3 FOR UPDATE",&[Some(b.tenant),Some(b.repository),Some(request.head())])?.ok_or(Error::Conflict)?;
     if text(&stored, "workspace_id")? != Some(b.workspace)
         || text(&stored, "worker")? != Some(b.worker)
         || text(&stored, "model")? != Some(b.model)
@@ -68,5 +80,5 @@ pub fn verify(
         return Err(Error::Conflict);
     }
     authorize(&workspace)?;
-    command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)
+    Ok(())
 }

@@ -10728,4 +10728,7 @@ commit. Independent PR/head, Forgejo signer and agent HMAC checks can record
 uses the current key and current authorization. Stored evidence is historical,
 not dispatch permission. Verification also requires the repository/PR conversation
 ID emitted by the current review producer. Finding IDs and counts are validated
-as request data. Task creation and end-to-end routing remain unfinished.
+as request data. Remote task creation persists its exact payload and key before
+POST, repeats fresh verification, and reuses confirmed receipts. Unknown
+outcomes retain the same retry intent. Native remediation workflow dispatch
+and end-to-end HTTP routing remain unfinished.

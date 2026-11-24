@@ -1151,3 +1151,5 @@ pub mod forgejo_workflow_recovery_review;
 pub mod forgejo_remediation_inbox;
 
 pub mod forgejo_remediation_verification;
+
+pub mod forgejo_remediation_creation;
