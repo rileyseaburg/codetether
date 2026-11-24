@@ -34,11 +34,41 @@ fn cancel_mode(
     keep_owner: bool,
     now: &Timestamp,
     unclaimed_only: bool,
-    mut authorize: impl FnMut(&crate::json::Object) -> Result<(), Error>,
+    authorize: impl FnMut(&crate::json::Object) -> Result<(), Error>,
 ) -> Result<Vec<AgentTask>, Error> {
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
-    let owner = snapshots::owner(&mut c, scope)?;
+    let changed = cancel_on(
+        &mut c,
+        scope,
+        attempt,
+        keep_owner,
+        now,
+        unclaimed_only,
+        authorize,
+    )?;
+    command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+    Ok(changed)
+}
+pub(super) fn cancel_unclaimed_on(
+    c: &mut super::Session,
+    scope: &Scope<'_>,
+    attempt: u64,
+    now: &Timestamp,
+    authorize: impl FnMut(&crate::json::Object) -> Result<(), Error>,
+) -> Result<Vec<AgentTask>, Error> {
+    cancel_on(c, scope, attempt, false, now, true, authorize)
+}
+fn cancel_on(
+    c: &mut super::Session,
+    scope: &Scope<'_>,
+    attempt: u64,
+    keep_owner: bool,
+    now: &Timestamp,
+    unclaimed_only: bool,
+    mut authorize: impl FnMut(&crate::json::Object) -> Result<(), Error>,
+) -> Result<Vec<AgentTask>, Error> {
+    let owner = snapshots::owner(c, scope)?;
     authorize(&owner)?;
     let Some(Value::Object(meta)) = owner.get("metadata") else {
         return Err(Error::Invalid);
@@ -59,7 +89,7 @@ fn cancel_mode(
         return Err(Error::Conflict);
     }
     let journal = rows(
-        &mut c,
+        c,
         "SELECT to_jsonb(j) FROM forgejo_review_chunk_admissions j WHERE tenant_id=$1 AND owner_task_id=$2 AND attempt=$3::bigint ORDER BY chunk_index LIMIT 129",
         &[
             Some(scope.tenant),
@@ -77,7 +107,7 @@ fn cancel_mode(
         let id = text(&entry, "task_id")?.ok_or(Error::Invalid)?;
         let run = text(&entry, "run_id")?.ok_or(Error::Invalid)?;
         let task = one(
-            &mut c,
+            c,
             "SELECT to_jsonb(t) FROM tasks t WHERE id=$1 AND tenant_id=$2 FOR UPDATE",
             &[Some(id), Some(scope.tenant)],
         )?
@@ -97,7 +127,7 @@ fn cancel_mode(
         }
         if unclaimed_only {
             let runs = rows(
-                &mut c,
+                c,
                 "SELECT to_jsonb(r) FROM task_runs r WHERE task_id=$1 AND (id=$2 OR status IN ('queued','running','needs_input')) ORDER BY id LIMIT 3 FOR UPDATE",
                 &[Some(id), Some(run)],
             )?;
@@ -140,7 +170,7 @@ fn cancel_mode(
             return Err(Error::Conflict);
         }
         let active = rows(
-            &mut c,
+            c,
             "SELECT to_jsonb(r) FROM task_runs r WHERE task_id=$1 AND (id=$2 OR status IN ('queued','running','needs_input')) ORDER BY id LIMIT 3 FOR UPDATE",
             &[Some(id), Some(run)],
         )?;
@@ -151,8 +181,8 @@ fn cancel_mode(
             return Err(Error::Conflict);
         }
         c.query("UPDATE task_runs SET status='cancelled',completed_at=$3::timestamptz,updated_at=$3::timestamptz,lease_owner=NULL,lease_expires_at=NULL WHERE id=$1 AND tenant_id=$2 AND status IN ('queued','running','needs_input')",&[Some(run),Some(scope.tenant),Some(&date)]).map_err(|_|Error::Unavailable)?;
-        let updated=one(&mut c,"WITH t AS (UPDATE tasks SET status='cancelled',completed_at=COALESCE(completed_at,$3::timestamptz),updated_at=$3::timestamptz WHERE id=$1 AND tenant_id=$2 RETURNING *) SELECT to_jsonb(t) FROM t",&[Some(id),Some(scope.tenant),Some(&date)])?.ok_or(Error::Conflict)?;
-        super::decision_audit::settle_task(&mut c, scope.tenant, id)?;
+        let updated=one(c,"WITH t AS (UPDATE tasks SET status='cancelled',completed_at=COALESCE(completed_at,$3::timestamptz),updated_at=$3::timestamptz WHERE id=$1 AND tenant_id=$2 RETURNING *) SELECT to_jsonb(t) FROM t",&[Some(id),Some(scope.tenant),Some(&date)])?.ok_or(Error::Conflict)?;
+        super::decision_audit::settle_task(c, scope.tenant, id)?;
         changed.push(AgentTask::from_row(&updated, now).map_err(|_| Error::Invalid)?);
         authorized.push(updated);
     }
@@ -166,6 +196,5 @@ fn cancel_mode(
     for task in &authorized {
         authorize(task)?;
     }
-    command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
     Ok(changed)
 }

@@ -4271,3 +4271,21 @@ rejects a leased queued chunk, a running chunk, and a completed task with a
 running run; rolls back earlier changes on those failures or authorization
 revocation; preserves completed chunks; and safely replays cancellation.
 Strict Clippy passed for all targets.
+
+### Atomic cancellation of attached owners
+
+The workflow owner-cancellation adapter now uses the stored owner/attempt and
+saved PR identity to cancel unclaimed review work and append Cancelled in one
+PostgreSQL transaction. It independently authorizes the owner workspace and
+checks the workspace of every affected task. A claimed run rejects the whole
+operation. Replay after the workflow leaves cancellation performs no mutation.
+
+The standalone owner cancellation entry points retain their transaction
+boundaries through a shared internal transaction helper. Scheduler selection
+of the owner-specific adapters and running-worker termination remain open.
+
+Validation: the PostgreSQL workflow test passed for rejection of a running
+chunk, late authorization rollback of both owner cancellation and workflow
+history, successful queued cancellation, and replay without another event.
+Standalone strict and legacy cancellation tests also passed after the shared
+transaction refactor. Strict Clippy passed for all targets.
