@@ -72,7 +72,7 @@ fn handle(
         }
         Err(_) => return failure(400, "invalid_control"),
     };
-    let bindings: Vec<_> = config
+    let mut bindings: Vec<_> = config
         .issues
         .iter()
         .filter(|b| {
@@ -92,6 +92,27 @@ fn handle(
             model: &b.model,
         })
         .collect();
+    bindings.extend(
+        config
+            .remediations
+            .iter()
+            .filter(|b| {
+                webhook.repositories.iter().any(|r| {
+                    r.tenant == b.tenant
+                        && r.repository == b.repository
+                        && r.workspace == b.workspace
+                        && r.worker == b.worker
+                        && r.model == b.model
+                })
+            })
+            .map(|b| Binding {
+                tenant: &b.tenant,
+                repository: &b.repository,
+                workspace: &b.workspace,
+                worker: &b.worker,
+                model: &b.model,
+            }),
+    );
     if bindings.is_empty() {
         return failure(403, "control_repository_not_enrolled");
     }
@@ -236,6 +257,32 @@ mod tests {
         );
         webhook = webhook_config::Config::load(&wpath).unwrap();
         config.issues.clear();
+        assert_eq!(
+            handle(&request, &webhook, &config, 1000, |_, _, _| panic!()).status,
+            403
+        );
+        let source = fs::read_to_string(&cpath)
+            .unwrap()
+            .replace("issue_repositories", "remediation_repositories")
+            .replace(
+                r#""clone_url":"https://forgejo.example/owner/repo.git""#,
+                &format!(
+                    r#""provenance_key_id":"author-key","provenance_secret_file":"{}""#,
+                    secret.display()
+                ),
+            );
+        fs::write(&cpath, source).unwrap();
+        let config = Config::load(&cpath).unwrap();
+        assert_eq!(
+            handle(&request, &webhook, &config, 1000, |bindings, _, _| {
+                assert_eq!(bindings.len(), 1);
+                assert_eq!(bindings[0].worker, "worker");
+                Ok(())
+            })
+            .status,
+            200
+        );
+        webhook.repositories[0].worker = "other".into();
         assert_eq!(
             handle(&request, &webhook, &config, 1000, |_, _, _| panic!()).status,
             403

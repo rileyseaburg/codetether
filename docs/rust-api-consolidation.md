@@ -4820,3 +4820,20 @@ queued-cancellation and stage-timeout modes, driving successful transitions
 through the scheduler. Its pagination checks process 35 rejected requests over
 two batches without losing the completed workflow behind them.
 Strict Clippy checks passed for all Rust targets.
+
+### Native remediation controls
+
+The signed Forgejo control route now includes explicitly enrolled remediation
+repositories that also match the webhook routing configuration. Cancel and
+retry use the existing signed control protocol, journal and deduplication ledger.
+Remote task IDs resolve against both issue and remediation creation receipts,
+with exact tenant, repository, workspace, worker and model matching. Multiple
+matching workflows are rejected; identical routing entries are collapsed.
+Remediation retries return to author-session admission, which still requires
+fresh author proof before execution.
+
+Validation: the signed HTTP routing test passed for both issue and remediation
+enrollments. PostgreSQL tests passed for existing issue controls and remediation
+cancel/retry, including late authorization rollback, wrong-worker rejection,
+idempotent replay, changed-command rejection and a second remediation attempt.
+Strict Clippy checks passed for all targets.

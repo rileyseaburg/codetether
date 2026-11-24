@@ -23370,7 +23370,7 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
     let rows=c.query("SELECT t.status,r.status,t.metadata->>'resume_session_id',t.metadata->>'context_id',t.metadata->>'provenance_verified',t.metadata->>'preserve_session_workspace',r.target_agent_name,r.priority::text,r.task_timeout_seconds::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows;
     assert_eq!(rows,vec![vec![Some("pending".into()),Some("queued".into()),Some("author-session".into()),Some(request.conversation_id()),Some("true".into()),Some("true".into()),Some(agent.into()),Some("500".into()),Some("604800".into())]]);
     use codetether_api::postgres::forgejo_prepare_observation::{observe_remediation,cancel_pending};
-    use codetether_api::forgejo::workflow::{Event,Status};
+    use codetether_api::forgejo::workflow::Status;
     assert!(!observe_remediation(&config,&binding,request.head(),|_|Ok(())).unwrap().advanced);
     c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{resume_session_id}','\"other-session\"'::jsonb) WHERE id=$1",&[Some(&admitted.task)]).unwrap();
     assert_eq!(observe_remediation(&config,&binding,request.head(),|_|Ok(())),Err(Error::Conflict));
@@ -23424,6 +23424,17 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
         assert_eq!(records.query("SELECT to_jsonb(t)::text,to_jsonb(r)::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows,before);
         finished
     };
+    let signed_control=|action:&str,id:&str| {
+        use codetether_api::{forgejo::control,http::{Request,Header}};
+        let body=format!(r#"{{"action":"{action}","task_id":81,"issued_at":1000,"request_id":"{id}"}}"#);
+        let signature=match (action,id) {
+            ("cancel","remediation-cancel") => "3c1b9a486f5159c9816e1da835bae631df2fbdcf0f42c83fa452251bbd2eeaf9",
+            ("retry","remediation-cancel") => "193c1a453abdf69949eceb5600e9572027ac5da90dc8aec24f467121743dd5ff",
+            ("retry","remediation-retry") => "c06fe1cab7510fd2a2434fe64ff980304154920e58b579a7a97a78adbd3b9f89",
+            _=>panic!("unknown control fixture"),
+        };
+        control::verify(&Request{method:"POST".into(),target:control::PATH.into(),body:body.into_bytes(),headers:vec![Header{name:"X-Forgejo-Signature".into(),value:signature.as_bytes().to_vec()}],trailers:vec![]},b"test-secret",1000).unwrap()
+    };
     let timeout=std::env::var_os("FORGEJO_REMEDIATION_TIMEOUT").is_some();
     if timeout || std::env::var_os("FORGEJO_REMEDIATION_CANCEL").is_some() {
         if timeout {
@@ -23438,7 +23449,18 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
             assert!(matches!(expired.snapshot.state.phase(),Phase::Cancel{stage:Stage::Remediate,status:Status::Failed}));
             assert!(!expire_remediation_stage(&config,&binding,request.head(),|_|Ok(())).unwrap().advanced);
         } else {
-            journal::advance_remediation(&config,&binding,request.head(),Some(journal::Delivery{id:"cancel",expected_revision:1,event:&Event::Cancel}),|_|Ok(())).unwrap();
+            use codetether_api::postgres::forgejo_native_controls as controls;
+            let cancel=signed_control("cancel","remediation-cancel");
+            assert_eq!(controls::admit(&config,&binding,&cancel,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+            let mut checks=0;
+            assert_eq!(controls::admit(&config,&binding,&cancel,|_|{checks+=1;if checks==4 {Err(Error::Forbidden)} else {Ok(())}}),Err(Error::Forbidden));
+            assert_eq!(journal::advance_remediation(&config,&binding,request.head(),None,|_|Ok(())).unwrap().revision,1);
+            let wrong=Binding{worker:"another-worker",..binding};
+            assert_eq!(controls::admit(&config,&wrong,&cancel,|_|Ok(())),Err(Error::Forbidden));
+            let cancelled=controls::admit_enrolled(&config,&[Binding{..binding},Binding{..binding}],&cancel,|_,_|Ok(())).unwrap();
+            assert_eq!(cancelled.revision,2);assert!(!cancelled.duplicate);
+            assert!(controls::admit(&config,&binding,&cancel,|_|Ok(())).unwrap().duplicate);
+            assert_eq!(controls::admit(&config,&binding,&signed_control("retry","remediation-cancel"),|_|Ok(())),Err(Error::Conflict));
         }
         c.query("UPDATE task_runs SET lease_owner='worker' WHERE id=$1",&[Some(&admitted.run)]).unwrap();
         assert!(!cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap().advanced);
@@ -23456,6 +23478,10 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
         assert_eq!(c.query("SELECT t.status,r.status FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some("cancelled".into()),Some("cancelled".into())]]);
         assert!(!cancel_pending(&config,&binding,request.head(),Stage::Remediate,&now,|_|Ok(())).unwrap().advanced);
         assert_eq!(finalize(if timeout {"failed"} else {"cancelled"}).snapshot.state.phase(),&Phase::AwaitRetry);
+        let retry=signed_control("retry","remediation-retry");
+        let restarted=codetether_api::postgres::forgejo_native_controls::admit(&config,&binding,&retry,|_|Ok(())).unwrap();
+        assert_eq!(restarted.state.phase(),&Phase::Dispatch(Stage::Remediate));assert_eq!(restarted.state.attempt(),2);
+        assert!(codetether_api::postgres::forgejo_native_controls::admit(&config,&binding,&retry,|_|Ok(())).unwrap().duplicate);
         return;
     }
     let retry_timer=std::env::var_os("FORGEJO_REMEDIATION_RETRY_TIMER").is_some();

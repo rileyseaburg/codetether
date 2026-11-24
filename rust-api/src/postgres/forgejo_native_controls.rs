@@ -51,39 +51,46 @@ pub fn admit_enrolled(
         .ok_or(Error::Forbidden)?;
     }
     let mut selected = None;
+    let mut seen = std::collections::BTreeSet::new();
     for b in bindings {
-        let rows = rows(
-            &mut c,
-            "SELECT jsonb_build_object('key',delivery_key) FROM forgejo_task_creation WHERE tenant_id=$1 AND repository=$2 AND remote_task_id=$3::bigint LIMIT 2 FOR SHARE",
-            &[
-                Some(b.tenant),
-                Some(b.repository),
-                Some(&control.task().to_string()),
-            ],
-        )?;
-        if rows.len() > 1 {
-            return Err(Error::Conflict);
+        if !seen.insert((b.tenant, b.repository, b.workspace, b.worker, b.model)) {
+            continue;
         }
-        if !rows.is_empty() && selected.replace(b).is_some() {
-            return Err(Error::Conflict);
+        for remediation in [false, true] {
+            let sql = if remediation {
+                "SELECT jsonb_build_object('key',c.head_sha) FROM forgejo_remediation_creation c JOIN forgejo_remediation_inbox i USING(tenant_id,repository,head_sha) WHERE c.tenant_id=$1 AND c.repository=$2 AND c.remote_task_id=$3::bigint AND i.workspace_id=$4 AND i.worker=$5 AND i.model=$6 LIMIT 2 FOR SHARE OF c"
+            } else {
+                "SELECT jsonb_build_object('key',c.delivery_key) FROM forgejo_task_creation c JOIN forgejo_issue_inbox i USING(tenant_id,repository,delivery_key) WHERE c.tenant_id=$1 AND c.repository=$2 AND c.remote_task_id=$3::bigint AND i.workspace_id=$4 AND i.worker=$5 AND i.model=$6 LIMIT 2 FOR SHARE OF c"
+            };
+            let matches = rows(
+                &mut c,
+                sql,
+                &[
+                    Some(b.tenant),
+                    Some(b.repository),
+                    Some(&control.task().to_string()),
+                    Some(b.workspace),
+                    Some(b.worker),
+                    Some(b.model),
+                ],
+            )?;
+            for row in matches {
+                let key = text(&row, "key")?.ok_or(Error::Conflict)?.to_owned();
+                if selected.replace((b, key, remediation)).is_some() {
+                    return Err(Error::Conflict);
+                }
+            }
         }
     }
-    let b = selected.ok_or(Error::Forbidden)?;
+    let (b, key, remediation) = selected.ok_or(Error::Forbidden)?;
+    let key = key.as_str();
     let mut authorize = |row: &Object| authorize(b, row);
-    let matches = rows(
-        &mut c,
-        "SELECT jsonb_build_object('key',delivery_key) FROM forgejo_task_creation WHERE tenant_id=$1 AND repository=$2 AND remote_task_id=$3::bigint ORDER BY delivery_key LIMIT 2 FOR SHARE",
-        &[
-            Some(b.tenant),
-            Some(b.repository),
-            Some(&control.task().to_string()),
-        ],
-    )?;
-    if matches.len() != 1 {
-        return Err(Error::Conflict);
-    }
-    let key = text(&matches[0], "key")?.ok_or(Error::Conflict)?;
-    let mut snapshot = journal::advance_on(&mut c, b, key, None, &mut authorize)?;
+    let advance = if remediation {
+        journal::advance_remediation_on
+    } else {
+        journal::advance_on
+    };
+    let mut snapshot = advance(&mut c, b, key, None, &mut authorize)?;
     let stored = one(
         &mut c,
         "SELECT to_jsonb(r) FROM forgejo_native_controls r WHERE tenant_id=$1 AND request_id=$2 FOR UPDATE",
@@ -108,7 +115,7 @@ pub fn admit_enrolled(
                 .map_err(|_| Error::Unavailable)?
                 .hyphenated()
         );
-        snapshot = journal::advance_on(
+        snapshot = advance(
             &mut c,
             b,
             key,

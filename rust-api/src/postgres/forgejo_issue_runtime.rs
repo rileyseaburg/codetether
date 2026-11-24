@@ -101,7 +101,7 @@ impl<A: Authenticate> Runtime<A> {
         )
     }
 
-    /// Apply a verified signed control to a native issue workflow.
+    /// Apply a verified signed control to a native issue or remediation workflow.
     pub fn control_native_forgejo_workflow(
         &self,
         binding: &Binding<'_>,

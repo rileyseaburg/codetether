@@ -10765,3 +10765,9 @@ The author worker and key must match the signed commit provenance. Write the
 provenance key file with exactly the signing secret's bytes, without adding a
 newline. Credentials and key contents reload each cycle; enrollment changes
 require restarting the worker. The public HTTP intake route is not yet wired.
+
+Signed cancel/retry controls also support remediation tasks. Enroll the same
+repository, tenant, workspace, worker and model in the webhook configuration
+(`CODETETHER_FORGEJO_WEBHOOK_FILE`); only matching routes are eligible. The
+existing control signature and replay protection apply to both workflow types.
+A retry queues a new author-session attempt only after fresh provenance checks.
