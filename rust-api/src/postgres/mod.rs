@@ -1119,3 +1119,5 @@ pub mod forgejo_issue_consumer;
 pub mod forgejo_workflow_journal;
 
 pub mod forgejo_prepare_admission;
+
+pub mod forgejo_prepare_observation;

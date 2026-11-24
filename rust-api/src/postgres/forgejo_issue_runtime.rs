@@ -81,6 +81,19 @@ impl<A: Authenticate> Runtime<A> {
         })
     }
 
+    /// Observe the admitted preparation task/run and commit its terminal event.
+    pub fn observe_forgejo_preparation(
+        &self,
+        binding: &Binding<'_>,
+        key: &str,
+        credential: &Request,
+    ) -> Result<super::forgejo_prepare_observation::Observed, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_prepare_observation::observe(&self.database, binding, key, |row| {
+            self.authorize_issue_workspace(binding, credential, &subject, row)
+        })
+    }
+
     /// Admit the first clone task and its durable workflow event atomically.
     pub fn prepare_forgejo_issue(
         &self,

@@ -22260,7 +22260,17 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
     let updated=runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap();
     assert_eq!(updated.revision,1);assert_eq!(updated.state.phase(),&Phase::Wait(Stage::Prepare));
     let terminal=WorkflowEvent::Terminal{task:prepared.task.clone(),status:Status::Completed,verdict:Verdict::Unknown,review_owner:false};
-    let updated=runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"terminal",expected_revision:1,event:&terminal}),&credential).unwrap();
+    let pending=runtime.observe_forgejo_preparation(&binding,&key,&credential).unwrap();
+    assert!(!pending.advanced);assert_eq!(pending.snapshot.revision,1);
+    c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{repo}','\"other/repo\"'::jsonb) WHERE id=$1",&[Some(&prepared.task)]).unwrap();
+    assert_eq!(runtime.observe_forgejo_preparation(&binding,&key,&credential),Err(Error::Forbidden));
+    c.query("UPDATE tasks SET metadata=jsonb_set(metadata,'{repo}','\"owner/repo\"'::jsonb),status='completed' WHERE id=$1",&[Some(&prepared.task)]).unwrap();
+    assert_eq!(runtime.observe_forgejo_preparation(&binding,&key,&credential),Err(Error::Conflict));
+    assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap().revision,1);
+    c.query("UPDATE task_runs SET status='completed' WHERE id=$1",&[Some(&prepared.run)]).unwrap();
+    let observed=runtime.observe_forgejo_preparation(&binding,&key,&credential).unwrap();assert!(observed.advanced);
+    let updated=observed.snapshot;
+    let repeated=runtime.observe_forgejo_preparation(&binding,&key,&credential).unwrap();assert!(!repeated.advanced);assert_eq!(repeated.snapshot,updated);
     assert_eq!(updated.revision,2);assert_eq!(updated.state.phase(),&Phase::Dispatch(Stage::Code));
     assert_eq!(runtime.advance_forgejo_issue_workflow(&binding,&key,None,&credential).unwrap(),updated);
     let duplicate=runtime.advance_forgejo_issue_workflow(&binding,&key,Some(Delivery{id:"prepare:1",expected_revision:0,event:&dispatched}),&credential).unwrap();

@@ -10618,3 +10618,13 @@ This is task admission, not yet automatic preparation scheduling or proof of
 worker checkout completion. The native runner still needs to invoke it, consume
 verified terminal state, and execute subsequent stages. There is no automatic
 post-clone build embedded in this task; workflow advancement owns the next stage.
+
+`Runtime::observe_forgejo_preparation` advances a waiting preparation stage from
+its stored task and run. It verifies tenant/workspace/repository/receipt/attempt
+ownership and the remote task association, then requires matching terminal task
+and run statuses before committing a terminal workflow event. Pending work does
+not advance. Changed provenance and partially updated terminal state are rejected;
+repeated observations after advancement do not append another event. For a stage
+already awaiting cancellation, a confirmed terminal task/run acknowledges that
+cancellation. The observer does not itself request cancellation or schedule a
+subsequent stage.

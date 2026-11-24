@@ -1,0 +1,109 @@
+//! Advance preparation from authoritative task/run state, never caller status.
+use super::{
+    Transaction,
+    execution_claim::{Error, command, one, text},
+    forgejo_issue_inbox::Binding,
+    forgejo_workflow_journal::{self as journal, Delivery, Snapshot},
+    usage::Config,
+};
+use crate::{
+    forgejo::workflow::{Event, Phase, Stage, Status, Verdict},
+    json::{Object, Value},
+};
+#[derive(Debug, PartialEq, Eq)]
+pub struct Observed {
+    pub snapshot: Snapshot,
+    pub advanced: bool,
+}
+fn object<'a>(row: &'a Object, key: &str) -> Result<&'a Object, Error> {
+    match row.get(key) {
+        Some(Value::Object(value)) => Ok(value),
+        _ => Err(Error::Conflict),
+    }
+}
+pub fn observe(
+    config: &Config,
+    b: &Binding<'_>,
+    key: &str,
+    mut authorize: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Observed, Error> {
+    let mut c = config.connect().map_err(|_| Error::Unavailable)?;
+    command(&mut c, "BEGIN", Transaction::InTransaction)?;
+    let mut snapshot = journal::advance_on(&mut c, b, key, None, &mut authorize)?;
+    let waiting = matches!(snapshot.state.phase(), Phase::Wait(Stage::Prepare));
+    let cancelling = matches!(
+        snapshot.state.phase(),
+        Phase::Cancel {
+            stage: Stage::Prepare,
+            ..
+        }
+    );
+    if !waiting && !cancelling {
+        command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+        return Ok(Observed {
+            snapshot,
+            advanced: false,
+        });
+    }
+    let task_id = snapshot.state.active_task().to_owned();
+    let row=one(&mut c,"SELECT jsonb_build_object('task',to_jsonb(t),'run',to_jsonb(r)) FROM tasks t JOIN task_runs r ON r.id=t.metadata->>'workflow_run_id' WHERE t.id=$1 FOR SHARE OF t,r",&[Some(&task_id)])?.ok_or(Error::Conflict)?;
+    let task = object(&row, "task")?;
+    let run = object(&row, "run")?;
+    let metadata = object(task, "metadata")?;
+    if text(task, "tenant_id")? != Some(b.tenant)
+        || text(task, "workspace_id")? != Some(b.workspace)
+        || text(run, "tenant_id")? != Some(b.tenant)
+        || text(run, "task_id")? != Some(task_id.as_str())
+        || text(metadata, "source")? != Some("forgejo-webhook")
+        || text(metadata, "repo")? != Some(b.repository)
+        || text(metadata, "native_workflow_receipt")? != Some(key)
+        || text(metadata, "workflow_stage")? != Some("prepare")
+        || metadata.get("workflow_attempt") != Some(&u64::from(snapshot.state.attempt()).into())
+        || text(task, "agent_type")? != Some("clone_repo")
+    {
+        return Err(Error::Forbidden);
+    }
+    let creation=one(&mut c,"SELECT to_jsonb(r) FROM forgejo_task_creation r WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3",&[Some(b.tenant),Some(b.repository),Some(key)])?.ok_or(Error::Conflict)?;
+    if metadata.get("forgejo_agent_task_id") != creation.get("remote_task_id") {
+        return Err(Error::Conflict);
+    }
+    let task_status = text(task, "status")?.ok_or(Error::Conflict)?;
+    let status = match task_status {
+        "completed" => Some(Status::Completed),
+        "failed" => Some(Status::Failed),
+        "cancelled" => Some(Status::Cancelled),
+        "pending" | "queued" | "assigned" | "working" | "running" | "input-required"
+        | "needs_input" => None,
+        _ => return Err(Error::Conflict),
+    };
+    let mut advanced = false;
+    if let Some(status) = status {
+        if text(run, "status")? != Some(task_status) {
+            return Err(Error::Conflict);
+        }
+        let event = if cancelling {
+            Event::Cancelled
+        } else {
+            Event::Terminal {
+                task: task_id,
+                status,
+                verdict: Verdict::Unknown,
+                review_owner: false,
+            }
+        };
+        snapshot = journal::advance_on(
+            &mut c,
+            b,
+            key,
+            Some(Delivery {
+                id: &format!("prepare-terminal:{}", snapshot.state.attempt()),
+                expected_revision: snapshot.revision,
+                event: &event,
+            }),
+            &mut authorize,
+        )?;
+        advanced = true;
+    }
+    command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+    Ok(Observed { snapshot, advanced })
+}

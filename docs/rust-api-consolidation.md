@@ -3612,3 +3612,22 @@ Validation: the PostgreSQL/OPA integration passed late-authorization rollback
 replay returning the same identifiers, saved checkout metadata checks, and
 subsequent workflow event recovery/concurrency checks. Strict Clippy passed for
 all targets. Worker checkout execution itself was not exercised by this test.
+
+### Authoritative preparation completion
+
+Added a runtime observer that derives preparation completion from the admitted
+task and run. Under the workflow transaction it checks task/run ownership,
+repository, receipt, attempt, stage and remote-task association, then appends the
+terminal event only for matching terminal statuses. Pending work remains waiting;
+mismatched terminal state and changed provenance fail without advancement.
+Repeated observation after advancement is a no-op. Cancellation acknowledgement
+requires the admitted task/run to be terminal as well.
+
+The observer is not yet automatically scheduled and does not issue cancellation
+requests. Later stage admission and the complete native runner remain pending.
+
+Validation: PostgreSQL/OPA integration passed pending-state observation,
+changed-repository rejection, task/run terminal mismatch without journal
+advancement, confirmed completion, and repeated-observation deduplication. The
+existing preparation admission, journal recovery and concurrency checks also
+passed. Strict Clippy passed for all targets.
