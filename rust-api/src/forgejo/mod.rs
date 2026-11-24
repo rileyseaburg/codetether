@@ -62,3 +62,5 @@ pub mod finalization;
 pub mod issue_pr;
 
 pub mod remediation;
+
+pub mod remediation_provenance;

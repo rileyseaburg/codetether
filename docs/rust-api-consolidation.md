@@ -4558,3 +4558,22 @@ Validation: the PostgreSQL integration test passed with all bundled migrations.
 It covers initial and late authorization failure, rollback, exact retry,
 conflicting prompt/session/PR/model, foreign workspace rejection, separate
 admission in another tenant, and no task creation or verified-provenance flag.
+
+### Existing agent provenance verification
+
+The current agent implements an HMAC-SHA-256 provenance trailer protocol in
+`codetether-agent/crates/codetether-provenance/src/signature.rs`. The native API
+now verifies that exact 13-field, newline-delimited payload without additional
+Rust dependencies. Its test uses the independently fixed signature from the
+agent's `signature_tests.rs`.
+
+Verification binds the request's agent, session and provenance ID to an
+operator-owned key and tenant. It rejects duplicate or empty recognized
+trailers, missing required fields, and changes to optional signed fields.
+The key must come from trusted configuration, never the request. This proof
+alone does not bind a PR head, Forgejo login, commit signer or review findings;
+those still require independent Forgejo verification before execution.
+
+Validation: all three native provenance verification tests passed; strict
+Clippy passed for all targets. Forgejo commit retrieval and verified admission
+are not wired by this change.
