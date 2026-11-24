@@ -3531,3 +3531,22 @@ integration now starts the production `forgejo_worker::Worker` with an issue-onl
 configuration, observes it recover a pending creation, and verifies that the
 thread exits after service credential revocation. Strict Clippy passed for all
 targets. No live Forgejo requests were used; the provider fixture is loopback.
+
+### Public native issue webhook intake
+
+Connected signed issue-open and comment normalization to the existing public
+Forgejo webhook route. The route uses operator-owned repository bindings and a
+service credential read from disk; it does not forward the inbound bearer token.
+Existing PR review handling remains in the same route. Accepted issue events go
+to the isolated native inbox and are consumable by the configured background
+worker. Replay reports duplicate without creating another receipt.
+
+The Python issue path remains for now because native post-creation workflow
+execution has not yet replaced it. This is native ingress wiring, not a claim
+that the entire Forgejo workflow has been migrated.
+
+Validation: the PostgreSQL/OPA integration now begins with the native public
+webhook handler, checks queued/duplicate responses, rejects body tampering,
+revoked authorization and an unenrolled repository, verifies the legacy inbox
+is untouched, then runs the background worker through task creation. It passed,
+along with 29 Forgejo-focused unit tests and strict Clippy for all targets.

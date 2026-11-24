@@ -22147,7 +22147,30 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
         workers:codetether_api::workers::ConnectedRegistry::new(3,8).unwrap(), routing:Default::default(),local_bearer:None,local_runtime:None,
     });
     let credential=Request {method:"POST".into(),target:"/internal".into(),headers:vec![],trailers:vec![],body:vec![]};
-    assert!(runtime.accept_forgejo_issue(&binding,&first,&credential).unwrap());
+    let intake_dir=directory("issue-intake");
+    let secret_path=intake_dir.join("secret");let service_path=intake_dir.join("service");let intake_path=intake_dir.join("config.json");
+    fs::write(&secret_path,"secret").unwrap();fs::write(&service_path,"service-credential").unwrap();
+    let intake_source=format!(r#"{{"signing_secret_file":"{}","service_token_file":"{}","repositories":[{{"tenant_id":"issue-a","repository":"owner/repo","workspace_id":"issue-workspace","worker":"worker","model":"provider:model"}}]}}"#,secret_path.display(),service_path.display());
+    fs::write(&intake_path,&intake_source).unwrap();
+    let intake=codetether_api::forgejo::webhook_config::Config::load(&intake_path).unwrap();
+    let mut signed=Request{method:"POST".into(),target:"/v1/webhooks/forgejo".into(),trailers:vec![],headers:vec![
+        Header{name:"X-Forgejo-Event".into(),value:b"issue_comment".to_vec()},
+        Header{name:"X-Forgejo-Signature".into(),value:b"5d2f456ea0a2189709d592c9529475d8a108212d92f46b375a5c31d302783c6f".to_vec()},
+        Header{name:"Authorization".into(),value:b"Bearer untrusted-webhook-token".to_vec()},
+    ],body:br#"{"action":"created","repository":{"full_name":"owner/repo"},"issue":{"number":9},"comment":{"id":17,"body":"@codetether fix this","user":{"login":"human"}}}"#.to_vec()};
+    let route=|request:&Request,config:&codetether_api::forgejo::webhook_config::Config|codetether_api::postgres::forgejo_webhook::handle(runtime.as_ref(),request,config);
+    let accepted=route(&signed,&intake);assert_eq!(accepted.status,200);
+    assert!(String::from_utf8(accepted.body).unwrap().contains("\"reason\":\"queued\""));
+    let duplicate=route(&signed,&intake);assert_eq!(duplicate.status,200);
+    assert!(String::from_utf8(duplicate.body).unwrap().contains("\"duplicate\":true"));
+    signed.body.push(b' ');assert_eq!(route(&signed,&intake).status,401);signed.body.pop();
+    allowed.store(false,Ordering::SeqCst);assert_eq!(route(&signed,&intake).status,403);allowed.store(true,Ordering::SeqCst);
+    fs::write(&intake_path,intake_source.replace("owner/repo","other/repo")).unwrap();
+    let unregistered=codetether_api::forgejo::webhook_config::Config::load(&intake_path).unwrap();
+    assert_eq!(route(&signed,&unregistered).status,403);
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_issue_inbox",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
+    assert_eq!(c.query("SELECT count(*)::text FROM forgejo_webhook_inbox",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    fs::remove_dir_all(intake_dir).unwrap();
 
     let key=first.delivery_key();
     let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();let address=listener.local_addr().unwrap();

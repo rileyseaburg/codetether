@@ -6,7 +6,7 @@ use super::{
     forgejo_review_inbox::Binding,
 };
 use crate::{
-    forgejo::{webhook, webhook_config::Config},
+    forgejo::{issue_event, webhook, webhook_config::Config},
     http::{Header, Request, Response},
     json::{Object, Value},
 };
@@ -40,7 +40,21 @@ pub fn handle<A: Authenticate>(
         return failure(503, "forgejo_webhook_secret_unavailable");
     };
     let secret = secret.trim();
-    let event = match webhook::verify(request, secret.as_bytes()) {
+    enum Intake {
+        Review(webhook::Event),
+        Issue(issue_event::Event),
+    }
+    let parsed = (|| {
+        if let Some(event) = webhook::verify(request, secret.as_bytes())? {
+            return Ok(Some(Intake::Review(event)));
+        }
+        let bot = std::env::var("FORGEJO_BOT_USERNAME").unwrap_or_else(|_| "codetether".into());
+        let aliases = std::env::var("CODETETHER_BOT_ALIASES").unwrap_or_default();
+        let mentions = crate::github::mention::Mentions::new(&bot, &aliases);
+        issue_event::verify(request, secret.as_bytes(), &mentions, &bot)
+            .map(|event| event.map(Intake::Issue))
+    })();
+    let event = match parsed {
         Ok(Some(event)) => event,
         Ok(None) => return reply(false, false, "ignored"),
         Err(webhook::Error::Signature) => return failure(401, "invalid_webhook_signature"),
@@ -50,10 +64,14 @@ pub fn handle<A: Authenticate>(
         Err(webhook::Error::Limit) => return failure(413, "webhook_too_large"),
         Err(webhook::Error::Invalid) => return failure(400, "invalid_webhook_event"),
     };
+    let repository = match &event {
+        Intake::Review(event) => event.repository(),
+        Intake::Issue(event) => event.repository(),
+    };
     let Some(repo) = config
         .repositories
         .iter()
-        .find(|r| r.repository == event.repository())
+        .find(|r| r.repository == repository)
     else {
         return failure(403, "repository_not_enrolled");
     };
@@ -81,7 +99,15 @@ pub fn handle<A: Authenticate>(
         worker: &repo.worker,
         model: &repo.model,
     };
-    match runtime.accept_forgejo_review_event(&binding, request, secret.as_bytes(), &credential) {
+    let accepted = match &event {
+        Intake::Review(_) => {
+            runtime.accept_forgejo_review_event(&binding, request, secret.as_bytes(), &credential)
+        }
+        Intake::Issue(event) => runtime
+            .accept_forgejo_issue(&binding, event, &credential)
+            .map(Some),
+    };
+    match accepted {
         Ok(Some(created)) => reply(true, !created, if created { "queued" } else { "duplicate" }),
         Ok(None) => reply(false, false, "ignored"),
         Err(Error::Forbidden) => failure(403, "forgejo_intake_forbidden"),

@@ -10393,8 +10393,8 @@ digest is retained for provenance, not used as the logical deduplication key.
 The native issue queue is separate from `forgejo_webhook_inbox`, so admitting an
 event cannot silently invoke the old Python dispatcher. The runtime admission
 method verifies the configured service subject and tenant and requires workspace
-write/automation authority. No public issue route or workflow consumer is
-activated by this storage API yet.
+write/automation authority. The signed public webhook route admits these
+receipts, and the configured issue consumer handles remote task creation.
 
 `forgejo::task_creation::Client` implements the existing repository agent-task
 creation endpoint (`POST /api/v1/repos/{owner}/{repo}/agent/tasks`). The caller
@@ -10551,5 +10551,23 @@ gets one due-receipt attempt per worker cycle. Duplicate issue repository entrie
 are rejected. The worker reloads token files between cycles, pins its initial
 service subject, reauthorizes every attempt, and stops if credentials are rejected
 or the subject changes. Transient dispatch failures retain durable backoff.
-Issue entries may share this worker with publication/review jobs. The public
-issue intake route and native post-creation workflow remain unfinished.
+Issue entries may share this worker with publication/review jobs. Native
+post-creation workflow execution remains unfinished.
+
+
+The native `POST /v1/webhooks/forgejo` route now accepts signed `issues`/`issue`
+opened events and `issue_comment`/`pull_request_comment` created or newly mentioned
+edited events, in addition to the existing PR review events. Issue normalization
+uses `FORGEJO_BOT_USERNAME` (default `codetether`), `CODETETHER_BOT_ALIASES`, and the
+standard bot aliases. Self-authored events and messages without a mention are
+ignored. The route verifies the exact body signature before parsing or intake.
+
+`CODETETHER_FORGEJO_WEBHOOK_FILE` supplies the signing-secret file, service-token
+file, and repository/workspace/worker/model bindings. Those bindings should match
+`issue_repositories` in the publication configuration for automatic consumption.
+Incoming bearer tokens and payload routing fields do not select service identity
+or workspace. A successful response reports `queued` or `duplicate`; it confirms
+durable intake, not workflow completion. Invalid signatures return 401,
+unregistered repositories or denied service authorization return 403, and changed
+immutable bindings return 409. The Python issue path remains until native
+post-creation execution replaces its workflow.
