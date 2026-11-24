@@ -448,6 +448,7 @@ pub mod loop_runtime;
 pub mod loop_maintenance;
 
 mod decision_audit;
+pub mod task_status_audit;
 
 pub mod loop_http;
 

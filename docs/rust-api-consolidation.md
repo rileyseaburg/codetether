@@ -5599,3 +5599,27 @@ middleware comment was corrected; its route policy was not changed.
 Validation: all three new tests and strict native Clippy pass. No remaining
 Python imports or calls reference the deleted sanitizer. These tests cover
 request preparation, not deployed authentication or the complete migration.
+
+### Native task-status audit recording and history
+
+Replaced the unused Python `task_status_audit.py` helper. Migration 173 records
+actual run status changes through a PostgreSQL trigger in the same transaction
+as the change. Audit insert failures roll back status changes; equal-status
+updates add no row. Existing history is retained, including its deletion cascade,
+and nullable legacy statuses remain representable. No prior transitions are
+invented for existing runs.
+
+`postgres::task_status_audit::history` provides bounded, ordered history after
+checking both task and run tenancy. Shared row locks keep ownership stable while
+the caller's task authorization is checked before and after the read. Database
+or authorization failure is an error, not an empty result. The recorded actor is
+explicitly the database role, not an inferred human identity. This internal
+repository API does not introduce an HTTP endpoint.
+
+Validation: six migration tests, the focused PostgreSQL audit test, the real
+claim/retry/release integration test, and strict native Clippy pass. The audit
+test covers migration replay, historical rows, same-status updates, rollback,
+audit failure, ownership locking, denied/foreign access, limits, stable ordering,
+NULL status transitions and deletion. Operational notes are in
+`docs/operations/task-status-audit.md`. This does not mark full application
+cutover complete.
