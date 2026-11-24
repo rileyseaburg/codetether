@@ -21997,6 +21997,9 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     assert_eq!(plans::resolve(&config,&binding,&key,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
     let plan=plans::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap();
     assert_eq!(plan.description,"Resolved requirements");assert_eq!(plan.head_sha,request.head_sha);
+    assert_eq!(creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|Ok(())),Err(Error::Conflict));
+    let prompt=codetether_api::forgejo::issue_prompt::build(&plan,"@codetether fix this").unwrap();
+    request.prompt=&prompt;
     assert_eq!(plans::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap(),plan);
     let changed_target=Target{address:"127.0.0.1:1".parse().unwrap(),..target};
     assert_eq!(plans::resolve(&config,&binding,&key,&changed_target,|_|Ok(())),Err(Error::Conflict));
@@ -22011,7 +22014,7 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     assert_eq!(creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|Ok(())),Err(Error::OutcomeUnknown));
     request.prompt="Changed after uncertain send";
     assert_eq!(creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|Ok(())),Err(Error::Conflict));
-    request.prompt="Resolved issue requirements";
+    request.prompt=&prompt;
     let result=creation::deliver(&config,&binding,&key,address,"synthetic",&request,|_|Ok(())).unwrap();
     assert_eq!(result.id,42);server.join().unwrap();
     assert_eq!(plans::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap(),plan);

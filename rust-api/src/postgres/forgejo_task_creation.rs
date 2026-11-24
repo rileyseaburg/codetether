@@ -59,6 +59,21 @@ fn current(
     {
         return Err(Error::Conflict);
     }
+    // Previously admitted payloads remain replayable across template upgrades.
+    // First admission must use this version's deterministic saved-plan prompt.
+    let admitted = one(
+        c,
+        "SELECT payload FROM forgejo_task_creation WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3",
+        &[Some(b.tenant), Some(b.repository), Some(key)],
+    )?;
+    if admitted.is_none() {
+        let body = text(context, "body")?.ok_or(Error::Conflict)?;
+        let expected =
+            crate::forgejo::issue_prompt::build(&plan, body).map_err(|_| Error::Invalid)?;
+        if request.prompt != expected {
+            return Err(Error::Conflict);
+        }
+    }
     if super::forgejo_recovery_runtime::paused(b.repository, request.issue) {
         return Err(Error::Forbidden);
     }

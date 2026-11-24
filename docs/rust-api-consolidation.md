@@ -3392,3 +3392,25 @@ changed-head/gateway rejection, committed creation intent before HTTP,
 identical retry after uncertainty, accepted replay after the server closes,
 key-reuse conflict, and access revocation after workspace reassignment. Strict
 Clippy passed across all targets. No live provider mutation was performed.
+
+## Build native issue prompts from saved requirements
+
+Added deterministic Rust worker-prompt construction using the saved checkout
+plan and admitted comment/issue text. It preserves the Python dispatch intent:
+implement the stated requirements, honor validation location and build limits,
+report evidence honestly, preserve unrelated changes, and use the provisioned
+Forgejo publication flow. The pinned source commit is explicit. Invalid inputs
+or oversized combined prompts fail instead of dropping requirements.
+
+Connected this builder to first-time remote task admission. Arbitrary replacement
+prompts are rejected before a creation request is stored. Existing admitted
+payloads remain replayable across template changes and retain exact-payload
+checks. Related-PR reuse, the continuous consumer and native workflow execution
+remain outstanding; Python dispatch still serves its remaining callers.
+
+Validation passed: two prompt tests for deterministic issue/PR instructions,
+preserved requirements and pinned inputs, invalid plan rejection and size
+limits; the PostgreSQL/HTTP handoff test now rejects a substituted first-time
+prompt and exercises the generated prompt through uncertain-send retry and
+accepted replay. Strict Clippy passed across all targets. No live provider task
+or message was created.

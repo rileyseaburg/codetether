@@ -10453,3 +10453,12 @@ commit and gateway against the creation request. Missing plans or changed heads
 cannot create remote work. Workspace reassignment revokes access to saved plans
 and accepted task receipts. Prompt construction, related-PR selection and the
 continuous issue consumer remain to be connected.
+
+`forgejo::issue_prompt::build` constructs worker instructions deterministically
+from the saved plan and admitted request text. It retains issue requirements,
+validation and publication instructions and includes the pinned checkout commit.
+Invalid plans and oversized combined prompts are rejected rather than silently
+truncated. The first task-creation admission requires this exact prompt. Once a
+creation payload is admitted, retries use that immutable payload, allowing old
+pending requests to survive later prompt-template changes. The persisted plan
+and creation metadata checks still apply to every retry.
