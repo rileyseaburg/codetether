@@ -10395,3 +10395,18 @@ event cannot silently invoke the old Python dispatcher. The runtime admission
 method verifies the configured service subject and tenant and requires workspace
 write/automation authority. No public issue route or workflow consumer is
 activated by this storage API yet.
+
+`forgejo::task_creation::Client` implements the existing repository agent-task
+creation endpoint (`POST /api/v1/repos/{owner}/{repo}/agent/tasks`). The caller
+supplies an explicit local Forgejo frontend/TLS gateway, credentials and a
+persisted idempotency key. Creation supports fix, review and review-remediation
+operations, bounded prompts, issue/PR IDs and an optional commit SHA. Metadata
+is limited to source, actor attribution and comment ID; arbitrary credential
+maps are not accepted. Authorization runs immediately before each send.
+
+Only a valid 200/201 receipt with a positive task ID and HTTP(S) display URL is
+accepted. Failed or malformed responses remain outcome-unknown and are never
+automatically retried. Retry must use the same persisted payload and key. The
+returned display URL is not used as a network destination. This transport still
+needs durable handoff and workflow orchestration wiring before replacing the
+remaining Python issue dispatcher.

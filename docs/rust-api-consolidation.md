@@ -3311,3 +3311,21 @@ rollback, duplicate event aliases, conflicting context/routing, fresh authority
 checks on replay, and four concurrent deliveries creating one receipt. The
 legacy Python inbox remained empty. Strict Clippy passed across all Rust targets.
 No provider request or workflow execution was performed.
+
+## Native Forgejo repository agent-task creation
+
+Added std-only creation transport for Forgejo's existing first-party agent-task
+API. Destination and token are explicit operator inputs; the payload preserves
+operation, prompt, issue/PR references, head SHA and an idempotency key. Metadata
+has fixed non-credential fields. Inputs are bounded and authorization precedes
+I/O. Valid 200/201 receipts return a positive task ID and display URL; uncertain
+responses never imply acceptance or trigger an automatic retry. The caller must
+persist the exact payload/key before creating remote work. This is a dependency
+of native issue handoff; the Python dispatcher remains until orchestration is
+connected, and no new protocol was introduced.
+
+Validation passed: three local HTTP integration tests covering the exact
+repository endpoint and token authentication, fixed metadata, identical replay
+after an uncertain response, invalid/denied requests before connection, and
+malformed receipt rejection. Strict Clippy passed across all Rust targets.
+No live Forgejo task was created.
