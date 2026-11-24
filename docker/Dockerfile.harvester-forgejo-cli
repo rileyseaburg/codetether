@@ -16,10 +16,13 @@ COPY rust-api/sql ./sql
 COPY rust-api/migrations ./migrations
 RUN target="$(rustc -vV | sed -n 's/^host: //p')" && \
     RUSTC_WRAPPER='' RUSTC_WORKSPACE_WRAPPER='' RUSTFLAGS='-C target-feature=+crt-static' cargo build \
-      --release --locked --offline --target "$target" --bin codetether-job-bootstrap --bin codetether-job-audit --bin codetether-job-supervisor && \
+      --release --locked --offline --target "$target" --bin codetether-job-bootstrap --bin codetether-job-audit --bin codetether-job-supervisor --bin codetether-forgejo-read && \
     mkdir /out && cp "target/$target/release/codetether-job-bootstrap" /out/codetether-job-bootstrap && \
     cp "target/$target/release/codetether-job-audit" /out/codetether-job-audit && \
     cp "target/$target/release/codetether-job-supervisor" /out/codetether-job-supervisor && \
+    cp "target/$target/release/codetether-forgejo-read" /out/codetether-forgejo-read && \
+    readelf -l /out/codetether-forgejo-read > /out/forgejo-headers && \
+    ! grep -q INTERP /out/forgejo-headers && \
     readelf -l /out/codetether-job-supervisor > /out/supervisor-headers && \
     ! grep -q INTERP /out/supervisor-headers && \
     readelf -l /out/codetether-job-audit > /out/audit-headers && \
@@ -33,10 +36,12 @@ COPY --from=helper-builder /out/codetether-safe-help /usr/local/bin/codetether-s
 COPY --from=bootstrap-builder /out/codetether-job-bootstrap /usr/local/bin/codetether-job-bootstrap
 COPY --from=bootstrap-builder /out/codetether-job-audit /usr/local/bin/codetether-job-audit
 COPY --from=bootstrap-builder /out/codetether-job-supervisor /usr/local/bin/codetether-job-supervisor
+COPY --from=bootstrap-builder /out/codetether-forgejo-read /usr/local/bin/codetether-forgejo-read
 COPY scripts/harvester/forgejo_auth.py /usr/local/lib/codetether/forgejo_auth.py
 COPY scripts/harvester/forgejo-cli /usr/local/bin/forgejo-cli
 RUN chmod 0755 /usr/local/bin/forgejo-cli \
     && /usr/local/bin/forgejo-cli --help >/dev/null \
+    && /usr/local/bin/codetether-forgejo-read --help >/dev/null \
     && /usr/local/bin/codetether --version \
     && /usr/local/bin/codetether-job-bootstrap --help >/dev/null \
     && /usr/local/bin/codetether-job-audit --help >/dev/null \

@@ -10824,3 +10824,9 @@ policy after numbered migrations, with an atomic enablement transaction and
 the shared schema lock. It can be combined with `--json`. See
 [the RLS operations guide](../docs/operations/rls.md) for semantics and failure
 handling. Normal migrations do not implicitly enable this legacy policy.
+
+The native `codetether-forgejo-read` harvester command performs fresh
+Kubernetes/Vault authentication and repository-scoped read-only Forgejo calls.
+It uses explicitly configured loopback TLS gateways, not third-party Rust
+libraries. The [harvester guide](../scripts/harvester/README.md#native-read-only-replacement)
+documents gateway mapping, response limits and the remaining caller cutover.
