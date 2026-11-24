@@ -3690,3 +3690,22 @@ rejection, scheduled advancement to review, and repeated-observation no-op.
 Existing preparation, rollback, replay and concurrent-journal checks also
 passed. Strict Clippy passed for all targets. The test simulates worker results
 through task/run status updates; it does not claim live checkout/build execution.
+
+### Native triage parsing and evidence
+
+Added the standard-library triage parser, read-only Forgejo discovery, and prompt
+builder. Parsing retains last-recognized-line semantics and conservative
+`proceed` fallback for missing or invalid duplicate targets, while bounding
+result/reason sizes. Discovery retains the existing four-page-per-resource
+budget and top-15 title-similarity suggestions, with per-request authorization,
+fixed configured routing, stable tie breaking and explicit error outcomes.
+
+No issue-closing action is connected yet. Fresh duplicate target validation,
+durable publication effects, code-prompt integration, and workflow advancement
+remain necessary before the Python triage path can be removed.
+
+Validation: three native triage tests passed, covering parser edge cases,
+ranked HTTP discovery and prompt fields, failed/malformed HTTP responses, and
+authorization denial before network access. The discovery fixture was corrected
+to expect Forgejo's existing `token` authorization scheme. Strict Clippy passed
+for all targets. No live provider calls or issue mutations were performed.

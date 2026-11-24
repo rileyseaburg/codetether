@@ -10658,3 +10658,20 @@ saved preparation-parent link. Successful code completion advances the durable
 state to issue triage or PR review as appropriate; neither of those later
 activities is executable by this scheduler yet. The report distinguishes
 preparation admissions, code admissions, and completed-stage observations.
+
+`forgejo::triage` provides native verdict parsing, similar-open-work discovery,
+and triage prompt construction. It recognizes the last supported verdict line,
+falls back to `proceed` for missing/malformed duplicate targets, bounds result
+size, and limits not-needed reasons to 300 characters. Duplicate targets must be
+positive signed-64-bit issue numbers. These parsed decisions are not authority
+to close an issue; fresh target validation and authorized publication remain
+required.
+
+Discovery queries an explicitly configured loopback Forgejo gateway, rechecks
+authorization before each request, and examines up to four pages of 50 PRs and
+four pages of 50 issues. It excludes the source issue, ranks title-token overlap
+with numeric tie breaking, deduplicates issue numbers, and returns at most 15
+suggestions. HTTP/malformed-data failures are distinct from an empty result.
+This evidence is bounded, not an exhaustive repository inventory. Prompt
+construction retains the existing `CODETETHER_TRIAGE` verdict contract.
+Integration into code prompts and durable issue-closing effects remains pending.
