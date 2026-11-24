@@ -22303,6 +22303,28 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     let saved=review_target::resolve(&config,&binding,&key,&target,|_|Ok(())).unwrap();
     assert_eq!(saved.number,selected.number);assert_eq!(saved.head_sha,selected.head_sha);assert_eq!(saved.branch,selected.branch);
     assert!(matches!(review_target::resolve(&config,&binding,&key,&changed_target,|_|Ok(())),Err(Error::Conflict)));
+    use codetether_api::postgres::forgejo_workflow_review_admission as review_admission;
+    let listener=std::net::TcpListener::bind(address).unwrap();
+    let branch=plan.work_branch.clone();
+    let review_server=std::thread::spawn(move || {
+        for head in ["c".repeat(40),"b".repeat(40),"b".repeat(40)] {
+            let body=format!(r#"{{"number":7,"state":"open","head":{{"ref":"{branch}","sha":"{head}","repo":{{"full_name":"owner/repo"}}}},"title":"Review target","body":"Ready","html_url":"https://forgejo.example/owner/repo/pulls/7"}}"#);
+            let (socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(request.target,"/api/v1/repos/owner/repo/pulls/7");
+            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    assert_eq!(review_admission::admit(&config,&binding,&key,&target,&now,|_|Ok(())),Err(Error::Conflict));
+    let mut checks=0;
+    assert_eq!(review_admission::admit(&config,&binding,&key,&target,&now,|_|{checks+=1;if checks==5{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT count(*)::text FROM tasks",&[]).unwrap().rows,vec![vec![Some("2".into())]]);
+    let report=codetether_api::postgres::forgejo_workflow_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();
+    assert_eq!(report.advanced,1);assert!(report.deferred.is_empty());
+    review_server.join().unwrap();
+    let admitted=review_admission::admit(&config,&binding,&key,&target,&now,|_|Ok(())).unwrap();assert!(!admitted.created);
+    assert_eq!(c.query("SELECT agent_type,metadata->>'pr_head_sha',metadata->>'parent_task_id',metadata->>'native_workflow_receipt' FROM tasks WHERE id=$1",&[Some(&admitted.task)]).unwrap().rows,vec![vec![Some("review".into()),Some("b".repeat(40)),Some(code.task.clone()),Some(key.clone())]]);
+    assert_eq!(c.query("SELECT status FROM task_runs WHERE id=$1",&[Some(&admitted.run)]).unwrap().rows,vec![vec![Some("queued".into())]]);
+
 
 
 

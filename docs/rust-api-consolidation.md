@@ -4023,3 +4023,23 @@ Validation: the scoped PostgreSQL workflow test passed with added denied-access,
 branch lookup, exact-head persistence, replay with the provider stopped and
 changed-destination checks. No live Forgejo repository was accessed.
 Strict Clippy passed for all targets.
+
+### Atomically admit direct workflow reviews
+
+The native scheduler now turns a saved review target into a direct review task,
+queued run and Dispatched event in one transaction. Admission revalidates the
+completed parent task/run and workflow identity, checks repository pauses,
+refreshes the PR against the saved branch and head, and applies tenant budget,
+cleanup and duplicate-work guards. It uses the existing review prompt builder,
+adds native workflow/run metadata, and preserves the configured worker/model.
+A replay returns the same admitted task and run.
+
+This integrates direct review execution only. Review observation/publication,
+review-owner orchestration, fix dispatch and missing-PR publication still need
+to be connected before the Python workflow can be retired.
+
+Validation: the scoped PostgreSQL workflow test passed, including changed-head
+rejection, late authorization rollback with unchanged task count, scheduler
+admission, same-task replay, and checks of the saved review head, parent,
+workflow receipt and queued run. No live review was dispatched.
+Strict Clippy passed for all targets.
