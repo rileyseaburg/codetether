@@ -56,3 +56,4 @@ pub mod related_pr;
 pub mod workflow;
 
 pub mod triage;
+pub mod issue_closure;

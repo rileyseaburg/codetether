@@ -3728,3 +3728,20 @@ checks authorization rejection, saved candidate text, replay with the provider
 stopped, destination-change rejection, and the exact prefix-plus-request stored
 on the build task. The PR-targeted runtime/OPA/worker test remains green. Strict
 Clippy passed for all targets.
+
+### Native issue observation and closure transport
+
+Added fixed-destination Forgejo issue observation and single-attempt closure
+operations for the upcoming triage effect runner. Observations distinguish 404
+from provider/authentication failures and validate the exact issue number and
+state. Closing sends only the closed-state patch and requires a matching closed
+receipt; failed or malformed write responses remain outcome-unknown. Both
+operations refresh authorization before network access. A caller must persist
+its intent and explanation before closing, and must reconcile ambiguous writes.
+This transport alone does not apply triage verdicts or replace the Python
+activity; the durable comment/closure ledger and workflow wiring remain open.
+
+Validation: three transport fixture tests passed, covering correct/mismatched
+receipts, missing issues, provider failures, denied access and invalid IDs.
+No live Forgejo issue was changed.
+Strict Clippy passed for all targets.
