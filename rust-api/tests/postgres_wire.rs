@@ -22663,7 +22663,37 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
                 assert!(!final_state.advanced);assert_eq!(final_state.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::AwaitRetry);
                 assert_eq!(c.query("SELECT id,metadata::text,status FROM tasks ORDER BY id",&[]).unwrap().rows,before);
             }
-            else {assert_eq!(observed.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Dispatch(codetether_api::forgejo::workflow::Stage::Review));assert_eq!(observed.snapshot.state.parent_task(),"workflow-recovery");}
+            else {
+                assert_eq!(observed.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Dispatch(codetether_api::forgejo::workflow::Stage::Review));assert_eq!(observed.snapshot.state.parent_task(),"workflow-recovery");
+                use codetether_api::postgres::forgejo_workflow_recovery_review as next_review;
+                if validation {
+                    assert!(matches!(next_review::attach(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
+                    c.query("UPDATE tasks SET status='working',metadata=jsonb_set(metadata,'{review_attempt}','2') WHERE id=$1",&[Some(&owner.task_id)]).unwrap();
+                }
+                c.query("UPDATE task_runs SET status='running' WHERE id='workflow-recovery-run'",&[]).unwrap();
+                assert!(matches!(next_review::attach(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));
+                c.query("UPDATE task_runs SET status='completed' WHERE id='workflow-recovery-run'",&[]).unwrap();
+                let head=if validation {selected.head_sha.clone()} else {"c".repeat(40)};
+                let next_id=codetether_api::forgejo::owner_identity::identities(binding.repository,selected.number,&head).unwrap().0;
+                let listener=std::net::TcpListener::bind(address).unwrap();let branch=selected.branch.clone();
+                let server=std::thread::spawn(move || {
+                    for returned_head in ["d".repeat(40),head.clone(),head] {
+                        let body=format!(r#"{{"number":7,"state":"open","head":{{"ref":"{branch}","sha":"{returned_head}","repo":{{"full_name":"owner/repo"}}}},"base":{{"sha":"{}"}},"title":"Ready","body":"Ready","html_url":"https://forgejo.example/owner/repo/pulls/7"}}"#,"a".repeat(40));
+                        let(socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                        let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(request.method,"GET");assert_eq!(request.target,"/api/v1/repos/owner/repo/pulls/7");
+                        write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+                    }
+                });
+                assert!(matches!(next_review::attach(&config,&binding,&key,&target,|_|Ok(()),|_|Err(Error::Forbidden)),Err(Error::Forbidden)));
+                assert!(matches!(next_review::attach(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())),Err(Error::Unavailable)));
+                let mut checks=0;
+                assert!(matches!(next_review::attach(&config,&binding,&key,&target,|_|Ok(()),|_|{checks+=1;if checks==3{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+                assert_eq!(c.query("SELECT count(*)::text FROM forgejo_workflow_owner_reviews WHERE parent_task_id='workflow-recovery'",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+                let report=tick_owner().unwrap();assert_eq!(report.advanced,1);assert!(report.deferred.is_empty(),"{:?}",report.deferred);server.join().unwrap();
+                let replay=next_review::attach(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap().unwrap();assert!(!replay.advanced);assert_eq!(replay.snapshot.revision,11);assert_eq!(replay.snapshot.state.active_task(),next_id);
+                assert_eq!(replay.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Wait(codetether_api::forgejo::workflow::Stage::Review));
+                let waiting=tick_owner().unwrap();assert_eq!(waiting.advanced,0);assert!(waiting.deferred.is_empty(),"{:?}",waiting.deferred);
+            }
         }
         if !needs_recovery {
             use codetether_api::postgres::forgejo_finalization_status as final_status;

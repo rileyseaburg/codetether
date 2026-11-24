@@ -181,6 +181,17 @@ pub fn tick_with_owners(
                     report.advanced += u64::from(admitted.created);
                 }
                 Phase::Dispatch(Stage::Review) => {
+                    if let Some(result) = super::forgejo_workflow_recovery_review::attach(
+                        config,
+                        b,
+                        key,
+                        target,
+                        &mut authorize,
+                        &mut authorize_owner,
+                    )? {
+                        report.advanced += u64::from(result.advanced);
+                        return Ok(());
+                    }
                     let pr = super::forgejo_workflow_review_target::resolve(
                         config,
                         b,

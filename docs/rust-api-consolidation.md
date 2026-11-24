@@ -4448,3 +4448,27 @@ cancellation executed by a subprocess whose real environment pauses both the
 source issue and PR. It reached cancelled finalization and replayed without a
 second event. The same fixture exercises leased/running no-ops and late
 authorization rollback before cancellation. Strict Clippy passed for all targets.
+
+### Attach the review after verified recovery
+
+Review dispatch now recognizes recovery parents before the ordinary code/fix
+path. It validates the original owner association, recovery admission,
+completed run, successful workflow event and durable outcome. A new-head
+outcome selects its canonical reviewer; validation-only progress requires the
+next attempt of the same reviewer, never the prior decision.
+
+After separate review-workspace authorization and a fresh exact-head PR check,
+the next target, owner association and dispatch event commit together. Neither
+a new writer nor another reviewer is created. Admission configuration changes
+do not replace the recorded review workspace. Normal code/fix parents retain
+their existing path.
+
+This connects recovery to the next review wait. Finalization and repeated
+recovery through that longer parent chain still require integration.
+
+Validation: PostgreSQL scheduler cases passed for both new-head and
+validation-only recovery. They reject the prior validation attempt, a running
+recovery run, changed remote heads and revoked authorization; verify atomic
+rollback, replay and the subsequent review wait. The direct-fix cycle regression
+also passed. Strict Clippy passed for all targets. These tests stop at the next
+review wait and do not prove finalization of the longer recovery chain.

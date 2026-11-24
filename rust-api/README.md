@@ -10698,8 +10698,11 @@ recovery task.
 Attached recovery completion is now observed by the scheduler. A task marked
 completed needs a matching terminal run and durable recovery receipt before
 advancing. Verified new-head/validation outcomes proceed to review dispatch;
-no-progress outcomes fail the fix stage. Subsequent review attachment remains
-incomplete.
+no-progress outcomes fail the fix stage. Successful recovery now attaches the
+next review from its durable outcome, with a fresh exact-head check. A
+validation-only result must wait for the next attempt of the same reviewer;
+a new-head result selects the reviewer for that head. Finalization and repeated
+recovery through the resulting longer parent chain remain incomplete.
 
 Terminal publication now supports attached recovery tasks as well. It validates
 the recorded attachment and original writer provenance, publishes the recovery

@@ -241,7 +241,7 @@ pub fn deliver(
 
 // Finalization uses the attachment and source provenance, not metadata invented
 // on a shared recovery task. It must not mutate that task to make it look local.
-fn check_recovery(
+pub(super) fn check_recovery(
     c: &mut Session,
     b: &Binding<'_>,
     key: &str,
