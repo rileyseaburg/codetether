@@ -10363,3 +10363,20 @@ accepted receipts replay locally with current authorization. The public control
 route returns 409 for ownership or intent conflicts and 503 for uncertain delivery;
 it never reports an uncertain send as accepted. Legacy tasks need explicit
 configuration and durable intake evidence before controls can be dispatched.
+
+### Forgejo issue mention parsing
+
+`forgejo::issue_event::verify` authenticates and normalizes `issue`/`issues`
+opening events and `issue_comment`/`pull_request_comment` creation or edits.
+An edit qualifies only when the previous text did not already address the bot.
+Configured aliases and the Forgejo bot login suppress self-authored events;
+human comments on bot-authored issues remain eligible. The parser reuses the
+native mention and explicit-work intent rules. Issue/comment IDs are validated
+as positive integers, and repository identity must be a full owner/name pair.
+
+The authenticated context contains issue, comment, actor, body and actionability
+fields, with no raw repository object or credentials. API destinations and tenant
+routing must still come from trusted configuration. This parser is not yet
+connected to durable issue intake or its workflow worker: those Python paths
+remain until the Rust replacements can consume the event end to end. PR review
+and signed control routes already use their native handlers.

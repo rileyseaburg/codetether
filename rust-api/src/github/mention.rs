@@ -47,6 +47,9 @@ impl Mentions {
         }
         spans
     }
+    pub fn is_alias(&self, login: &str) -> bool {
+        self.aliases.iter().any(|alias| alias.eq_ignore_ascii_case(login))
+    }
     pub fn contains(&self, body: &str) -> bool {
         !self.spans(body).is_empty()
     }

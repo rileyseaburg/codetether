@@ -42,3 +42,5 @@ pub mod job_reclamation;
 pub mod session_link;
 
 pub mod control;
+
+pub mod issue_event;

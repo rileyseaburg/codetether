@@ -48,7 +48,7 @@ impl Event {
         &self.digest
     }
 }
-fn header<'a>(request: &'a Request, names: &[&str]) -> Result<&'a str, Error> {
+pub(crate) fn header<'a>(request: &'a Request, names: &[&str]) -> Result<&'a str, Error> {
     let mut result = None;
     for name in names {
         let mut found = request

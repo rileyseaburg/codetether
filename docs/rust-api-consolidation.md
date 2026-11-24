@@ -3276,3 +3276,19 @@ control dispatch/locking/retry integration; strict Clippy across all targets;
 remaining server/client/projection modules. The route test uses a dispatch stub;
 the PostgreSQL dispatch test uses a local Temporal HTTP stub. A live deployment
 and the remaining Python workflow migration are not claimed complete.
+
+## Native Forgejo issue mention parser
+
+Added signed issue/comment event normalization for the remaining Forgejo intake
+migration. It shares existing HMAC verification and native mention rules,
+including explicit work intent. It handles issue opening, newly added mentions
+on edited comments, configured bot aliases, and human comments on bot-owned
+issues. The resulting context omits repository credentials and provides no
+payload-controlled API destination or tenant authority. Malformed IDs and
+repositories fail closed. Python intake and dispatch remain until durable
+native processing is connected; the new parser alone does not activate them.
+
+Validation passed: three native parser tests covering both comment event names,
+issue aliases, opening/edit behavior, bot aliases, human comments on bot-owned
+issues, omission of raw repository secrets, malformed identities and signature
+tampering; strict Clippy across all targets. No live provider action was sent.
