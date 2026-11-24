@@ -1186,3 +1186,5 @@ pub mod forgejo_recovery_http;
 pub mod forgejo_legacy_transfer;
 
 pub mod forgejo_legacy_group;
+
+pub mod forgejo_legacy_scheduler;

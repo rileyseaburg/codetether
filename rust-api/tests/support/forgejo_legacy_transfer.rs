@@ -362,4 +362,52 @@ fn pristine_legacy_groups_preserve_order_and_transfer_all_or_none() {
         .rows,
         vec![vec![Some("3".into())]]
     );
+    // Exercise bounded automatic discovery without starving later attempted groups.
+    use codetether_api::postgres::forgejo_legacy_scheduler as scheduler;
+    for issue in 20_u64..30 {
+        let key = format!("owner/repo#{issue}:issues:body");
+        let id = digest(format!("{base}:{key}").as_bytes());
+        let context = json::encode(&Value::Object(Object::from([
+            ("repo".into(), Value::String("owner/repo".into())),
+            ("number".into(), issue.into()),
+            ("comment_id".into(), 0_u64.into()),
+            ("is_pr".into(), Value::Bool(false)),
+            ("body".into(), Value::String("@codetether fix this".into())),
+            ("actor_login".into(), Value::String("human".into())),
+        ])));
+        c.query("INSERT INTO forgejo_webhook_inbox(delivery_id,event,context,api_base,attempts) VALUES($1,'issues',$2::jsonb,$3,$4::integer)",
+            &[Some(&id),Some(&context),Some(base),Some(if issue == 20 {"0"} else {"1"})]).unwrap();
+    }
+    let mut checks = 0;
+    assert!(matches!(
+        scheduler::tick(&config, &b, &source, None, |_| {
+            checks += 1;
+            if checks == 2 {
+                Err(Error::Forbidden)
+            } else {
+                Ok(())
+            }
+        }),
+        Err(Error::Forbidden)
+    ));
+    assert_eq!(
+        c.query("SELECT count(*)::text FROM forgejo_issue_inbox", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some("3".into())]]
+    );
+    let first = scheduler::tick(&config, &b, &source, None, |_| Ok(())).unwrap();
+    assert_eq!(first.next, Some(27));
+    assert_eq!(first.transferred, 1);
+    assert_eq!(first.reconciliation, (21..28).collect::<Vec<_>>());
+    assert!(first.deferred.is_empty());
+    let second = scheduler::tick(&config, &b, &source, first.next, |_| Ok(())).unwrap();
+    assert_eq!(second.next, None);
+    assert_eq!(second.transferred, 0);
+    assert_eq!(second.reconciliation, vec![28, 29]);
+    assert!(second.deferred.is_empty());
+    assert!(matches!(
+        scheduler::tick(&config, &b, &source, Some(0), |_| Ok(())),
+        Err(Error::Invalid)
+    ));
 }

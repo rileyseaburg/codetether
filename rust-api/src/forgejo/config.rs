@@ -72,6 +72,7 @@ pub struct Config {
     pub(crate) owners: Vec<OwnerReview>,
     pub(crate) repositories: Vec<ReviewRepository>,
     pub(crate) recovery_api_base: Option<String>,
+    pub(crate) legacy_inbox_api_base: Option<String>,
     pub(crate) merges: Vec<AutoMerge>,
     pub(crate) task_jobs: Vec<crate::task_jobs::config::Config>,
 }
@@ -106,6 +107,17 @@ impl Config {
             _ => return Err(()),
         };
         let recovery_api_base = match root.remove("recovery_api_base") {
+            None => None,
+            Some(Value::String(base)) => {
+                let base = base.trim_end_matches('/');
+                let rest = base.strip_prefix("https://").or_else(|| base.strip_prefix("http://")).ok_or(())?;
+                if rest.is_empty() || rest.starts_with('/') || base.len() > 8192
+                    || base.chars().any(|c| c.is_whitespace() || c.is_control() || "?#@".contains(c)) { return Err(()); }
+                Some(base.to_owned())
+            }
+            _ => return Err(()),
+        };
+        let legacy_inbox_api_base = match root.remove("legacy_inbox_api_base") {
             None => None,
             Some(Value::String(base)) => {
                 let base = base.trim_end_matches('/');
@@ -358,6 +370,7 @@ impl Config {
             owners,
             repositories,
             recovery_api_base,
+            legacy_inbox_api_base,
             merges,
             task_jobs,
         })
@@ -614,5 +627,22 @@ mod status_tests {
         let Some(Value::Array(mut rows))=root.remove("status_repositories") else {panic!()};
         rows.push(rows[0].clone());root.insert("status_repositories".into(),Value::Array(rows));
         assert!(Config::parse(&json::encode(&Value::Object(root))).is_err());
+    }
+}
+
+#[cfg(test)]
+mod legacy_inbox_tests {
+    use super::*;
+    #[test]
+    fn legacy_inbox_transfer_has_a_separate_explicit_source() {
+        let base=r#"{"address":"127.0.0.1:3000","forgejo_token_file":"/run/f","service_token_file":"/run/s","interval_seconds":1,"bindings":[],"review_owners":[{"tenant_id":"t","workspace_id":"w","repository":"owner/repo","pr_number":9,"worker":"safe","model":"provider:model"}]}"#;
+        assert!(Config::parse(base).unwrap().legacy_inbox_api_base.is_none());
+        let configured=base.replacen('{',"{\"legacy_inbox_api_base\":\"https://forgejo.example/api/v1/\",",1);
+        let parsed=Config::parse(&configured).unwrap();
+        assert_eq!(parsed.legacy_inbox_api_base.as_deref(),Some("https://forgejo.example/api/v1"));
+        assert!(parsed.recovery_api_base.is_none());
+        for bad in ["", "ftp://forgejo.example", "https://", "https:///missing", "https://user@host", "https://host/#fragment", "https://host/?query", "https://bad host"] {
+            assert!(Config::parse(&configured.replace("https://forgejo.example/api/v1/",bad)).is_err(),"{bad}");
+        }
     }
 }

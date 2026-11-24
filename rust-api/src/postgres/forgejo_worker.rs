@@ -34,6 +34,7 @@ impl Worker {
                     .ok_or("Forgejo service identity missing")?,
             );
         }
+        let mut legacy_cursors=vec![None::<u64>;config.issues.len()];
         let mut issue_cursors=vec![None::<String>;config.issues.len()];
         let mut remediation_subjects=Vec::new();
         let mut remediation_cursors=vec![None::<String>;config.remediations.len()];
@@ -190,7 +191,7 @@ impl Worker {
                             Err(error) => eprintln!("Forgejo publication deferred: {error:?}"),
                         }
                     }
-                    for ((job,subject),cursor) in config.issues.iter().zip(&issue_subjects).zip(&mut issue_cursors) {
+                    for (((job,subject),cursor),legacy_cursor) in config.issues.iter().zip(&issue_subjects).zip(&mut issue_cursors).zip(&mut legacy_cursors) {
                         if stopped(&signal) {return;}
                         let Some(host)=runtime.upgrade() else {return;};
                         let Ok(request)=credential(&config) else {eprintln!("Forgejo issue consumer halted: credential unavailable");return;};
@@ -200,6 +201,22 @@ impl Worker {
                         let binding=super::forgejo_issue_inbox::Binding{tenant:&job.tenant,repository:&job.repository,workspace:&job.workspace,worker:&job.worker,model:&job.model};
                         let target=super::forgejo_issue_plans::Target{address:config.address,clone_url:&job.clone_url,token:&token};
                         use super::{forgejo_issue_consumer::Outcome,execution_claim::Error as IssueError};
+                        if let Some(base)=config.legacy_inbox_api_base.as_deref() {
+                            let bot=std::env::var("FORGEJO_BOT_USERNAME").unwrap_or_else(|_|"codetether".into());
+                            let aliases=std::env::var("CODETETHER_BOT_ALIASES").unwrap_or_default();
+                            let mentions=crate::github::mention::Mentions::new(&bot,&aliases);
+                            let source=super::forgejo_legacy_transfer::Source{api_base:base,mentions:&mentions,bot:&bot};
+                            match host.tick_forgejo_legacy_groups(&binding,&source,*legacy_cursor,&request) {
+                                Ok(report)=>{
+                                    *legacy_cursor=report.next;
+                                    if report.transferred>0 {eprintln!("Forgejo legacy inbox: {} receipts transferred",report.transferred);}
+                                    for issue in report.reconciliation {eprintln!("Forgejo legacy inbox: issue {issue} requires reconciliation");}
+                                    for (issue,error) in report.deferred {eprintln!("Forgejo legacy inbox: issue {issue} deferred: {error:?}");}
+                                }
+                                Err(IssueError::Forbidden)=>{eprintln!("Forgejo legacy transfer halted: authorization rejected");return;}
+                                Err(error)=>eprintln!("Forgejo legacy inbox scan deferred: {error:?}"),
+                            }
+                        }
                         match host.consume_forgejo_issue(&binding,&target,&request) {
                             Ok(Outcome::Created{..})=>eprintln!("Forgejo issue task creation confirmed"),
                             Ok(Outcome::Idle|Outcome::Busy)=>(),

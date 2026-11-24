@@ -75,3 +75,19 @@ Legacy inbox draining and remaining Temporal workflows are still migration
 work. Existing legacy records can be inspected in `forgejo_webhook_inbox` using
 `delivery_id`, `state`, `native_task_id`, `attempts` and `error_code`. Avoid
 exporting private `context` or `plan` data into general logs.
+
+### Automatic transfer of untouched legacy queues
+
+Set `legacy_inbox_api_base` in `CODETETHER_FORGEJO_PUBLICATION_FILE` to the
+original stored Forgejo API base (for example `https://forge.example/api/v1`).
+This setting is separate from review recovery's `recovery_api_base`. Transfer is
+restricted to configured `issue_repositories` and their tenant, workspace,
+worker, and model; no destination is inferred from the old receipt.
+
+On each worker tick, Rust scans up to eight legacy issue groups, advances a
+numeric cursor, and transfers complete untouched queues before consuming native
+receipts. The worker rechecks its pinned service identity and workspace policy.
+Receipt order and source snapshots are preserved. Attempted, mixed, or oversized
+queues are retained and reported as requiring reconciliation; they are not reset.
+The Python legacy drain remains necessary for those queues. Disabling this
+setting stops discovery but does not undo committed transfers.

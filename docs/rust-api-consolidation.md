@@ -5327,3 +5327,20 @@ attempted-row deferral, replay and changed-routing rejection. The actual native
 consumer selected three equal-timestamp receipts in the original legacy order.
 The existing authenticated issue-runtime/workflow integration also passed with
 normal receipts after the consumer change. Strict all-target Clippy passed.
+
+### Native worker discovery of untouched legacy queues
+
+The owned Forgejo worker can now run the verified legacy group transfer using
+an explicit `legacy_inbox_api_base` and the existing issue repository enrollment.
+Discovery is bounded to eight groups per tick, with numeric pagination so an
+early attempted group does not starve later untouched work. The scan and each
+transfer reauthorize the pinned service subject; transfer remains atomic under
+the legacy issue lock. Reports distinguish transferred receipts, queues needing
+reconciliation, and transient errors. This does not retire the Python legacy
+drain for attempted work or complete the application cutover.
+
+Validation: the PostgreSQL integration fixture passes with ten discovered issue
+queues across two pages, an untouched queue transferred once, attempted queues
+reported without dispatch, and authorization rejection leaving native receipt
+counts unchanged. The same fixture verifies original queue ordering through the
+native consumer. This is local database coverage, not a deployed worker claim.
