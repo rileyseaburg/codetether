@@ -516,76 +516,6 @@ Preserve unrelated changes. Do not rebase or force-push over another writer. Do 
     }
 
 
-async def _handle_status_event(
-    payload: dict[str, Any], base: str
-) -> dict[str, Any]:
-    """Create one remediation task for a failed status on an open PR head."""
-    from a2a_server.forgejo_automation_policy import status_remediation_enabled
-
-    if not status_remediation_enabled():
-        return {'accepted': False, 'reason': 'status-remediation-disabled'}
-    from a2a_server.forgejo_automation import (
-        create_status_remediation_task,
-        is_failed_status,
-        is_self_status,
-    )
-
-    repo_data = payload.get('repository') or {}
-    repo = str(repo_data.get('full_name') or '')
-    sha = str(payload.get('sha') or '')
-    sender = payload.get('sender') or {}
-    status = {
-        'id': payload.get('id'),
-        'status': payload.get('state') or payload.get('status'),
-        'context': payload.get('context'),
-        'description': payload.get('description'),
-        'target_url': payload.get('target_url'),
-        'creator': sender,
-    }
-    if not (repo and sha) or '/' not in repo:
-        return {'accepted': False, 'reason': 'invalid-status-payload'}
-    if not is_failed_status(status) or is_self_status(status):
-        return {'accepted': False, 'reason': 'non-failed-or-self-status'}
-
-    owner, name = repo.split('/', 1)
-    repo_path = f'/repos/{quote(owner, safe="")}/{quote(name, safe="")}'
-    pr = None
-    for page in range(1, 21):
-        pulls = await forgejo_json(
-            'GET', base, f'{repo_path}/pulls?state=open&limit=50&page={page}'
-        )
-        if not isinstance(pulls, list):
-            return {
-                'accepted': False,
-                'reason': 'invalid-forgejo-pulls-response',
-            }
-        pr = next(
-            (
-                candidate
-                for candidate in pulls
-                if str(((candidate or {}).get('head') or {}).get('sha') or '')
-                == sha
-            ),
-            None,
-        )
-        if pr or len(pulls) < 50:
-            break
-    if not pr:
-        return {'accepted': False, 'reason': 'no-open-pr-for-status-sha'}
-
-    task_id = await create_status_remediation_task(
-        base=base,
-        repo=repo,
-        pr=pr,
-        status=status,
-    )
-    return {
-        'accepted': bool(task_id),
-        'reason': 'queued' if task_id else 'duplicate-or-ignored',
-        'task_id': task_id,
-    }
-
-
 @forgejo_webhook_router.post('/v1/webhooks/forgejo')
 async def handle_forgejo_webhook(request: Request) -> dict[str, Any]:
     """Authenticate and process a Forgejo issue-comment delivery."""
@@ -596,7 +526,10 @@ async def handle_forgejo_webhook(request: Request) -> dict[str, Any]:
     if event == 'ping':
         return {'ok': True}
     if event == 'status':
-        return await _handle_status_event(payload, _api_base(payload))
+        raise HTTPException(
+            status_code=410,
+            detail='Status webhooks are handled by the Rust API at /v1/webhooks/forgejo',
+        )
     if event in {
         'pull_request',
         'pull_request_sync',

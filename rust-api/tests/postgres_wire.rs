@@ -23010,7 +23010,13 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
     struct Auth(Arc<AtomicBool>);
     impl Authenticate for Auth {
         type Identity = Identity;
-        fn authenticate(&self,_: &Request) -> Result<Identity,AccessError> {
+        fn authenticate(&self,request: &Request) -> Result<Identity,AccessError> {
+            if request.target == "/v1/webhooks/forgejo" {
+                assert_eq!(request.headers.len(), 1);
+                assert!(request.headers[0].name.eq_ignore_ascii_case("Authorization"));
+                assert_eq!(request.headers[0].value, b"Bearer service-credential");
+                assert!(request.body.is_empty());
+            }
             if self.0.load(Ordering::SeqCst) { Ok(Identity) } else { Err(AccessError::Unauthenticated) }
         }
     }
@@ -23056,6 +23062,7 @@ fn forgejo_issue_runtime_reauthorizes_plan_and_creation() {
     assert_eq!(route(&signed,&unregistered).status,403);
     assert_eq!(c.query("SELECT count(*)::text FROM forgejo_issue_inbox",&[]).unwrap().rows,vec![vec![Some("1".into())]]);
     assert_eq!(c.query("SELECT count(*)::text FROM forgejo_webhook_inbox",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    forgejo_status_http_tests::exercise(&db,runtime.as_ref(),&allowed,&intake,&intake_dir);
     fs::remove_dir_all(intake_dir).unwrap();
 
     let key=first.delivery_key();
@@ -23585,3 +23592,6 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
 
 #[path = "support/forgejo_status_inbox.rs"]
 mod forgejo_status_inbox_tests;
+
+#[path = "support/forgejo_status_http.rs"]
+mod forgejo_status_http_tests;

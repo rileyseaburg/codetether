@@ -11,8 +11,6 @@ from fastapi import HTTPException
 
 from a2a_server.forgejo_automation_policy import (
     pr_is_paused,
-    self_review_status,
-    status_remediation_enabled,
 )
 from a2a_server.github_app.issue_review_task import reviewer_verdict
 from a2a_server.github_app.settings import MODEL_REF, TASK_PRIORITY
@@ -25,7 +23,6 @@ logger = logging.getLogger(__name__)
 TASK_TIMEOUT_SECONDS = 604800
 MAX_FIX_ATTEMPTS_PER_SHA = 5
 _REVIEW_BODY_LIMIT = 60_000
-_FAILED_STATES = {'error', 'failure', 'warning'}
 
 
 class ForgejoReviewNotReady(RuntimeError):
@@ -52,12 +49,6 @@ def review_marker(task_id: str) -> str:
     return f'<!-- codetether-forgejo-review-task:{task_id} -->'
 
 
-def remediation_key(repo: str, pr_number: int, sha: str, context: str) -> str:
-    # Wrapper and child checks for one head are one repair, not two writers.
-    del context
-    return f'forgejo:{repo}:{pr_number}:status-fix:{sha}'
-
-
 def review_event(review_task: dict[str, Any]) -> str:
     verdict = reviewer_verdict(review_task)
     if verdict == 'APPROVED':
@@ -79,22 +70,6 @@ def review_body(review_task: dict[str, Any]) -> str:
     prefix = f'## CodeTether Review\n\n**Verdict:** `{verdict}`\n\n'
     available = max(0, _REVIEW_BODY_LIMIT - len(prefix) - len(marker) - 2)
     return f'{prefix}{detail[:available]}\n\n{marker}'
-
-
-def is_failed_status(status: dict[str, Any]) -> bool:
-    return (
-        str(status.get('status') or status.get('state') or '').lower()
-        in _FAILED_STATES
-    )
-
-
-def is_self_status(status: dict[str, Any]) -> bool:
-    creator = status.get('creator') or {}
-    login = str(creator.get('login') or creator.get('username') or '').lower()
-    context = str(status.get('context') or '').lower()
-    return login in {'codetether', 'codetether-bot'} or self_review_status(
-        context
-    )
 
 
 async def request_forgejo_review(
@@ -497,111 +472,3 @@ async def create_forgejo_fix_followup(
             branch=str(fix_metadata.get('branch_name') or ''),
         )
     return task_id
-
-
-async def create_status_remediation_task(
-    *, base: str, repo: str, pr: dict[str, Any], status: dict[str, Any]
-) -> str | None:
-    if not status_remediation_enabled():
-        return None
-    if not is_failed_status(status) or is_self_status(status):
-        return None
-    pr_number = int(pr.get('number') or pr.get('index') or 0)
-    if pr_is_paused(repo, pr_number):
-        return None
-    head = pr.get('head') or {}
-    sha = str(head.get('sha') or '')
-    branch = str(head.get('ref') or '')
-    context = str(status.get('context') or 'unknown')
-    work_key = remediation_key(repo, pr_number, sha, context)
-    if not (pr_number and sha and branch) or await _task_exists(work_key):
-        return None
-    current = await forgejo_json(
-        'GET', base, f'{_repo_path(repo)}/pulls/{pr_number}'
-    )
-    if (current.get('head') or {}).get('sha') != sha:
-        return None
-    if current.get('state') == 'closed' or current.get('mergeable') is False:
-        return None
-
-    from a2a_server.persistent_worker_pool import create_and_dispatch_task
-
-    clone_url = str(((head.get('repo') or {}).get('clone_url')) or '')
-    if not clone_url:
-        repo_data = await forgejo_json('GET', base, _repo_path(repo))
-        clone_url = str((repo_data or {}).get('clone_url') or '')
-    if not clone_url:
-        return None
-
-    from a2a_server.forgejo_webhooks import _ensure_workspace, _token
-    from a2a_server.github_app.routing import resolve_task_target
-
-    workspace_id = await _ensure_workspace(
-        {
-            'repo': repo,
-            'number': pr_number,
-            'repo_data': head.get('repo') or {},
-        },
-        clone_url,
-        branch,
-        _token(),
-    )
-    routing = await resolve_task_target()
-    detail = str(status.get('description') or '')
-    target_url = str(status.get('target_url') or '')
-    metadata = {
-        'workspace_id': workspace_id,
-        'source': 'forgejo-webhook',
-        'platform': 'forgejo',
-        'workflow_stage': 'fix',
-        'repo': repo,
-        'issue_number': pr_number,
-        'pr_number': pr_number,
-        'branch_name': branch,
-        'pr_head_sha': sha,
-        'forgejo_api_url': base,
-        'forgejo_issue_url': pr.get('html_url'),
-        'forgejo_status_context': context,
-        'forgejo_status_target_url': target_url,
-        'forgejo_work_key': work_key,
-        'git_url': clone_url,
-        'git_branch': branch,
-        **routing,
-    }
-    prompt = (
-        f'Fix failed Forgejo status `{context}` on PR #{pr_number} in {repo} at {sha}.\n\n'
-        f'Description: {detail}\nTarget: {target_url}\n\n'
-        'Inspect the failing check evidence, edit the existing branch, run focused '
-        'validation, commit, and push. Do not open a duplicate pull request.'
-        ' Do not scan sibling checkouts or substitute a different repository. '
-        'If the prepared workspace is missing, stop with a workspace error. '
-        'Use the repository-declared registry, CI workflow, and commands; do not '
-        'assume Docker Hub. Do not revert others changes, rebase, or force-push. '
-        'If the remote head moved, stop and report superseded work.'
-    )
-    # Workspace paths are node-local. Prepare through the canonical clone
-    # workflow before sending any implementation prompt to a model.
-    prepare_metadata = {
-        **metadata,
-        'workflow_stage': 'prepare',
-        'forgejo_work_key': work_key + ':prepare',
-        'post_clone_task': {
-            'title': f'Fix Forgejo status {context} on PR #{pr_number}',
-            'prompt': prompt,
-            'agent_type': 'build',
-            'priority': TASK_PRIORITY,
-            'model_ref': MODEL_REF,
-            'metadata': metadata,
-        },
-    }
-    return await create_and_dispatch_task(
-        workspace_id=workspace_id,
-        title=f'Prepare Forgejo status repair on PR #{pr_number}',
-        prompt=f'Prepare {repo} at {branch} for the requested status repair.',
-        agent_type='clone_repo',
-        priority=TASK_PRIORITY,
-        model_ref=MODEL_REF,
-        metadata=prepare_metadata,
-        task_timeout_seconds=TASK_TIMEOUT_SECONDS,
-        github_issue_url=metadata['forgejo_issue_url'],
-    )

@@ -33,6 +33,20 @@ pub fn handle<A: Authenticate>(
     request: &Request,
     config: &Config,
 ) -> Response {
+    handle_with_status_configuration(
+        runtime,
+        request,
+        config,
+        crate::forgejo::config::Config::from_environment,
+    )
+}
+/// The loader supplies trusted operator configuration, never webhook data.
+pub fn handle_with_status_configuration<A: Authenticate>(
+    runtime: &Runtime<A>,
+    request: &Request,
+    config: &Config,
+    load: impl FnOnce() -> Result<Option<crate::forgejo::config::Config>, String>,
+) -> Response {
     if request.method != "POST" || request.target != PATH {
         return failure(400, "invalid_webhook_request");
     }
@@ -43,6 +57,7 @@ pub fn handle<A: Authenticate>(
     enum Intake {
         Review(webhook::Event),
         Issue(issue_event::Event),
+        Status(crate::forgejo::status_event::Event),
     }
     let parsed = (|| {
         if let Some(event) = webhook::verify(request, secret.as_bytes())? {
@@ -51,8 +66,11 @@ pub fn handle<A: Authenticate>(
         let bot = std::env::var("FORGEJO_BOT_USERNAME").unwrap_or_else(|_| "codetether".into());
         let aliases = std::env::var("CODETETHER_BOT_ALIASES").unwrap_or_default();
         let mentions = crate::github::mention::Mentions::new(&bot, &aliases);
-        issue_event::verify(request, secret.as_bytes(), &mentions, &bot)
-            .map(|event| event.map(Intake::Issue))
+        if let Some(event) = issue_event::verify(request, secret.as_bytes(), &mentions, &bot)? {
+            return Ok(Some(Intake::Issue(event)));
+        }
+        crate::forgejo::status_event::verify(request, secret.as_bytes(), &mentions)
+            .map(|event| event.map(Intake::Status))
     })();
     let event = match parsed {
         Ok(Some(event)) => event,
@@ -67,6 +85,7 @@ pub fn handle<A: Authenticate>(
     let repository = match &event {
         Intake::Review(event) => event.repository(),
         Intake::Issue(event) => event.repository(),
+        Intake::Status(event) => event.repository(),
     };
     let Some(repo) = config
         .repositories
@@ -75,6 +94,9 @@ pub fn handle<A: Authenticate>(
     else {
         return failure(403, "repository_not_enrolled");
     };
+    if let Intake::Status(event) = &event {
+        return super::forgejo_status_http::handle(runtime, event, repo, load());
+    }
     let Ok(token) = crate::forgejo::config::read(&config.service_token, 4096) else {
         return failure(503, "forgejo_service_unavailable");
     };
@@ -100,6 +122,7 @@ pub fn handle<A: Authenticate>(
         model: &repo.model,
     };
     let accepted = match &event {
+        Intake::Status(_) => unreachable!("status intake returned above"),
         Intake::Review(_) => {
             runtime.accept_forgejo_review_event(&binding, request, secret.as_bytes(), &credential)
         }
@@ -116,7 +139,7 @@ pub fn handle<A: Authenticate>(
         Err(_) => failure(503, "forgejo_intake_unavailable"),
     }
 }
-fn reply(accepted: bool, duplicate: bool, reason: &str) -> Response {
+pub(super) fn reply(accepted: bool, duplicate: bool, reason: &str) -> Response {
     no_store(Response::json(
         200,
         &Value::Object(Object::from([

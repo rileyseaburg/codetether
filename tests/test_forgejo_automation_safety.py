@@ -15,10 +15,8 @@ import pytest_asyncio
 from fastapi import HTTPException
 
 from a2a_server import database
-from a2a_server import forgejo_automation as automation
 from a2a_server.forgejo_automation_policy import (
     pr_is_paused,
-    status_remediation_enabled,
 )
 from a2a_server.forgejo_writer_guard import single_writer
 
@@ -60,13 +58,6 @@ async def test_readonly_chunks_do_not_take_writer_slots_but_builds_still_do(
             pytest.fail('parallel writer admitted')
 
 
-def test_status_edits_require_explicit_opt_in(monkeypatch):
-    monkeypatch.delenv('FORGEJO_STATUS_REMEDIATION_ENABLED', raising=False)
-    assert not status_remediation_enabled()
-    monkeypatch.setenv('FORGEJO_STATUS_REMEDIATION_ENABLED', 'true')
-    assert status_remediation_enabled()
-
-
 def test_pause_matches_only_named_request(monkeypatch):
     monkeypatch.setenv(
         'FORGEJO_AUTOMATION_PAUSED_PRS', ' riley/spotlessbinco#5873 '
@@ -74,45 +65,6 @@ def test_pause_matches_only_named_request(monkeypatch):
     assert pr_is_paused('riley/spotlessbinco', 5873)
     assert not pr_is_paused('riley/spotlessbinco', 5870)
     assert not pr_is_paused('riley/other', 5873)
-
-
-@pytest.mark.parametrize(
-    'context',
-    [
-        'CodeTether PR Review / CodeTether Review (pull_request_target)',
-        'codetether/review',
-        'CodeTether Review',
-    ],
-)
-def test_bot_does_not_repair_its_own_review_gate(context):
-    assert automation.is_self_status(
-        {'context': context, 'creator': {'login': 'forgejo-actions'}}
-    )
-
-
-@pytest.mark.asyncio
-async def test_disabled_status_path_does_no_provider_or_database_io(monkeypatch):
-    monkeypatch.delenv('FORGEJO_STATUS_REMEDIATION_ENABLED', raising=False)
-    get_pool = AsyncMock(side_effect=AssertionError('must not scan tasks'))
-    get = AsyncMock(side_effect=AssertionError('must not scan Forgejo'))
-    monkeypatch.setattr(database, 'get_pool', get_pool)
-    monkeypatch.setattr(automation, 'forgejo_json', get)
-    assert (
-        await automation.create_status_remediation_task(
-            base='https://forge.example/api/v1',
-            repo='owner/repo',
-            pr={},
-            status={'status': 'failure'},
-        )
-        is None
-    )
-    from a2a_server.forgejo_webhooks import _handle_status_event
-
-    assert (await _handle_status_event({}, 'https://forge.example/api/v1'))[
-        'reason'
-    ] == 'status-remediation-disabled'
-    get_pool.assert_not_awaited()
-    get.assert_not_awaited()
 
 
 @pytest.mark.asyncio

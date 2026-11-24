@@ -4989,9 +4989,8 @@ repository credentials are discarded.
 Receipts remain `pending_resolution`. They do not create tasks or runs and do
 not grant execution authority. Changed status bodies may produce distinct
 receipts; later remediation admission must independently deduplicate work by
-repository, PR, head and status context. The HTTP route and scheduler are not
-yet switched to this inbox; current-PR resolution and native execution remain
-required before deleting the Python status handler.
+repository, PR, head and status context. The HTTP route and scheduler now use this inbox; see the status webhook
+cutover below for enrollment and execution boundaries.
 
 Validation: the PostgreSQL integration test passed after applying all bundled
 migrations. It covers disabled intake, repository mismatch, foreign workspace,
@@ -5010,9 +5009,8 @@ state, a bounded branch, and no explicit mergeability failure. Authorization
 runs before and after every network read. Remote URLs are diagnostic data and
 are never followed.
 
-The result is a current snapshot, not execution authority. Connecting persisted
-status receipts to resolution, deduplicated admission and scheduler execution
-remains unfinished; the Python status path is still retained until then.
+The result is a current snapshot, not execution authority. Persisted status receipts now feed resolution, deduplicated admission and
+scheduler execution as described below.
 
 Validation: six local HTTP tests passed for later-page discovery, fixed paths
 and explicit token delivery, repeated/full-page limits, multiple matches,
@@ -5032,8 +5030,8 @@ resolution. No database lock is held during the remote request.
 An identical target is replayable; a different PR/head/branch cannot replace an
 existing resolution. No-match results leave the receipt pending. A stored target
 is still only a snapshot: task admission must revalidate current remote state.
-HTTP enrollment, worker polling, task admission and removal of the Python
-status handler remain unfinished.
+HTTP enrollment, worker polling and task admission are connected below; the
+superseded Python status handler has been removed.
 
 Validation: PostgreSQL integration passed for resolution from a stored receipt,
 disabled/rerouted rejection before network access, late authorization rollback,
@@ -5055,9 +5053,8 @@ apply cleanup and budget checks and commit the preparation task, queued run and
 logical duplicate key together. Both stages retain priority 500; preparation
 has the existing seven-day timeout. A changed status description with the same
 logical key reuses the original task rather than overwriting its prompt.
-Authorization is rechecked before commit. Native webhook enrollment, polling,
-and execution by a deployed worker remain cutover work; the Python status path
-is not yet removed.
+Authorization is rechecked before commit. Native webhook enrollment and polling are connected below. Execution by a
+deployed worker remains cutover validation work.
 
 Validation: PostgreSQL integration passed for late authorization rollback of all
 execution records, exact replay and changed-description deduplication, pinned
@@ -5083,12 +5080,43 @@ Each tick scans at most 32 pending receipts, admits or reconciles their native
 repair, and excludes already mapped logical repairs on later scans. Transient
 failures remain deferred; no polling transaction holds locks during network I/O.
 
-Webhook status intake still needs to select and match this explicit enrollment
-before the Python HTTP status branch can be removed. Existing Python enable
-flags do not implicitly enroll native status repairs.
+Webhook status intake now selects and matches this explicit enrollment.
+Existing Python enable flags do not implicitly enroll native status repairs.
 
 Validation: the configuration test passed for explicit opt-in, invalid clone
 paths, unsafe workspaces, unknown fields and duplicate repositories. PostgreSQL
 scheduler coverage passed through real native admission, then verified a second
 tick made no provider request and created no duplicate work. Disabled intake and
 authorization revocation were rejected. Strict all-target Clippy passed.
+
+### Status webhook cutover to Rust
+
+Signed `status` deliveries now enter the native `/v1/webhooks/forgejo` route.
+Intake verifies the exact signed body before loading repair configuration, and
+requires the repository in both `CODETETHER_FORGEJO_WEBHOOK_FILE` and
+`CODETETHER_FORGEJO_PUBLICATION_FILE`. The publication file's
+`status_repositories` entry must match the webhook tenant, workspace, worker
+and model. Intake uses the publication service credential and current workspace
+OPA authorization; incoming bearer headers do not select an identity.
+
+Missing status enrollment returns `accepted: false` with
+`status-remediation-disabled`. Invalid configuration fails closed. Successful
+intake acknowledges only the committed receipt; the owned status worker then
+resolves the current PR and admits its existing clone/build workflow. Operators
+must explicitly enroll status repositories; the former Python
+`FORGEJO_STATUS_REMEDIATION_ENABLED` switch does not enable native repairs.
+
+The Python status dispatcher, task builder, status-only policy helpers and their
+superseded tests have been removed. Its legacy HTTP branch returns 410 directing
+deliveries to Rust, after verifying the signature. Other Python issue and review
+helpers remain until their remaining callers are migrated.
+
+Validation: the PostgreSQL/OPA HTTP fixture passed signed intake, duplicate
+receipt replay, disabled enrollment, mismatched routing, authorization loss,
+invalid configuration and tampered signatures. Intake created one receipt and
+no task. Earlier native status scheduler and clone/build completion fixtures
+cover the subsequent database lifecycle; deployed worker execution remains to
+be validated during full application cutover.
+
+The ten native status parser/resolver tests, nineteen remaining legacy Forgejo
+webhook/automation tests, and strict all-target Rust Clippy checks also passed.

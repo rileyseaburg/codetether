@@ -1174,3 +1174,5 @@ pub mod forgejo_status_admission;
 
 pub mod forgejo_status_scheduler;
 mod forgejo_status_runtime;
+
+mod forgejo_status_http;
