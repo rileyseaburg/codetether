@@ -22440,6 +22440,44 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
         if blocked {assert_eq!(published.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Dispatch(codetether_api::forgejo::workflow::Stage::Fix));}
         else {assert!(matches!(published.snapshot.state.phase(),codetether_api::forgejo::workflow::Phase::Finalize{status:codetether_api::forgejo::workflow::Status::Completed,..}));}
         assert!(!owner_result::publish(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())).unwrap().advanced);
+        if !blocked {
+            use codetether_api::postgres::forgejo_finalization_status as final_status;
+            assert_eq!(final_status::deliver(&config,&binding,&key,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+            c.query("UPDATE forgejo_workflow_owner_reviews SET owner_workspace_id='wrong'",&[]).unwrap();
+            assert_eq!(final_status::deliver(&config,&binding,&key,&target,|_|Ok(())),Err(Error::Forbidden));
+            c.query("UPDATE forgejo_workflow_owner_reviews SET owner_workspace_id=$1",&[Some(binding.workspace)]).unwrap();
+            // A new shared-owner attempt must not invalidate the already
+            // observed/published result of this workflow's pinned attempt.
+            c.query("UPDATE tasks SET status='working',metadata=jsonb_set(metadata,'{review_attempt}','2') WHERE id=$1",&[Some(&owner.task_id)]).unwrap();
+            let owner_before=c.query("SELECT metadata::text,status FROM tasks WHERE id=$1",&[Some(&owner.task_id)]).unwrap().rows;
+            let expected_comment=codetether_api::forgejo::comments::WorkflowComment::new(42,&published.snapshot.state).unwrap().body().to_owned();
+            let owner_id=owner.task_id.clone();
+            let listener=std::net::TcpListener::bind(address).unwrap();
+            let server=std::thread::spawn(move || {
+                let receipt=format!(r#"{{"id":42,"status":"completed","external_task_id":"{owner_id}"}}"#);
+                let comment=codetether_api::json::encode(&codetether_api::json::Value::Object(codetether_api::json::Object::from([("id".into(),77_u64.into()),("body".into(),codetether_api::json::Value::String(expected_comment.clone()))])));
+                for(method,path,body) in [
+                    ("GET","/api/v1/repos/owner/repo/agent/tasks/42",r#"{"id":42,"status":"running","external_task_id":""}"#),
+                    ("PATCH","/api/v1/repos/owner/repo/agent/tasks/42",receipt.as_str()),
+                    ("GET","/api/v1/repos/owner/repo/issues/9/comments?page=1&limit=50","[]"),
+                    ("POST","/api/v1/repos/owner/repo/issues/9/comments",comment.as_str()),
+                ] {
+                    let(socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                    let mut reader=std::io::BufReader::new(socket);let request=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(request.method,method);assert_eq!(request.target,path);
+                    if method=="PATCH" {
+                        let codetether_api::json::Value::Object(payload)=codetether_api::json::parse(std::str::from_utf8(&request.body).unwrap()).unwrap() else{panic!()};
+                        assert_eq!(payload["external_task_id"],codetether_api::json::Value::String(owner_id.clone()));assert_eq!(payload["status"],codetether_api::json::Value::String("completed".into()));
+                    }
+                    let response_status=if method=="POST" {201} else {200};
+                    write!(reader.get_mut(),"HTTP/1.1 {response_status} Reply\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+                }
+            });
+            let report=codetether_api::postgres::forgejo_workflow_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();
+            assert!(report.deferred.is_empty(),"{:?}",report.deferred);assert_eq!(report.advanced,1);server.join().unwrap();
+            let done=codetether_api::postgres::forgejo_finalization_comment::deliver(&config,&binding,&key,&target,|_|Ok(())).unwrap();
+            assert!(!done.advanced);assert_eq!(done.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Done);
+            assert_eq!(c.query("SELECT metadata::text,status FROM tasks WHERE id=$1",&[Some(&owner.task_id)]).unwrap().rows,owner_before);
+        }
         return;
     }
     use codetether_api::postgres::forgejo_workflow_review_admission as review_admission;

@@ -4234,3 +4234,21 @@ working-owner no-op, missing/unpublished decision rejection, late authorization
 rollback, tampered result rejection, and repeated observation/publication.
 The approved case reaches completed finalization; the blocked case reaches
 owner fix dispatch. Strict Clippy passed for all targets.
+
+### Shared-owner workflow finalization
+
+Terminal status and completion-comment delivery now accept a workflow's
+attached review owner as its active task. They validate the owner identity and
+association, then validate workflow provenance on the associated code/fix
+parent. The remote terminal projection still identifies the active owner task.
+The owner does not acquire workflow-specific metadata and is not modified.
+
+A later attempt of the same shared owner does not invalidate the terminal
+result already recorded in this workflow's journal. The usual durable status
+and comment receipts still gate the Finalized event.
+
+Validation: the shared-owner PostgreSQL case reached Done through scheduler
+status/comment delivery, rejected a mismatched owner workspace, and left a
+newer owner attempt unchanged. The existing non-owner triage finalization case
+also passed, including uncertain-write reconciliation. Strict Clippy passed
+for all targets. Owner scheduling, fixes and cancellation remain migration work.

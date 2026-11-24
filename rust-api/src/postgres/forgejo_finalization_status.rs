@@ -58,10 +58,51 @@ pub(super) fn checked(
     }
     let task = snapshot.state.active_task();
     if !task.is_empty() {
+        let link = one(
+            c,
+            "SELECT to_jsonb(l) FROM forgejo_workflow_owner_reviews l WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND parent_task_id=$4 AND owner_task_id=$5",
+            &[
+                Some(b.tenant),
+                Some(b.repository),
+                Some(key),
+                Some(snapshot.state.parent_task()),
+                Some(task),
+            ],
+        )?;
+        let validation_task = if let Some(link) = link {
+            let owner_workspace = text(&link, "owner_workspace_id")?.ok_or(Error::Conflict)?;
+            let owner=one(c,"SELECT to_jsonb(t) FROM tasks t WHERE id=$1 AND tenant_id=$2 AND workspace_id=$3 FOR SHARE",&[Some(task),Some(b.tenant),Some(owner_workspace)])?.ok_or(Error::Forbidden)?;
+            let Some(Value::Object(meta)) = owner.get("metadata") else {
+                return Err(Error::Conflict);
+            };
+            let saved=one(c,"SELECT snapshot FROM forgejo_workflow_review_targets WHERE tenant_id=$1 AND repository=$2 AND delivery_key=$3 AND parent_task_id=$4",&[Some(b.tenant),Some(b.repository),Some(key),Some(snapshot.state.parent_task())])?.ok_or(Error::Conflict)?;
+            let pr = crate::forgejo::pull_request::PullRequest::from_snapshot(saved)
+                .map_err(|_| Error::Conflict)?;
+            let (id, workflow) =
+                crate::forgejo::owner_identity::identities(b.repository, pr.number, &pr.head_sha)
+                    .map_err(|_| Error::Conflict)?;
+            if task != id
+                || text(&owner, "agent_type")? != Some("review_aggregate")
+                || text(meta, "source")? != Some("forgejo-review-owner")
+                || meta.get("review_owner") != Some(&Value::Bool(true))
+                || text(meta, "repo")? != Some(b.repository)
+                || meta.get("pr_number") != Some(&pr.number.into())
+                || text(meta, "pr_head_sha")? != Some(&pr.head_sha)
+                || text(meta, "review_workflow_id")? != Some(&workflow)
+            {
+                return Err(Error::Conflict);
+            }
+            // The owner is shared and may have progressed to another review
+            // attempt. Finalize this workflow from its recorded association and
+            // journal, validating provenance on its own code/fix parent.
+            snapshot.state.parent_task()
+        } else {
+            task
+        };
         let row = one(
             c,
             "SELECT to_jsonb(t) FROM tasks t WHERE id=$1 FOR SHARE",
-            &[Some(task)],
+            &[Some(validation_task)],
         )?
         .ok_or(Error::Conflict)?;
         let Some(Value::Object(metadata)) = row.get("metadata") else {
