@@ -88,6 +88,15 @@ pub fn tick(
                         &mut authorize,
                     )?;
                     report.advanced += u64::from(result.advanced);
+                    if !result.advanced {
+                        let expired = super::forgejo_workflow_timer::expire_stage(
+                            config,
+                            b,
+                            key,
+                            &mut authorize,
+                        )?;
+                        report.advanced += u64::from(expired.advanced);
+                    }
                 }
                 Phase::Dispatch(Stage::Code) => {
                     super::forgejo_triage_context::freeze(config, b, key, target, &mut authorize)?;
@@ -108,6 +117,15 @@ pub fn tick(
                         &mut authorize,
                     )?;
                     report.advanced += u64::from(result.advanced);
+                    if !result.advanced {
+                        let expired = super::forgejo_workflow_timer::expire_stage(
+                            config,
+                            b,
+                            key,
+                            &mut authorize,
+                        )?;
+                        report.advanced += u64::from(expired.advanced);
+                    }
                 }
                 Phase::Cancel {
                     stage: stage @ (Stage::Prepare | Stage::Code),

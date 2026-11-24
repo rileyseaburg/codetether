@@ -22041,6 +22041,29 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
     let code=direct::admit_code(&config,&binding,&key,&now,|_|Ok(())).unwrap();
     assert_eq!(c.query("SELECT prompt FROM tasks WHERE id=$1",&[Some(&code.task)]).unwrap().rows,vec![vec![Some(format!("{}{}",context.prefix,prompt))]]);
     assert!(!direct::admit_code(&config,&binding,&key,&now,|_|Ok(())).unwrap().created);
+    if std::env::var_os("FORGEJO_STAGE_TIMEOUT").is_some() {
+        use codetether_api::{postgres::forgejo_workflow_timer as timer,forgejo::workflow::{Phase,Stage,Status}};
+        let waiting=timer::expire_stage(&config,&binding,&key,|_|Ok(())).unwrap();
+        assert!(!waiting.advanced);assert_eq!(waiting.snapshot.state.phase(),&Phase::Wait(Stage::Code));
+        c.query("UPDATE forgejo_workflow_events SET received_at=NOW()-interval '168 hours 1 second' WHERE delivery_key=$1 AND event_id='code:1'",&[Some(&key)]).unwrap();
+        let mut checks=0;
+        assert_eq!(timer::expire_stage(&config,&binding,&key,|_|{checks+=1;if checks==4{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden));
+        assert_eq!(c.query("SELECT revision::text FROM forgejo_workflow_journal",&[]).unwrap().rows,vec![vec![Some("3".into())]]);
+        let report=codetether_api::postgres::forgejo_workflow_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();
+        assert_eq!(report.advanced,1);assert!(report.deferred.is_empty());
+        let timed_out=timer::expire_stage(&config,&binding,&key,|_|Ok(())).unwrap();
+        assert!(!timed_out.advanced);assert_eq!(timed_out.snapshot.revision,4);
+        assert_eq!(timed_out.snapshot.state.phase(),&Phase::Cancel{stage:Stage::Code,status:Status::Failed});
+        // Expiry only requests cancellation; the queued task is still intact.
+        assert_eq!(c.query("SELECT status FROM tasks WHERE id=$1",&[Some(&code.task)]).unwrap().rows,vec![vec![Some("pending".into())]]);
+        let report=codetether_api::postgres::forgejo_workflow_scheduler::tick(&config,&binding,&target,None,&now,|_|Ok(())).unwrap();
+        assert_eq!(report.advanced,1);assert!(report.deferred.is_empty());
+        let final_state=timer::expire_stage(&config,&binding,&key,|_|Ok(())).unwrap();
+        assert!(!final_state.advanced);assert_eq!(final_state.snapshot.revision,5);
+        assert!(matches!(final_state.snapshot.state.phase(),Phase::Finalize{status:Status::Failed,..}));
+        assert_eq!(c.query("SELECT status FROM task_runs WHERE id=$1",&[Some(&code.run)]).unwrap().rows,vec![vec![Some("cancelled".into())]]);
+        return;
+    }
     if std::env::var_os("FORGEJO_CANCEL_PENDING").is_some() {
         use codetether_api::{postgres::forgejo_workflow_journal as journal,forgejo::workflow::{Event,Stage,Phase,Status}};
         journal::advance(&config,&binding,&key,Some(journal::Delivery{id:"cancel-test",expected_revision:3,event:&Event::Cancel}),|_|Ok(())).unwrap();

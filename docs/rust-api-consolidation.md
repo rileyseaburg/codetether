@@ -3964,3 +3964,22 @@ receipt, a later cancel signal, late authorization rollback, scheduler-driven
 expiry, exact replay and rejection of a retry after expiry. The timer portion
 uses a synthetic Finalized event to isolate timing from remote publication.
 Strict Clippy passed for all targets.
+
+### Enforce native stage wait deadlines
+
+The scheduler now checks the seven-day stage deadline after observing a waiting
+preparation or code task. Timing uses the committed Dispatched event for the
+active task and the PostgreSQL clock, so process restarts do not reset it. An
+expired wait appends StageTimedOut under the workflow lock, entering cancellation
+with a failed outcome. Expiry does not itself change task/run status or claim the
+worker stopped; cancellation acknowledgement remains a separate step.
+
+The timer works for the state machine's waiting stages, while scheduler wiring
+currently covers preparation and code. Review/fix wiring and running-worker
+termination remain outstanding.
+
+Validation: the PostgreSQL workflow test passed with `FORGEJO_STAGE_TIMEOUT=1`.
+It verifies fresh-deadline no-op, late authorization rollback, scheduler-driven
+timeout, unchanged task status until cancellation, subsequent queued-run
+cancellation, failed finalization and replay without a duplicate timeout event.
+Strict Clippy passed for all targets.
