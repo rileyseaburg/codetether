@@ -184,3 +184,112 @@ fn status_receipts_require_opt_in_authority_and_immutable_routing() {
         );
     }
 }
+
+#[path = "forgejo_status_resolution_peer.rs"]
+mod resolution_peer;
+#[test]
+#[ignore = "requires Docker and local postgres:16-alpine image"]
+fn stored_status_resolution_reauthorizes_and_never_overwrites_target() {
+    use codetether_api::postgres::forgejo_status_resolution::resolve;
+    let db = Database::start_transport(true);
+    let config = usage::Config {
+        endpoint: db.endpoint(),
+        password: None,
+        user: "postgres".into(),
+        database: "postgres".into(),
+        timeout: Duration::from_secs(5),
+    };
+    codetether_api::migrations::run(
+        codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),
+        &codetether_api::migrations::bundled(),
+    )
+    .unwrap();
+    let mut c = db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('resolution','resolution'); INSERT INTO workspaces(id,tenant_id,name,path) VALUES('resolution-workspace','resolution','Resolve','/resolve')").unwrap();
+    let binding = Binding {
+        tenant: "resolution",
+        repository: "owner/repo",
+        workspace: "resolution-workspace",
+        worker: "worker",
+        model: "provider:model",
+    };
+    let event = event("failed");
+    accept(&config, &binding, &event, true, |_| Ok(())).unwrap();
+    let digest = event.digest().to_owned();
+    drop(event); // Resolution must restart from durable data alone.
+    let unused = codetether_api::forgejo::status_target::Client::new(
+        "127.0.0.1:1".parse().unwrap(),
+        "owner/repo",
+        "token",
+    )
+    .unwrap();
+    assert_eq!(
+        resolve(&config, &binding, &digest, false, &unused, |_| panic!()),
+        Err(Error::Forbidden)
+    );
+    assert_eq!(
+        resolve(
+            &config,
+            &Binding {
+                worker: "other",
+                ..binding
+            },
+            &digest,
+            true,
+            &unused,
+            |_| panic!()
+        ),
+        Err(Error::Conflict)
+    );
+    let (client, peer) = resolution_peer::start(7);
+    let mut calls = 0;
+    assert_eq!(
+        resolve(&config, &binding, &digest, true, &client, |_| {
+            calls += 1;
+            if calls == 7 {
+                Err(Error::Forbidden)
+            } else {
+                Ok(())
+            }
+        }),
+        Err(Error::Forbidden)
+    );
+    peer.join().unwrap();
+    assert_eq!(calls, 7);
+    assert_eq!(
+        c.query("SELECT count(*)::text FROM forgejo_status_resolution", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some("0".into())]]
+    );
+    for _ in 0..2 {
+        let (client, peer) = resolution_peer::start(7);
+        let target = resolve(&config, &binding, &digest, true, &client, |_| Ok(()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(target.number, 7);
+        assert_eq!(target.branch, "fix/ci");
+        peer.join().unwrap();
+    }
+    let (client, peer) = resolution_peer::start(9);
+    assert_eq!(
+        resolve(&config, &binding, &digest, true, &client, |_| Ok(())),
+        Err(Error::Conflict)
+    );
+    peer.join().unwrap();
+    assert_eq!(
+        c.query(
+            "SELECT pull_request_number::text FROM forgejo_status_resolution",
+            &[]
+        )
+        .unwrap()
+        .rows,
+        vec![vec![Some("7".into())]]
+    );
+    assert_eq!(
+        c.query("SELECT count(*)::text FROM tasks", &[])
+            .unwrap()
+            .rows,
+        vec![vec![Some("0".into())]]
+    );
+}

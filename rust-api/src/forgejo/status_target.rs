@@ -62,10 +62,25 @@ impl Client {
     pub fn resolve(
         &self,
         event: &Event,
+        authorize: impl FnMut() -> Result<(), Error>,
+    ) -> Result<Option<Target>, Error> {
+        self.resolve_head(event.repository(), event.head(), authorize)
+    }
+    /// Resolve a head loaded from an authorized durable receipt after restart.
+    /// The repository must still match this client's configured destination.
+    pub fn resolve_head(
+        &self,
+        repository: &str,
+        expected_head: &str,
         mut authorize: impl FnMut() -> Result<(), Error>,
     ) -> Result<Option<Target>, Error> {
-        if event.repository() != self.repository {
+        if repository != self.repository {
             return Err(Error::Forbidden);
+        }
+        if !matches!(expected_head.len(), 40 | 64)
+            || !expected_head.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(Error::Invalid);
         }
         let mut candidate = None;
         let mut seen = BTreeSet::new();
@@ -90,7 +105,7 @@ impl Client {
                     continue;
                 }
                 let head = object(row.get("head").ok_or(Error::Invalid)?)?;
-                if !text(head, "sha", 64)?.eq_ignore_ascii_case(event.head()) {
+                if !text(head, "sha", 64)?.eq_ignore_ascii_case(expected_head) {
                     continue;
                 }
                 if candidate.replace(number).is_some() {
@@ -107,7 +122,7 @@ impl Client {
                     return Err(Error::Changed);
                 }
                 let head = object(row.get("head").ok_or(Error::Invalid)?)?;
-                if !text(head, "sha", 64)?.eq_ignore_ascii_case(event.head()) {
+                if !text(head, "sha", 64)?.eq_ignore_ascii_case(expected_head) {
                     return Err(Error::Changed);
                 }
                 match row.get("mergeable") {
@@ -121,7 +136,7 @@ impl Client {
                 }
                 return Ok(Some(Target {
                     number,
-                    head: event.head().into(),
+                    head: expected_head.to_ascii_lowercase(),
                     branch: branch.into(),
                 }));
             }

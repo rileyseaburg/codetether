@@ -5018,3 +5018,24 @@ Validation: six local HTTP tests passed for later-page discovery, fixed paths
 and explicit token delivery, repeated/full-page limits, multiple matches,
 changed/closed/unmergeable PRs, repository mismatch and authorization revocation.
 Strict Clippy passed for all targets. No dependencies were added.
+
+### Resolve persisted status receipts after restart
+
+Migration 169 stores a receipt's resolved PR number, head and branch separately
+from its immutable signed intent. Resolution now accepts an authorized stored
+head without reconstructing a signed webhook object. It reloads the receipt and
+tenant workspace before and after remote reads, rechecks the configured routing,
+and rejects receipt changes. After network discovery it locks and checks the
+receipt again, honors the repository/PR pause, reauthorizes, and commits the
+resolution. No database lock is held during the remote request.
+
+An identical target is replayable; a different PR/head/branch cannot replace an
+existing resolution. No-match results leave the receipt pending. A stored target
+is still only a snapshot: task admission must revalidate current remote state.
+HTTP enrollment, worker polling, task admission and removal of the Python
+status handler remain unfinished.
+
+Validation: PostgreSQL integration passed for resolution from a stored receipt,
+disabled/rerouted rejection before network access, late authorization rollback,
+identical replay and conflicting replacement refusal. Seven resolver tests and
+strict all-target Clippy checks passed. No dependencies were added.

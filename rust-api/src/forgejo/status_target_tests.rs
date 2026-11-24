@@ -227,3 +227,14 @@ fn repository_mismatch_is_rejected_before_authorization_or_network() {
         Err(Error::Forbidden)
     );
 }
+
+#[test]
+fn stored_heads_are_validated_before_network_access() {
+    let client = Client::new("127.0.0.1:1".parse().unwrap(), "owner/repo", "token").unwrap();
+    for head in ["", "not-a-head", "gggggggggggggggggggggggggggggggggggggggg"] {
+        assert_eq!(
+            client.resolve_head("owner/repo", head, || panic!("unexpected authorization")),
+            Err(Error::Invalid)
+        );
+    }
+}
