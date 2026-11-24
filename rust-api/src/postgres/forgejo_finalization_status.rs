@@ -19,11 +19,11 @@ use crate::{
     json::{Object, Value},
 };
 #[derive(Debug, PartialEq, Eq)]
-struct Projection {
-    attempt: String,
-    task: String,
-    remote: u64,
-    status: Status,
+pub(super) struct Projection {
+    pub(super) attempt: String,
+    pub(super) task: String,
+    pub(super) remote: u64,
+    pub(super) status: Status,
 }
 fn status_name(status: Status) -> &'static str {
     match status {
@@ -32,7 +32,7 @@ fn status_name(status: Status) -> &'static str {
         Status::Cancelled => "cancelled",
     }
 }
-fn checked(
+pub(super) fn checked(
     c: &mut Session,
     b: &Binding<'_>,
     key: &str,

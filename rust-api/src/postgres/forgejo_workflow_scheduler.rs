@@ -151,7 +151,14 @@ pub fn tick(
                         target,
                         &mut authorize,
                     )?;
-                    // Finalized requires the terminal comment receipt as well.
+                    let result = super::forgejo_finalization_comment::deliver(
+                        config,
+                        b,
+                        key,
+                        target,
+                        &mut authorize,
+                    )?;
+                    report.advanced += u64::from(result.advanced);
                 }
                 _ => (), // Later stages are not yet executable by this runner.
             }

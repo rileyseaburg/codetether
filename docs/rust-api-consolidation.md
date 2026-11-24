@@ -3903,3 +3903,25 @@ attempt validation, suppression of raw exception text, successful submission,
 exact reconciliation and rejection of altered explanations. Persistence of the
 completion comment and the final workflow transition remain to be connected.
 Strict Clippy passed for all targets.
+
+### Commit completion comments with Finalized
+
+Migration 158 persists the exact completion-comment body and target issue for
+each workflow attempt. Delivery requires the matching confirmed terminal status
+projection. The comment reservation commits before provider I/O; the runner
+then reauthorizes, reconciles an exact existing comment or makes its single POST,
+and commits the confirmed comment ID together with the Finalized journal event.
+The scheduler invokes this after status projection. Successful workflows can
+now reach Done through this path; failed/cancelled state follows the existing
+retry-state transitions. A repeat call after finalization performs no network I/O.
+
+This completes native triage-to-finalization execution, but native review/fix
+execution, cancellation delivery and retry-window scheduling still need work.
+The Python workflow remains until its remaining execution paths are replaced.
+
+Validation: the PostgreSQL workflow test passed with `FORGEJO_TRIAGE_CLOSE=1`.
+The scenario now exercises failed completion POST, empty reconciliation,
+subsequent exact-comment recovery, atomic receipt plus Finalized, Done at
+revision six, and replay without the provider. It also retains the preceding
+uncertain creation, triage comment, issue closure and final-status checks.
+Strict Clippy passed for all targets.
