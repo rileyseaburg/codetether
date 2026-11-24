@@ -12,6 +12,28 @@ pub fn cancel(
     attempt: u64,
     keep_owner: bool,
     now: &Timestamp,
+    authorize: impl FnMut(&crate::json::Object) -> Result<(), Error>,
+) -> Result<Vec<AgentTask>, Error> {
+    cancel_mode(config, scope, attempt, keep_owner, now, false, authorize)
+}
+/// Cancel only when every unfinished chunk is unclaimed. A Conflict leaves
+/// all tasks, runs and owner state unchanged; it is not a termination receipt.
+pub fn cancel_unclaimed(
+    config: &Config,
+    scope: &Scope<'_>,
+    attempt: u64,
+    now: &Timestamp,
+    authorize: impl FnMut(&crate::json::Object) -> Result<(), Error>,
+) -> Result<Vec<AgentTask>, Error> {
+    cancel_mode(config, scope, attempt, false, now, true, authorize)
+}
+fn cancel_mode(
+    config: &Config,
+    scope: &Scope<'_>,
+    attempt: u64,
+    keep_owner: bool,
+    now: &Timestamp,
+    unclaimed_only: bool,
     mut authorize: impl FnMut(&crate::json::Object) -> Result<(), Error>,
 ) -> Result<Vec<AgentTask>, Error> {
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
@@ -72,6 +94,32 @@ pub fn cancel(
             || text(meta, "workflow_stage")? != Some("review_chunk")
         {
             return Err(Error::Conflict);
+        }
+        if unclaimed_only {
+            let runs = rows(
+                &mut c,
+                "SELECT to_jsonb(r) FROM task_runs r WHERE task_id=$1 AND (id=$2 OR status IN ('queued','running','needs_input')) ORDER BY id LIMIT 3 FOR UPDATE",
+                &[Some(id), Some(run)],
+            )?;
+            if runs.len() != 1
+                || text(&runs[0], "id")? != Some(run)
+                || text(&runs[0], "tenant_id")? != Some(scope.tenant)
+            {
+                return Err(Error::Conflict);
+            }
+            let task_status = text(&task, "status")?.ok_or(Error::Conflict)?;
+            let run_status = text(&runs[0], "status")?.ok_or(Error::Conflict)?;
+            if matches!(task_status, "completed" | "failed" | "cancelled") {
+                if run_status != task_status {
+                    return Err(Error::Conflict);
+                }
+            } else if !matches!(task_status, "pending" | "queued")
+                || run_status != "queued"
+                || text(&runs[0], "lease_owner")?.is_some()
+                || text(&runs[0], "lease_expires_at")?.is_some()
+            {
+                return Err(Error::Conflict);
+            }
         }
         if matches!(text(&task, "status")?, Some("completed" | "failed")) {
             authorized.push(task);

@@ -4252,3 +4252,22 @@ status/comment delivery, rejected a mismatched owner workspace, and left a
 newer owner attempt unchanged. The existing non-owner triage finalization case
 also passed, including uncertain-write reconciliation. Strict Clippy passed
 for all targets. Owner scheduling, fixes and cancellation remain migration work.
+
+### Cancellation of unclaimed owner review work
+
+The owner cancellation adapter now has a `cancel_unclaimed` entry point for
+workflow cancellation. It locks each admitted chunk's task and run and refuses
+the entire cancellation if an unfinished chunk is running, leased, or has
+ambiguous active runs. Terminal task/run statuses must agree. Only unclaimed
+queued work can be cancelled; the owner and admission fence commit in the same
+transaction. Existing explicit lease-revocation callers keep their current
+behavior through the separate `cancel` entry point.
+
+This does not acknowledge termination of running workers. The workflow still
+needs to select this path and handle active-worker cancellation separately.
+
+Validation: PostgreSQL tests passed for both cancellation modes. The new mode
+rejects a leased queued chunk, a running chunk, and a completed task with a
+running run; rolls back earlier changes on those failures or authorization
+revocation; preserves completed chunks; and safely replays cancellation.
+Strict Clippy passed for all targets.

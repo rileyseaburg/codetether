@@ -15737,6 +15737,27 @@ fn forgejo_owner_cancellation_fences_chunk_runs() {
     }
     let scope=Scope{tenant:"cancel-tenant",owner:"owner",repository:"owner/repo",number:9,head:"1234567890123456789012345678901234567890"};
     let now=Timestamp::now_naive_utc().unwrap();
+    if std::env::var_os("FORGEJO_UNCLAIMED_CANCEL").is_some() {
+        assert!(matches!(cancel::cancel_unclaimed(&config,&scope,1,&now,|_|Ok(())),Err(Error::Conflict)));
+        c.query("UPDATE task_runs SET lease_owner=NULL,lease_expires_at=NULL WHERE id='chunk-1'",&[]).unwrap();
+        assert!(matches!(cancel::cancel_unclaimed(&config,&scope,1,&now,|_|Ok(())),Err(Error::Conflict)));
+        assert_eq!(c.query("SELECT status FROM tasks WHERE id='chunk-1'",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
+        c.query("UPDATE tasks SET status='pending' WHERE id='chunk-2'",&[]).unwrap();
+        c.query("UPDATE task_runs SET status='queued',lease_owner=NULL,lease_expires_at=NULL WHERE id='chunk-2'",&[]).unwrap();
+        // A terminal task with an active run cannot be counted as stopped.
+        c.query("UPDATE task_runs SET status='running' WHERE id='chunk-3'",&[]).unwrap();
+        assert!(matches!(cancel::cancel_unclaimed(&config,&scope,1,&now,|_|Ok(())),Err(Error::Conflict)));
+        c.query("UPDATE task_runs SET status='completed' WHERE id='chunk-3'",&[]).unwrap();
+        let mut checks=0;
+        assert!(matches!(cancel::cancel_unclaimed(&config,&scope,1,&now,|_|{checks+=1;if checks>4{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+        assert_eq!(c.query("SELECT status FROM tasks WHERE id='owner'",&[]).unwrap().rows,vec![vec![Some("working".into())]]);
+        assert_eq!(c.query("SELECT status FROM tasks WHERE id='chunk-1'",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
+        assert_eq!(cancel::cancel_unclaimed(&config,&scope,1,&now,|_|Ok(())).unwrap().len(),2);
+        assert_eq!(c.query("SELECT t.status,t.metadata->>'review_chunks_cancelled_attempt',d.state FROM tasks t JOIN forgejo_review_decisions d ON d.owner_task_id=t.id WHERE t.id='owner'",&[]).unwrap().rows,vec![vec![Some("cancelled".into()),Some("1".into()),Some("cancelled".into())]]);
+        assert_eq!(c.query("SELECT status FROM tasks WHERE id='chunk-3'",&[]).unwrap().rows,vec![vec![Some("completed".into())]]);
+        assert_eq!(cancel::cancel_unclaimed(&config,&scope,1,&now,|_|Ok(())).unwrap().len(),2);
+        return;
+    }
     let mut calls=0;
     assert!(matches!(cancel::cancel(&config,&scope,1,false,&now,|_|{calls+=1;if calls>4 {Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
     assert_eq!(c.query("SELECT status FROM tasks WHERE id='chunk-1'",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
