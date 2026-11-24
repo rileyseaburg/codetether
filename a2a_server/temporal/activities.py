@@ -717,15 +717,15 @@ async def dispatch_fix(request: ForgejoStageRequest) -> ForgejoStageResult:
 @activity.defn(name='forgejo_cancel_task')
 @safe_activity('forgejo_cancel_task_failed')
 async def cancel_task(task_id: str) -> bool:
-    """Cancel the active CodeTether task and revoke its run lease."""
-    from a2a_server.forgejo_agent_controls import _cancel_codetether_task
+    """Delegate cancellation to Rust and require a confirmed response."""
+    from a2a_server.temporal.native_review_control import cancel_legacy_task  # noqa: PLC0415
 
     task = await _codetether_task(task_id)
     if (task.get('metadata') or {}).get('review_owner'):
         from a2a_server.temporal.native_review_control import cancel_review_owner  # noqa: PLC0415
 
         return await cancel_review_owner(task)
-    return await _cancel_codetether_task(task_id)
+    return await cancel_legacy_task(task)
 
 
 @activity.defn(name='forgejo_finalize_workflow')

@@ -11,7 +11,11 @@ import pytest
 from temporalio.exceptions import ApplicationError
 
 from a2a_server.temporal import activities
-from a2a_server.temporal.native_review_control import cancel_review_owner
+from a2a_server.temporal import native_review_control as bridge
+from a2a_server.temporal.native_review_control import (
+    cancel_legacy_task,
+    cancel_review_owner,
+)
 
 
 TASK = {
@@ -30,15 +34,30 @@ TASK = {
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    'status,committed', [(200, True), (409, False), (503, False)]
+    'status,committed', [(200, True), (202, False), (409, False), (503, False)]
 )
+@pytest.mark.parametrize('kind', ['owner', 'legacy'])
 async def test_bridge_sends_scoped_cancellation_and_requires_commit(
-    tmp_path, monkeypatch, status, committed
+    tmp_path, monkeypatch, status, committed, kind
 ):
     token = tmp_path / 'token'
     token.write_text('test-token\n')
     monkeypatch.setenv('CODETETHER_NATIVE_API_TOKEN_FILE', str(token))
     received = []
+    legacy_task = {
+        **TASK,
+        'metadata': {
+            'temporal_orchestrated': True,
+            'repo': 'owner/repo',
+            'issue_number': 7,
+            'forgejo_api_url': 'https://forge.example/api/v1',
+        },
+    }
+    call = (
+        (lambda: cancel_review_owner(TASK))
+        if kind == 'owner'
+        else (lambda: cancel_legacy_task(legacy_task))
+    )
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -56,6 +75,11 @@ async def test_bridge_sends_scoped_cancellation_and_requires_commit(
                     'cancellation_committed': True,
                     'affected_tasks': 3,
                     'notifications_delivered': False,
+                }
+                if kind == 'owner'
+                else {
+                    'cancellation_committed': True,
+                    'cancellation_complete': True,
                 }
             ).encode()
             self.send_response(status)
@@ -75,28 +99,37 @@ async def test_bridge_sends_scoped_cancellation_and_requires_commit(
     )
     try:
         if committed:
-            assert await cancel_review_owner(TASK)
+            assert await call()
         else:
             with pytest.raises(RuntimeError, match='not confirmed'):
-                await cancel_review_owner(TASK)
+                await call()
     finally:
         worker.join(timeout=6)
         server.server_close()
     assert not worker.is_alive()
+    expected = (
+        {
+            'tenant_id': 'tenant',
+            'owner_task_id': 'owner',
+            'workspace_id': 'workspace',
+            'repository': 'owner/repo',
+            'pr_number': 7,
+            'head_sha': 'a' * 40,
+            'attempt': 2,
+        }
+        if kind == 'owner'
+        else {
+            'tenant_id': 'tenant',
+            'task_id': 'owner',
+            'workspace_id': 'workspace',
+            'repository': 'owner/repo',
+            'issue_number': 7,
+            'api_base': 'https://forge.example/api/v1',
+        }
+    )
+    path = 'review-owner' if kind == 'owner' else 'legacy-task'
     assert received == [
-        (
-            '/v1/agent/forgejo/review-owner/cancel',
-            'Bearer test-token',
-            {
-                'tenant_id': 'tenant',
-                'owner_task_id': 'owner',
-                'workspace_id': 'workspace',
-                'repository': 'owner/repo',
-                'pr_number': 7,
-                'head_sha': 'a' * 40,
-                'attempt': 2,
-            },
-        )
+        (f'/v1/agent/forgejo/{path}/cancel', 'Bearer test-token', expected)
     ]
 
 
@@ -128,7 +161,7 @@ async def test_temporal_native_owner_delegates_without_legacy_cancellation(
     )
     legacy = AsyncMock(side_effect=AssertionError('legacy mutation'))
     monkeypatch.setattr(
-        'a2a_server.forgejo_agent_controls._cancel_codetether_task', legacy
+        'a2a_server.temporal.native_review_control.cancel_legacy_task', legacy
     )
     native = AsyncMock(return_value=True)
     monkeypatch.setattr(
@@ -142,3 +175,35 @@ async def test_temporal_native_owner_delegates_without_legacy_cancellation(
         await activities.cancel_task('owner')
     assert failed.value.type == 'forgejo_cancel_task_failed'
     legacy.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_legacy_callback_never_accepts_pending_or_unverified_completion(
+    monkeypatch,
+):
+    task = {
+        **TASK,
+        'metadata': {
+            'temporal_orchestrated': True,
+            'repo': 'owner/repo',
+            'issue_number': 7,
+            'forgejo_api_url': 'https://forge.example/api/v1',
+        },
+    }
+    for result in (
+        {'cancellation_committed': True, 'cancellation_complete': False},
+        {'cancellation_committed': False, 'cancellation_complete': True},
+        {'cancellation_committed': True},
+    ):
+        monkeypatch.setattr(
+            bridge, '_request', lambda *_, result=result: result
+        )
+        with pytest.raises(RuntimeError):
+            await bridge.cancel_legacy_task(task)
+    monkeypatch.setattr(
+        activities, '_codetether_task', AsyncMock(return_value=task)
+    )
+    delegated = AsyncMock(return_value=True)
+    monkeypatch.setattr(bridge, 'cancel_legacy_task', delegated)
+    assert await activities.cancel_task(task['id'])
+    delegated.assert_awaited_once_with(task)

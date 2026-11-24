@@ -5512,3 +5512,26 @@ intent insertion, shared-lock contention, issue mismatch rejection, idempotent
 intent reuse, preservation of running status/lease/attempt, and refusal when the
 worker lease owner is missing. Strict native Clippy passes. Worker termination
 and Python-to-native routing are not claimed by these transaction tests.
+
+### Route legacy execution cancellation through Rust
+
+Added `/v1/agent/forgejo/legacy-task/cancel`, backed by the tested legacy
+cancellation transaction. The runtime pins the authenticated subject and checks
+task-write permission plus writable workspace access at each authorization
+boundary. Task metadata and the transfer ledger remain authoritative for scope.
+The API separates HTTP 200 completed/terminal cancellation from HTTP 202 pending
+worker acknowledgment; a committed stop request is not reported as completed.
+
+The legacy Temporal callback now uses this route through the same standard-
+library loopback bridge as review-owner cancellation. Pending, failed or malformed
+responses raise an activity error for retry. Removed `forgejo_agent_controls.py`
+and its direct task/run updates. The remaining callback is a transport adapter;
+worker acknowledgment integration and deployed credential configuration remain
+required for end-to-end running cancellation.
+
+Validation: the final source passes the PostgreSQL issue-runtime integration
+suite, two native route tests, 46 Python bridge/activity regressions, strict
+native Clippy, and Ruff for the bridge/tests. The runtime fixture exercises
+unauthorized and foreign-tenant rejection, queued cancellation, repeated running
+requests returning HTTP 202, and preservation of running lease state. No test
+claims that a live worker process has acknowledged termination.

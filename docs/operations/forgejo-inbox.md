@@ -111,3 +111,12 @@ A successful response confirms the database cancellation commit, with separate
 `affected_tasks` and `notifications_delivered` fields. This is not proof that an
 external worker process has stopped. Authorization, stale-attempt and transport
 failures leave the callback unconfirmed; no legacy mutation is used as fallback.
+
+Legacy execution-task callbacks now use
+`POST /v1/agent/forgejo/legacy-task/cancel` with the same native API URL and token
+file. Rust verifies tenant/workspace access, the saved legacy task scope and the
+ownership-transfer ledger. Unclaimed cancellation returns HTTP 200 with
+`cancellation_complete: true`. A running task returns HTTP 202 while its worker
+acknowledgment is pending; the callback retries rather than reporting success.
+The Python direct SQL cancellation helper has been removed. Worker discovery
+and acknowledgment support is required to complete running cancellations.
