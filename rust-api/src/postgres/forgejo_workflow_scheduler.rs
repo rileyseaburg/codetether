@@ -291,6 +291,19 @@ pub fn tick_with_owners(
                     stage: stage @ (Stage::Prepare | Stage::Code | Stage::Review | Stage::Fix),
                     ..
                 } => {
+                    if *stage == Stage::Fix && attached_owner(config, b, key, &current)? {
+                        let result = super::forgejo_workflow_recovery_attach::cancel(
+                            config,
+                            b,
+                            key,
+                            target,
+                            now,
+                            &mut authorize,
+                            &mut authorize_owner,
+                        )?;
+                        report.advanced += u64::from(result.advanced);
+                        return Ok(());
+                    }
                     let result =
                         if *stage == Stage::Review && attached_owner(config, b, key, &current)? {
                             super::forgejo_workflow_owner_cancel::cancel(
@@ -421,11 +434,20 @@ fn attached_owner(
             Some(b.repository),
             Some(key),
             Some(snapshot.state.parent_task()),
-            Some(if snapshot.state.phase() == &Phase::Wait(Stage::Fix) {
-                snapshot.state.review_task()
-            } else {
-                snapshot.state.active_task()
-            }),
+            Some(
+                if matches!(
+                    snapshot.state.phase(),
+                    Phase::Wait(Stage::Fix)
+                        | Phase::Cancel {
+                            stage: Stage::Fix,
+                            ..
+                        }
+                ) {
+                    snapshot.state.review_task()
+                } else {
+                    snapshot.state.active_task()
+                },
+            ),
         ],
     )?;
     command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::Unavailable)?;

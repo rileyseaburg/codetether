@@ -30,7 +30,7 @@ pub fn attach(
         b,
         key,
         target,
-        false,
+        Operation::Attach,
         &mut authorize,
         &mut authorize_owner,
     )
@@ -49,9 +49,35 @@ pub fn observe(
         b,
         key,
         target,
-        true,
+        Operation::Observe,
         &mut authorize,
         &mut authorize_owner,
+    )
+}
+
+enum Operation<'a> {
+    Attach,
+    Observe,
+    Cancel(&'a crate::timestamp::Timestamp),
+}
+
+pub fn cancel(
+    config: &Config,
+    b: &Binding<'_>,
+    key: &str,
+    target: &Target<'_>,
+    now: &crate::timestamp::Timestamp,
+    authorize: impl FnMut(&Object) -> Result<(), Error>,
+    authorize_owner: impl FnMut(&Object) -> Result<(), Error>,
+) -> Result<Observed, Error> {
+    step(
+        config,
+        b,
+        key,
+        target,
+        Operation::Cancel(now),
+        authorize,
+        authorize_owner,
     )
 }
 
@@ -60,14 +86,25 @@ fn step(
     b: &Binding<'_>,
     key: &str,
     target: &Target<'_>,
-    observing: bool,
+    operation: Operation<'_>,
     mut authorize: impl FnMut(&Object) -> Result<(), Error>,
     mut authorize_owner: impl FnMut(&Object) -> Result<(), Error>,
 ) -> Result<Observed, Error> {
     let mut c = config.connect().map_err(|_| Error::Unavailable)?;
     command(&mut c, "BEGIN", Transaction::InTransaction)?;
     let mut snapshot = journal::advance_on(&mut c, b, key, None, &mut authorize)?;
-    if observing && snapshot.state.phase() != &Phase::Wait(Stage::Fix) {
+    let observing = matches!(operation, Operation::Observe);
+    let cancelling = matches!(operation, Operation::Cancel(_));
+    if (observing && snapshot.state.phase() != &Phase::Wait(Stage::Fix))
+        || (cancelling
+            && !matches!(
+                snapshot.state.phase(),
+                Phase::Cancel {
+                    stage: Stage::Fix,
+                    ..
+                }
+            ))
+    {
         command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
         return Ok(Observed {
             snapshot,
@@ -167,7 +204,7 @@ fn step(
         });
     };
     let task_id = text(&admission, "task_id")?.ok_or(Error::Conflict)?;
-    let task=one(&mut c,"SELECT to_jsonb(t) FROM tasks t JOIN task_runs r ON r.id=$3 AND r.task_id=t.id AND r.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND t.id=$2 FOR SHARE OF t,r",&[Some(b.tenant),Some(task_id),text(&admission,"run_id")?])?.ok_or(Error::Conflict)?;
+    let task=one(&mut c,"SELECT to_jsonb(t) FROM tasks t JOIN task_runs r ON r.id=$3 AND r.task_id=t.id AND r.tenant_id=t.tenant_id WHERE t.tenant_id=$1 AND t.id=$2 FOR UPDATE OF t,r",&[Some(b.tenant),Some(task_id),text(&admission,"run_id")?])?.ok_or(Error::Conflict)?;
     let request = object(&admission, "request")?;
     let metadata = object(&task, "metadata")?;
     if text(&task, "workspace_id")? != Some(b.workspace)
@@ -204,6 +241,32 @@ fn step(
         .any(|(k, v)| metadata.get(k) != Some(v))
     {
         return Err(Error::Conflict);
+    }
+    if let Operation::Cancel(now) = operation {
+        if snapshot.state.active_task() != task_id {
+            return Err(Error::Conflict);
+        }
+        let advanced = cancel_unclaimed(&mut c, b, &task, &admission, now)?;
+        if advanced {
+            snapshot = journal::advance_on(
+                &mut c,
+                b,
+                key,
+                Some(Delivery {
+                    id: &format!(
+                        "owner-fix-cancelled:{}:{}",
+                        snapshot.state.attempt(),
+                        snapshot.state.fix_round()
+                    ),
+                    expected_revision: snapshot.revision,
+                    event: &Event::Cancelled,
+                }),
+                &mut authorize,
+            )?;
+        }
+        authorize_owner(&workspace)?;
+        command(&mut c, "COMMIT", Transaction::Idle).map_err(|_| Error::OutcomeUnknown)?;
+        return Ok(Observed { snapshot, advanced });
     }
     if observing {
         if snapshot.state.active_task() != task_id {
@@ -341,4 +404,47 @@ fn terminal(
         verdict: Verdict::Unknown,
         review_owner: false,
     }))
+}
+
+fn cancel_unclaimed(
+    c: &mut super::Session,
+    b: &Binding<'_>,
+    task: &Object,
+    admission: &Object,
+    now: &crate::timestamp::Timestamp,
+) -> Result<bool, Error> {
+    let id = text(task, "id")?.ok_or(Error::Conflict)?;
+    let runs = rows(
+        c,
+        "SELECT to_jsonb(r) FROM task_runs r WHERE task_id=$1 AND (id=$2 OR status IN ('queued','running','needs_input')) ORDER BY id LIMIT 3 FOR UPDATE",
+        &[Some(id), text(admission, "run_id")?],
+    )?;
+    if runs.len() != 1
+        || runs[0].get("id") != admission.get("run_id")
+        || text(&runs[0], "tenant_id")? != Some(b.tenant)
+    {
+        return Err(Error::Conflict);
+    }
+    let run = &runs[0];
+    if matches!(
+        text(task, "status")?,
+        Some("completed" | "failed" | "cancelled")
+    ) {
+        if run.get("status") != task.get("status") {
+            return Err(Error::Conflict);
+        }
+        return Ok(true);
+    }
+    if !matches!(text(task, "status")?, Some("pending" | "queued"))
+        || text(run, "status")? != Some("queued")
+        || text(run, "lease_owner")?.is_some()
+        || text(run, "lease_expires_at")?.is_some()
+    {
+        return Ok(false);
+    }
+    let date = now.isoformat();
+    c.query("UPDATE task_runs SET status='cancelled',completed_at=$3::timestamptz,updated_at=$3::timestamptz WHERE id=$1 AND tenant_id=$2",&[text(run,"id")?,Some(b.tenant),Some(&date)]).map_err(|_|Error::Unavailable)?;
+    c.query("UPDATE tasks SET status='cancelled',completed_at=COALESCE(completed_at,$3::timestamptz),updated_at=$3::timestamptz WHERE id=$1 AND tenant_id=$2",&[Some(id),Some(b.tenant),Some(&date)]).map_err(|_|Error::Unavailable)?;
+    super::decision_audit::settle_task(c, b.tenant, id)?;
+    Ok(true)
 }

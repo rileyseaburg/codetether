@@ -4418,3 +4418,20 @@ AwaitRetry. It rejected changed workspace/native-request bindings and preserved
 all task records despite a newer owner attempt. Existing approved-owner and
 direct triage finalization regressions passed, including their delivery/replay
 checks. Strict Clippy passed for all targets.
+
+### Cancel unclaimed recovery work from the native workflow
+
+The recovery adapter now supports workflow cancellation. It locks the admitted
+task and run, rejects ambiguous active runs, and only cancels queued work whose
+lease owner and expiry are both absent. Leased or running work stays pending
+cancellation. The task/run updates, decision-audit settlement and Cancelled
+workflow event share one transaction and final authorization check.
+
+Already-terminal task/run pairs can complete workflow cancellation without
+changing their results. A cancelled workflow does not mutate its shared review
+owner. Active-worker termination remains a separate, unfinished requirement.
+
+Validation: the PostgreSQL scheduler cancellation case passed for leased and
+running no-ops, late authorization rollback of task/run/workflow changes,
+queued cancellation and replay. Recovery completion and direct-fix timeout
+regressions passed. Strict Clippy passed for all targets.

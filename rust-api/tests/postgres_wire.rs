@@ -22556,6 +22556,28 @@ fn forgejo_task_creation_persists_before_io_and_reuses_uncertain_request() {
             assert!(!replay.advanced);assert_eq!(replay.snapshot.revision,9);assert_eq!(replay.snapshot.state.active_task(),"workflow-recovery");
             assert_eq!(replay.snapshot.state.phase(),&codetether_api::forgejo::workflow::Phase::Wait(codetether_api::forgejo::workflow::Stage::Fix));
             assert_eq!(c.query("SELECT id,metadata::text,status FROM tasks ORDER BY id",&[]).unwrap().rows,before);
+            if std::env::var_os("FORGEJO_RECOVERY_CANCEL").is_some() {
+                use codetether_api::{forgejo::workflow::{Event,Phase,Status},postgres::forgejo_workflow_journal as journal};
+                journal::advance(&config,&binding,&key,Some(journal::Delivery{id:"cancel-recovery",expected_revision:9,event:&Event::Cancel}),|_|Ok(())).unwrap();
+                c.query("UPDATE task_runs SET lease_owner='worker',lease_expires_at=NOW()+interval '1 hour' WHERE id='workflow-recovery-run'",&[]).unwrap();
+                let waiting=tick_owner().unwrap();assert_eq!(waiting.advanced,0);assert!(waiting.deferred.is_empty());
+                c.query("UPDATE task_runs SET status='running' WHERE id='workflow-recovery-run'",&[]).unwrap();
+                c.query("UPDATE tasks SET status='running' WHERE id='workflow-recovery'",&[]).unwrap();
+                assert!(!recovery_attach::cancel(&config,&binding,&key,&target,&now,|_|Ok(()),|_|Ok(())).unwrap().advanced);
+                c.query("UPDATE task_runs SET status='queued',lease_owner=NULL,lease_expires_at=NULL WHERE id='workflow-recovery-run'",&[]).unwrap();
+                c.query("UPDATE tasks SET status='pending' WHERE id='workflow-recovery'",&[]).unwrap();
+                let mut checks=0;
+                assert!(matches!(recovery_attach::cancel(&config,&binding,&key,&target,&now,|_|Ok(()),|_|{checks+=1;if checks==2{Err(Error::Forbidden)}else{Ok(())}}),Err(Error::Forbidden)));
+                assert_eq!(c.query("SELECT status FROM tasks WHERE id='workflow-recovery'",&[]).unwrap().rows,vec![vec![Some("pending".into())]]);
+                assert_eq!(c.query("SELECT status FROM task_runs WHERE id='workflow-recovery-run'",&[]).unwrap().rows,vec![vec![Some("queued".into())]]);
+                assert_eq!(c.query("SELECT revision::text FROM forgejo_workflow_journal",&[]).unwrap().rows,vec![vec![Some("10".into())]]);
+                let report=tick_owner().unwrap();assert_eq!(report.advanced,1);assert!(report.deferred.is_empty(),"{:?}",report.deferred);
+                let replay=recovery_attach::cancel(&config,&binding,&key,&target,&now,|_|Ok(()),|_|Ok(())).unwrap();
+                assert!(!replay.advanced);assert_eq!(replay.snapshot.revision,11);assert!(matches!(replay.snapshot.state.phase(),Phase::Finalize{status:Status::Cancelled,..}));
+                assert_eq!(c.query("SELECT status FROM tasks WHERE id='workflow-recovery'",&[]).unwrap().rows,vec![vec![Some("cancelled".into())]]);
+                assert_eq!(c.query("SELECT status,lease_owner FROM task_runs WHERE id='workflow-recovery-run'",&[]).unwrap().rows,vec![vec![Some("cancelled".into()),None]]);
+                return;
+            }
             let waiting=tick_owner().unwrap();assert_eq!(waiting.advanced,0);assert!(waiting.deferred.is_empty());
             c.query("UPDATE tasks SET status='completed' WHERE id='workflow-recovery'",&[]).unwrap();
             assert!(matches!(recovery_attach::observe(&config,&binding,&key,&target,|_|Ok(()),|_|Ok(())),Err(Error::Conflict)));

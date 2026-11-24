@@ -10681,7 +10681,7 @@ completion-comment delivery through this scheduler.
 
 Cancellation supports unclaimed chunks and already-finished owners whose child
 runs are all terminal. It does not claim to terminate a running worker.
-Recovery-task and active-worker cancellation remain migration gaps.
+Active-worker cancellation remains a migration gap.
 
 Confirmed native review targets also populate `forgejo_published_pr` (number
 and URL) on their completed code/fix source task. This makes the writer visible
@@ -10698,10 +10698,15 @@ recovery task.
 Attached recovery completion is now observed by the scheduler. A task marked
 completed needs a matching terminal run and durable recovery receipt before
 advancing. Verified new-head/validation outcomes proceed to review dispatch;
-no-progress outcomes fail the fix stage. Subsequent review attachment and
-cancellation of recovery tasks remain incomplete.
+no-progress outcomes fail the fix stage. Subsequent review attachment remains
+incomplete.
 
 Terminal publication now supports attached recovery tasks as well. It validates
 the recorded attachment and original writer provenance, publishes the recovery
 task ID, and preserves the shared tasks. A failed workflow enters its retry
 window after both status and completion-comment delivery are confirmed.
+
+Workflow cancellation now cancels unclaimed queued recovery tasks and their
+runs atomically with the workflow event. It waits while a run is leased or
+running, and can acknowledge already-terminal task/run pairs without changing
+their results. Active worker termination remains unfinished.
