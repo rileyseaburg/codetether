@@ -64,3 +64,5 @@ pub mod issue_pr;
 pub mod remediation;
 
 pub mod remediation_provenance;
+
+pub mod remediation_verification;

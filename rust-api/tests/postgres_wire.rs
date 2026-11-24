@@ -11,13 +11,15 @@ use std::{
     time::{Duration, Instant},
 };
 fn directory(label: &str) -> PathBuf {
+    static NEXT_DIRECTORY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let path = std::env::temp_dir().join(format!(
-        "ct-pg-{label}-{}-{}",
+        "ct-pg-{label}-{}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
-            .as_nanos()
+            .as_nanos(),
+        NEXT_DIRECTORY.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     fs::create_dir(&path).unwrap();
     path
@@ -23248,5 +23250,51 @@ fn forgejo_remediation_intake_is_durable_scoped_and_unverified() {
     let other=Binding{tenant:"rem-b",workspace:"rem-wb",..binding};
     assert!(accept(&config,&other,&request,|_|Ok(())).unwrap());
     assert_eq!(c.query("SELECT state,head_sha,(request ? 'provenance_verified')::text FROM forgejo_remediation_inbox ORDER BY tenant_id",&[]).unwrap().rows,vec![vec![Some("pending_verification".into()),Some("a".repeat(40)),Some("false".into())];2]);
+    assert_eq!(c.query("SELECT count(*)::text FROM tasks",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+}
+
+#[test]
+#[ignore = "requires Docker PostgreSQL"]
+fn forgejo_remediation_author_evidence_commits_only_with_current_authorization() {
+    use codetether_api::{forgejo::{remediation::Request,remediation_provenance::Key},http::client::LocalClient,json::{self,Value},postgres::{execution_claim::Error,forgejo_issue_inbox::Binding,forgejo_remediation_inbox::accept,forgejo_remediation_verification::verify,usage}};
+    let db=Database::start_transport(true);
+    let config=usage::Config{endpoint:db.endpoint(),password:None,user:"postgres".into(),database:"postgres".into(),timeout:Duration::from_secs(5)};
+    codetether_api::migrations::run(codetether_api::postgres::migrations::Database::from_config(&config).unwrap(),&codetether_api::migrations::bundled()).unwrap();
+    let mut c=db.connect();
+    c.batch("INSERT INTO tenants(id,realm_name) VALUES('tenant','tenant'); INSERT INTO workspaces(id,tenant_id,name,path) VALUES('rem-proof','tenant','Proof','/proof')").unwrap();
+    let agent="ctforgejo_9e1fbe45a595b21bd9146db4a011cae0de38f193";
+    let Value::Object(mut fields)=json::parse(r#"{"repository":"owner/repo","pull_request_number":7,"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","prompt":"Fix","target_agent_name":"placeholder","resume_session_id":"author-session","context_id":"context:1","author_provenance_id":"ctprov_1234567890abcdef","forgejo_author_login":"author","git_signer":"forgejo:author","blocking_findings":1,"nonblocking_findings":0,"finding_ids":["chunk-1-finding-1"]}"#).unwrap() else {panic!()};
+    fields.insert("target_agent_name".into(),Value::String(agent.into()));
+    let request=Request::parse(fields).unwrap();
+    let binding=Binding{tenant:"tenant",repository:"owner/repo",workspace:"rem-proof",worker:agent,model:"provider:model"};
+    let key=Key{id:"author-key",secret:b"test-provenance-secret",tenant:"tenant",agent};
+    let listener=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client=LocalClient::new(listener.local_addr().unwrap(),Duration::from_secs(3)).unwrap().with_token("synthetic").unwrap();
+    assert_eq!(verify(&config,&binding,&request,&client,&key,|_|Ok(())),Err(Error::Conflict));
+    accept(&config,&binding,&request,|_|Ok(())).unwrap();
+    let wrong=Binding{model:"provider:other",..binding};
+    assert_eq!(verify(&config,&wrong,&request,&client,&key,|_|Ok(())),Err(Error::Conflict));
+    let server=std::thread::spawn(move|| {
+        let pr=r#"{"number":7,"state":"open","merged":false,"head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"user":{"login":"author"}}"#;
+        let message=format!("CodeTether-Provenance-ID: ctprov_1234567890abcdef\nCodeTether-Session-ID: author-session\nCodeTether-Tenant-ID: tenant\nCodeTether-Agent-Identity: {agent}\nCodeTether-Agent-Name: author\nCodeTether-Origin: worker\nCodeTether-Key-ID: author-key\nCodeTether-Signature: 72bc4744ef5ec3461ed0279c9a0d716d12b87d29e711dd8f6263cfe7149005be\n");
+        let commit=format!(r#"{{"sha":"{}","commit":{{"message":{},"verification":{{"verified":true,"signer":{{"username":"author"}}}}}}}}"#,"a".repeat(40),json::encode(&Value::String(message)));
+        for body in [pr,commit.as_str(),pr,pr,commit.as_str(),pr,pr,commit.as_str()] {
+            let (socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);let r=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(r.method,"GET");
+            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+    });
+    let mut calls=0;
+    assert_eq!(verify(&config,&binding,&request,&client,&key,|_|{calls+=1;if calls==8 {Err(Error::Forbidden)} else {Ok(())}}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT state,(author_proof IS NULL)::text FROM forgejo_remediation_inbox",&[]).unwrap().rows,vec![vec![Some("pending_verification".into()),Some("true".into())]]);
+    verify(&config,&binding,&request,&client,&key,|_|Ok(())).unwrap();
+    let stored=c.query("SELECT state,author_proof::text,(author_verified_at IS NOT NULL)::text FROM forgejo_remediation_inbox",&[]).unwrap().rows;
+    assert_eq!(stored[0][0].as_deref(),Some("author_verified"));assert_eq!(stored[0][2].as_deref(),Some("true"));
+    assert!(!stored[0][1].as_ref().unwrap().contains("test-provenance-secret"));
+    let rotated=Key{secret:b"rotated",..key};
+    assert_eq!(verify(&config,&binding,&request,&client,&rotated,|_|Ok(())),Err(Error::Conflict));
+    server.join().unwrap();
+    assert_eq!(c.query("SELECT state,author_proof::text,(author_verified_at IS NOT NULL)::text FROM forgejo_remediation_inbox",&[]).unwrap().rows,stored);
+    assert!(!accept(&config,&binding,&request,|_|Ok(())).unwrap());
     assert_eq!(c.query("SELECT count(*)::text FROM tasks",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
 }

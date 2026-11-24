@@ -114,6 +114,26 @@ impl<A: Authenticate> Runtime<A> {
         })
     }
 
+    /// Record fresh author evidence under the pinned service identity.
+    pub fn verify_forgejo_remediation(
+        &self,
+        binding: &Binding<'_>,
+        request: &crate::forgejo::remediation::Request,
+        client: &crate::http::client::LocalClient,
+        key: &crate::forgejo::remediation_provenance::Key<'_>,
+        credential: &Request,
+    ) -> Result<(), Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_remediation_verification::verify(
+            &self.database,
+            binding,
+            request,
+            client,
+            key,
+            |row| self.authorize_issue_workspace(binding, credential, &subject, row),
+        )
+    }
+
     /// Persist remediation claims without granting execution or verified provenance.
     pub fn accept_forgejo_remediation(
         &self,

@@ -10721,6 +10721,10 @@ binding checks remain in force.
 
 Author-directed remediation now has durable, tenant-scoped intake. Exact retries
 reuse the accepted request; changed requests under the same repository/head key
-are rejected. Records remain `pending_verification` and create no execution
+are rejected. Records start as `pending_verification` and create no execution
 work. The runtime rechecks service identity and workspace authorization before
-commit. Author/session verification and end-to-end routing remain unfinished.
+commit. Independent PR/head, Forgejo signer and agent HMAC checks can record
+`author_verified` evidence for the exact accepted request. Each verification
+uses the current key and current authorization. Stored evidence is historical,
+not dispatch permission. Conversation/finding validation, task creation and
+end-to-end routing remain unfinished.

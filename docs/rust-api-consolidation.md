@@ -4577,3 +4577,50 @@ those still require independent Forgejo verification before execution.
 Validation: all three native provenance verification tests passed; strict
 Clippy passed for all targets. Forgejo commit retrieval and verified admission
 are not wired by this change.
+
+### Independent Forgejo remediation evidence
+
+The native verification client reads the configured repository's PR, then its
+exact head commit through `/git/commits/{sha}` with verification enabled, then
+reads the PR again. Both PR observations must be open, unmerged, have the
+requested number/head, and identify the requested author. The commit must have
+the exact head SHA and a verified signature whose signer username matches that
+author. The accepted `git_signer` is the existing `forgejo:{login}` form.
+The commit message must also pass the existing agent provenance HMAC check.
+
+Transport uses the operator's loopback gateway and token; it follows no URL from
+the request or provider response. Authorization is rechecked before and after
+each read. Successful evidence binds the exact request, tenant, key ID, gateway
+and signer without retaining the signing secret. This is a point-in-time
+observation; durable admission and dispatch must still handle revocation and
+head changes. Conversation binding and review-finding validation also remain
+separate from this author proof.
+
+The endpoint and response fields were checked against the local Forgejo 15.0.5
+source (`routers/api/v1/repo/commits.go`, `modules/structs/repo_commit.go`,
+`modules/structs/hook.go`, and `modules/structs/pull.go`). Forgejo's official
+[API documentation](https://forgejo.codeberg.page/docs/v17.0/user/api/) identifies
+its instance Swagger document as the version-specific API reference.
+
+Validation: three transport tests pass, covering successful verification,
+wrong/changed heads, closed or merged PRs, author and signer mismatches,
+unverified commits, altered HMACs, provider errors, destination mismatch, and
+authorization denial before and after a read. No live remediation was sent.
+
+Migration 164 stores successful author evidence and its observation time on the
+accepted inbox row. The database operation locks the exact accepted request,
+rejects changed workspace/worker/model bindings, fetches new evidence with the
+current key, then rechecks authorization before commit. The runtime pins the
+service identity throughout this operation. `author_verified` records remain
+historical evidence, not permission to execute; a failed re-verification does
+not refresh their timestamp. No task or remote creation is performed.
+
+The PostgreSQL tests cover rollback after final authorization denial, required
+prior intake, immutable routing bindings, successful evidence persistence,
+current-key rejection after rotation, unchanged historical evidence on failure,
+and no task creation. Concurrent tests exposed a timestamp-only temporary
+folder collision; the shared fixture now adds a process-local atomic sequence.
+
+After fixing the fixture collision, both remediation PostgreSQL integration
+tests passed concurrently with all bundled migrations. Strict Clippy passed
+for all targets.
