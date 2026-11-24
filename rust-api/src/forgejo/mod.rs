@@ -57,3 +57,4 @@ pub mod workflow;
 
 pub mod triage;
 pub mod issue_closure;
+pub mod finalization;

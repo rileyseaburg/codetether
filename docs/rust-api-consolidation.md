@@ -3849,3 +3849,19 @@ exercises scheduler-driven failed PATCH and read-only retries, then confirms
 closure and enters finalization exactly once. The normal case still advances
 a closed duplicate to review. No live Forgejo issue was modified.
 Strict Clippy passed for all targets.
+
+### Native finalization lifecycle transport
+
+Added a terminal workflow projection that sends only status and active task ID
+to the configured Forgejo task endpoint. It permits an empty active ID for a
+workflow that terminates before stage admission, without inventing a session.
+The read-back operation checks the exact remote task ID and terminal pair;
+submission makes one PATCH and requires the exact projected fields in its
+receipt. Existing session, result and error fields are not included in the
+patch. Both operations require a fresh authorization callback before I/O.
+
+Three fixture tests passed for matching/mismatching receipts, provider errors,
+field preservation, early workflow termination and denied calls without network
+access. Durable finalization intent/receipt storage and the terminal workflow
+comment still need to be wired before the runner can finish this phase.
+Strict Clippy passed for all targets.
