@@ -4684,3 +4684,32 @@ separate database connection before each POST, checks identical bytes across
 confirms successful receipt replay without network access. It also checks
 changed prompt/model/gateway rejection and that no local task was created.
 Strict Clippy passed for all targets.
+
+### Native remediation workflow admission
+
+Migration 166 extends the existing workflow journal with an explicit remediation
+source. Conditional foreign keys preserve the original issue-creation binding
+and add a remediation-creation binding; both sources use the same ordered event
+history and replay engine. Remediation starts at the existing `Remediate` stage.
+Reading a remediation through the issue entry point is rejected.
+
+Native admission requires a confirmed remote creation receipt, exact request
+and gateway binding, current author/session evidence and workspace authorization.
+It checks workspace writer conflicts, cleanup state and budget before creating
+one build task and queued run. The task retains the author session, conversation,
+finding checklist and workspace-preservation metadata, with priority 500 and
+a seven-day timeout matching the Python dispatch contract. Verified provenance
+is set only after the fresh proof check.
+
+Task, run, author evidence and the Dispatched event commit together. Replays
+return the existing task/run without duplicating execution. The runtime pins
+the service identity through admission. Observation, finalization, scheduler
+integration and HTTP routing remain unfinished, so the Python remediation path
+has not yet been removed.
+
+Validation: both remediation PostgreSQL tests and the existing issue workflow
+integration test passed with all bundled migrations. The remediation test
+checks confirmed creation before journal initialization, source separation,
+late-authorization rollback of tasks and events, a single queued run on replay,
+and preserved session/conversation/priority/timeout metadata. Strict Clippy
+passed for all targets.

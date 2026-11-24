@@ -114,6 +114,26 @@ impl<A: Authenticate> Runtime<A> {
         })
     }
 
+    /// Admit one verified author-session run and its workflow event atomically.
+    pub fn admit_forgejo_remediation(
+        &self,
+        binding: &Binding<'_>,
+        request: &crate::forgejo::remediation::Request,
+        target: &super::forgejo_remediation_creation::Target<'_>,
+        now: &crate::timestamp::Timestamp,
+        credential: &Request,
+    ) -> Result<super::forgejo_prepare_admission::Admitted, Error> {
+        let subject = self.issue_subject(binding, credential)?;
+        super::forgejo_remediation_admission::admit(
+            &self.database,
+            binding,
+            request,
+            target,
+            now,
+            |row| self.authorize_issue_workspace(binding, credential, &subject, row),
+        )
+    }
+
     /// Create the remote remediation task with durable retry state.
     pub fn create_forgejo_remediation(
         &self,

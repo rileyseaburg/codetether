@@ -10730,5 +10730,6 @@ not dispatch permission. Verification also requires the repository/PR conversati
 ID emitted by the current review producer. Finding IDs and counts are validated
 as request data. Remote task creation persists its exact payload and key before
 POST, repeats fresh verification, and reuses confirmed receipts. Unknown
-outcomes retain the same retry intent. Native remediation workflow dispatch
-and end-to-end HTTP routing remain unfinished.
+outcomes retain the same retry intent. Native admission now queues an author-session
+build run and records its dispatch in the shared workflow journal atomically.
+Observation, finalization, scheduler integration and HTTP routing remain unfinished.

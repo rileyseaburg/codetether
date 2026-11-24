@@ -23307,6 +23307,11 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
             let body=r#"{"id":81,"html_url":"https://forgejo.example/owner/repo/agent/tasks/81"}"#;
             write!(reader.get_mut(),"HTTP/1.1 {status} Reply\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
         }
+        for body in [pr,commit.as_str(),pr,pr,commit.as_str(),pr] {
+            let(socket,_)=listener.accept().unwrap();socket.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut reader=std::io::BufReader::new(socket);let r=codetether_api::http::read_request(&mut reader).unwrap();assert_eq!(r.method,"GET");
+            write!(reader.get_mut(),"HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
     });
     let mut calls=0;
     assert_eq!(verify(&config,&binding,&request,&client,&key,|_|{calls+=1;if calls==8 {Err(Error::Forbidden)} else {Ok(())}}),Err(Error::Forbidden));
@@ -23324,6 +23329,9 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
     assert_eq!(deliver(&config,&binding,&request,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
     assert_eq!(deliver(&config,&wrong,&request,&target,|_|Ok(())),Err(Error::Conflict));
     assert_eq!(deliver(&config,&binding,&request,&target,|_|Ok(())),Err(Error::OutcomeUnknown));
+    use codetether_api::postgres::forgejo_workflow_journal as journal;
+    use codetether_api::forgejo::workflow::{Phase,Stage};
+    assert_eq!(journal::advance_remediation(&config,&binding,request.head(),None,|_|Ok(())),Err(Error::Conflict));
     let pending=c.query("SELECT payload::text,idempotency_key,(remote_task_id IS NULL)::text FROM forgejo_remediation_creation",&[]).unwrap().rows;
     assert_eq!(pending[0][1].as_deref(),Some(request.idempotency_key().as_str()));assert_eq!(pending[0][2].as_deref(),Some("true"));
     let wrong_target=Target{address:"127.0.0.1:1".parse().unwrap(),token:"synthetic",key:Key{id:"author-key",secret:b"test-provenance-secret",tenant:"tenant",agent}};
@@ -23334,9 +23342,24 @@ fn forgejo_remediation_author_evidence_commits_only_with_current_authorization()
     assert_eq!(c.query("SELECT payload::text,idempotency_key,(remote_task_id IS NULL)::text FROM forgejo_remediation_creation",&[]).unwrap().rows,pending);
     revoked.store(false,std::sync::atomic::Ordering::SeqCst);
     let created=deliver(&config,&binding,&request,&target,|_|Ok(())).unwrap();assert_eq!(created.id,81);
-    server.join().unwrap();
     let rotated_target=Target{address:target.address,token:"synthetic",key:rotated};
     assert_eq!(deliver(&config,&binding,&request,&rotated_target,|_|Ok(())).unwrap(),created);
     assert_eq!(deliver(&config,&binding,&request,&target,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
     assert_eq!(c.query("SELECT count(*)::text FROM tasks",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    let initial=journal::advance_remediation(&config,&binding,request.head(),None,|_|Ok(())).unwrap();
+    assert_eq!(initial.state.phase(),&Phase::Dispatch(Stage::Remediate));assert_eq!(initial.revision,0);
+    assert_eq!(journal::advance(&config,&binding,request.head(),None,|_|Ok(())),Err(Error::Forbidden));
+    use codetether_api::postgres::forgejo_remediation_admission::admit;
+    let now=codetether_api::timestamp::Timestamp::now_naive_utc().unwrap();
+    assert_eq!(admit(&config,&binding,&request,&target,&now,|_|Err(Error::Forbidden)),Err(Error::Forbidden));
+    let mut calls=0;
+    assert_eq!(admit(&config,&binding,&request,&target,&now,|_|{calls+=1;if calls==12 {Err(Error::Forbidden)} else {Ok(())}}),Err(Error::Forbidden));
+    assert_eq!(c.query("SELECT count(*)::text FROM tasks",&[]).unwrap().rows,vec![vec![Some("0".into())]]);
+    assert_eq!(journal::advance_remediation(&config,&binding,request.head(),None,|_|Ok(())).unwrap().revision,0);
+    let admitted=admit(&config,&binding,&request,&target,&now,|_|Ok(())).unwrap();assert!(admitted.created);
+    server.join().unwrap();
+    let replay=admit(&config,&binding,&request,&target,&now,|_|Ok(())).unwrap();assert!(!replay.created);assert_eq!(admitted.task,replay.task);assert_eq!(admitted.run,replay.run);
+    let state=journal::advance_remediation(&config,&binding,request.head(),None,|_|Ok(())).unwrap();assert_eq!(state.revision,1);assert_eq!(state.state.phase(),&Phase::Wait(Stage::Remediate));assert_eq!(state.state.active_task(),admitted.task);
+    let rows=c.query("SELECT t.status,r.status,t.metadata->>'resume_session_id',t.metadata->>'context_id',t.metadata->>'provenance_verified',t.metadata->>'preserve_session_workspace',r.target_agent_name,r.priority::text,r.task_timeout_seconds::text FROM tasks t JOIN task_runs r ON r.task_id=t.id WHERE t.id=$1",&[Some(&admitted.task)]).unwrap().rows;
+    assert_eq!(rows,vec![vec![Some("pending".into()),Some("queued".into()),Some("author-session".into()),Some(request.conversation_id()),Some("true".into()),Some("true".into()),Some(agent.into()),Some("500".into()),Some("604800".into())]]);
 }
