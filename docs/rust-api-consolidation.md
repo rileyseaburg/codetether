@@ -4953,3 +4953,24 @@ accepted output, and then call the helper. The agent's existing output-drain
 barrier and session control are the integration points. Its unrelated working
 changes and the parent repository's existing submodule pointer change were not
 included in this commit.
+
+### Failed Forgejo status migration
+
+The remaining Python webhook still handles failed commit-status events through
+`_handle_status_event` and `create_status_remediation_task`. Native review and
+mention intake does not yet replace that path. The new native `status_event`
+parser verifies the existing Forgejo/Gitea HMAC contract before extracting
+bounded repository, head, status context and diagnostic fields. It accepts the
+legacy failure/error/warning states, filters configured bot senders, and ignores
+CodeTether review contexts, including the current spaced Harvester context.
+Payload repository credentials and URLs never become routing configuration.
+
+This parser is not mounted as an acknowledgment-only handler. Durable intake,
+explicit remediation opt-in, independently verified current PR resolution,
+authorized admission and scheduler execution remain necessary before removing
+the Python status path. Existing native review and mention routing is unchanged.
+
+Validation: three focused Rust status-event tests passed, covering exact-byte
+signature tampering, header ambiguity, duplicate keys, invalid repository/head,
+state handling, self-event filtering, bounded projection and digest changes.
+Strict Clippy passed for all targets. No third-party dependency was added.
